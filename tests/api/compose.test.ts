@@ -107,6 +107,10 @@ describe("formatComposeFile", () => {
         source: /host/config
         target: /etc/config
       - /anonymous
+      - \${MEDIA_PATH}:/media
+      - type: volume
+        source: \${LOGS_VOLUME}
+        target: /logs
 volumes:
   postgres_data:
   logs:
@@ -121,6 +125,8 @@ volumes:
         expect(formatted.yaml).toMatch(/^ {2}a1b2c3d4-e5f6a7b8-logs:/mu);
         expect(formatted.yaml).toContain("source: /host/config");
         expect(formatted.yaml).toContain("- /anonymous");
+        expect(formatted.yaml).toContain("- ${MEDIA_PATH}:/media");
+        expect(formatted.yaml).toContain("source: ${LOGS_VOLUME}");
         expect(formatted.yaml).not.toMatch(/^\s+- postgres_data:/mu);
         expect(formatted.yaml).not.toMatch(/^ {2}postgres_data:/mu);
     });
