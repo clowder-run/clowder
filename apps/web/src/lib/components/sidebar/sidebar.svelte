@@ -16,6 +16,7 @@
     import Shield from "phosphor-svelte/lib/ShieldCheckIcon";
     import OrgSwitcher from "./org-switcher.svelte";
     import ObservabilityNav from "./observability-nav.svelte";
+    import SettingsNav from "./settings-nav.svelte";
     import SidebarAppFooter from "./sidebar-footer.svelte";
     import SidebarNavLink from "./sidebar-nav-link.svelte";
     import SearchButton from "$lib/components/search/search-button.svelte";
@@ -38,7 +39,12 @@
             image?: string | null;
             role?: string | null;
         };
-        organizations: { id: string; name: string; slug: string }[];
+        organizations: {
+            id: string;
+            name: string;
+            slug: string;
+            role: string;
+        }[];
         activeOrganizationId?: string | null;
     } = $props();
 
@@ -51,6 +57,13 @@
     const pathname = $derived(page.url.pathname);
 
     const isAdmin = $derived(user.role === "admin");
+
+    const activeOrganization = $derived(
+        organizations.find(
+            (organization) =>
+                organization.id === activeOrganizationId,
+        ),
+    );
 </script>
 
 <Sidebar {variant} collapsible="icon">
@@ -108,6 +121,11 @@
                             {link.title}
                         </SidebarNavLink>
                     {/each}
+                    <SettingsNav
+                        organization={activeOrganization}
+                        instanceAdmin={isAdmin}
+                        onNavigate={closeNavigation}
+                    />
                 </SidebarMenu>
             </SidebarGroupContent>
         </SidebarGroup>
