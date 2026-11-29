@@ -83,11 +83,16 @@
 
     const ingressEntries = $derived(ingress?.entries ?? []);
 
-    // Raw, so the entry being edited keeps its identity and its row can be swapped for the editor.
     let ingressEditor = $state.raw<{
         mode: IngressMode;
         entry: HttpIngress | HostIngress | null;
     } | null>(null);
+
+    // Entries are rebuilt whenever the built-ins load, so the edited row is matched by its spec.
+    const isEditing = (entry: IngressEntry) =>
+        entry.kind !== "caddy" &&
+        ingressEditor?.entry?.service === entry.service &&
+        ingressEditor.entry.raw === entry.raw;
 
     let ingressRemoval = $state<IngressEntry | null>(null);
 
@@ -291,7 +296,7 @@
                         · {entry.service}
                     {/if}
                 {/snippet}
-                {#if ingressEditor?.entry === entry}
+                {#if ingressEditor && isEditing(entry)}
                     {@render editor(ingressEditor)}
                 {:else}
                     {@render networkRow(

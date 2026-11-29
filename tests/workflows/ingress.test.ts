@@ -500,6 +500,17 @@ describe("environment variables", () => {
         ).toHaveLength(1);
     });
 
+    it("resolves Variables in file order, like a deploy", () => {
+        const snapshot = parseIngressCompose(
+            "services:\n  web:\n    x-ports:\n      - ${HOST}:80/https\n",
+            "HOST=${BASE:-old.example.com}\nBASE=new.example.com\n",
+        );
+
+        expect(snapshot.entries.map((entry) => entry.kind === "http" && entry.hostname)).toEqual([
+            "old.example.com",
+        ]);
+    });
+
     it("resolves x-caddy site addresses from variables", () => {
         const snapshot = parseIngressCompose(
             "services:\n  web:\n    image: x\n    x-caddy: |\n      ${SEAFILE_HOST} {\n        reverse_proxy {{upstreams ${PORT}}}\n      }\n",

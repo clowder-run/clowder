@@ -799,26 +799,13 @@ export function parseIngressCompose(
     envText = "",
     builtIns: Record<string, string> = {},
 ): IngressSnapshot {
-    const vars = parseEnvText(envText);
-    const resolving = new Set<string>();
+    const resolved = new Map<string, string>();
+    const lookup = (name: string): string | undefined => resolved.get(name) ?? builtIns[name];
 
-    // Like a deploy, a Variable may build on others, e.g. `${SILO_SERVICE_NAME}.${CLOWDER_DOMAIN}`.
-    const lookup = (name: string): string | undefined => {
-        const value = vars.get(name);
-
-        if (value === undefined) return builtIns[name];
-
-        // A self-referencing Variable would recurse forever.
-        if (resolving.has(name)) return "";
-
-        resolving.add(name);
-
-        try {
-            return interpolateComposeVariables(value, lookup);
-        } finally {
-            resolving.delete(name);
-        }
-    };
+    // Like a deploy, in file order: a Variable sees the built-ins and the Variables above it,
+    // e.g. `${SILO_SERVICE_NAME}.${CLOWDER_DOMAIN}`.
+    for (const [name, value] of parseEnvText(envText))
+        resolved.set(name, interpolateComposeVariables(value, lookup));
 
     return parseIngressComposeWith(composeText, lookup);
 }
