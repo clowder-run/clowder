@@ -86,19 +86,26 @@ describe("creating every template (PostgreSQL)", () => {
             { context },
         );
 
-        const [group] = await db
-            .select()
-            .from(resourceGroups)
-            .where(eq(resourceGroups.id, app!.groupId!));
+        const companionCount = Object.keys(files.companions).length;
+        let created = [app!];
 
-        expect(group).toMatchObject({ projectId, name: `${appId} ${version}` });
+        // Only a template with companions gets a group; a lone resource stays ungrouped.
+        if (companionCount === 0) expect(app!.groupId).toBeNull();
+        else {
+            const [group] = await db
+                .select()
+                .from(resourceGroups)
+                .where(eq(resourceGroups.id, app!.groupId!));
 
-        const created = await db
-            .select()
-            .from(resources)
-            .where(eq(resources.groupId, app!.groupId!));
+            expect(group).toMatchObject({ projectId, name: `${appId} ${version}` });
 
-        expect(created).toHaveLength(1 + Object.keys(files.companions).length);
+            created = await db
+                .select()
+                .from(resources)
+                .where(eq(resources.groupId, app!.groupId!));
+
+            expect(created).toHaveLength(1 + companionCount);
+        }
 
         const empty = await Promise.all(
             created.map(async (resource) => {

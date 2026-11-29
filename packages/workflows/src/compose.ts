@@ -50,7 +50,8 @@ export const internalHostname = (name: string, prefix?: string): string =>
     `${prefixName(name, prefix)}.internal`;
 
 const isNamedVolumeSource = (source: string): boolean => {
-    if (source === "") {
+    // A `${VAR}` source is unknown until interpolated; deploys interpolate before formatting.
+    if (source === "" || source.includes("$")) {
         return false;
     }
 

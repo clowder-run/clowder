@@ -180,8 +180,8 @@ export const resourceCreateRouter = {
                 },
             );
 
-            // Every template starts out in its own group, drawn with its companions on the canvas.
-            const groupId = template ? randomUUID() : null;
+            // A template with companions starts out in its own group, drawn around them on the canvas.
+            const groupId = companions.length ? randomUUID() : null;
 
             const created = await db.transaction(async (tx) => {
                 if (groupId)
