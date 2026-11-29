@@ -1,4 +1,7 @@
 import type { Database } from "@clowder/db";
+import { s3Buckets, s3Connections, type S3BucketStatus } from "@clowder/db/schema/index";
+import { s3BucketTarget, type S3ConnectionRecord } from "@clowder/s3";
+import { eq, inArray } from "drizzle-orm";
 import { parseEnv } from "node:util";
 import {
     ComposeVariableError,
@@ -23,10 +26,43 @@ export type ReferenceTarget = {
     spec: string;
     // Saved draft, for keys the deployed spec doesn't have yet, like a service moved in.
     draftSpec?: string;
+    // Set on bucket resources, which expose their S3 settings instead of Compose variables.
+    bucket?: {
+        name: string;
+        status: S3BucketStatus;
+        encryptedCredentials: string | null;
+        connection: S3ConnectionRecord;
+    };
 };
 
+// Named like the bucket's Variables tab.
+const BUCKET_KEYS = [
+    "S3_ACCESS_KEY_ID",
+    "S3_BUCKET",
+    "S3_ENDPOINT",
+    "S3_FORCE_PATH_STYLE",
+    "S3_REGION",
+    "S3_SECRET_ACCESS_KEY",
+];
+
+function bucketVariables(target: ReferenceTarget, bucket: NonNullable<ReferenceTarget["bucket"]>) {
+    if (bucket.status !== "ready")
+        throw new ComposeVariableError(`Bucket "${target.name}" is not ready yet.`);
+
+    const s3 = s3BucketTarget(bucket.connection, target.id, bucket.encryptedCredentials);
+
+    return {
+        S3_ACCESS_KEY_ID: s3.credentials.accessKey,
+        S3_BUCKET: bucket.name,
+        S3_ENDPOINT: s3.endpoint,
+        S3_FORCE_PATH_STYLE: String(s3.forcePathStyle),
+        S3_REGION: s3.region,
+        S3_SECRET_ACCESS_KEY: s3.credentials.secretKey,
+    } satisfies Record<string, string>;
+}
+
 /**
- * Compose resources a reference may point at: same cluster, never internal projects.
+ * Compose, database and bucket resources a reference may point at: same cluster, never internal projects.
  * The cluster scope is the tenancy boundary, since env text can hold any UUID.
  * With `ids`, also every resource those reference in turn, since a chained reference
  * resolves through each of them.
@@ -68,11 +104,35 @@ async function queryTargets(db: Database, clusterId: string, ids?: string[]) {
          JOIN projects p ON p.id = r.project_id
          WHERE p.cluster_id = $1
            AND p.is_internal IS NOT TRUE
-           AND r.type IN ('compose', 'database')
+           AND r.type IN ('compose', 'database', 'bucket')
            AND ($2::uuid[] IS NULL OR r.id = ANY($2::uuid[]))
          ORDER BY p.name, r.created_at`,
         [clusterId, ids ?? null],
     );
+
+    // Resources without a bucket row match nothing here.
+    const buckets = await db
+        .select({ bucket: s3Buckets, connection: s3Connections })
+        .from(s3Buckets)
+        .innerJoin(s3Connections, eq(s3Buckets.connectionId, s3Connections.id))
+        .where(
+            inArray(
+                s3Buckets.resourceId,
+                rows.map((row) => row.id),
+            ),
+        );
+
+    for (const { bucket, connection } of buckets) {
+        const row = rows.find((candidate) => candidate.id === bucket.resourceId);
+
+        if (row)
+            row.bucket = {
+                name: bucket.name,
+                status: bucket.status,
+                encryptedCredentials: bucket.encryptedCredentials,
+                connection,
+            };
+    }
 
     return rows;
 }
@@ -134,7 +194,9 @@ export function referenceVariables(
     target: ReferenceTarget,
     domain?: string,
     references?: VariableReferences,
-) {
+): VariableReferences {
+    if (target.bucket) return bucketVariables(target, target.bucket);
+
     const { variables, compose } = readVariables(target, domain, references);
 
     return { ...compose, ...variables };
@@ -142,6 +204,8 @@ export function referenceVariables(
 
 /** Keys a picker offers, by source. Draft keys count too, since references fall back to the draft. */
 export function referenceKeys(target: ReferenceTarget) {
+    if (target.bucket) return BUCKET_KEYS.map((key) => ({ key, source: "clowder" as const }));
+
     const own = parseEnv(resourceEnv(target));
     const keys = new Map<string, ReferenceSource>();
 

@@ -99,10 +99,7 @@ describe("creating every template (PostgreSQL)", () => {
 
             expect(group).toMatchObject({ projectId, name: `${appId} ${version}` });
 
-            created = await db
-                .select()
-                .from(resources)
-                .where(eq(resources.groupId, app!.groupId!));
+            created = await db.select().from(resources).where(eq(resources.groupId, app!.groupId!));
 
             expect(created).toHaveLength(1 + companionCount);
         }

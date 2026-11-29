@@ -1,5 +1,7 @@
+import { encryptS3BucketCredentials } from "@clowder/s3";
+import { encryptS3Secret } from "@clowder/s3/secrets";
 import { globSync, readFileSync } from "node:fs";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
     assertNoComposeReference,
     ComposeVariableError,
@@ -589,5 +591,70 @@ describe("Compose environment references", () => {
                 { key: "SHARED", source: "variables" },
             ],
         );
+    });
+});
+
+describe("bucket references", () => {
+    beforeEach(() => vi.stubEnv("APP_SECRET", "references-test-secret-at-least-32-bytes"));
+    afterEach(() => vi.unstubAllEnvs());
+
+    const BUCKET_ID = "bbbbbbbb-2222-4333-8444-555555555555";
+
+    const CONNECTION_ID = "cccccccc-2222-4333-8444-555555555555";
+
+    const bucket = (status: "ready" | "provisioning"): ReferenceTarget => ({
+        ...target(BUCKET_ID, "files", "", ""),
+        bucket: {
+            name: "opencloud",
+            status,
+            encryptedCredentials: encryptS3BucketCredentials(
+                { accessKey: "AK", secretKey: "SK" },
+                BUCKET_ID,
+            ),
+            connection: {
+                id: CONNECTION_ID,
+                organizationId: "org",
+                provider: "generic",
+                endpoint: "https://s3.example.com",
+                region: "us-east-1",
+                forcePathStyle: true,
+                encryptedCredentials: encryptS3Secret(
+                    JSON.stringify({ accessKey: "shared", secretKey: "shared" }),
+                    {
+                        kind: "connection-credentials",
+                        organizationId: "org",
+                        connectionId: CONNECTION_ID,
+                    },
+                ),
+                providerAccountId: null,
+                encryptedApiToken: null,
+            },
+        },
+    });
+
+    it("offers the keys the bucket's Variables tab shows", () => {
+        expect(referenceKeys(bucket("ready")).map(({ key }) => key)).toEqual([
+            "S3_ACCESS_KEY_ID",
+            "S3_BUCKET",
+            "S3_ENDPOINT",
+            "S3_FORCE_PATH_STYLE",
+            "S3_REGION",
+            "S3_SECRET_ACCESS_KEY",
+        ]);
+    });
+
+    it("resolves the bucket's settings and its own key pair", () => {
+        const env = `A=${ref(BUCKET_ID, "S3_BUCKET")}\nB=${ref(BUCKET_ID, "S3_SECRET_ACCESS_KEY")}`;
+
+        expect(resolveReferences(env, [bucket("ready")])).toEqual({
+            [`${BUCKET_ID}.S3_BUCKET`]: "opencloud",
+            [`${BUCKET_ID}.S3_SECRET_ACCESS_KEY`]: "SK",
+        });
+    });
+
+    it("refuses a bucket that is not ready", () => {
+        expect(() =>
+            resolveReferences(`A=${ref(BUCKET_ID, "S3_BUCKET")}`, [bucket("provisioning")]),
+        ).toThrow('Bucket "files" is not ready yet.');
     });
 });
