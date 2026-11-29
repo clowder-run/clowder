@@ -1,0 +1,24 @@
+---
+title: SSO
+icon: IdentificationCard
+description: Single sign-on with OIDC
+---
+
+Clowder supports Single Sign-On (SSO) through OpenID Connect (OIDC), allowing users to authenticate using their preferred identity providers. The SSO connections are organization scoped.
+
+## Prerequisites
+
+- An OIDC-compliant identity provider (e.g., Voidauth, Pocket-id, Google, Okta or Auth0)
+- These details from your identity provider:
+    - Client ID
+    - Client Secret
+    - Issuer URL (Which contains the all the required endpoints)
+
+## Configuration Steps
+
+1. Navigate to your organization's settings page.
+2. Select the "SSO" tab from the sidebar.
+3. In the SSO configuration page, enable "OIDC".
+4. Fill in the required fields with the details from your identity provider:
+    - Client ID: The client identifier provided by your identity provider.
+    - Issuer URL: The endpoint containing all the other endpoints
