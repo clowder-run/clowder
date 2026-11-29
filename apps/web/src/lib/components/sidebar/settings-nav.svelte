@@ -90,7 +90,7 @@
         {/if}
         <CollapsibleContent>
             <SidebarMenuSub>
-                {#each groups as group (group.label)}
+                {#each groups as group}
                     <li
                         class="truncate px-2 pt-2 text-xs font-medium text-sidebar-foreground/70 first:pt-1"
                     >
