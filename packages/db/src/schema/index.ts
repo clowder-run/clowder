@@ -734,3 +734,41 @@ export const notificationChannels = t.pgTable(
 );
 
 export * from "./auth";
+
+// OpenID Connect sign-ins; an organization may have several. Only instance admins manage these: Better Auth links a
+// login to any existing account whose email the IdP vouches for, so whoever controls the IdP and
+// its domains can sign in as those users.
+export const oidcProviders = t.pgTable(
+    "oidc_providers",
+    {
+        id: t.uuid("id").primaryKey(),
+        organizationId: t
+            .text("organization_id")
+            .notNull()
+            .references(() => organization.id, { onDelete: "cascade" }),
+        name: t.text("name").notNull(),
+        issuer: t.text("issuer").notNull(),
+        clientId: t.text("client_id").notNull(),
+        clientSecret: encryptedText("client_secret", "oidc-client-secret").notNull(),
+        // Lowercase email domains that sign in here. No two providers share one.
+        domains: t.text("domains").array().notNull(),
+        enabled: t.boolean("enabled").notNull().default(true),
+        allowPasswordLogin: t.boolean("allow_password_login").notNull().default(true),
+        // Treats the IdP's emails as verified, so a first sign-in attaches to an existing account
+        // with that email even when the IdP doesn't send `email_verified`.
+        linkAccounts: t.boolean("link_accounts").notNull().default(false),
+        createdAt: t
+            .timestamp("created_at", { withTimezone: true })
+            .notNull()
+            .$defaultFn(() => new Date()),
+        updatedAt: t
+            .timestamp("updated_at", { withTimezone: true })
+            .notNull()
+            .$defaultFn(() => new Date())
+            .$onUpdate(() => new Date()),
+    },
+    (table) => [
+        t.index("oidc_providers_organization_idx").on(table.organizationId),
+        t.index("oidc_providers_domains_idx").using("gin", table.domains),
+    ],
+);

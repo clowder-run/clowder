@@ -51,6 +51,7 @@
                 (organization) =>
                     organization.id === activeOrganizationId,
             ),
+            user.role === "admin",
         ),
     );
 
