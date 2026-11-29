@@ -1,5 +1,6 @@
 import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
+import { oidcProviders } from "@clowder/db/schema/index";
 import { setSignupsEnabled } from "@clowder/db/settings";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { createServer, type Server } from "node:http";
@@ -75,6 +76,8 @@ describe("OIDC single sign-on (PostgreSQL)", () => {
     };
 
     beforeAll(async () => {
+        // CI sets one too; encrypted columns only encrypt with it.
+        process.env.APP_SECRET = "x".repeat(32);
         idp = createServer((request, response) => {
             response.setHeader("content-type", "application/json");
 
@@ -205,9 +208,15 @@ describe("OIDC single sign-on (PostgreSQL)", () => {
         });
         expect(JSON.stringify(loaded)).not.toContain("secret");
 
-        const { rows } = await db.$client.query("SELECT client_secret FROM oidc_providers");
+        const { rows } = await db.$client.query<{ client_secret: string }>(
+            "SELECT client_secret FROM oidc_providers",
+        );
 
-        expect(rows).toEqual([{ client_secret: "first-secret" }]);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]!.client_secret.startsWith("enc:v1:")).toBe(true);
+        expect(await db.select({ secret: oidcProviders.clientSecret }).from(oidcProviders)).toEqual(
+            [{ secret: "first-secret" }],
+        );
     });
 
     it("keeps several providers per organization, each domain on one of them", async () => {
@@ -428,13 +437,24 @@ describe("OIDC single sign-on (PostgreSQL)", () => {
         const { url } = (await start.json()) as { url: string };
         const state = new URL(url).searchParams.get("state");
 
+        const cookie = start.headers
+            .getSetCookie()
+            .map((header) => header.split(";")[0])
+            .join("; ");
+
         await call(oidcRouter.remove, { id: removed.id }, { context: instanceAdmin });
 
+        // This replica still holds the provider it registered for the sign-in.
         const callback = await auth.handler(
-            new Request(`${base}/api/auth/callback/${id}?code=c&state=${state}`),
+            new Request(`${base}/api/auth/callback/${id}?code=c&state=${state}`, {
+                headers: { cookie },
+            }),
         );
 
-        expect(callback.status).toBe(404);
+        expect(callback.status).toBe(302);
+        expect(callback.headers.get("location")).toMatch(
+            /^\/login\?next=%2Fprojects&error=oauth_provider_not_found/u,
+        );
         expect((await startSignIn(id)).status).toBe(404);
         expect(await auth.api.lookupOidcProvider({ body: { email: "a@old.test" } })).toEqual({
             provider: null,

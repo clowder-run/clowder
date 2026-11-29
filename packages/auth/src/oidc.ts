@@ -157,12 +157,21 @@ export function oidcPlugin(database: Database) {
 
                         const provider = await getEnabledOidcProvider(database, id);
 
-                        if (!provider)
-                            throw new APIError("NOT_FOUND", {
-                                message: "This sign-in provider no longer exists.",
-                            });
+                        if (provider) return registerProvider(ctx.context, provider);
 
-                        await registerProvider(ctx.context, provider);
+                        // Drop a copy registered before it was removed or disabled.
+                        const stale = ctx.context.socialProviders.findIndex(
+                            (candidate) => candidate.id === `${oidcProviderPrefix}${id}`,
+                        );
+
+                        if (stale !== -1) ctx.context.socialProviders.splice(stale, 1);
+
+                        // Better Auth's callback then sends the browser back to the saved error URL.
+                        if (ctx.path === "/callback/:id") return;
+
+                        throw new APIError("NOT_FOUND", {
+                            message: "This sign-in provider no longer exists.",
+                        });
                     }),
                 },
                 {
