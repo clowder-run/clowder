@@ -4,6 +4,7 @@
     import OrganizationGeneral from "$lib/components/settings/organization-general.svelte";
     import OrganizationMembers from "$lib/components/settings/organization-members.svelte";
     import OrganizationNotifications from "$lib/components/settings/organization-notifications.svelte";
+    import OrganizationSso from "$lib/components/settings/organization-sso.svelte";
     import OrganizationSandboxImages from "$lib/components/settings/organization-sandbox-images.svelte";
     import PasswordSettings from "$lib/components/settings/password-settings.svelte";
     import PreferencesSettings from "$lib/components/settings/preferences-settings.svelte";
@@ -33,7 +34,10 @@
     const section = useQueryState("section", sectionParser);
 
     const active = $derived(
-        activeSection(settingsGroups(organization), section.current),
+        activeSection(
+            settingsGroups(organization, data.user.role === "admin"),
+            section.current,
+        ),
     );
 </script>
 
@@ -61,6 +65,8 @@
             <OrganizationSandboxImages />
         {:else if active === "notifications"}
             <OrganizationNotifications />
+        {:else if active === "single-sign-on"}
+            <OrganizationSso />
         {:else if active === "api-keys"}
             <OrganizationApiKeys {organization} />
         {:else if active === "danger"}

@@ -20,6 +20,7 @@
     import AtSign from "phosphor-svelte/lib/AtIcon";
     import Lock from "phosphor-svelte/lib/LockIcon";
     import User from "phosphor-svelte/lib/UserIcon";
+    import { useQueryState } from "nuqs-svelte";
     import { onMount } from "svelte";
     import AuthShell from "./auth-shell.svelte";
 
@@ -74,18 +75,106 @@
 
     let error = $state("");
 
+    // Set when single sign-on sends someone back after failing.
+    const ssoError = useQueryState("error");
+
+    type SsoProvider = {
+        id: string;
+        name: string;
+        allowPasswordLogin: boolean;
+    };
+
+    let sso = $state<SsoProvider | null>(null);
+
+    // Instance admins keep their password on SSO-only domains; the server refuses everyone else.
+    let usePassword = $state(false);
+
+    // The email whose sign-in options were looked up; editing it asks again.
+    let checkedEmail = $state<string | null>(null);
+
+    const emailFirst = $derived(
+        mode === "login" &&
+            page.data.ssoEnabled === true &&
+            checkedEmail !== email.trim().toLowerCase(),
+    );
+
+    const showPassword = $derived(
+        !emailFirst &&
+            (sso === null || sso.allowPasswordLogin || usePassword),
+    );
+
+    const ssoErrorMessage = $derived(
+        ssoError.current === "account_not_linked"
+            ? "This email already has an account that isn't linked to single sign-on. Ask an instance admin to turn on account linking for this provider."
+            : "Single sign-on didn't finish. Try again or contact your administrator.",
+    );
+
     onMount(() => {
         ready = true;
     });
+
+    async function signInWithSso(provider: SsoProvider) {
+        pending = true;
+        error = "";
+
+        const result = await authClient.signIn.social({
+            provider: provider.id,
+            callbackURL: next,
+            errorCallbackURL: `/login?next=${encodeURIComponent(next)}`,
+            loginHint: email.trim(),
+        });
+
+        // On success the browser is already leaving for the identity provider.
+        if (result.error) {
+            error =
+                result.error.message ??
+                `Unable to continue with ${provider.name}.`;
+            pending = false;
+        }
+    }
+
+    async function lookUpSso() {
+        const result = await authClient.$fetch<{
+            provider: SsoProvider | null;
+        }>("/oidc/lookup", {
+            method: "POST",
+            body: { email: email.trim() },
+        });
+
+        if (result.error) {
+            error =
+                result.error.message ??
+                "Unable to continue. Please try again.";
+
+            return;
+        }
+
+        sso = result.data.provider;
+        usePassword = false;
+        checkedEmail = email.trim().toLowerCase();
+    }
 
     async function submit(event: SubmitEvent) {
         event.preventDefault();
 
         if (pending) return;
+
+        ssoError.set(null);
+
+        // Enter on the SSO-only step means "continue with the provider", not an empty password.
+        if (sso && !emailFirst && !showPassword)
+            return signInWithSso(sso);
+
         pending = true;
         error = "";
 
         try {
+            if (emailFirst) {
+                await lookUpSso();
+
+                return;
+            }
+
             const credentials = { email: email.trim(), password };
 
             const result = signup
@@ -182,48 +271,79 @@
                     </InputGroupAddon>
                 </InputGroup>
             </Field>
-            <Field>
-                <Label for="password" class="sr-only">Password</Label>
-                <InputGroup>
-                    <InputGroupInput
-                        id="password"
-                        name="password"
-                        type="password"
-                        placeholder="Password"
-                        autocomplete={signup
-                            ? "new-password"
-                            : "current-password"}
-                        bind:value={password}
-                        required
-                        minlength={signup ? 8 : undefined}
-                        maxlength={128}
-                        disabled={!ready || pending}
-                        aria-describedby={signup
-                            ? "password-hint"
-                            : undefined}
-                    />
-                    <InputGroupAddon align="inline-start">
-                        <Lock aria-hidden="true" />
-                    </InputGroupAddon>
-                </InputGroup>
-                {#if signup}<FieldDescription id="password-hint">
-                        Use at least 8 characters.
-                    </FieldDescription>{/if}
-            </Field>
-            {#if error}
+            {#if showPassword}<Field>
+                    <Label for="password" class="sr-only">
+                        Password
+                    </Label>
+                    <InputGroup>
+                        <InputGroupInput
+                            id="password"
+                            name="password"
+                            type="password"
+                            placeholder="Password"
+                            autocomplete={signup
+                                ? "new-password"
+                                : "current-password"}
+                            bind:value={password}
+                            required
+                            minlength={signup ? 8 : undefined}
+                            maxlength={128}
+                            disabled={!ready || pending}
+                            aria-describedby={signup
+                                ? "password-hint"
+                                : undefined}
+                        />
+                        <InputGroupAddon align="inline-start">
+                            <Lock aria-hidden="true" />
+                        </InputGroupAddon>
+                    </InputGroup>
+                    {#if signup}<FieldDescription id="password-hint">
+                            Use at least 8 characters.
+                        </FieldDescription>{/if}
+                </Field>{/if}
+            {#if error || ssoError.current}
                 <Alert variant="error">
-                    <AlertDescription>{error}</AlertDescription>
+                    <AlertDescription>
+                        {error || ssoErrorMessage}
+                    </AlertDescription>
                 </Alert>
             {/if}
-            <Button
-                type="submit"
-                disabled={!ready}
-                class="mt-3 w-full"
-                size="sm"
-                loading={pending}
-            >
-                {copy.submit}
-            </Button>
+            {#if emailFirst || showPassword}
+                <Button
+                    type="submit"
+                    disabled={!ready}
+                    class="mt-3 w-full"
+                    size="sm"
+                    loading={pending}
+                >
+                    {emailFirst ? "Continue" : copy.submit}
+                </Button>
+            {/if}
+            {#if sso && !emailFirst}
+                {@const provider = sso}
+                <Button
+                    type="button"
+                    variant={showPassword ? "outline" : "default"}
+                    disabled={!ready || pending}
+                    class={showPassword ? "w-full" : "mt-3 w-full"}
+                    size="sm"
+                    onclick={() => signInWithSso(provider)}
+                >
+                    Continue with {provider.name}
+                </Button>
+                {#if !showPassword}
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={!ready || pending}
+                        class="w-full"
+                        size="sm"
+                        onclick={() => (usePassword = true)}
+                    >
+                        Use password instead
+                    </Button>
+                {/if}
+            {/if}
         </form>
     {/if}
     {#snippet footer()}

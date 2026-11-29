@@ -7,6 +7,7 @@ import User from "phosphor-svelte/lib/UserIcon";
 import Users from "phosphor-svelte/lib/UsersIcon";
 import Cube from "phosphor-svelte/lib/CubeIcon";
 import BellRinging from "phosphor-svelte/lib/BellRingingIcon";
+import IdentificationCard from "phosphor-svelte/lib/IdentificationCardIcon";
 import { parseAsStringLiteral } from "nuqs-svelte";
 import type { Component } from "svelte";
 
@@ -18,6 +19,7 @@ export const sections = [
     "members",
     "sandbox-images",
     "notifications",
+    "single-sign-on",
     "api-keys",
     "danger",
 ] as const;
@@ -37,6 +39,7 @@ export function isOwner(role: string) {
 
 export function settingsGroups(
     organization: { name: string; role: string } | undefined,
+    instanceAdmin: boolean,
 ): SettingsNavGroup[] {
     const account: SettingsNavGroup = {
         label: "Account",
@@ -65,6 +68,16 @@ export function settingsGroups(
                 { value: "members", label: "Members", icon: Users },
                 { value: "sandbox-images", label: "Sandbox images", icon: Cube },
                 { value: "notifications", label: "Notifications", icon: BellRinging },
+                // Only instance admins configure single sign-on; see the oidc router.
+                ...(instanceAdmin
+                    ? [
+                          {
+                              value: "single-sign-on" as const,
+                              label: "Single sign-on",
+                              icon: IdentificationCard,
+                          },
+                      ]
+                    : []),
                 ...ownerItems,
             ],
         },

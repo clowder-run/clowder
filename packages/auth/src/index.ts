@@ -9,8 +9,10 @@ import { hasPendingInvitation, isSetupRequired } from "@clowder/db/setup";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin } from "better-auth/plugins/admin";
 import { organization } from "better-auth/plugins/organization";
+import { joinOidcOrganization } from "@clowder/db/oidc";
 import { listUserOrganizations, organizationHasInfrastructure } from "@clowder/db/organizations";
 
+import { oidcProviderRowId, oidcPlugin } from "./oidc";
 import { createSessionStorage } from "./session-storage";
 // Lets tsc name the zod types in createAuth's inferred return type (TS2883).
 import type {} from "zod/v4/core";
@@ -60,14 +62,24 @@ export function createAuth(env: AuthConfig, database: Database, cookiePlugin?: B
             },
             session: {
                 create: {
-                    before: async (session) => {
+                    before: async (session, ctx) => {
+                        // Set on OIDC callbacks, whose provider is named so.
+                        const oidcProvider = oidcProviderRowId(ctx?.params?.id);
+
+                        const oidcOrganization = oidcProvider
+                            ? await joinOidcOrganization(database, oidcProvider, session.userId)
+                            : undefined;
+
                         const [organization] = await listUserOrganizations(
                             database,
                             session.userId,
                         );
 
                         return {
-                            data: { ...session, activeOrganizationId: organization?.id ?? null },
+                            data: {
+                                ...session,
+                                activeOrganizationId: oidcOrganization ?? organization?.id ?? null,
+                            },
                         };
                     },
                 },
@@ -94,6 +106,9 @@ export function createAuth(env: AuthConfig, database: Database, cookiePlugin?: B
             }),
         },
         emailAndPassword: { enabled: true },
+        // Clowder never verifies emails, so Better Auth's default would stop an SSO sign-in from
+        // ever reaching an existing account. Each provider's `linkAccounts` decides instead.
+        account: { accountLinking: { requireLocalEmailVerified: false } },
         session: {
             // No signed session snapshot in a cookie: every request reads the live session, so
             // sign-outs, revoked sessions (e.g. after a password change), and role changes apply
@@ -102,8 +117,9 @@ export function createAuth(env: AuthConfig, database: Database, cookiePlugin?: B
             // With secondary storage, Postgres keeps a durable copy so a Dragonfly flush or
             // outage falls back to it instead of signing everyone out.
             storeSessionInDatabase: true,
-            // listSessions refuses sessions older than freshAge (one day by default); the only
-            // other fresh-gated endpoint, unlink-account, has nothing to unlink without social login.
+            // listSessions refuses sessions older than freshAge (one day by default). The only
+            // other fresh-gated endpoint, unlink-account, can only drop an SSO link, and Better
+            // Auth never unlinks someone's last way to sign in.
             freshAge: 0,
         },
         // Invitation and verification tokens must survive a Dragonfly flush.
@@ -126,6 +142,7 @@ export function createAuth(env: AuthConfig, database: Database, cookiePlugin?: B
                 },
             }),
             admin(),
+            oidcPlugin(database),
             // Org-owned keys, sent as `x-api-key`. Only org owners can manage them by default.
             // SAFETY: ApiKeyPlugin extends apiKey's return type without adding members.
             apiKey({

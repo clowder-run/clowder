@@ -13,6 +13,7 @@ import { sandboxesRouter } from "./sandboxes";
 import { terminalRouter } from "./terminal";
 import { volumesRouter } from "./volumes";
 import { notificationsRouter } from "./notifications";
+import { oidcRouter } from "./oidc";
 
 const healthCheck = publicProcedure.handler(() => {
     return "OK";
@@ -29,6 +30,7 @@ export type AppRouter = {
     sandboxes: typeof sandboxesRouter;
     volumes: typeof volumesRouter;
     notifications: typeof notificationsRouter;
+    oidc: typeof oidcRouter;
     terminal: typeof terminalRouter;
     healthCheck: typeof healthCheck;
 };
@@ -43,6 +45,7 @@ export const appRouter: AppRouter = {
     sandboxes: sandboxesRouter,
     volumes: volumesRouter,
     notifications: notificationsRouter,
+    oidc: oidcRouter,
     terminal: terminalRouter,
     healthCheck,
 };
