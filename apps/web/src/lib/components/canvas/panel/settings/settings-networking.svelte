@@ -52,10 +52,30 @@
         shows: (...words: string[]) => boolean;
     } = $props();
 
+    // CLOWDER_DOMAIN and CLOWDER_PREFIX, to name the hostname Uncloud gives a hostless entry.
+    const systemQuery = createQuery(() =>
+        orpc.resources.listSystemVariables.queryOptions({
+            input: {
+                projectId: resource.projectId,
+                resourceId: resource.id,
+            },
+        }),
+    );
+
     // Ingress is edited in the draft, like the Ingress page; the next deploy publishes it.
+    // Built-ins resolve hostnames like `${SILO_SERVICE_NAME}.${CLOWDER_DOMAIN}`.
     const ingress = $derived.by(() => {
         try {
-            return parseIngressCompose(draftCompose, env);
+            return parseIngressCompose(
+                draftCompose,
+                env,
+                Object.fromEntries(
+                    (systemQuery.data ?? []).map(({ key, value }) => [
+                        key,
+                        value,
+                    ]),
+                ),
+            );
         } catch {
             return null;
         }
@@ -101,16 +121,6 @@
                     : "Unable to update the Compose file.";
         }
     }
-
-    // CLOWDER_DOMAIN and CLOWDER_PREFIX, to name the hostname Uncloud gives a hostless entry.
-    const systemQuery = createQuery(() =>
-        orpc.resources.listSystemVariables.queryOptions({
-            input: {
-                projectId: resource.projectId,
-                resourceId: resource.id,
-            },
-        }),
-    );
 
     const systemValue = (key: string) =>
         systemQuery.data?.find((variable) => variable.key === key)

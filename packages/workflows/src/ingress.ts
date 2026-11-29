@@ -792,12 +792,35 @@ function readServices(composeText: string): ComposeRecord {
 /**
  * Parse every service's `x-ports` / `x-caddy` into ingress entries plus issues.
  * Display values (hostnames, ports, routes) are resolved through the
- * resource's Variables (`envText`); entries keep the raw spec for edits.
+ * resource's Variables (`envText`) over Clowder's `builtIns`; entries keep the raw spec for edits.
  */
-export function parseIngressCompose(composeText: string, envText = ""): IngressSnapshot {
+export function parseIngressCompose(
+    composeText: string,
+    envText = "",
+    builtIns: Record<string, string> = {},
+): IngressSnapshot {
     const vars = parseEnvText(envText);
+    const resolving = new Set<string>();
 
-    return parseIngressComposeWith(composeText, (name) => vars.get(name));
+    // Like a deploy, a Variable may build on others, e.g. `${SILO_SERVICE_NAME}.${CLOWDER_DOMAIN}`.
+    const lookup = (name: string): string | undefined => {
+        const value = vars.get(name);
+
+        if (value === undefined) return builtIns[name];
+
+        // A self-referencing Variable would recurse forever.
+        if (resolving.has(name)) return "";
+
+        resolving.add(name);
+
+        try {
+            return interpolateComposeVariables(value, lookup);
+        } finally {
+            resolving.delete(name);
+        }
+    };
+
+    return parseIngressComposeWith(composeText, lookup);
 }
 
 /** `parseIngressCompose` with variables from `lookup`, e.g. an already resolved environment. */

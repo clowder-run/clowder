@@ -481,6 +481,25 @@ describe("environment variables", () => {
         expect(snapshot.issues).toEqual([]);
     });
 
+    it("resolves Variables built from built-ins and other Variables", () => {
+        const snapshot = parseIngressCompose(
+            "services:\n  silo:\n    image: x\n    x-ports:\n      - ${SILO_HOST}:8080/https\n",
+            "SILO_HOST=${SILO_SERVICE_NAME}.${CLOWDER_DOMAIN}\nLOOP=${LOOP}\n",
+            { SILO_SERVICE_NAME: "media-silo", CLOWDER_DOMAIN: "example.uncld.dev" },
+        );
+
+        expect(snapshot.entries.map((entry) => entry.kind === "http" && entry.hostname)).toEqual([
+            "media-silo.example.uncld.dev",
+        ]);
+        expect(snapshot.issues).toEqual([]);
+        expect(
+            parseIngressCompose(
+                "services:\n  a:\n    x-ports:\n      - ${LOOP}:80/https\n",
+                "LOOP=${LOOP}\n",
+            ).issues,
+        ).toHaveLength(1);
+    });
+
     it("resolves x-caddy site addresses from variables", () => {
         const snapshot = parseIngressCompose(
             "services:\n  web:\n    image: x\n    x-caddy: |\n      ${SEAFILE_HOST} {\n        reverse_proxy {{upstreams ${PORT}}}\n      }\n",
