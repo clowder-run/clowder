@@ -48,6 +48,7 @@
         duration,
         maxPoints,
         nameColors,
+        onSharedGrid,
         percent,
         rateTotal,
         seriesColor,
@@ -254,6 +255,7 @@
     type Scope = {
         cluster: (typeof clusters)[number];
         hosts: { serviceId: string; hosts: string[] }[];
+        start: number;
         step: number;
         requests: Map<string, MetricPoint[]>;
         errors: Map<string, MetricPoint[]>;
@@ -297,6 +299,9 @@
                 {
                     cluster,
                     hosts,
+                    start:
+                        chartQuery(index, "httpHostStatus")?.data
+                            ?.start ?? 0,
                     step:
                         chartQuery(index, "httpHostStatus")?.data
                             ?.step ?? 0,
@@ -377,17 +382,32 @@
     ]);
 
     // Status classes are summed across clusters, keyed by class so the overview can pick 4xx and 5xx.
-    const statusChart = $derived(
-        [...statusColors].flatMap(([status, color]) => {
+    const statusChart = $derived.by(() => {
+        const parts = scopes.flatMap((scope) =>
+            [...scope.statuses].map(([status, points]) => ({
+                status,
+                points,
+                step: scope.step,
+            })),
+        );
+
+        const aligned = onSharedGrid(
+            parts.map((part) => part.points),
+            parts.map((part) => part.step),
+        );
+
+        return [...statusColors].flatMap(([status, color]) => {
             const points = sumPoints(
-                scopes.map((scope) => scope.statuses.get(status)),
+                aligned.filter(
+                    (_, index) => parts[index]?.status === status,
+                ),
             );
 
             return points.length
                 ? [{ key: status, label: status, color, points }]
                 : [];
-        }),
-    );
+        });
+    });
 
     // Each cluster's buckets give its own quantile; across clusters the slowest one is the honest figure.
     const percentiles = $derived(
@@ -396,7 +416,10 @@
             label: key,
             color,
             points: maxPoints(
-                scopes.map((scope) => scope.latency[index]),
+                onSharedGrid(
+                    scopes.map((scope) => scope.latency[index] ?? []),
+                    scopes.map((scope) => scope.step),
+                ),
             ),
         })),
     );
@@ -411,6 +434,10 @@
 
     const end = $derived(
         Math.max(...loadedCharts.map((item) => item.end), 0),
+    );
+
+    const step = $derived(
+        Math.max(...loadedCharts.map((item) => item.step), 0),
     );
 
     const statuses = $derived(
@@ -477,24 +504,28 @@
                     requests: Math.round(
                         rateTotal(
                             scope.requests.get(route.serviceId) ?? [],
+                            scope.start,
                             scope.step,
                         ) ?? 0,
                     ),
                     errors: Math.round(
                         rateTotal(
                             scope.errors.get(route.serviceId) ?? [],
+                            scope.start,
                             scope.step,
                         ) ?? 0,
                     ),
                     bytes: Math.round(
                         rateTotal(
                             scope.bytes.get(route.serviceId) ?? [],
+                            scope.start,
                             scope.step,
                         ) ?? 0,
                     ),
                     latency: rangeQuantile(
                         scope.buckets.get(route.serviceId) ?? [],
                         0.95,
+                        scope.start,
                         scope.step,
                     ),
                 })),
@@ -909,6 +940,7 @@
             {percentiles}
             {start}
             {end}
+            {step}
             loading={chartsLoading}
             {totals}
             bind:hovered

@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { rateTotal } from "../../apps/web/src/lib/observability";
+import { onSharedGrid, rateTotal, sumPoints } from "../../apps/web/src/lib/observability";
 import {
     byService,
     hostOwners,
@@ -78,15 +78,30 @@ it("sums raw host series per service and takes quantiles over all of a service's
     expect(perService(web, owners).get("web")).toEqual([{ time: 0, value: 50 }]);
     // 10 of 20 requests under 0.1s, the rest under 1s: the 75th percentile sits halfway up.
     expect(quantilePoints(web, [0.75])[0]?.[0]?.value).toBeCloseTo(0.55);
-    expect(rangeQuantile(web, 0.75, 15)).toBeCloseTo(0.55);
-    expect(
-        rateTotal(
-            [
-                { time: 0, value: 2 },
-                { time: 15, value: null },
-            ],
-            15,
-        ),
-    ).toBe(30);
-    expect(rateTotal([{ time: 0, value: null }], 15)).toBeNull();
+    expect(rangeQuantile(web, 0.75, -15, 15)).toBeCloseTo(0.55);
+});
+
+it("totals a rate over the time each sample covers inside the range", () => {
+    const steady = [0, 30_000, 60_000].map((time) => ({ time, value: 1 }));
+
+    // A minute at 1/s is 60, not 90: the sample at the range start covers the step before it.
+    expect(rateTotal(steady, 0, 30)).toBe(60);
+    // The newest scrape trails the grid by 10s and only adds those.
+    expect(rateTotal([...steady, { time: 70_000, value: 1 }], 0, 30)).toBe(70);
+    expect(rateTotal([...steady, { time: 90_000, value: null }], 0, 30)).toBe(60);
+    expect(rateTotal([{ time: 0, value: null }], 0, 15)).toBeNull();
+});
+
+it("adds clusters scraped at different intervals on one grid", () => {
+    const fast = [0, 15_000, 30_000, 45_000].map((time) => ({ time, value: 1 }));
+    const slow = [0, 30_000].map((time) => ({ time, value: 2 }));
+
+    // The 30s cluster still counts between its own samples, but not once it is a step old.
+    expect(sumPoints(onSharedGrid([fast, slow], [15, 30])).map((point) => point.value)).toEqual([
+        3, 3, 3, 3,
+    ]);
+    expect(onSharedGrid([fast, [{ time: 0, value: 2 }]], [15, 30])[1]).toEqual([
+        { time: 0, value: 2 },
+        { time: 15_000, value: 2 },
+    ]);
 });

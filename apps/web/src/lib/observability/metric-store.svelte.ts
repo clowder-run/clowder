@@ -80,6 +80,9 @@ function slotKey(request: MetricRequest) {
 /** The last window each slot showed, kept on screen while another range loads. */
 const lastShown = new Map<string, MetricWindowState>();
 
+// Each stored window's step, which changes with the cluster's scrape interval.
+const steps = new Map<string, number>();
+
 /**
  * The writes that fold a fetched part of a window into the rows already stored for it. Samples
  * before the window's start fall out, the fetched ones replace whatever the store had from their
@@ -159,6 +162,8 @@ function apply(window: string, start: number, series: PackedMetricSeries[], full
 }
 
 function dropWindow(window: string) {
+    steps.delete(window);
+
     for (const [slot, state] of lastShown) if (state.window === window) lastShown.delete(slot);
     const rows = rowsOf(window);
 
@@ -190,10 +195,20 @@ export function metricQueryOptions(request: MetricRequest) {
     return {
         queryKey: [queryPrefix, window],
         queryFn: async (): Promise<MetricWindowState> => {
-            const after = newest(window);
+            const load = (after?: number) =>
+                client.cluster.getObservabilityMetric({ ...request, after });
 
-            const { series, start, end, step, status } =
-                await client.cluster.getObservabilityMetric({ ...request, after });
+            let after = newest(window);
+            let response = await load(after);
+
+            // Samples stored at another step (the scrape interval changed) can't mix with the new ones.
+            if (after !== undefined && response.step !== steps.get(window)) {
+                after = undefined;
+                response = await load();
+            }
+
+            const { series, start, end, step, status } = response;
+            steps.set(window, step);
 
             apply(window, start, series, after === undefined);
             const state = { window, start, end, step, status };

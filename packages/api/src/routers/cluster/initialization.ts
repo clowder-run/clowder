@@ -357,17 +357,21 @@ export const initializationRouter = {
                 });
             }
 
-            const configuration = { ...cluster.configuration, retentionDays: input.retentionDays };
-
             await db.transaction(async (tx) => {
-                await tx
+                const [saved] = await tx
                     .update(clusters)
-                    .set({ initializationConfiguration: configuration })
-                    .where(eq(clusters.id, cluster.id));
+                    .set({
+                        initializationConfiguration: withConfigurationKey(
+                            "retentionDays",
+                            input.retentionDays,
+                        ),
+                    })
+                    .where(eq(clusters.id, cluster.id))
+                    .returning({ configuration: clusters.initializationConfiguration });
 
                 await tx
                     .update(resources)
-                    .set({ settings: configuration, updatedAt: new Date() })
+                    .set({ settings: saved?.configuration, updatedAt: new Date() })
                     .where(eq(resources.id, monitoring.resourceId));
             });
 
@@ -409,20 +413,21 @@ export const initializationRouter = {
             if (configuration.scrapeIntervalSeconds === input.scrapeIntervalSeconds)
                 return { scrapeIntervalSeconds: input.scrapeIntervalSeconds };
 
-            const updated = {
-                ...configuration,
-                scrapeIntervalSeconds: input.scrapeIntervalSeconds,
-            };
-
             await db.transaction(async (tx) => {
-                await tx
+                const [saved] = await tx
                     .update(clusters)
-                    .set({ initializationConfiguration: updated })
-                    .where(eq(clusters.id, cluster.id));
+                    .set({
+                        initializationConfiguration: withConfigurationKey(
+                            "scrapeIntervalSeconds",
+                            input.scrapeIntervalSeconds,
+                        ),
+                    })
+                    .where(eq(clusters.id, cluster.id))
+                    .returning({ configuration: clusters.initializationConfiguration });
 
                 await tx
                     .update(resources)
-                    .set({ settings: updated, updatedAt: new Date() })
+                    .set({ settings: saved?.configuration, updatedAt: new Date() })
                     .where(eq(resources.id, resourceId));
 
                 // Alloy only picks up a new interval when redeployed. One version behind makes the
@@ -440,6 +445,14 @@ export const initializationRouter = {
             return { scrapeIntervalSeconds: input.scrapeIntervalSeconds };
         }),
 };
+
+/**
+ * One key of a cluster's monitoring configuration, set in place: retention and the scrape interval
+ * are saved separately, and writing back a whole stale copy would undo a concurrent save.
+ */
+function withConfigurationKey(key: "retentionDays" | "scrapeIntervalSeconds", value: number) {
+    return drizzleSql`jsonb_set(${clusters.initializationConfiguration}, ${`{${key}}`}::text[], to_jsonb(${value}::int))`;
+}
 
 const monitoringFallbackHttpUrl = "http://clowder-monitoring-greptimedb.internal:4000";
 

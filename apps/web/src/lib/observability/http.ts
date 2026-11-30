@@ -91,13 +91,18 @@ export function quantilePoints(buckets: MetricSeries[], quantiles: number[]): Me
     );
 }
 
-/** A latency quantile over the whole range: each bucket's rate × step summed before the quantile. */
-export function rangeQuantile(buckets: MetricSeries[], quantile: number, step: number) {
+/** A latency quantile over the range from `start`: each bucket's rateTotal summed before the quantile. */
+export function rangeQuantile(
+    buckets: MetricSeries[],
+    quantile: number,
+    start: number,
+    step: number,
+) {
     const totals = new Map<number, number>();
 
     for (const item of buckets) {
         const key = bound(item.le);
-        totals.set(key, (totals.get(key) ?? 0) + (rateTotal(item.points, step) ?? 0));
+        totals.set(key, (totals.get(key) ?? 0) + (rateTotal(item.points, start, step) ?? 0));
     }
 
     return histogramQuantile(quantile, [...totals]);

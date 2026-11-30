@@ -2,7 +2,13 @@ import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { randomUUID } from "node:crypto";
 import type { Database } from "./index";
-import { clusterMonitoring, clusters, projects, resources } from "./schema";
+import {
+    clusterMonitoring,
+    clusters,
+    projects,
+    resources,
+    type ClusterInitializationConfiguration,
+} from "./schema";
 import { resourceSlug } from "./slug";
 
 export async function getInitialization(db: Database, clusterId: string) {
@@ -103,11 +109,25 @@ export async function getMonitoringVersion(db: Database, clusterId: string) {
     return row?.version ?? 0;
 }
 
-export async function setMonitoringVersion(db: Database, clusterId: string, version: number) {
+/**
+ * Records `version` as deployed, unless the cluster's configuration changed since `deployed` was
+ * read (say a new scrape interval): the stack running now is stale then, so the next sweep redeploys.
+ */
+export async function setMonitoringVersion(
+    db: Database,
+    clusterId: string,
+    version: number,
+    deployed: ClusterInitializationConfiguration,
+) {
     await db
         .update(clusterMonitoring)
         .set({ templateVersion: version })
-        .where(eq(clusterMonitoring.clusterId, clusterId));
+        .where(
+            and(
+                eq(clusterMonitoring.clusterId, clusterId),
+                sql`exists (select 1 from ${clusters} where ${clusters.id} = ${clusterId} and ${clusters.initializationConfiguration} = ${JSON.stringify(deployed)}::jsonb)`,
+            ),
+        );
 }
 
 /** Initialized clusters whose monitoring is older than `version`. Never lists newer ones. */

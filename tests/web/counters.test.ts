@@ -28,16 +28,17 @@ function machine(id: string, points: MetricPoint[]): MachineData {
     };
 }
 
-it("totals every machine's rate over the range as rate × step", () => {
+it("totals every machine's rate over the range, each sample over the step before it", () => {
     const machines = [
         machine("a", [
             { time: 0, value: 1 },
-            { time: 60, value: 10 },
+            { time: 60_000, value: 10 },
         ]),
-        machine("b", [{ time: 60, value: 5 }]),
+        machine("b", [{ time: 60_000, value: 5 }]),
     ];
 
-    expect(counterTotal(machines, "dnsQueries")).toBe(960);
+    // The sample at the range start covers the step before it, outside the range.
+    expect(counterTotal(machines, "dnsQueries")).toBe(900);
 });
 
 it("never presents a partial total when a machine has not reported", () => {

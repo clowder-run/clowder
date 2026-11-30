@@ -331,15 +331,45 @@ export function duration(seconds: number | null | undefined) {
 }
 
 /**
- * A per-second rate's total over the range, as Σ rate × step: close to the counter's increase,
- * without asking the server for it. Null without any sample.
+ * A per-second rate's total over the range from `start` (seconds), as Σ rate × the time each
+ * sample covers: the step before it, cut at `start` and at the previous sample (the newest one
+ * trails the grid by less than a step). Close to the counter's increase, without asking the
+ * server for it. Null without any sample.
  */
-export function rateTotal(points: MetricPoint[], step: number) {
+export function rateTotal(points: MetricPoint[], start: number, step: number) {
     let total: number | null = null;
+    let covered = start * 1000;
 
-    for (const point of points) if (point.value !== null) total = (total ?? 0) + point.value * step;
+    for (const point of points) {
+        const from = Math.max(covered, point.time - step * 1000);
+
+        if (point.value !== null && point.time > from)
+            total = (total ?? 0) + (point.value * (point.time - from)) / 1000;
+        covered = Math.max(covered, point.time);
+    }
 
     return total;
+}
+
+/**
+ * Series stepped `steps[i]` seconds apart (clusters scrape at different intervals) on one grid:
+ * every time any of them has, each reading its sample in effect then, never one a step old. Added
+ * or compared point by point, a slower cluster then counts at the faster one's timestamps too.
+ */
+export function onSharedGrid(series: MetricPoint[][], steps: number[]): MetricPoint[][] {
+    const times = [...new Set(series.flat().map((point) => point.time))].sort((a, b) => a - b);
+
+    return series.map((points, index) => {
+        const step = (steps[index] ?? 0) * 1000;
+        let at = -1;
+
+        return times.flatMap((time) => {
+            while ((points[at + 1]?.time ?? Infinity) <= time) at++;
+            const point = points[at];
+
+            return point && time - point.time < step ? [{ time, value: point.value }] : [];
+        });
+    });
 }
 
 /** Point-wise maximum, e.g. the slowest of several clusters' latencies; gaps as in sumPoints. */

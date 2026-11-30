@@ -8,7 +8,11 @@ export function counterTotal(machines: MachineData[], name: MachineMetricName) {
     if (!machines.length) return null;
 
     for (const machine of machines) {
-        const value = rateTotal(metric(machine.cluster, name, machine.id), machine.cluster.step);
+        const value = rateTotal(
+            metric(machine.cluster, name, machine.id),
+            machine.cluster.start,
+            machine.cluster.step,
+        );
 
         if (value === null) return null;
         total += value;

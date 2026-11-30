@@ -8,6 +8,7 @@
         bandwidth as byteRate,
         bytes,
         count,
+        current,
         duration,
         partPoints,
         percent,
@@ -32,6 +33,7 @@
         percentiles,
         start,
         end,
+        step,
         loading,
         totals,
         hovered = $bindable(""),
@@ -48,6 +50,8 @@
         percentiles: ChartSeries[];
         start: number;
         end: number;
+        /** The largest step of the charted windows; an older newest sample is stale. */
+        step: number;
         loading: boolean;
         /** Range totals from the summary; null while it loads. */
         totals: {
@@ -64,11 +68,10 @@
 
     const time = $derived(sync?.time ?? null);
 
-    /** The value at the hovered time, or the latest sample when nothing is hovered. */
+    /** The value at the hovered time, or the current sample when nothing is hovered. */
     function shown(points: MetricPoint[]) {
         return time === null
-            ? (points.findLast((point) => point.value !== null)
-                  ?.value ?? null)
+            ? current(points, end, step)
             : valueAt(points, time);
     }
 
