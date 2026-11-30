@@ -240,6 +240,7 @@ function toContainer(
 
 type MetricResponse = {
     start: number;
+    /** The newest scrape the series reach, which trails past the step grid's end by up to a step. */
     end: number;
     step: number;
     series: PackedMetricSeries[];
@@ -289,7 +290,7 @@ async function volumeMetric(
     pinned: string | undefined,
 ): Promise<MetricResponse> {
     const window = metricWindow(range, cluster.interval, points);
-    const { start, end, step } = window;
+    const { start, step, latest: end } = window;
 
     return swr(
         `volume:${cluster.id}:${name}:${JSON.stringify(range)}:${points}:${prefix}:${volume}:${pinned}:${services.toSorted().join(",")}`,
@@ -346,7 +347,7 @@ async function databaseMetric(
     serviceIds: string[],
 ): Promise<MetricResponse> {
     const window = metricWindow(range, cluster.interval, points);
-    const { start, end, step } = window;
+    const { start, step, latest: end } = window;
     const engine = isPostgresMetric(name) ? "postgres" : "mysql";
 
     return swr(
@@ -424,14 +425,15 @@ async function httpMetric(
     const window = metricWindow(range, cluster.interval, points);
     const { step } = window;
     const from = resumeAt(window, after);
+    const shown = { start: window.start, end: window.latest, step };
     const [hosts, recorded] = await recordedHosts(cluster, uc, serviceIds);
     const queries = httpQueries(cluster.id, step, cluster.interval, hosts);
 
-    if (!queries) return { ...window, series: [], status: "no-routes" };
+    if (!queries) return { ...shown, series: [], status: "no-routes" };
 
     if (recorded === null) throw unreachable();
 
-    if (!recorded) return { ...window, series: [], status: "not-collecting" };
+    if (!recorded) return { ...shown, series: [], status: "not-collecting" };
 
     return swr(
         `http:${cluster.id}:${name}:${JSON.stringify(range)}:${points}:${from}:${JSON.stringify([...hosts].sort())}`,
@@ -465,7 +467,7 @@ async function httpMetric(
                     }),
                 );
 
-                return { ...window, series: series.flat(), status: "ok" as const };
+                return { ...shown, series: series.flat(), status: "ok" as const };
             } catch {
                 throw unreachable();
             }
@@ -788,8 +790,11 @@ export const observabilityRouter = {
                 }
 
                 const window = metricWindow(range, cluster.interval, points);
-                const { end, step } = window;
-                const start = latestOnly.has(name) && !serviceIds?.length ? end : window.start;
+                const { step, latest: end } = window;
+
+                const start =
+                    latestOnly.has(name) && !serviceIds?.length ? window.end : window.start;
+
                 const from = Math.max(start, resumeAt(window, after));
 
                 return swr(

@@ -127,16 +127,24 @@ export type ServiceRow = Omit<ObservabilityService, "containers"> &
         machines: string[];
     };
 
+/** Each machine's `name` samples, on one grid across their clusters' scrape intervals. */
+function machinePoints(machines: MachineData[], name: MachineMetricName) {
+    return onSharedGrid(
+        machines.map((machine) => metric(machine.cluster, name, machine.id)),
+        machines.map((machine) => machine.cluster.step),
+    );
+}
+
 /** A metric summed over machines, point by point. */
 export function totalPoints(machines: MachineData[], name: MachineMetricName) {
-    return sumPoints(machines.map((machine) => metric(machine.cluster, name, machine.id)));
+    return sumPoints(machinePoints(machines, name));
 }
 
 export function averagePoints(machines: MachineData[], name: MachineMetricName) {
     const totals = new Map<number, { sum: number; count: number }>();
 
-    for (const machine of machines)
-        for (const point of metric(machine.cluster, name, machine.id)) {
+    for (const points of machinePoints(machines, name))
+        for (const point of points) {
             const total = totals.get(point.time) ?? { sum: 0, count: 0 };
 
             if (point.value !== null) {
@@ -598,14 +606,19 @@ export function chartSeriesRatio(
 export function cpuModeSeries(machines: MachineData[], asPercent: boolean): ChartSeries[] {
     const series = machines.flatMap((machine) =>
         (machine.cluster.metrics.cpuMode ?? []).flatMap((item) =>
-            item.machineId === machine.id && item.mode ? [{ ...item, mode: item.mode }] : [],
+            item.machineId === machine.id && item.mode
+                ? [{ ...item, mode: item.mode, step: machine.cluster.step }]
+                : [],
         ),
     );
 
+    const aligned = onSharedGrid(
+        series.map((item) => item.points),
+        series.map((item) => item.step),
+    );
+
     const capacity = new Map(
-        sumPoints(machines.map((machine) => metric(machine.cluster, "cores", machine.id))).map(
-            (point) => [point.time, point.value],
-        ),
+        totalPoints(machines, "cores").map((point) => [point.time, point.value]),
     );
 
     const colors = nameColors(series.map((item) => item.mode));
@@ -619,20 +632,20 @@ export function cpuModeSeries(machines: MachineData[], asPercent: boolean): Char
             key: `cpuMode:${mode}`,
             label: mode,
             color,
-            points: sumPoints(
-                series.flatMap((item) => (item.mode === mode ? [item.points] : [])),
-            ).map((point) => {
-                // Samples are 100 × cores busy, like the cpu metric.
-                const busy = point.value === null ? null : point.value / 100;
-                const cores = capacity.get(point.time);
+            points: sumPoints(aligned.filter((_, index) => series[index]?.mode === mode)).map(
+                (point) => {
+                    // Samples are 100 × cores busy, like the cpu metric.
+                    const busy = point.value === null ? null : point.value / 100;
+                    const cores = capacity.get(point.time);
 
-                if (!asPercent) return { time: point.time, value: busy };
+                    if (!asPercent) return { time: point.time, value: busy };
 
-                return {
-                    time: point.time,
-                    value: busy !== null && cores ? (100 * busy) / cores : null,
-                };
-            }),
+                    return {
+                        time: point.time,
+                        value: busy !== null && cores ? (100 * busy) / cores : null,
+                    };
+                },
+            ),
         }));
 }
 

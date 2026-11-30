@@ -346,16 +346,35 @@
         }));
     }
 
+    /** Every cluster's series on one grid, so the overview's totals add clusters scraped at different intervals. */
+    function sharedSeries(
+        name: string,
+        pick: (scope: Scope) => Map<string, ChartSeries["points"]>,
+    ): ChartSeries[] {
+        const series = scopes.flatMap((scope) =>
+            serviceSeries(scope, name, pick(scope)).map((chart) => ({
+                chart,
+                step: scope.step,
+            })),
+        );
+
+        const grid = onSharedGrid(
+            series.map((item) => item.chart.points),
+            series.map((item) => item.step),
+        );
+
+        return series.map(({ chart }, index) => ({
+            ...chart,
+            points: grid[index] ?? [],
+        }));
+    }
+
     const requestCharts = $derived(
-        scopes.flatMap((scope) =>
-            serviceSeries(scope, "requests", scope.requests),
-        ),
+        sharedSeries("requests", (scope) => scope.requests),
     );
 
     const bandwidthCharts = $derived(
-        scopes.flatMap((scope) =>
-            serviceSeries(scope, "bandwidth", scope.bytes),
-        ),
+        sharedSeries("bandwidth", (scope) => scope.bytes),
     );
 
     const latencyCharts = $derived(
