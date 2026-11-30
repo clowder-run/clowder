@@ -11,8 +11,9 @@ import {
 } from "@clowder/db/schema/index";
 import * as uncloud from "@clowder/uncloud";
 import { getDeploymentWithLogs } from "@clowder/db/deployments";
-import { setInitializationStatus } from "@clowder/db/initialization";
+import { listOutdatedMonitoring, setInitializationStatus } from "@clowder/db/initialization";
 import { createInitializeClusterHandler } from "@clowder/workflows/initialize-cluster";
+import { MONITORING_VERSION } from "@clowder/workflows/monitoring-compose";
 import { encryptMonitoringPassword } from "@clowder/workflows/secrets";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
@@ -793,6 +794,86 @@ describe("cluster initialization API (PostgreSQL)", () => {
 
         const [untouched] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
         expect(untouched?.initializationConfiguration).toEqual(configuration);
+    });
+
+    it("changes the scrape interval by rolling monitoring out again, keeping it monitored", async () => {
+        const added = await call(
+            clusterRouter.createCluster,
+            { name: "Interval", sidecarUrl: "http://sidecar.test", sidecarToken: "secret" },
+            { context },
+        );
+
+        const clusterId = added.id!;
+
+        await expect(
+            call(
+                clusterRouter.updateScrapeInterval,
+                // @ts-expect-error: only the offered intervals are accepted.
+                { clusterId, scrapeIntervalSeconds: 20 },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+        // No monitoring yet: nothing to redeploy.
+        await expect(
+            call(
+                clusterRouter.updateScrapeInterval,
+                { clusterId, scrapeIntervalSeconds: 15 },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+
+        const projectId = randomUUID();
+        const resourceId = randomUUID();
+        const configuration = { machine: "First", retentionDays: 14 };
+        await db
+            .insert(projects)
+            .values({ id: projectId, clusterId, name: "Interval-internal", isInternal: true });
+        await db.insert(resources).values({
+            id: resourceId,
+            projectId,
+            name: "Monitoring",
+            type: "compose",
+            settings: configuration,
+        });
+        await db.insert(clusterMonitoring).values({
+            clusterId,
+            projectId,
+            resourceId,
+            encryptedPassword: "test-ciphertext",
+            templateVersion: MONITORING_VERSION,
+        });
+        await db
+            .update(clusters)
+            .set({ initializationConfiguration: configuration, initializedAt: new Date() })
+            .where(eq(clusters.id, clusterId));
+
+        await expect(
+            call(
+                clusterRouter.updateScrapeInterval,
+                { clusterId, scrapeIntervalSeconds: 15 },
+                { context },
+            ),
+        ).resolves.toEqual({ scrapeIntervalSeconds: 15 });
+
+        const [cluster] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
+        expect(cluster?.initializationConfiguration).toEqual({
+            ...configuration,
+            scrapeIntervalSeconds: 15,
+        });
+        // Still monitored while the worker redeploys, unlike re-running initialization.
+        expect(cluster?.initializedAt).not.toBeNull();
+
+        const [resource] = await db.select().from(resources).where(eq(resources.id, resourceId));
+        expect(resource?.settings).toEqual({ ...configuration, scrapeIntervalSeconds: 15 });
+
+        const [monitoring] = await db
+            .select()
+            .from(clusterMonitoring)
+            .where(eq(clusterMonitoring.clusterId, clusterId));
+
+        expect(monitoring?.templateVersion).toBe(MONITORING_VERSION - 1);
+        expect(await listOutdatedMonitoring(db, MONITORING_VERSION)).toContainEqual({ clusterId });
     });
 
     it("rejects sidecar URLs that are not http(s) URLs", async () => {

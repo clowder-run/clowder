@@ -25,6 +25,15 @@ import {
     machineList,
     machinesUsage,
     scaleSeries,
+    splitUnit,
+    zoomWindow,
+    cpuModeSeries,
+    ratioPoints,
+    rangeChange,
+    spanText,
+    averagePoints,
+    valueAt,
+    stackPoints,
     usageLevel,
     usageText,
     percent,
@@ -33,6 +42,9 @@ import {
     serviceRows,
     serviceSeries,
     rankMemory,
+    maxPoints,
+    partPoints,
+    successPoints,
     type ClusterData,
 } from "../../apps/web/src/lib/observability";
 
@@ -398,9 +410,9 @@ it("maps ingress hostnames to per-service HTTP queries", () => {
         ),
     ).toEqual(["app.example.com", "api.example.com"]);
     expect(serviceHosts(undefined)).toEqual([]);
-    expect(httpQueries("cluster", 15, new Map([["web", []]]))).toBeNull();
+    expect(httpQueries("cluster", 15, 30, new Map([["web", []]]))).toBeNull();
 
-    const queries = httpQueries("cluster", 15, new Map([["web", ["app.example.com"]]]));
+    const queries = httpQueries("cluster", 15, 30, new Map([["web", ["app.example.com"]]]));
     expect(queries?.httpRequests.query).toContain(
         'caddy_http_request_duration_seconds_count{customer_id="cluster",host=~"app\\\\.example\\\\.com",handler="subroute"}',
     );
@@ -412,7 +424,11 @@ it("maps ingress hostnames to per-service HTTP queries", () => {
     expect(queries?.httpLatency.query).toContain("sum by (host, le)");
     expect(queries?.httpLatencyP50.quantile).toBe(0.5);
     expect(queries?.httpLatencyP99.quantile).toBe(0.99);
-    expect(queries?.httpStatus.perHost).toBe(false);
+    // The traffic page gets raw host series and sums them per service in the browser.
+    expect(queries?.httpHostStatus.perHost).toBe(false);
+    expect(queries?.httpHostStatus.query).toMatch(/^sum by \(host, status_class\) /);
+    expect(queries?.httpHostBuckets).toMatchObject({ perHost: false, batched: true });
+    expect(queries?.httpHostBuckets.query).toMatch(/^sum by \(host, le\) /);
 });
 
 it("sums each service's hosts and takes quantiles like PromQL", () => {
@@ -514,11 +530,11 @@ it("sums each service's hosts and takes quantiles like PromQL", () => {
     expect(groups.map((group) => [...group.keys()])).toEqual([["a", "b"], ["c"]]);
 });
 
-it("bridges short interior gaps so sparse series still draw", () => {
+it("carries the last sample across short interior gaps so sparse series still draw", () => {
     const points = (values: (number | null)[], step = 30) =>
         values.map((value, index) => ({ time: index * step * 1000, value }));
 
-    expect(bridgeGaps(points([10, null, 30])).map((point) => point.value)).toEqual([10, 20, 30]);
+    expect(bridgeGaps(points([10, null, 30])).map((point) => point.value)).toEqual([10, 10, 30]);
     expect(bridgeGaps(points([null, 10, null])).map((point) => point.value)).toEqual([
         null,
         10,
@@ -537,7 +553,7 @@ it("bridges short interior gaps so sparse series still draw", () => {
     // Alternating samples and single gaps (bursty traffic) connect into one line.
     const bursty = points([12, null, 14, null, 12]);
     expect(bursty.map((point) => point.value)).toEqual([12, null, 14, null, 12]);
-    expect(bridgeGaps(bursty).map((point) => point.value)).toEqual([12, 13, 14, 13, 12]);
+    expect(bridgeGaps(bursty).map((point) => point.value)).toEqual([12, 12, 14, 14, 12]);
 });
 
 it("assembles per-procedure queries into cluster data, filling charts as metrics arrive", () => {
@@ -691,5 +707,174 @@ it("scales series without turning gaps into zero", () => {
     expect(series?.points).toEqual([
         { time: 1, value: 2 },
         { time: 2, value: null },
+    ]);
+});
+
+it("splits formatted values into number and unit for gauges", () => {
+    expect(splitUnit("11.1 MiB/s")).toEqual({ number: "11.1", unit: "MiB/s" });
+    expect(splitUnit("20.8%")).toEqual({ number: "20.8", unit: "%" });
+    expect(splitUnit("1,024 B/s")).toEqual({ number: "1,024", unit: "B/s" });
+    expect(splitUnit("—")).toEqual({ number: "—", unit: "" });
+});
+
+it("turns a dragged chart window into whole URL seconds, either direction", () => {
+    expect(zoomWindow(1_700_000_090_500, 1_700_000_000_200)).toEqual({
+        from: 1_700_000_000,
+        to: 1_700_000_091,
+    });
+    // The API takes custom ranges of a minute or more, so a narrower drag widens around its middle.
+    expect(zoomWindow(1_700_000_030_500, 1_700_000_000_200)).toEqual({
+        from: 1_699_999_986,
+        to: 1_700_000_046,
+    });
+});
+
+it("splits CPU by mode across machines, as cores or a share of all cores", () => {
+    const series = (machineId: string, value: number, mode?: string) => ({
+        machineId,
+        serviceId: "",
+        container: "",
+        mode,
+        points: [{ time: 60000, value }],
+    });
+
+    const cluster: ClusterData = {
+        id: "a",
+        name: "A",
+        available: true,
+        start: 0,
+        end: 60,
+        step: 15,
+        machines: [
+            { id: "one", name: "One", state: "up" },
+            { id: "two", name: "Two", state: "up" },
+        ],
+        services: [],
+        unavailable: [],
+        metrics: {
+            cpuMode: [
+                series("one", 150, "user"),
+                series("two", 50, "user"),
+                series("two", 100, "iowait"),
+            ],
+            cores: [series("one", 4), series("two", 4)],
+        },
+    };
+
+    const machines = machineList([cluster]);
+
+    const value = (rows: ReturnType<typeof cpuModeSeries>) =>
+        Object.fromEntries(rows.map((row) => [row.label, row.points[0]?.value]));
+
+    expect(value(cpuModeSeries(machines, false))).toEqual({ iowait: 1, user: 2 });
+    expect(cpuModeSeries(machines, false).map((row) => row.label)).toEqual(["user", "iowait"]);
+    expect(value(cpuModeSeries(machines, true))).toEqual({ iowait: 12.5, user: 25 });
+});
+
+it("turns totals into a percent series, its change over the range, and a range label", () => {
+    const points = (values: (number | null)[]) =>
+        values.map((value, index) => ({ time: index, value }));
+
+    const used = ratioPoints(points([2, null, 3, 4]), points([8, 8, null, 8]), 100);
+
+    expect(used.map((point) => point.value)).toEqual([25, null, null, 50]);
+    expect(rangeChange(used)).toBe(25);
+    expect(rangeChange(points([null, 7]))).toBeNull();
+    expect([900, 3600, 21600, 259200].map(spanText)).toEqual(["15 min", "1 h", "6 h", "3 d"]);
+});
+
+it("averages a metric over the machines reporting at each timestamp", () => {
+    const series = (machineId: string, values: (number | null)[]) => ({
+        machineId,
+        serviceId: "",
+        container: "",
+        points: values.map((value, index) => ({ time: index, value })),
+    });
+
+    const cluster: ClusterData = {
+        id: "a",
+        name: "A",
+        available: true,
+        start: 0,
+        end: 60,
+        step: 15,
+        machines: [
+            { id: "one", name: "One", state: "up" },
+            { id: "two", name: "Two", state: "up" },
+        ],
+        services: [],
+        unavailable: [],
+        metrics: { load: [series("one", [1, 2, null]), series("two", [3, null, null])] },
+    };
+
+    // A machine without a sample doesn't drag the average toward zero.
+    expect(averagePoints(machineList([cluster]), "load").map((point) => point.value)).toEqual([
+        2,
+        2,
+        null,
+    ]);
+});
+
+it("reads the sample in effect at a hovered time", () => {
+    const points = [
+        { time: 0, value: 1 },
+        { time: 30, value: null },
+        { time: 60, value: 3 },
+    ];
+
+    expect([-1, 0, 45, 59, 60, 90].map((time) => valueAt(points, time))).toEqual([
+        null,
+        1,
+        null,
+        null,
+        3,
+        3,
+    ]);
+});
+
+it("stacks series into bands, keeping a timestamp nobody reported as a gap", () => {
+    const points = (values: (number | null)[]) =>
+        values.map((value, index) => ({ time: index, value }));
+
+    const [user, system] = stackPoints([points([2, null, null]), points([3, 4, null])]);
+
+    expect(user).toEqual([
+        { time: 0, low: 0, high: 2 },
+        { time: 1, low: 0, high: 0 },
+        { time: 2, low: null, high: null },
+    ]);
+    // The top of the stack is the total, so it matches the CPU line.
+    expect(system?.map((point) => point.high)).toEqual([5, 4, null]);
+});
+
+it("reads missing status classes as zero and counts only 5xx against the success rate", () => {
+    const total = [
+        { time: 0, value: 10 },
+        { time: 1, value: 0 },
+        { time: 2, value: null },
+        { time: 3, value: 4 },
+    ];
+
+    expect(partPoints(undefined, total).map(({ value }) => value)).toEqual([0, 0, null, 0]);
+    expect(successPoints([{ time: 3, value: 1 }], total).map(({ value }) => value)).toEqual([
+        100,
+        null,
+        null,
+        75,
+    ]);
+    expect(
+        maxPoints([
+            [
+                { time: 0, value: 1 },
+                { time: 1, value: null },
+            ],
+            [
+                { time: 0, value: 3 },
+                { time: 1, value: null },
+            ],
+        ]),
+    ).toEqual([
+        { time: 0, value: 3 },
+        { time: 1, value: null },
     ]);
 });

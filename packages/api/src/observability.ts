@@ -27,13 +27,20 @@ export type MetricSeries = {
     device?: string;
     mountpoint?: string;
     fstype?: string;
-    /** HTTP status class such as "2xx", for the httpStatus chart. */
+    /** CPU mode such as "user" or "iowait", for the cpuMode chart. */
+    mode?: string;
+    /** HTTP status class such as "2xx", for the raw HTTP host series. */
     statusClass?: string;
+    /** Ingress hostname, for the raw HTTP host series. */
+    host?: string;
+    /** Histogram bucket bound ("0.1", "+Inf"), for the raw HTTP latency buckets. */
+    le?: string;
     points: MetricPoint[];
 };
 
 export const metricNames = [
     "cpu",
+    "cpuMode",
     "cores",
     "memory",
     "memoryTotal",
@@ -45,6 +52,10 @@ export const metricNames = [
     "networkOut",
     "diskRead",
     "diskWrite",
+    "cpuPressure",
+    "ioPressure",
+    "memoryPressure",
+    "load",
     "serviceCpu",
     "serviceMemory",
     "serviceNetworkIn",
@@ -61,13 +72,64 @@ export type PackedMetricSeries = Omit<MetricSeries, "points"> & {
     start: number;
     step: number;
     values: (number | null)[];
+    /** The newest sample, on the scrape grid after the last step, so long ranges stay current. */
+    latest?: [time: number, value: number | null];
 };
 
-export function unpackSeries({ start, step, values, ...labels }: PackedMetricSeries): MetricSeries {
-    return {
-        ...labels,
-        points: values.map((value, index) => ({ time: (start + index * step) * 1000, value })),
-    };
+export function unpackSeries({
+    start,
+    step,
+    values,
+    latest,
+    ...labels
+}: PackedMetricSeries): MetricSeries {
+    const points = values.map((value, index) => ({ time: (start + index * step) * 1000, value }));
+
+    if (latest) points.push({ time: latest[0] * 1000, value: latest[1] });
+
+    return { ...labels, points };
+}
+
+/** What tells two series of one metric apart. */
+export function seriesKey(series: Omit<MetricSeries, "points">) {
+    return JSON.stringify([
+        series.machineId,
+        series.serviceId,
+        series.container,
+        series.device,
+        series.mountpoint,
+        series.fstype,
+        series.mode,
+        series.statusClass,
+        series.host,
+        series.le,
+    ]);
+}
+
+function sampleOf(series: PackedMetricSeries): [number, number | null] {
+    return [series.start, series.values[0] ?? null];
+}
+
+/** Series fetched on the step grid, each given its sample at the newest scrape from `head`. */
+export function withLatest(grid: PackedMetricSeries[], head: PackedMetricSeries[]) {
+    const latest = new Map(
+        head.flatMap((series): [string, PackedMetricSeries][] =>
+            series.values[0] === undefined ? [] : [[seriesKey(series), series]],
+        ),
+    );
+
+    const result = grid.map((series) => {
+        const sample = latest.get(seriesKey(series));
+        latest.delete(seriesKey(series));
+
+        return sample ? { ...series, latest: sampleOf(sample) } : series;
+    });
+
+    // A series that only just appeared has nothing on the grid yet.
+    for (const sample of latest.values())
+        result.push({ ...sample, values: [], latest: sampleOf(sample) });
+
+    return result;
 }
 
 /** Point budgets a chart can ask for: sparklines need few, full charts about one per few pixels. */
@@ -75,28 +137,51 @@ export const chartPoints = [24, 120] as const;
 
 export type ChartPoints = (typeof chartPoints)[number];
 
-export type MetricWindow = { start: number; end: number; step: number; duration: number };
+/** `latest` is the newest scrape, which the step grid trails by up to a step. */
+export type MetricWindow = {
+    start: number;
+    end: number;
+    step: number;
+    duration: number;
+    latest: number;
+};
 
-/** Alloy's scrape interval in internal/monitoring/compose.yaml; rate() windows span at least four. */
-const scrapeInterval = 30;
-
-/** Align a range to the scrape grid with at most `points` samples (like Grafana's maxDataPoints). */
+/**
+ * A range with at most `points` samples (like Grafana's maxDataPoints), on absolute multiples of
+ * the step, a multiple of the scrape interval. A fixed grid lets the browser keep what it has and
+ * fetch only the newest samples; the newest one trails now by up to a step, as in Grafana.
+ */
 export function metricWindow(
     range: ObservabilityRange,
+    interval: number,
     points: ChartPoints = 120,
     nowSeconds = Date.now() / 1000,
 ): MetricWindow {
-    const grid = (seconds: number) => Math.floor(seconds / scrapeInterval) * scrapeInterval;
-    const now = grid(nowSeconds);
-    const end = range instanceof Object ? Math.min(now, grid(range.to)) : now;
-    const duration = range instanceof Object ? Math.max(60, end - range.from) : ranges[range];
+    const to = range instanceof Object ? Math.min(nowSeconds, range.to) : nowSeconds;
+    const span = range instanceof Object ? Math.max(60, to - range.from) : ranges[range];
+    const step = Math.max(interval, Math.ceil(span / points / interval) * interval);
+    const end = Math.floor(to / step) * step;
+    const start = end - Math.ceil(span / step) * step;
 
-    const step = Math.max(
-        scrapeInterval,
-        Math.ceil(duration / points / scrapeInterval) * scrapeInterval,
-    );
+    return {
+        start,
+        end,
+        step,
+        duration: end - start,
+        latest: Math.floor(to / interval) * interval,
+    };
+}
 
-    return { start: end - Math.ceil(duration / step) * step, end, step, duration };
+/**
+ * Where a fetch for a browser that already has samples up to `after` (seconds) starts: two steps
+ * back, to redo the newest points while their rate windows are still filling, and never outside
+ * the window. Without `after` it is the whole window.
+ */
+export function resumeAt(window: MetricWindow, after?: number) {
+    if (after === undefined) return window.start;
+    const resume = Math.floor(after / window.step) * window.step - 2 * window.step;
+
+    return Math.min(window.end, Math.max(window.start, resume));
 }
 
 export const httpMetricNames = [
@@ -107,12 +192,14 @@ export const httpMetricNames = [
     "httpLatencyP99",
 ] as const;
 
-/** The HTTP traffic page's charts; resource pages chart httpMetricNames. */
+/**
+ * Raw per-host Caddy series for the HTTP traffic page, which maps hosts to services and works out
+ * every figure in the browser. Resource pages chart httpMetricNames, summed per service here.
+ */
 export const httpTrafficMetricNames = [
-    "httpRequests",
-    "httpStatus",
-    "httpLatency",
-    "httpBandwidth",
+    "httpHostStatus",
+    "httpHostBytes",
+    "httpHostBuckets",
 ] as const;
 
 export type HttpMetricName =
@@ -137,6 +224,8 @@ const promRegex = (name: string) => name.replaceAll(/[^A-Za-z0-9_-]/gu, "\\$&");
 export function volumeMetricQueries(
     clusterId: string,
     step: number,
+    /** Seconds between scrapes on this cluster; rate() windows span at least four. */
+    interval: number,
     prefix: string | undefined,
     volume: string,
     services: string[],
@@ -145,7 +234,7 @@ export function volumeMetricQueries(
     const scope = `customer_id=${JSON.stringify(clusterId)}`;
     const deployed = (name: string) => (prefix ? `${prefix}-${name}` : name);
     const names = services.map((name) => promRegex(deployed(name))).join("|");
-    const window = `${Math.max(4 * scrapeInterval, step * 2)}s`;
+    const window = `${Math.max(4 * interval, step * 2)}s`;
 
     const rate = (metric: string) =>
         `label_replace(sum by (machine_id, container_label_uncloud_service_name, name) (rate(${metric}{${scope},container_label_uncloud_service_name=~${JSON.stringify(names)}}[${window}])), "container_label_uncloud_service_id", "$1", "container_label_uncloud_service_name", "(.*)")`;
@@ -188,13 +277,15 @@ export const postgresMetricTables = [
 export function postgresMetricQueries(
     clusterId: string,
     step: number,
+    /** Seconds between scrapes on this cluster; rate() windows span at least four. */
+    interval: number,
     serviceIds: string[],
 ): Record<PostgresMetricName, string> {
     // IDs are validated at the procedure boundary; JSON quoting also escapes PromQL strings.
     const scope = `customer_id=${JSON.stringify(clusterId)},container_label_uncloud_service_id=~${JSON.stringify(serviceIds.join("|"))}`;
     // Template databases are never connected to and only add noise to sizes.
     const databases = `${scope},datname!~"template.*"`;
-    const window = `${Math.max(4 * scrapeInterval, step * 2)}s`;
+    const window = `${Math.max(4 * interval, step * 2)}s`;
 
     const rate = (metric: string) =>
         `sum by (machine_id) (rate(${metric}{${databases}}[${window}]))`;
@@ -238,10 +329,12 @@ export const mysqlMetricTables = [
 export function mysqlMetricQueries(
     clusterId: string,
     step: number,
+    /** Seconds between scrapes on this cluster; rate() windows span at least four. */
+    interval: number,
     serviceIds: string[],
 ): Record<MysqlMetricName, string> {
     const scope = `customer_id=${JSON.stringify(clusterId)},container_label_uncloud_service_id=~${JSON.stringify(serviceIds.join("|"))}`;
-    const window = `${Math.max(4 * scrapeInterval, step * 2)}s`;
+    const window = `${Math.max(4 * interval, step * 2)}s`;
 
     const rate = (metric: string) => `sum by (machine_id) (rate(${metric}{${scope}}[${window}]))`;
 
@@ -255,9 +348,13 @@ export function mysqlMetricQueries(
     };
 }
 
-export function dnsMetricQueries(clusterId: string, step: number): Record<DnsMetricName, string> {
+export function dnsMetricQueries(
+    clusterId: string,
+    step: number,
+    interval: number,
+): Record<DnsMetricName, string> {
     const scope = `customer_id=${JSON.stringify(clusterId)},job="prometheus.scrape.uncloud"`;
-    const window = Math.max(4 * scrapeInterval, step * 2);
+    const window = Math.max(4 * interval, step * 2);
 
     return {
         dnsQueries: `sum by (machine_id) (rate(uncloud_dns_query_total{${scope}}[${window}s]))`,
@@ -266,11 +363,6 @@ export function dnsMetricQueries(clusterId: string, step: number): Record<DnsMet
         // inside each chart interval instead of dropping it when a long range is downsampled.
         dnsAvailability: `min by (machine_id) (min_over_time(up{${scope}}[${step}s]))`,
     };
-}
-
-/** Counter increases are evaluated once at the range end, not integrated from chart samples. */
-export function counterTotalQuery(query: string, duration: number) {
-    return query.replaceAll("rate(", "increase(").replace(/\[\d+s\]/g, `[${duration}s]`);
 }
 
 /** Limits are null when the container is unlimited. */
@@ -397,6 +489,8 @@ export const excludedFilesystemMounts = "^/boot($|/.*)";
 export function metricQueries(
     clusterId: string,
     step: number,
+    /** Seconds between scrapes on this cluster; rate() windows span at least four. */
+    interval: number,
     serviceIds: string[] = [],
 ): Record<MetricName, string> {
     // IDs are validated at the procedure boundary; JSON quoting also escapes PromQL strings.
@@ -406,7 +500,7 @@ export function metricQueries(
         ? `container_label_uncloud_service_id=~${JSON.stringify(serviceIds.join("|"))}`
         : 'container_label_uncloud_service_id!=""';
 
-    const window = `${Math.max(4 * scrapeInterval, step * 2)}s`;
+    const window = `${Math.max(4 * interval, step * 2)}s`;
     const host = (metric: string, extra = "") => `${metric}{${scope}${extra}}`;
 
     const rate = (metric: string, extra = "") =>
@@ -445,6 +539,7 @@ export function metricQueries(
 
     return {
         cpu: `100 * ${rate("node_cpu_seconds_total", ',mode!~"idle|guest|guest_nice"')}`,
+        cpuMode: `100 * sum by (machine_id, mode) (rate(${host("node_cpu_seconds_total", ',mode!~"idle|guest|guest_nice"')}[${window}]))`,
         cores: `count by (machine_id) (${host("node_cpu_seconds_total", ',mode="idle"')})`,
         memory: `${gauge("node_memory_MemTotal_bytes")} - ${gauge("node_memory_MemAvailable_bytes")}`,
         memoryTotal: gauge("node_memory_MemTotal_bytes"),
@@ -456,6 +551,11 @@ export function metricQueries(
         networkOut: rate("node_network_transmit_bytes_total", interfaces),
         diskRead: rate("node_disk_read_bytes_total", disks),
         diskWrite: rate("node_disk_written_bytes_total", disks),
+        // Pressure stall information: the percent of time some task waited on the resource.
+        cpuPressure: `100 * ${rate("node_pressure_cpu_waiting_seconds_total")}`,
+        ioPressure: `100 * ${rate("node_pressure_io_waiting_seconds_total")}`,
+        memoryPressure: `100 * ${rate("node_pressure_memory_waiting_seconds_total")}`,
+        load: gauge("node_load1"),
         serviceCpu: `100 * ${service("container_cpu_usage_seconds_total", true)}`,
         serviceMemory: service("container_memory_working_set_bytes"),
         serviceNetworkIn: service("container_network_receive_bytes_total", true),
@@ -525,6 +625,8 @@ export type HttpQuery = {
     perHost: boolean;
     /** The per-host series are `le` buckets, and each service gets this quantile of their sum. */
     quantile?: number;
+    /** Returns every host's `le` buckets, so it is queried a few hosts at a time (hostGroups). */
+    batched?: boolean;
 };
 
 /**
@@ -557,12 +659,14 @@ export function hostGroups(hosts: Map<string, string[]>, limit = 8) {
 export function httpQueries(
     clusterId: string,
     step: number,
+    /** Seconds between scrapes on this cluster; rate() windows span at least four. */
+    interval: number,
     hosts: Map<string, string[]>,
 ): Record<HttpMetricName, HttpQuery> | null {
     const names = routedHosts(hosts).flatMap(([, list]) => list);
 
     if (!names.length) return null;
-    const window = `${Math.max(4 * scrapeInterval, step * 2)}s`;
+    const window = `${Math.max(4 * interval, step * 2)}s`;
     const select = caddySelector(clusterId, names);
     const rate = (metric: string, extra?: string) => `rate(${select(metric, extra)}[${window}])`;
 
@@ -570,6 +674,7 @@ export function httpQueries(
         query: `sum by (host, le) (${rate(caddyBuckets)})`,
         perHost: true,
         quantile,
+        batched: true,
     });
 
     return {
@@ -582,40 +687,27 @@ export function httpQueries(
         httpLatency: latency(0.95),
         httpLatencyP50: latency(0.5),
         httpLatencyP99: latency(0.99),
-        // One series per status class (2xx, 3xx, …) across all the selected services.
-        httpStatus: {
-            query: `sum by (status_class) (label_replace(${rate(caddyRequests)}, "status_class", "\${1}xx", "code", "([1-5]).."))`,
+        // Raw per host: the HTTP traffic page sums them per service and takes quantiles itself.
+        httpHostStatus: {
+            query: `sum by (host, status_class) (label_replace(${rate(caddyRequests)}, "status_class", "\${1}xx", "code", "([1-5]).."))`,
             perHost: false,
         },
-        httpBandwidth: { query: `sum by (host) (${rate(caddyBytes)})`, perHost: true },
+        httpHostBytes: { query: `sum by (host) (${rate(caddyBytes)})`, perHost: false },
+        httpHostBuckets: {
+            query: `sum by (host, le) (${rate(caddyBuckets)})`,
+            perHost: false,
+            batched: true,
+        },
     };
 }
 
-/** Totals over the whole range, evaluated once at its end like counterTotalQuery. */
-export function httpSummaryQueries(
-    clusterId: string,
-    duration: number,
-    hosts: Map<string, string[]>,
-) {
+/** Requests over the whole range by country, client and protocol, evaluated once at its end. */
+export function visitorsQuery(clusterId: string, duration: number, hosts: Map<string, string[]>) {
     const names = routedHosts(hosts).flatMap(([, list]) => list);
 
     if (!names.length) return null;
-    const window = `${duration}s`;
-    const select = caddySelector(clusterId, names);
 
-    const increase = (metric: string, extra?: string) =>
-        `increase(${select(metric, extra)}[${window}])`;
-
-    // Four queries instead of one per figure: GreptimeDB slows down sharply when several range
-    // scans run at once, so each metric is scanned once and split in summarizeServices and breakdown.
-    return {
-        // Per status code, so the errors are the 5xx part of the same scan.
-        requests: `sum by (host, code) (${increase(caddyRequests)})`,
-        bytes: `sum by (host) (${increase(caddyBytes)})`,
-        // Summed per service, or across every host for the overall P95.
-        latency: `sum by (host, le) (${increase(caddyBuckets)})`,
-        visitors: `sum by (country, client, proto) (increase(${visitorRequests}{${hostMatcher(clusterId, names)}}[${window}]))`,
-    };
+    return `sum by (country, client, proto) (increase(${visitorRequests}{${hostMatcher(clusterId, names)}}[${duration}s]))`;
 }
 
 const samples = v.array(v.tuple([v.pipe(v.number(), v.finite()), v.string()]));
@@ -633,7 +725,10 @@ const matrix = v.object({
                     device: v.optional(v.string()),
                     mountpoint: v.optional(v.string()),
                     fstype: v.optional(v.string()),
+                    mode: v.optional(v.string()),
                     status_class: v.optional(v.string()),
+                    host: v.optional(v.string()),
+                    le: v.optional(v.string()),
                 }),
                 values: samples,
             }),
@@ -677,7 +772,10 @@ export function parseMetricSeries(
             device: series.metric.device,
             mountpoint: series.metric.mountpoint,
             fstype: series.metric.fstype,
+            mode: series.metric.mode,
             statusClass: series.metric.status_class,
+            host: series.metric.host,
+            le: series.metric.le,
             start,
             step,
             values,
@@ -718,8 +816,6 @@ function sumBy(totals: Total[], label: string) {
 
     return sums;
 }
-
-const sum = (totals: Total[]) => totals.reduce((all, { value }) => all + value, 0);
 
 /** Requests per value of `label`. A series without the label (e.g. an IP with no known country) gets the empty key. */
 export function breakdown(totals: Total[], label: string): HttpBreakdown[] {
@@ -829,63 +925,9 @@ export function parseServiceSeries(
     }));
 }
 
-export type HttpServiceSummary = {
-    serviceId: string;
-    /** Ingress hostnames the figures cover. */
-    hosts: string[];
-    requests: number;
-    errors: number;
-    bytes: number;
-    /** P95 in seconds; null without requests. */
-    latency: number | null;
-};
-
-/** Quantile of the `le` bucket totals, summed across whatever hosts they cover; null without requests. */
-export function bucketQuantile(quantile: number, totals: Total[]) {
-    return histogramQuantile(
-        quantile,
-        [...sumBy(totals, "le")].map(([le, count]): [number, number] => [
-            le === "+Inf" ? Infinity : Number(le),
-            count,
-        ]),
-    );
-}
-
-/** One row per service with a hostname, including those without traffic. */
-export function summarizeServices(
-    hosts: Map<string, string[]>,
-    requests: Total[],
-    bytes: Total[],
-    latency: Total[],
-): HttpServiceSummary[] {
-    return routedHosts(hosts).map(([serviceId, names]) => {
-        const own = (totals: Total[]) =>
-            totals.filter(({ metric }) => names.includes(metric.host ?? ""));
-
-        const served = own(requests);
-
-        return {
-            serviceId,
-            hosts: names,
-            requests: Math.round(sum(served)),
-            errors: Math.round(sum(served.filter(({ metric }) => metric.code?.startsWith("5")))),
-            bytes: Math.round(sum(own(bytes))),
-            latency: bucketQuantile(0.95, own(latency)),
-        };
-    });
-}
-
-/** The summary is streamed in these parts, each one as soon as its queries finish. */
-export const httpSummaryParts = ["services", "latency", "visitors"] as const;
-
-export type HttpSummaryPart = (typeof httpSummaryParts)[number];
-
+/** Who sent the requests over the range, from Alloy's access-log counters. */
 export type HttpSummary = {
     status: "ok" | "no-routes" | "not-collecting";
-    /** Parts still being queried; their fields keep empty values until they arrive. */
-    pending: HttpSummaryPart[];
-    services: HttpServiceSummary[];
-    latency: number | null;
     /** Null until Alloy has counted the first access log with a config that records visitors. */
     visitors: {
         countries: HttpBreakdown[];

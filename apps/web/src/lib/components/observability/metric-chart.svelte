@@ -10,12 +10,14 @@
         percent,
         perSecond,
         requests,
+        stackPoints,
+        valueAt,
         type ChartSeries,
         type MetricUnit,
     } from "$lib/observability";
     import CanvasChart from "./canvas-chart.svelte";
     import { Skeleton } from "$lib/components/ui/skeleton";
-    import { metricChartCursor } from "./chart-sync";
+    import { metricChartSync } from "./chart-sync";
     import {
         areaY,
         crosshair,
@@ -28,10 +30,12 @@
         type ChartPoint,
     } from "@tanstack/charts";
     import { cursorHost } from "@tanstack/charts/cursor";
+    import { d3Curve } from "@tanstack/charts/d3/shape";
     import { decorative } from "@tanstack/charts/mark/decorative";
     import { scaleLinear } from "@tanstack/charts/scales/linear";
     import { tooltip } from "@tanstack/charts/tooltip";
     import { portal } from "@tanstack/charts/tooltip/portal";
+    import { curveStepAfter } from "d3-shape";
 
     let {
         series,
@@ -47,6 +51,9 @@
         hoveredMachine = $bindable(""),
         pickLines = true,
         onselecttime,
+        class: compactClass = "h-10 w-full",
+        stacked = false,
+        legend = false,
     }: {
         series: ChartSeries[];
         start: number;
@@ -62,11 +69,22 @@
         /** Hovering or clicking a line highlights its series. */
         pickLines?: boolean;
         onselecttime?: (time: number) => void;
+        /** Size of a compact chart. */
+        class?: string;
+        /** Draw the series as stacked bands, in the given order from the bottom. */
+        stacked?: boolean;
+        /** A row under the chart with each series' value at the shared cursor, or its latest. */
+        legend?: boolean;
     } = $props();
 
     type Row = { time: number; value: number | null };
 
-    const cursor = metricChartCursor();
+    // A scraped sample holds until the next one, so lines step instead of sloping between samples.
+    const curve = d3Curve(curveStepAfter);
+
+    const sync = metricChartSync();
+
+    const cursor = sync?.cursor;
 
     // Synced charts share the crosshair, but only the chart under the pointer shows a tooltip.
     let pointerInside = $state(false);
@@ -148,13 +166,44 @@
         ];
     }
 
+    const bridged = $derived(
+        series.map((item) => bridgeGaps(item.points)),
+    );
+
+    // Stacked charts draw each series on top of the ones before it
+    const bands = $derived(stacked ? stackPoints(bridged) : []);
+
+    const drawn = $derived(
+        stacked
+            ? bands.map((band) =>
+                  band.map((point) => ({
+                      time: point.time,
+                      value: point.high,
+                  })),
+              )
+            : bridged,
+    );
+
+    /** A series' own value at a time; on a stacked chart the drawn line is the running total instead. */
+    function ownValue(index: number, at: number) {
+        return valueAt(bridged[index] ?? [], at);
+    }
+
+    function latest(index: number) {
+        return (
+            bridged[index]?.findLast((point) => point.value !== null)
+                ?.value ?? null
+        );
+    }
+
     // Each series is its own mark so it keeps its own color, dash and hover opacity.
     const lines = $derived(
-        series.map((item) =>
-            lineY<Row>(bridgeGaps(item.points), {
+        series.map((item, index) =>
+            lineY<Row>(drawn[index] ?? [], {
                 id: item.key,
                 x: "time",
                 y: "value",
+                curve,
                 // Grouped focus dedupes by series, so every line needs its own group.
                 z: () => item.key,
                 stroke: item.color,
@@ -167,18 +216,32 @@
 
     // Decorative, so the fill under a line never adds a second tooltip row for it.
     const areas = $derived(
-        fill
-            ? series.map((item) =>
+        stacked
+            ? series.map((item, index) =>
                   decorative(
-                      areaY<Row>(bridgeGaps(item.points), {
+                      areaY(bands[index] ?? [], {
                           x: "time",
-                          y: "value",
+                          y1: "low",
+                          y2: "high",
+                          curve,
                           fill: item.color,
-                          fillOpacity: 0.2,
+                          fillOpacity: 0.35,
                       }),
                   ),
               )
-            : [],
+            : fill
+              ? series.map((item, index) =>
+                    decorative(
+                        areaY<Row>(bridged[index] ?? [], {
+                            x: "time",
+                            y: "value",
+                            curve,
+                            fill: item.color,
+                            fillOpacity: 0.2,
+                        }),
+                    ),
+                )
+              : [],
     );
 
     const seriesByKey = $derived(
@@ -258,22 +321,22 @@
             guides: !compact,
             clip: true,
             margin: compact ? 2 : undefined,
-            pointer: !compact,
+            // Compact charts still join the shared cursor, so hovering any of them moves every chart.
+            pointer: true,
             keyboard: !compact,
             focus: "group-x",
             maxFocusDistance: Number.POSITIVE_INFINITY,
             focusRing: { radius: 3, strokeWidth: 1.5 },
-            cursor:
-                cursor && !compact
-                    ? {
-                          use: cursorHost,
-                          controller: cursor,
-                          mode: "focus",
-                          match: "x",
-                      }
-                    : undefined,
+            cursor: cursor
+                ? {
+                      use: cursorHost,
+                      controller: cursor,
+                      mode: "focus",
+                      match: "x",
+                  }
+                : undefined,
             tooltip:
-                compact || (cursor && !pointerInside)
+                cursor && !pointerInside
                     ? false
                     : {
                           use: tooltip,
@@ -293,35 +356,48 @@
                               ),
                               rows: capRows(
                                   points
-                                      .toSorted(
-                                          (a, b) =>
-                                              Number(b.yValue) -
-                                              Number(a.yValue),
-                                      )
                                       .flatMap((point) => {
-                                          const item =
-                                              seriesByKey.get(
-                                                  point.markId,
+                                          const index =
+                                              series.findIndex(
+                                                  (item) =>
+                                                      item.key ===
+                                                      point.markId,
                                               );
+
+                                          const item = series[index];
 
                                           return item
                                               ? [
                                                     {
-                                                        label: item.label,
-                                                        value: format(
-                                                            Number(
-                                                                point.yValue,
-                                                            ),
-                                                        ),
-                                                        color: item.color,
-                                                        active:
-                                                            !!hoveredMachine &&
-                                                            item.machineKey ===
-                                                                hoveredMachine,
+                                                        item,
+                                                        value: stacked
+                                                            ? ownValue(
+                                                                  index,
+                                                                  Number(
+                                                                      point.xValue,
+                                                                  ),
+                                                              )
+                                                            : Number(
+                                                                  point.yValue,
+                                                              ),
                                                     },
                                                 ]
                                               : [];
-                                      }),
+                                      })
+                                      .toSorted(
+                                          (a, b) =>
+                                              (b.value ?? 0) -
+                                              (a.value ?? 0),
+                                      )
+                                      .map(({ item, value }) => ({
+                                          label: item.label,
+                                          value: format(value),
+                                          color: item.color,
+                                          active:
+                                              !!hoveredMachine &&
+                                              item.machineKey ===
+                                                  hoveredMachine,
+                                      })),
                               ),
                           }),
                       },
@@ -362,11 +438,53 @@
         return nearest;
     }
 
+    let wrapper: HTMLDivElement | undefined = $state();
+
+    // Like Netdata: dragging across a chart zooms every synced chart to that window.
+    let drag: { time: number; from: number; to: number } | undefined =
+        $state();
+
+    function pointerX(event: PointerEvent) {
+        return (
+            event.clientX -
+            (wrapper?.getBoundingClientRect().left ?? 0)
+        );
+    }
+
+    function startDrag(event: PointerEvent) {
+        const time = focused[0]?.xValue;
+
+        if (sync?.range && event.button === 0 && time !== undefined)
+            drag = {
+                time: Number(time),
+                from: pointerX(event),
+                to: pointerX(event),
+            };
+    }
+
     function hover(event: PointerEvent) {
         hoveredMachine = nearestLine(event) || pinned;
+
+        if (drag) drag.to = pointerX(event);
     }
 
     function select(event: PointerEvent) {
+        const dragged = drag;
+        drag = undefined;
+        const end = focused[0]?.xValue;
+
+        // Shorter than a few pixels or a single sample is a click, not a zoom.
+        if (
+            dragged &&
+            end !== undefined &&
+            Number(end) !== dragged.time &&
+            Math.abs(dragged.to - dragged.from) > 8
+        ) {
+            sync?.range?.zoom(dragged.time, Number(end));
+
+            return;
+        }
+
         const line = nearestLine(event);
         pinned = line === pinned ? "" : line;
         hoveredMachine = pinned;
@@ -378,7 +496,12 @@
 
 {#if hasData}
     {#if compact}
-        <div class="h-8 w-24 shrink-0">
+        <div
+            role="presentation"
+            class={compactClass}
+            onpointerenter={() => (pointerInside = true)}
+            onpointerleave={() => (pointerInside = false)}
+        >
             <CanvasChart
                 {definition}
                 ariaLabel={series
@@ -390,11 +513,15 @@
     {:else}
         <div
             role="presentation"
-            class="h-40 min-w-0 w-full text-xs text-muted-foreground sm:h-48 [--ts-chart-tooltip-background:var(--popover)] [--ts-chart-tooltip-border-radius:var(--radius)] [--ts-chart-tooltip-border:1px_solid_var(--border)] [--ts-chart-tooltip-color:var(--popover-foreground)]"
+            bind:this={wrapper}
+            class="relative h-40 min-w-0 w-full select-none text-xs text-muted-foreground sm:h-48 [--ts-chart-tooltip-background:var(--popover)] [--ts-chart-tooltip-border-radius:var(--radius)] [--ts-chart-tooltip-border:1px_solid_var(--border)] [--ts-chart-tooltip-color:var(--popover-foreground)]"
             onpointerenter={() => (pointerInside = true)}
+            onpointerdown={startDrag}
             onpointermove={hover}
             onpointerup={select}
+            ondblclick={() => sync?.range?.reset()}
             onpointerleave={() => {
+                drag = undefined;
                 pointerInside = false;
                 hoveredMachine = pinned;
             }}
@@ -409,20 +536,60 @@
                     (interaction = context.interaction)}
                 onFocusGroupChange={(points) => (focused = points)}
             />
+            {#if drag}
+                <div
+                    aria-hidden="true"
+                    class="pointer-events-none absolute inset-y-0 border-x border-primary/40 bg-primary/10"
+                    style:left={`${Math.min(drag.from, drag.to)}px`}
+                    style:width={`${Math.abs(drag.to - drag.from)}px`}
+                ></div>
+            {/if}
         </div>
+        {#if legend}
+            {@const hovered = sync?.time ?? null}
+            <div
+                class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs"
+            >
+                {#each series as item, index (item.key)}
+                    <span class="flex items-center gap-1.5">
+                        <span
+                            class="size-2 rounded-full"
+                            style:background={item.color}
+                        ></span>
+                        <span class="text-muted-foreground">
+                            {item.label}
+                        </span>
+                        <span class="font-medium tabular-nums">
+                            {format(
+                                hovered === null
+                                    ? latest(index)
+                                    : ownValue(index, hovered),
+                            )}
+                        </span>
+                    </span>
+                {/each}
+                <span
+                    class="ml-auto text-muted-foreground tabular-nums"
+                >
+                    {hovered === null
+                        ? "Latest"
+                        : `Hovering ${time(hovered)}`}
+                </span>
+            </div>
+        {/if}
     {/if}
 {:else if loading}
     <Skeleton loading label="Loading chart">
-        <div class={compact ? "h-8 w-24" : "h-40 sm:h-48"}>
+        <div class={compact ? compactClass : "h-40 sm:h-48"}>
             Loading chart
         </div>
     </Skeleton>
 {:else}
     <div
         class={compact
-            ? "w-24 text-center text-muted-foreground"
+            ? `flex items-center justify-center text-xs text-muted-foreground ${compactClass}`
             : "flex h-40 items-center justify-center text-sm text-muted-foreground sm:h-48"}
     >
-        {compact ? "—" : "No samples in this time range"}
+        {compact ? "No data" : "No samples in this time range"}
     </div>
 {/if}

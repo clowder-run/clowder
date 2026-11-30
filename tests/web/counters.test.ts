@@ -22,30 +22,30 @@ function machine(id: string, points: MetricPoint[]): MachineData {
             step: 60,
             machines: [{ id, name: id, state: "Up" }],
             services: [],
-            metrics: {},
+            metrics: { dnsQueries: [{ machineId: id, serviceId: "", container: "", points }] },
             unavailable: [],
-            totals: { dnsQueries: [{ machineId: id, serviceId: "", container: "", points }] },
         },
     };
 }
 
-it("sums the latest sample of every machine", () => {
+it("totals every machine's rate over the range, each sample over the step before it", () => {
     const machines = [
         machine("a", [
             { time: 0, value: 1 },
-            { time: 60, value: 10 },
+            { time: 60_000, value: 10 },
         ]),
-        machine("b", [{ time: 60, value: 5 }]),
+        machine("b", [{ time: 60_000, value: 5 }]),
     ];
 
-    expect(counterTotal(machines, "dnsQueries")).toBe(15);
+    // The sample at the range start covers the step before it, outside the range.
+    expect(counterTotal(machines, "dnsQueries")).toBe(900);
 });
 
 it("never presents a partial total when a machine has not reported", () => {
     const machines = [
         machine("a", [{ time: 60, value: 10 }]),
         machine("b", [
-            { time: 0, value: 4 },
+            { time: 0, value: null },
             { time: 60, value: null },
         ]),
     ];

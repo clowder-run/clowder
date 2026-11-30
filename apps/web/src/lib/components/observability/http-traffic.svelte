@@ -4,6 +4,7 @@
     import { syncMetricCharts } from "$lib/components/observability/chart-sync";
     import HttpBreakdownBar from "$lib/components/observability/http-breakdown-bar.svelte";
     import HttpBreakdownPie from "$lib/components/observability/http-breakdown-pie.svelte";
+    import HttpOverview from "$lib/components/observability/http-overview.svelte";
     import MetricChart from "$lib/components/observability/metric-chart.svelte";
     import { useObservabilityRange } from "$lib/components/observability/range";
     import RangeControls from "$lib/components/observability/range-controls.svelte";
@@ -23,7 +24,6 @@
     } from "$lib/components/ui/empty";
     import {
         Frame,
-        FrameDescription,
         FrameHeader,
         FramePanel,
         FrameTitle,
@@ -46,18 +46,34 @@
         bytes,
         count,
         duration,
+        maxPoints,
         nameColors,
+        onSharedGrid,
         percent,
+        rateTotal,
         seriesColor,
-        unpackMetric,
+        sumPoints,
         type ChartSeries,
     } from "$lib/observability";
+    import {
+        byService,
+        hostOwners,
+        perService,
+        perStatus,
+        quantilePoints,
+        rangeQuantile,
+    } from "$lib/observability/http";
+    import {
+        metricQueryOptions,
+        useMetricSeries,
+        type MetricRequest,
+    } from "$lib/observability/metric-store.svelte";
     import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
     import {
         httpTrafficMetricNames,
         type HttpBreakdown as Breakdown,
-        type HttpMetricName,
-        type HttpSummaryPart,
+        type MetricPoint,
+        type MetricSeries,
     } from "@clowder/api/observability";
     import {
         createQueries,
@@ -73,7 +89,7 @@
 
     const range = useObservabilityRange();
 
-    syncMetricCharts();
+    syncMetricCharts(range);
 
     const filters = useQueryStates(
         {
@@ -116,21 +132,40 @@
         selection.filter((cluster) => !cluster.monitored),
     );
 
+    // New samples land once per scrape, so refresh as often as the fastest selected cluster scrapes.
+    const refresh = $derived(
+        1000 *
+            Math.min(
+                30,
+                ...monitoredSelection.map(
+                    (cluster) => cluster.scrapeIntervalSeconds,
+                ),
+            ),
+    );
+
     const options = $derived({
         enabled: browser,
-        // A new range keeps the old figures on screen until its own arrive.
-        placeholderData: keepPreviousData,
         refetchInterval:
             filters.paused.current || range.custom
                 ? (false as const)
-                : 30_000,
+                : refresh,
         retry: false,
-        staleTime: 25_000,
+        staleTime: refresh - 5_000,
     });
 
     const inventories = createQueries(() => ({
         queries: monitoredSelection.map((cluster) =>
             orpc.cluster.getObservabilityServices.queryOptions({
+                input: { clusterId: cluster.id },
+                ...options,
+            }),
+        ),
+    }));
+
+    // Which hostnames each service answers on; the raw host series are summed per service with it.
+    const routes = createQueries(() => ({
+        queries: monitoredSelection.map((cluster) =>
+            orpc.cluster.getHttpRoutes.queryOptions({
                 input: { clusterId: cluster.id },
                 ...options,
             }),
@@ -164,86 +199,198 @@
         return colors.get(name) ?? seriesColor(name);
     }
 
+    // Only services with an ingress hostname have traffic, so only they can be filtered on.
+    const routedServices = $derived(
+        monitoredSelection.flatMap((cluster, index) =>
+            (routes[index]?.data ?? []).map((route) => ({
+                ...route,
+                id: route.serviceId,
+                name: serviceName(route.serviceId),
+                cluster,
+            })),
+        ),
+    );
+
+    // An ID in the URL that no longer has a hostname is ignored rather than emptying the page.
+    const serviceFilter = $derived(
+        filters.services.current.filter((id) =>
+            routedServices.some((service) => service.id === id),
+        ),
+    );
+
+    const requests = $derived(
+        monitoredSelection.flatMap((cluster) =>
+            httpTrafficMetricNames.map((name): MetricRequest => ({
+                clusterId: cluster.id,
+                name,
+                range: range.value,
+            })),
+        ),
+    );
+
+    // Only the newest samples are fetched; the series live in the browser's metric store.
+    const charts = createQueries(() => ({
+        queries: requests.map((request) => ({
+            ...metricQueryOptions(request),
+            ...options,
+        })),
+    }));
+
+    const stored = useMetricSeries(() =>
+        charts.flatMap((query) =>
+            query.data ? [query.data.window] : [],
+        ),
+    );
+
+    type HostMetric = (typeof httpTrafficMetricNames)[number];
+
+    function chartQuery(clusterIndex: number, name: HostMetric) {
+        return charts[
+            clusterIndex * httpTrafficMetricNames.length +
+                httpTrafficMetricNames.indexOf(name)
+        ];
+    }
+
+    /** One selected cluster's traffic, scoped to the service filter and summed per service once. */
     type Scope = {
         cluster: (typeof clusters)[number];
-        /** Undefined charts every service with a hostname. */
-        serviceIds: string[] | undefined;
+        hosts: { serviceId: string; hosts: string[] }[];
+        start: number;
+        step: number;
+        requests: Map<string, MetricPoint[]>;
+        errors: Map<string, MetricPoint[]>;
+        bytes: Map<string, MetricPoint[]>;
+        /** Each service's `le` buckets, so its quantile covers all of its hosts together. */
+        buckets: Map<string, MetricSeries[]>;
+        statuses: Map<string, MetricPoint[]>;
+        /** P50, P95 and P99 over every host in scope. */
+        latency: MetricPoint[][];
     };
+
+    const quantiles = [
+        ["p50", 0.5, "var(--chart-1)"],
+        ["p95", 0.95, "var(--chart-3)"],
+        ["p99", 0.99, "var(--chart-5)"],
+    ] as const;
 
     // A service filter only scopes the clusters it has services in; the others are left out.
     const scopes = $derived(
         monitoredSelection.flatMap((cluster, index): Scope[] => {
-            if (!filters.services.current.length)
-                return [{ cluster, serviceIds: undefined }];
+            const all = routes[index]?.data ?? [];
 
-            const ids = (inventories[index]?.data ?? []).flatMap(
-                (service) =>
-                    filters.services.current.includes(service.id)
-                        ? [service.id]
-                        : [],
-            );
+            const hosts = serviceFilter.length
+                ? all.filter((route) =>
+                      serviceFilter.includes(route.serviceId),
+                  )
+                : all;
 
-            return ids.length ? [{ cluster, serviceIds: ids }] : [];
+            if (serviceFilter.length && !hosts.length) return [];
+            const owners = hostOwners(hosts);
+
+            const raw = (name: HostMetric) =>
+                stored.current.get(
+                    chartQuery(index, name)?.data?.window ?? "",
+                ) ?? [];
+
+            const status = raw("httpHostStatus");
+            const buckets = byService(raw("httpHostBuckets"), owners);
+
+            return [
+                {
+                    cluster,
+                    hosts,
+                    start:
+                        chartQuery(index, "httpHostStatus")?.data
+                            ?.start ?? 0,
+                    step:
+                        chartQuery(index, "httpHostStatus")?.data
+                            ?.step ?? 0,
+                    requests: perService(status, owners),
+                    errors: perService(
+                        status.filter(
+                            (item) => item.statusClass === "5xx",
+                        ),
+                        owners,
+                    ),
+                    bytes: perService(raw("httpHostBytes"), owners),
+                    buckets,
+                    statuses: perStatus(
+                        [
+                            ...byService(status, owners).values(),
+                        ].flat(),
+                    ),
+                    latency: quantilePoints(
+                        [...buckets.values()].flat(),
+                        quantiles.map(([, quantile]) => quantile),
+                    ),
+                },
+            ];
         }),
     );
 
-    const charts = createQueries(() => ({
-        queries: scopes.flatMap(({ cluster, serviceIds }) =>
-            httpTrafficMetricNames.map((name) =>
-                orpc.cluster.getObservabilityMetric.queryOptions({
-                    input: {
-                        clusterId: cluster.id,
-                        name,
-                        range: range.value,
-                        serviceIds,
-                    },
-                    select: unpackMetric,
-                    ...options,
-                }),
-            ),
-        ),
-    }));
-
-    const summaries = createQueries(() => ({
-        queries: scopes.map(({ cluster, serviceIds }) =>
-            // Streams each part as it finishes; every chunk replaces the cached summary.
-            orpc.cluster.getHttpSummary.liveOptions({
-                input: {
-                    clusterId: cluster.id,
-                    range: range.value,
-                    serviceIds,
-                },
-                ...options,
-            }),
-        ),
-    }));
-
-    function chartQuery(scopeIndex: number, name: HttpMetricName) {
-        return charts[
-            scopeIndex * httpTrafficMetricNames.length +
-                httpTrafficMetricNames.findIndex(
-                    (item) => item === name,
-                )
-        ];
-    }
-
     const multiCluster = $derived(scopes.length > 1);
 
-    function serviceChart(name: HttpMetricName): ChartSeries[] {
-        return scopes.flatMap(({ cluster }, index) =>
-            (chartQuery(index, name)?.data?.series ?? []).map(
-                (series) => ({
-                    key: `${cluster.id}:${name}:${series.serviceId}`,
-                    machineKey: `${cluster.id}:${series.serviceId}`,
-                    label: multiCluster
-                        ? `${cluster.name} / ${serviceName(series.serviceId)}`
-                        : serviceName(series.serviceId),
-                    color: serviceColor(series.serviceId),
-                    points: series.points,
-                }),
-            ),
-        );
+    function serviceSeries(
+        scope: Scope,
+        name: string,
+        points: Map<string, ChartSeries["points"]>,
+    ): ChartSeries[] {
+        return [...points].map(([serviceId, values]) => ({
+            key: `${scope.cluster.id}:${name}:${serviceId}`,
+            machineKey: `${scope.cluster.id}:${serviceId}`,
+            label: multiCluster
+                ? `${scope.cluster.name} / ${serviceName(serviceId)}`
+                : serviceName(serviceId),
+            color: serviceColor(serviceId),
+            points: values,
+        }));
     }
+
+    /** Every cluster's series on one grid, so the overview's totals add clusters scraped at different intervals. */
+    function sharedSeries(
+        name: string,
+        pick: (scope: Scope) => Map<string, ChartSeries["points"]>,
+    ): ChartSeries[] {
+        const series = scopes.flatMap((scope) =>
+            serviceSeries(scope, name, pick(scope)).map((chart) => ({
+                chart,
+                step: scope.step,
+            })),
+        );
+
+        const grid = onSharedGrid(
+            series.map((item) => item.chart.points),
+            series.map((item) => item.step),
+        );
+
+        return series.map(({ chart }, index) => ({
+            ...chart,
+            points: grid[index] ?? [],
+        }));
+    }
+
+    const requestCharts = $derived(
+        sharedSeries("requests", (scope) => scope.requests),
+    );
+
+    const bandwidthCharts = $derived(
+        sharedSeries("bandwidth", (scope) => scope.bytes),
+    );
+
+    const latencyCharts = $derived(
+        scopes.flatMap((scope) =>
+            serviceSeries(
+                scope,
+                "latency",
+                new Map(
+                    [...scope.buckets].map(([serviceId, buckets]) => [
+                        serviceId,
+                        quantilePoints(buckets, [0.95])[0] ?? [],
+                    ]),
+                ),
+            ),
+        ),
+    );
 
     const statusColors = new Map([
         ["1xx", "var(--muted-foreground)"],
@@ -253,29 +400,47 @@
         ["5xx", "var(--destructive)"],
     ]);
 
-    const statusChart = $derived(
-        scopes.flatMap(({ cluster }, index) =>
-            (chartQuery(index, "httpStatus")?.data?.series ?? [])
-                .toSorted((a, b) =>
-                    (a.statusClass ?? "").localeCompare(
-                        b.statusClass ?? "",
-                    ),
-                )
-                .map((series) => {
-                    const status = series.statusClass ?? "other";
+    // Status classes are summed across clusters, keyed by class so the overview can pick 4xx and 5xx.
+    const statusChart = $derived.by(() => {
+        const parts = scopes.flatMap((scope) =>
+            [...scope.statuses].map(([status, points]) => ({
+                status,
+                points,
+                step: scope.step,
+            })),
+        );
 
-                    return {
-                        key: `${cluster.id}:status:${status}`,
-                        label: multiCluster
-                            ? `${cluster.name} / ${status}`
-                            : status,
-                        color:
-                            statusColors.get(status) ??
-                            "var(--muted-foreground)",
-                        points: series.points,
-                    };
-                }),
-        ),
+        const aligned = onSharedGrid(
+            parts.map((part) => part.points),
+            parts.map((part) => part.step),
+        );
+
+        return [...statusColors].flatMap(([status, color]) => {
+            const points = sumPoints(
+                aligned.filter(
+                    (_, index) => parts[index]?.status === status,
+                ),
+            );
+
+            return points.length
+                ? [{ key: status, label: status, color, points }]
+                : [];
+        });
+    });
+
+    // Each cluster's buckets give its own quantile; across clusters the slowest one is the honest figure.
+    const percentiles = $derived(
+        quantiles.map(([key, , color], index) => ({
+            key,
+            label: key,
+            color,
+            points: maxPoints(
+                onSharedGrid(
+                    scopes.map((scope) => scope.latency[index] ?? []),
+                    scopes.map((scope) => scope.step),
+                ),
+            ),
+        })),
     );
 
     const loadedCharts = $derived(
@@ -290,16 +455,17 @@
         Math.max(...loadedCharts.map((item) => item.end), 0),
     );
 
+    const step = $derived(
+        Math.max(...loadedCharts.map((item) => item.step), 0),
+    );
+
     const statuses = $derived(
-        scopes.map(({ cluster }, index) => ({
+        monitoredSelection.map((cluster, index) => ({
             cluster,
-            // Charts answer on their own, so the page can open before the summary finishes.
-            status:
-                summaries[index]?.data?.status ??
-                chartQuery(index, "httpRequests")?.data?.status,
+            status: chartQuery(index, "httpHostStatus")?.data?.status,
             error:
-                summaries[index]?.error ??
-                chartQuery(index, "httpRequests")?.error,
+                routes[index]?.error ??
+                chartQuery(index, "httpHostStatus")?.error,
         })),
     );
 
@@ -311,6 +477,24 @@
         charts.some((item) => item.isPending),
     );
 
+    // Visitor breakdowns come from access-log counters, so they stay a server query per cluster.
+    const summaries = createQueries(() => ({
+        queries: scopes.map((scope) =>
+            orpc.cluster.getHttpSummary.queryOptions({
+                input: {
+                    clusterId: scope.cluster.id,
+                    range: range.value,
+                    serviceIds: serviceFilter.length
+                        ? scope.hosts.map((route) => route.serviceId)
+                        : undefined,
+                },
+                ...options,
+                // A new filter keeps the old breakdowns on screen until its own arrive.
+                placeholderData: keepPreviousData,
+            }),
+        ),
+    }));
+
     const fetching = $derived(
         [...charts, ...summaries].some((item) => item.isFetching),
     );
@@ -318,38 +502,52 @@
     // Show the skeleton only for the initial request; refetches keep everything mounted.
     const pending = $derived(
         list.isPending ||
-            inventories.some((item) => item.isPending) ||
+            [...inventories, ...routes].some(
+                (item) => item.isPending,
+            ) ||
             (!statuses.some((item) => item.status) &&
-                [...summaries, ...charts].some(
-                    (item) => item.isPending,
-                )),
+                charts.some((item) => item.isPending)),
     );
 
-    /**
-     * Whether a part of the summary is still on its way for any selected cluster. A stream that
-     * stopped (failed or timed out) keeps its last snapshot, whose pending parts never arrive.
-     */
-    function loading(part: HttpSummaryPart) {
-        return summaries.some(
-            (item) =>
-                item.isPending ||
-                (item.isFetching &&
-                    item.data?.pending.includes(part)),
-        );
-    }
-
+    // Range totals are worked out from the stored series: Σ rate × step, and bucket totals for P95.
     const rows = $derived(
         scopes
-            .flatMap(({ cluster }, index) =>
-                (summaries[index]?.data?.services ?? []).map(
-                    (service) => ({
-                        ...service,
-                        key: `${cluster.id}:${service.serviceId}`,
-                        cluster,
-                        name: serviceName(service.serviceId),
-                        color: serviceColor(service.serviceId),
-                    }),
-                ),
+            .flatMap((scope) =>
+                scope.hosts.map((route) => ({
+                    key: `${scope.cluster.id}:${route.serviceId}`,
+                    serviceId: route.serviceId,
+                    hosts: route.hosts,
+                    cluster: scope.cluster,
+                    name: serviceName(route.serviceId),
+                    color: serviceColor(route.serviceId),
+                    requests: Math.round(
+                        rateTotal(
+                            scope.requests.get(route.serviceId) ?? [],
+                            scope.start,
+                            scope.step,
+                        ) ?? 0,
+                    ),
+                    errors: Math.round(
+                        rateTotal(
+                            scope.errors.get(route.serviceId) ?? [],
+                            scope.start,
+                            scope.step,
+                        ) ?? 0,
+                    ),
+                    bytes: Math.round(
+                        rateTotal(
+                            scope.bytes.get(route.serviceId) ?? [],
+                            scope.start,
+                            scope.step,
+                        ) ?? 0,
+                    ),
+                    latency: rangeQuantile(
+                        scope.buckets.get(route.serviceId) ?? [],
+                        0.95,
+                        scope.start,
+                        scope.step,
+                    ),
+                })),
             )
             .toSorted(
                 (a, b) =>
@@ -358,24 +556,33 @@
             ),
     );
 
-    const totals = $derived({
-        requests: rows.reduce((sum, row) => sum + row.requests, 0),
-        errors: rows.reduce((sum, row) => sum + row.errors, 0),
-        bytes: rows.reduce((sum, row) => sum + row.bytes, 0),
-        // P95s cannot be combined across clusters; the slowest one is the honest figure.
-        latency: summaries.reduce<number | null>(
-            (slowest, item) =>
-                item.data?.latency == null
-                    ? slowest
-                    : Math.max(slowest ?? 0, item.data.latency),
-            null,
-        ),
-    });
+    const totals = $derived(
+        chartsLoading
+            ? { requests: null, errors: null, bytes: null }
+            : {
+                  requests: rows.reduce(
+                      (sum, row) => sum + row.requests,
+                      0,
+                  ),
+                  errors: rows.reduce(
+                      (sum, row) => sum + row.errors,
+                      0,
+                  ),
+                  bytes: rows.reduce(
+                      (sum, row) => sum + row.bytes,
+                      0,
+                  ),
+              },
+    );
 
     const visitors = $derived(
         summaries.flatMap((item) =>
             item.data?.visitors ? [item.data.visitors] : [],
         ),
+    );
+
+    const visitorsLoading = $derived(
+        summaries.some((item) => item.isPending),
     );
 
     // Clusters configured before visitor counting have no visitor table until re-initialized.
@@ -444,36 +651,8 @@
 
     let hovered = $state("");
 
-    const chartGrid = $derived([
-        {
-            title: "Requests per second",
-            series: serviceChart("httpRequests"),
-            unit: "requests" as const,
-            legend: false,
-        },
-        {
-            title: "Responses by status",
-            series: statusChart,
-            unit: "requests" as const,
-            // Service charts share the services table's colors; status classes need their own key.
-            legend: true,
-        },
-        {
-            title: "P95 latency",
-            series: serviceChart("httpLatency"),
-            unit: "duration" as const,
-            legend: false,
-        },
-        {
-            title: "Data served",
-            series: serviceChart("httpBandwidth"),
-            unit: "rate" as const,
-            legend: false,
-        },
-    ]);
-
     const filteredOut = $derived(
-        filters.services.current.length > 0 && !scopes.length,
+        serviceFilter.length > 0 && !scopes.length,
     );
 
     function toggle(ids: string[], id: string) {
@@ -491,18 +670,9 @@
 
     function toggleService(id: string) {
         void filters.set({
-            services: toggle(filters.services.current, id),
+            services: toggle(serviceFilter, id),
         });
     }
-
-    const routedServices = $derived(
-        monitoredSelection.flatMap((cluster, index) =>
-            (inventories[index]?.data ?? []).map((service) => ({
-                ...service,
-                cluster,
-            })),
-        ),
-    );
 
     useHeaderActions(toolbar);
 </script>
@@ -560,8 +730,8 @@
                         size: "sm",
                     })}
                 >
-                    Services: {filters.services.current.length
-                        ? `${filters.services.current.length} selected`
+                    Services: {serviceFilter.length
+                        ? `${serviceFilter.length} selected`
                         : "All"}<ChevronDown class="ml-2 size-4" />
                 </PopoverTrigger>
                 <PopoverContent
@@ -576,7 +746,7 @@
                         >
                             Filter services
                         </p>
-                        {#if filters.services.current.length}
+                        {#if serviceFilter.length}
                             <Button
                                 variant="ghost"
                                 size="xs"
@@ -595,7 +765,7 @@
                                 class="flex cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-sm hover:bg-muted"
                             >
                                 <Checkbox
-                                    checked={filters.services.current.includes(
+                                    checked={serviceFilter.includes(
                                         service.id,
                                     )}
                                     onCheckedChange={() =>
@@ -626,30 +796,27 @@
     </div>
 {/snippet}
 
-{#snippet stat(
+{#snippet breakdown(
+    rows: ReturnType<typeof merge>,
     label: string,
-    value: string,
-    detail: string,
-    waiting: boolean,
+    Chart: typeof HttpBreakdownBar,
 )}
-    <div class="min-w-0 space-y-1 px-5 py-4">
-        <p class="text-xs text-muted-foreground">{label}</p>
-        <Skeleton loading={waiting} label={`Loading ${label}`}>
-            <p class="truncate text-2xl font-semibold tabular-nums">
-                {value}
-            </p>
-            <p class="truncate text-xs text-muted-foreground">
-                {detail}
-            </p>
+    {#if visitorsLoading && !recordingVisitors}
+        <Skeleton loading label="Loading visitors">
+            <div skullet-block class="h-40">Loading visitors</div>
         </Skeleton>
-    </div>
-{/snippet}
-
-{#snippet visitorsUnavailable()}
-    <p class="text-sm text-muted-foreground">
-        Re-initialize monitoring on this cluster to record where
-        requests come from.
-    </p>
+    {:else if !recordingVisitors}
+        <p class="text-sm text-muted-foreground">
+            Re-initialize monitoring on this cluster to record where
+            requests come from.
+        </p>
+    {:else if rows.length}
+        <Chart {label} {rows} />
+    {:else}
+        <p class="text-sm text-muted-foreground">
+            No requests in this range.
+        </p>
+    {/if}
 {/snippet}
 
 <div class="min-w-0 w-full space-y-4 py-4 sm:space-y-6 sm:py-6">
@@ -721,23 +888,30 @@
     {#if pending}
         <Skeleton loading label="Loading HTTP traffic">
             <div class="space-y-4 sm:space-y-6">
-                <div skullet-block class="h-28 rounded-2xl">
-                    Loading summary
-                </div>
-                <div class="grid gap-4 lg:grid-cols-2">
-                    <div skullet-block class="h-64 rounded-2xl">
-                        Loading countries
-                    </div>
-                    <div skullet-block class="h-64 rounded-2xl">
-                        Loading clients
-                    </div>
-                </div>
-                <div class="grid gap-4 lg:grid-cols-2">
-                    {#each chartGrid as item (item.title)}<div
+                <div
+                    class="grid gap-1 sm:grid-cols-2 xl:grid-cols-[1fr_2fr_2fr_1fr]"
+                >
+                    {#each { length: 8 }, index (index)}<div
                             skullet-block
                             class="h-64 rounded-2xl"
                         >
-                            Loading {item.title}
+                            Loading gauge
+                        </div>{/each}
+                </div>
+                <div class="grid gap-1 sm:grid-cols-2 xl:grid-cols-4">
+                    {#each { length: 4 }, index (index)}<div
+                            skullet-block
+                            class="h-48 rounded-2xl"
+                        >
+                            Loading chart
+                        </div>{/each}
+                </div>
+                <div class="grid gap-4 lg:grid-cols-3">
+                    {#each ["countries", "clients", "HTTP versions"] as item (item)}<div
+                            skullet-block
+                            class="h-56 rounded-2xl"
+                        >
+                            Loading {item}
                         </div>{/each}
                 </div>
                 <div skullet-block class="h-72 rounded-2xl">
@@ -777,65 +951,31 @@
             </Button>
         </Empty>
     {:else if charting}
-        <Frame>
-            <FramePanel class="grid grid-cols-2 p-0 lg:grid-cols-4">
-                {@render stat(
-                    "Requests",
-                    count(totals.requests),
-                    `${rows.filter((row) => row.requests > 0).length} of ${rows.length} services with traffic`,
-                    loading("services"),
-                )}
-                {@render stat(
-                    "Server errors",
-                    totals.requests
-                        ? percent(
-                              (100 * totals.errors) / totals.requests,
-                          )
-                        : "—",
-                    `${count(totals.errors)} 5xx responses`,
-                    loading("services"),
-                )}
-                {@render stat(
-                    "P95 latency",
-                    duration(totals.latency),
-                    multiCluster
-                        ? "Slowest selected cluster"
-                        : "Across all requests",
-                    loading("latency"),
-                )}
-                {@render stat(
-                    "Data served",
-                    bytes(totals.bytes),
-                    "Response bodies",
-                    loading("services"),
-                )}
-            </FramePanel>
-        </Frame>
+        <HttpOverview
+            requests={requestCharts}
+            latency={latencyCharts}
+            bandwidth={bandwidthCharts}
+            status={statusChart}
+            {percentiles}
+            {start}
+            {end}
+            {step}
+            loading={chartsLoading}
+            {totals}
+            bind:hovered
+        />
 
-        <div class="grid gap-4 lg:grid-cols-2">
+        <div class="grid gap-4 lg:grid-cols-3">
             <Frame class="min-w-0">
                 <FrameHeader>
                     <FrameTitle>Countries</FrameTitle>
                 </FrameHeader>
                 <FramePanel class="min-w-0 flex-1">
-                    {#if loading("visitors") && !recordingVisitors}
-                        <Skeleton loading label="Loading visitors">
-                            <div skullet-block class="h-40">
-                                Loading visitors
-                            </div>
-                        </Skeleton>
-                    {:else if !recordingVisitors}
-                        {@render visitorsUnavailable()}
-                    {:else if countries.length}
-                        <HttpBreakdownPie
-                            label="Requests by country"
-                            rows={countries}
-                        />
-                    {:else}
-                        <p class="text-sm text-muted-foreground">
-                            No requests in this range.
-                        </p>
-                    {/if}
+                    {@render breakdown(
+                        countries,
+                        "Requests by country",
+                        HttpBreakdownPie,
+                    )}
                 </FramePanel>
                 <p class="px-5 py-3 text-xs text-muted-foreground">
                     IP geolocation by <a
@@ -853,105 +993,34 @@
                 <FrameHeader>
                     <FrameTitle>Clients</FrameTitle>
                 </FrameHeader>
-                <FramePanel class="min-w-0 space-y-6">
-                    {#if loading("visitors") && !recordingVisitors}
-                        <Skeleton loading label="Loading visitors">
-                            <div skullet-block class="h-40">
-                                Loading visitors
-                            </div>
-                        </Skeleton>
-                    {:else if !recordingVisitors}
-                        {@render visitorsUnavailable()}
-                    {:else if clients.length}
-                        <div class="space-y-3">
-                            <p
-                                class="text-xs font-medium text-muted-foreground"
-                            >
-                                Client type
-                            </p>
-                            <HttpBreakdownBar
-                                label="Requests by client type"
-                                rows={clients}
-                            />
-                        </div>
-                        <div class="space-y-3">
-                            <p
-                                class="text-xs font-medium text-muted-foreground"
-                            >
-                                HTTP version
-                            </p>
-                            <HttpBreakdownBar
-                                label="Requests by HTTP version"
-                                rows={protocols}
-                            />
-                        </div>
-                    {:else}
-                        <p class="text-sm text-muted-foreground">
-                            No requests in this range.
-                        </p>
-                    {/if}
+                <FramePanel class="min-w-0 flex-1">
+                    {@render breakdown(
+                        clients,
+                        "Requests by client type",
+                        HttpBreakdownBar,
+                    )}
                 </FramePanel>
             </Frame>
-        </div>
-
-        <div class="grid gap-4 lg:grid-cols-2">
-            {#each chartGrid as item (item.title)}<Frame
-                    class="min-w-0"
-                >
-                    <FrameHeader>
-                        <FrameTitle>{item.title}</FrameTitle>
-                    </FrameHeader><FramePanel class="min-w-0 p-4">
-                        {#if item.legend}
-                            <!-- Status lines belong to no service, so hovering a service must not dim them. -->
-                            <MetricChart
-                                series={item.series}
-                                {start}
-                                {end}
-                                unit={item.unit}
-                                loading={chartsLoading}
-                            />
-                        {:else}
-                            <MetricChart
-                                series={item.series}
-                                {start}
-                                {end}
-                                unit={item.unit}
-                                loading={chartsLoading}
-                                bind:hoveredMachine={hovered}
-                            />
-                        {/if}
-                        {#if item.legend}
-                            <div
-                                class="mt-3 flex flex-wrap gap-x-4 gap-y-2"
-                            >
-                                {#each item.series as series (series.key)}
-                                    <span
-                                        class="flex items-center gap-2 text-xs"
-                                    >
-                                        <span
-                                            class="size-2 rounded-full"
-                                            style:background={series.color}
-                                            aria-hidden="true"
-                                        ></span>
-                                        {series.label}
-                                    </span>
-                                {/each}
-                            </div>
-                        {/if}
-                    </FramePanel>
-                </Frame>{/each}
+            <Frame class="min-w-0">
+                <FrameHeader>
+                    <FrameTitle>HTTP version</FrameTitle>
+                </FrameHeader>
+                <FramePanel class="min-w-0 flex-1">
+                    {@render breakdown(
+                        protocols,
+                        "Requests by HTTP version",
+                        HttpBreakdownBar,
+                    )}
+                </FramePanel>
+            </Frame>
         </div>
 
         <Frame class="min-w-0">
             <FrameHeader>
                 <FrameTitle>Services</FrameTitle>
-                <FrameDescription>
-                    Totals for the selected range. Select a service to
-                    filter the page.
-                </FrameDescription>
             </FrameHeader>
             <FramePanel class="min-w-0 overflow-x-auto p-0">
-                {#if loading("services") && !rows.length}
+                {#if chartsLoading && !rows.length}
                     <Skeleton loading label="Loading services">
                         <div skullet-block class="h-48">
                             Loading services
@@ -964,6 +1033,11 @@
                                 <TableHead>Service</TableHead>
                                 <TableHead class="text-right">
                                     Requests
+                                </TableHead>
+                                <TableHead class="w-28">
+                                    <span class="sr-only">
+                                        Requests over time
+                                    </span>
                                 </TableHead>
                                 <TableHead class="text-right">
                                     5xx
@@ -979,7 +1053,7 @@
                         <TableBody>
                             {#each rows as row (row.key)}
                                 {@const active =
-                                    filters.services.current.includes(
+                                    serviceFilter.includes(
                                         row.serviceId,
                                     )}
                                 <TableRow
@@ -1032,6 +1106,21 @@
                                         class="text-right tabular-nums"
                                     >
                                         {count(row.requests)}
+                                    </TableCell>
+                                    <TableCell class="w-28">
+                                        <MetricChart
+                                            compact
+                                            class="h-6 w-24"
+                                            series={requestCharts.filter(
+                                                (series) =>
+                                                    series.machineKey ===
+                                                    row.key,
+                                            )}
+                                            unit="requests"
+                                            {start}
+                                            {end}
+                                            loading={chartsLoading}
+                                        />
                                     </TableCell>
                                     <TableCell
                                         class="text-right tabular-nums {row.errors

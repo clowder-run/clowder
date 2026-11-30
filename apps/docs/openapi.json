@@ -127,6 +127,13 @@
                                                 "type": "integer",
                                                 "minimum": 1,
                                                 "maximum": 365
+                                            },
+                                            "scrapeIntervalSeconds": {
+                                                "enum": [
+                                                    15,
+                                                    30
+                                                ],
+                                                "type": "number"
                                             }
                                         },
                                         "required": [
@@ -219,6 +226,13 @@
                                                 "type": "integer",
                                                 "minimum": 1,
                                                 "maximum": 365
+                                            },
+                                            "scrapeIntervalSeconds": {
+                                                "enum": [
+                                                    15,
+                                                    30
+                                                ],
+                                                "type": "number"
                                             }
                                         },
                                         "required": [
@@ -265,6 +279,44 @@
                                 "required": [
                                     "clusterId",
                                     "retentionDays"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
+        "/cluster/updateScrapeInterval": {
+            "post": {
+                "operationId": "cluster.updateScrapeInterval",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "clusterId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "scrapeIntervalSeconds": {
+                                        "enum": [
+                                            15,
+                                            30
+                                        ],
+                                        "type": "number"
+                                    }
+                                },
+                                "required": [
+                                    "clusterId",
+                                    "scrapeIntervalSeconds"
                                 ]
                             }
                         }
@@ -702,6 +754,36 @@
                 }
             }
         },
+        "/cluster/getHttpRoutes": {
+            "post": {
+                "operationId": "cluster.getHttpRoutes",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "clusterId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    }
+                                },
+                                "required": [
+                                    "clusterId"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
         "/cluster/getObservabilityMetric": {
             "post": {
                 "operationId": "cluster.getObservabilityMetric",
@@ -719,6 +801,7 @@
                                     "name": {
                                         "enum": [
                                             "cpu",
+                                            "cpuMode",
                                             "cores",
                                             "memory",
                                             "memoryTotal",
@@ -730,6 +813,10 @@
                                             "networkOut",
                                             "diskRead",
                                             "diskWrite",
+                                            "cpuPressure",
+                                            "ioPressure",
+                                            "memoryPressure",
+                                            "load",
                                             "serviceCpu",
                                             "serviceMemory",
                                             "serviceNetworkIn",
@@ -739,10 +826,9 @@
                                             "httpLatency",
                                             "httpLatencyP50",
                                             "httpLatencyP99",
-                                            "httpRequests",
-                                            "httpStatus",
-                                            "httpLatency",
-                                            "httpBandwidth",
+                                            "httpHostStatus",
+                                            "httpHostBytes",
+                                            "httpHostBuckets",
                                             "dnsQueries",
                                             "dnsErrors",
                                             "dnsAvailability",
@@ -839,6 +925,9 @@
                                         ],
                                         "type": "number",
                                         "default": 120
+                                    },
+                                    "after": {
+                                        "type": "number"
                                     }
                                 },
                                 "required": [

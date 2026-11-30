@@ -435,7 +435,7 @@ export function createInitializeClusterHandler(
                             "UPDATE resources SET spec = $1, updated_at = now() WHERE id = $2",
                             [template, state.resourceId],
                         );
-                        await setMonitoringVersion(db, clusterId, MONITORING_VERSION);
+                        await setMonitoringVersion(db, clusterId, MONITORING_VERSION, config);
 
                         // Clowder never restarts ingress on its own; the Ingress card warns too.
                         if (reconciling && deployedVersion < RENAMED_MONITORING_VERSION)

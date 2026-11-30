@@ -22,6 +22,7 @@ import { machinesRouter } from "./machines";
 import { metricsRouter } from "./metrics";
 import { observabilityRouter } from "./observability";
 import { provisioningRouter, provisioningStatus } from "./provisioning";
+import { scrapeIntervalOf } from "@clowder/workflows/scrape-interval";
 
 const clusterInput = v.object({
     clusterId: v.pipe(v.string(), v.uuid()),
@@ -217,6 +218,9 @@ export const clusterRouter = {
                 ...item,
                 settingUp: provisioning !== null,
                 retentionDays: initializationConfiguration?.retentionDays ?? null,
+                scrapeIntervalSeconds: initializationConfiguration
+                    ? scrapeIntervalOf(initializationConfiguration)
+                    : null,
                 diagnostics,
                 // shortcut: always true since roles were removed; drop it once the cluster page stops reading it.
                 canInitialize: true,

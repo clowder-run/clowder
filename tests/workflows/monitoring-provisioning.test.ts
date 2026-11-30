@@ -267,13 +267,17 @@ describe("monitoring provisioning (PostgreSQL)", () => {
         expect(await getMonitoringVersion(db, clusterId)).toBe(0);
         expect(await outdated()).toEqual([{ clusterId }]);
 
-        await setMonitoringVersion(db, clusterId, 1);
+        await setMonitoringVersion(db, clusterId, 1, config);
         expect(await outdated()).toEqual([{ clusterId }]);
 
         // Current or newer: an older worker never rolls it back.
-        await setMonitoringVersion(db, clusterId, 2);
+        await setMonitoringVersion(db, clusterId, 2, config);
         expect(await outdated()).toEqual([]);
-        await setMonitoringVersion(db, clusterId, 3);
+        await setMonitoringVersion(db, clusterId, 3, config);
         expect(await outdated()).toEqual([]);
+
+        // A configuration saved while the worker deployed the old one leaves the version alone.
+        await setMonitoringVersion(db, clusterId, 1, { ...config, scrapeIntervalSeconds: 15 });
+        expect(await getMonitoringVersion(db, clusterId)).toBe(3);
     });
 });

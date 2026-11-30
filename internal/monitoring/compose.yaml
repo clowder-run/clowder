@@ -75,6 +75,7 @@ services:
             GREPTIME_PASSWORD: "${GREPTIME_PASSWORD:?rendered by InitializeCluster}"
             SIDECAR_TOKEN: "${SIDECAR_TOKEN:?rendered by InitializeCluster}"
             RETENTION_DAYS: "${RETENTION_DAYS:-14}"
+            SCRAPE_INTERVAL: "${SCRAPE_INTERVAL:-30s}"
             # The systemd and logind collectors talk to the host's D-Bus through the rootfs mount.
             DBUS_SYSTEM_BUS_ADDRESS: "unix:path=/rootfs/run/dbus/system_bus_socket"
 
@@ -207,7 +208,7 @@ configs:
                 prometheus.exporter.unix.host.targets,
                 prometheus.exporter.unix.host_network.targets,
               )
-              scrape_interval = "30s"
+              scrape_interval = sys.env("SCRAPE_INTERVAL")
 
               forward_to = [
                 prometheus.remote_write.greptime.receiver,
@@ -249,7 +250,7 @@ configs:
 
             prometheus.scrape "containers" {
               targets         = prometheus.exporter.cadvisor.docker.targets
-              scrape_interval = "30s"
+              scrape_interval = sys.env("SCRAPE_INTERVAL")
 
               forward_to = [
                 prometheus.remote_write.greptime.receiver,
@@ -292,7 +293,7 @@ configs:
 
             prometheus.scrape "exporters" {
               targets         = discovery.relabel.exporters.output
-              scrape_interval = "30s"
+              scrape_interval = sys.env("SCRAPE_INTERVAL")
 
               forward_to = [
                 prometheus.remote_write.greptime.receiver,
@@ -313,7 +314,7 @@ configs:
             prometheus.scrape "uncloud" {
               targets         = [{"__address__" = sys.env("UNCLOUD_MACHINE_ID") + ".m.sidecar.internal:80"}]
               metrics_path    = "/ucinternal/metrics"
-              scrape_interval = "30s"
+              scrape_interval = sys.env("SCRAPE_INTERVAL")
               bearer_token    = sys.env("SIDECAR_TOKEN")
 
               forward_to = [
@@ -346,7 +347,7 @@ configs:
 
             prometheus.scrape "probes" {
               targets         = prometheus.exporter.blackbox.probes.targets
-              scrape_interval = "30s"
+              scrape_interval = sys.env("SCRAPE_INTERVAL")
 
               forward_to = [
                 prometheus.remote_write.greptime.receiver,
@@ -616,7 +617,7 @@ configs:
             // stage.metrics series are exposed on Alloy's own /metrics endpoint.
             prometheus.scrape "visitors" {
               targets         = [{"__address__" = "127.0.0.1:12345"}]
-              scrape_interval = "30s"
+              scrape_interval = sys.env("SCRAPE_INTERVAL")
 
               forward_to = [
                 prometheus.relabel.visitors.receiver,

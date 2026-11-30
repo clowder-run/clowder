@@ -105,6 +105,8 @@ async function queryTargets(db: Database, clusterId: string, ids?: string[]) {
          WHERE p.cluster_id = $1
            AND p.is_internal IS NOT TRUE
            AND r.type IN ('compose', 'database', 'bucket')
+           -- A bucket without its S3 row has no settings to expose; never fall back to its env.
+           AND (r.type <> 'bucket' OR EXISTS (SELECT 1 FROM s3_buckets b WHERE b.resource_id = r.id))
            AND ($2::uuid[] IS NULL OR r.id = ANY($2::uuid[]))
          ORDER BY p.name, r.created_at`,
         [clusterId, ids ?? null],

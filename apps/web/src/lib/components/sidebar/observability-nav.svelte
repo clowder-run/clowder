@@ -23,6 +23,7 @@
     import ArrowsLeftRight from "phosphor-svelte/lib/ArrowsLeftRightIcon";
     import Cube from "phosphor-svelte/lib/CubeIcon";
     import Globe from "phosphor-svelte/lib/GlobeIcon";
+    import HardDrives from "phosphor-svelte/lib/HardDrivesIcon";
     import Heartbeat from "phosphor-svelte/lib/HeartbeatIcon";
     import Activity from "phosphor-svelte/lib/PulseIcon";
     import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
@@ -32,6 +33,7 @@
 
     const viewIcons: Record<ObservabilityView, typeof Cube> = {
         overview: SquaresFour,
+        machines: HardDrives,
         dns: Globe,
         http: ArrowsLeftRight,
         services: Cube,

@@ -16,7 +16,6 @@ import { ago } from "../format";
 export type ClusterData = ClusterObservability & {
     id: string;
     name: string;
-    totals?: Partial<Record<MachineMetricName, MetricSeries[]>>;
 };
 
 export type Loaded<T> = { data: T | undefined; error: Error | null; isPending: boolean };
@@ -26,18 +25,13 @@ export type MetricResult = {
     end: number;
     step: number;
     series: MetricSeries[];
-    totals?: MetricSeries[];
 };
 
 /** Query `select` that rebuilds timestamped points from the packed wire format. */
-export function unpackMetric<
-    T extends { series: PackedMetricSeries[]; totals?: PackedMetricSeries[] },
->(data: T): Omit<T, "series" | "totals"> & Pick<MetricResult, "series" | "totals"> {
-    return {
-        ...data,
-        series: data.series.map(unpackSeries),
-        totals: data.totals?.map(unpackSeries),
-    };
+export function unpackMetric<T extends { series: PackedMetricSeries[] }>(
+    data: T,
+): Omit<T, "series"> & Pick<MetricResult, "series"> {
+    return { ...data, series: data.series.map(unpackSeries) };
 }
 
 /** Merge the per-procedure queries of one cluster into the shape the charts consume, so each chart fills in as its metric arrives. */
@@ -63,7 +57,6 @@ export function assembleCluster(
         machines: machines.data ?? [],
         services: services.data ?? [],
         metrics: {},
-        totals: {},
         unavailable: [
             ...(machines.error ? ["Machine inventory"] : []),
             ...(services.error ? ["Service inventory"] : []),
@@ -73,10 +66,8 @@ export function assembleCluster(
     names.forEach((name, index) => {
         const query = metrics[index];
 
-        if (query?.data) {
-            result.metrics[name] = query.data.series;
-            result.totals![name] = query.data.totals;
-        } else if (query?.error) result.unavailable.push(name);
+        if (query?.data) result.metrics[name] = query.data.series;
+        else if (query?.error) result.unavailable.push(name);
     });
 
     if (uninitialized) result.reason = "uninitialized";
@@ -135,6 +126,130 @@ export type ServiceRow = Omit<ObservabilityService, "containers"> &
         unhealthy: number;
         machines: string[];
     };
+
+/** Each machine's `name` samples, on one grid across their clusters' scrape intervals. */
+function machinePoints(machines: MachineData[], name: MachineMetricName) {
+    return onSharedGrid(
+        machines.map((machine) => metric(machine.cluster, name, machine.id)),
+        machines.map((machine) => machine.cluster.step),
+    );
+}
+
+/** A metric summed over machines, point by point. */
+export function totalPoints(machines: MachineData[], name: MachineMetricName) {
+    return sumPoints(machinePoints(machines, name));
+}
+
+export function averagePoints(machines: MachineData[], name: MachineMetricName) {
+    const totals = new Map<number, { sum: number; count: number }>();
+
+    for (const points of machinePoints(machines, name))
+        for (const point of points) {
+            const total = totals.get(point.time) ?? { sum: 0, count: 0 };
+
+            if (point.value !== null) {
+                total.sum += point.value;
+                total.count += 1;
+            }
+
+            totals.set(point.time, total);
+        }
+
+    return [...totals]
+        .sort(([a], [b]) => a - b)
+        .map(([time, { sum, count }]) => ({ time, value: count ? sum / count : null }));
+}
+
+/** `scale × used ÷ capacity` at each timestamp both have, e.g. CPU or memory percent over time. */
+export function ratioPoints(used: MetricPoint[], capacity: MetricPoint[], scale: number) {
+    const totals = new Map(capacity.map((point) => [point.time, point.value]));
+
+    return used.map((point) => {
+        const total = totals.get(point.time);
+
+        return {
+            time: point.time,
+            value: point.value !== null && total ? (scale * point.value) / total : null,
+        };
+    });
+}
+
+/**
+ * Stacks series bottom to top, giving each its [low, high] band at every timestamp. A series missing a
+ * sample counts as 0 so the stack keeps its shape; a timestamp no series reported stays a gap.
+ */
+export function stackPoints(series: MetricPoint[][]) {
+    const times = [...new Set(series.flatMap((points) => points.map((point) => point.time)))].sort(
+        (a, b) => a - b,
+    );
+
+    const reported = new Set(
+        series.flatMap((points) =>
+            points.flatMap((point) => (point.value === null ? [] : [point.time])),
+        ),
+    );
+
+    const base = new Map<number, number>();
+
+    return series.map((points) => {
+        const values = new Map(points.map((point) => [point.time, point.value]));
+
+        return times.map((time) => {
+            if (!reported.has(time)) return { time, low: null, high: null };
+
+            const low = base.get(time) ?? 0;
+            const high = low + (values.get(time) ?? 0);
+            base.set(time, high);
+
+            return { time, low, high };
+        });
+    });
+}
+
+/** The sample in effect at `time` (the last one at or before it, as the stepped lines draw it). */
+export function valueAt(points: MetricPoint[], time: number) {
+    return points.findLast((point) => point.time <= time)?.value ?? null;
+}
+
+/** Last sample minus the first one, or null without two samples. */
+export function rangeChange(points: MetricPoint[]) {
+    const values = points.flatMap((point) => (point.value === null ? [] : [point.value]));
+
+    const [first, ...rest] = values;
+    const last = rest.at(-1);
+
+    return first === undefined || last === undefined ? null : last - first;
+}
+
+export function spanText(seconds: number) {
+    if (seconds < 3600) return `${Math.round(seconds / 60)} min`;
+
+    return seconds < 172800
+        ? `${Math.round(seconds / 3600)} h`
+        : `${Math.round(seconds / 86400)} d`;
+}
+
+/** A dragged chart window in milliseconds, as the whole seconds the URL range stores. */
+export function zoomWindow(start: number, end: number) {
+    return atLeastAMinute(
+        Math.floor(Math.min(start, end) / 1000),
+        Math.ceil(Math.max(start, end) / 1000),
+    );
+}
+
+/** A range widened evenly on both sides to the API's shortest custom range, one minute. */
+export function atLeastAMinute(from: number, to: number) {
+    const missing = Math.max(0, 60 - (to - from));
+
+    return { from: from - Math.floor(missing / 2), to: to + Math.ceil(missing / 2) };
+}
+
+/** Splits a formatted value like "11.1 MiB/s" or "20.8%" into its number and unit. */
+export function splitUnit(text: string) {
+    const [, number = text, unit = ""] = /^(.*?)\s*([^\d\s.,—-]*)$/.exec(text) ?? [];
+
+    return { number, unit };
+}
 
 export function percent(value: number | null | undefined) {
     return value == null
@@ -223,6 +338,85 @@ export function duration(seconds: number | null | undefined) {
         : `${seconds.toLocaleString(undefined, { maximumFractionDigits: 2 })} s`;
 }
 
+/**
+ * A per-second rate's total over the range from `start` (seconds), as Σ rate × the time each
+ * sample covers: the step before it, cut at `start` and at the previous sample (the newest one
+ * trails the grid by less than a step). Close to the counter's increase, without asking the
+ * server for it. Null without any sample.
+ */
+export function rateTotal(points: MetricPoint[], start: number, step: number) {
+    let total: number | null = null;
+    let covered = start * 1000;
+
+    for (const point of points) {
+        const from = Math.max(covered, point.time - step * 1000);
+
+        if (point.value !== null && point.time > from)
+            total = (total ?? 0) + (point.value * (point.time - from)) / 1000;
+        covered = Math.max(covered, point.time);
+    }
+
+    return total;
+}
+
+/**
+ * Series stepped `steps[i]` seconds apart (clusters scrape at different intervals) on one grid:
+ * every time any of them has, each reading its sample in effect then, never one a step old. Added
+ * or compared point by point, a slower cluster then counts at the faster one's timestamps too.
+ */
+export function onSharedGrid(series: MetricPoint[][], steps: number[]): MetricPoint[][] {
+    const times = [...new Set(series.flat().map((point) => point.time))].sort((a, b) => a - b);
+
+    return series.map((points, index) => {
+        const step = (steps[index] ?? 0) * 1000;
+        let at = -1;
+
+        return times.flatMap((time) => {
+            while ((points[at + 1]?.time ?? Infinity) <= time) at++;
+            const point = points[at];
+
+            return point && time - point.time < step ? [{ time, value: point.value }] : [];
+        });
+    });
+}
+
+/** Point-wise maximum, e.g. the slowest of several clusters' latencies; gaps as in sumPoints. */
+export function maxPoints(series: (MetricPoint[] | undefined)[]): MetricPoint[] {
+    const peaks = new Map<number, number | null>();
+
+    for (const points of series)
+        for (const point of points ?? [])
+            peaks.set(
+                point.time,
+                point.value === null
+                    ? (peaks.get(point.time) ?? null)
+                    : Math.max(peaks.get(point.time) ?? -Infinity, point.value),
+            );
+
+    return [...peaks].sort(([a], [b]) => a - b).map(([time, value]) => ({ time, value }));
+}
+
+/**
+ * `part` on `total`'s timestamps. A status class with no responses has no series at all, so it
+ * reads 0 wherever the total has traffic instead of a gap.
+ */
+export function partPoints(part: MetricPoint[] | undefined, total: MetricPoint[]): MetricPoint[] {
+    const values = new Map((part ?? []).map((point) => [point.time, point.value]));
+
+    return total.map(({ time, value }) => ({
+        time,
+        value: values.get(time) ?? (value === null ? null : 0),
+    }));
+}
+
+/** Percent of responses that weren't 5xx. 4xx are the client's doing, so they don't count against it. */
+export function successPoints(errors: MetricPoint[] | undefined, total: MetricPoint[]) {
+    return ratioPoints(partPoints(errors, total), total, 100).map(({ time, value }) => ({
+        time,
+        value: value === null ? null : 100 - value,
+    }));
+}
+
 /** Point-wise sum; a timestamp is a gap only when no series has a sample there. */
 export function sumPoints(series: (MetricPoint[] | undefined)[]): MetricPoint[] {
     const totals = new Map<number, number | null>();
@@ -240,9 +434,9 @@ export function sumPoints(series: (MetricPoint[] | undefined)[]): MetricPoint[] 
 }
 
 /**
- * Linearly bridge short interior runs of missing samples so sparse series (p95 latency,
- * error rate on bursty traffic) still draw a line through the samples that exist. Leading
- * and trailing gaps stay gaps, and longer outages are preserved instead of papered over.
+ * Carry the last sample across short interior runs of missing samples so sparse series (p95
+ * latency, error rate on bursty traffic) still draw a stepped line through the samples that
+ * exist. Leading and trailing gaps stay gaps, and longer outages are preserved instead of papered over.
  */
 export function bridgeGaps(points: MetricPoint[], maxGapMs = 5 * 60 * 1000): MetricPoint[] {
     const filled = points.map((point) => ({ ...point }));
@@ -259,14 +453,10 @@ export function bridgeGaps(points: MetricPoint[], maxGapMs = 5 * 60 * 1000): Met
             const span = point.time - previous.time;
 
             if (index - anchor > 1 && span > 0 && span <= maxGapMs) {
-                const from = previous.value;
-
                 for (let gap = anchor + 1; gap < index; gap++) {
                     const missing = filled[gap];
 
-                    if (missing)
-                        missing.value =
-                            from + ((point.value - from) * (missing.time - previous.time)) / span;
+                    if (missing) missing.value = previous.value;
                 }
             }
         }
@@ -275,19 +465,6 @@ export function bridgeGaps(points: MetricPoint[], maxGapMs = 5 * 60 * 1000): Met
     }
 
     return filled;
-}
-
-/** Combined points of every series matching the machine, service and container ("" for host metrics; undefined matches any). */
-export function metricTotals(
-    cluster: ClusterObservability,
-    name: MachineMetricName,
-    machineId?: string,
-) {
-    return sumPoints(
-        (cluster.totals?.[name] ?? []).flatMap((series) =>
-            machineId === undefined || series.machineId === machineId ? [series.points] : [],
-        ),
-    );
 }
 
 export function metric(
@@ -424,6 +601,52 @@ export function chartSeriesRatio(
             }),
         };
     });
+}
+
+export function cpuModeSeries(machines: MachineData[], asPercent: boolean): ChartSeries[] {
+    const series = machines.flatMap((machine) =>
+        (machine.cluster.metrics.cpuMode ?? []).flatMap((item) =>
+            item.machineId === machine.id && item.mode
+                ? [{ ...item, mode: item.mode, step: machine.cluster.step }]
+                : [],
+        ),
+    );
+
+    const aligned = onSharedGrid(
+        series.map((item) => item.points),
+        series.map((item) => item.step),
+    );
+
+    const capacity = new Map(
+        totalPoints(machines, "cores").map((point) => [point.time, point.value]),
+    );
+
+    const colors = nameColors(series.map((item) => item.mode));
+
+    const order = ["user", "system", "nice", "iowait", "irq", "softirq", "steal"];
+    const rank = (mode: string) => (order.includes(mode) ? order.indexOf(mode) : order.length);
+
+    return [...colors]
+        .toSorted(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
+        .map(([mode, color]) => ({
+            key: `cpuMode:${mode}`,
+            label: mode,
+            color,
+            points: sumPoints(aligned.filter((_, index) => series[index]?.mode === mode)).map(
+                (point) => {
+                    // Samples are 100 × cores busy, like the cpu metric.
+                    const busy = point.value === null ? null : point.value / 100;
+                    const cores = capacity.get(point.time);
+
+                    if (!asPercent) return { time: point.time, value: busy };
+
+                    return {
+                        time: point.time,
+                        value: busy !== null && cores ? (100 * busy) / cores : null,
+                    };
+                },
+            ),
+        }));
 }
 
 export function scaleSeries(series: ChartSeries[], factor: number): ChartSeries[] {

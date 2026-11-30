@@ -3,10 +3,15 @@ import { ORPCError } from "@orpc/server";
 import { createDeployment } from "@clowder/db/deployments";
 import { clusterMonitoring, clusters, resources } from "@clowder/db/schema/index";
 import { ucClient, unwrap } from "@clowder/uncloud";
-import { GREPTIME_USERNAME, MONITORING_DATABASE } from "@clowder/workflows/monitoring-compose";
+import {
+    GREPTIME_USERNAME,
+    MONITORING_DATABASE,
+    MONITORING_VERSION,
+} from "@clowder/workflows/monitoring-compose";
+import { scrapeIntervals } from "@clowder/workflows/scrape-interval";
 import { sql } from "@clowder/workflows/greptime";
 import { decryptMonitoringPassword } from "@clowder/workflows/secrets";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql as drizzleSql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import * as v from "valibot";
 import { organizationProcedure, uncloudMiddleware } from "../..";
@@ -46,6 +51,7 @@ export const initializationConfigurationInput = v.pipe(
         greptimeStorage: v.optional(storageInput),
         alloyStorage: v.optional(storageInput),
         retentionDays: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(365)),
+        scrapeIntervalSeconds: v.optional(v.picklist(scrapeIntervals)),
     }),
     v.check(
         (config) =>
@@ -351,23 +357,102 @@ export const initializationRouter = {
                 });
             }
 
-            const configuration = { ...cluster.configuration, retentionDays: input.retentionDays };
-
             await db.transaction(async (tx) => {
-                await tx
+                const [saved] = await tx
                     .update(clusters)
-                    .set({ initializationConfiguration: configuration })
-                    .where(eq(clusters.id, cluster.id));
+                    .set({
+                        initializationConfiguration: withConfigurationKey(
+                            "retentionDays",
+                            input.retentionDays,
+                        ),
+                    })
+                    .where(eq(clusters.id, cluster.id))
+                    .returning({ configuration: clusters.initializationConfiguration });
 
                 await tx
                     .update(resources)
-                    .set({ settings: configuration, updatedAt: new Date() })
+                    .set({ settings: saved?.configuration, updatedAt: new Date() })
                     .where(eq(resources.id, monitoring.resourceId));
             });
 
             return { retentionDays: input.retentionDays };
         }),
+    updateScrapeInterval: organizationProcedure
+        .input(
+            v.object({
+                clusterId: v.pipe(v.string(), v.uuid()),
+                scrapeIntervalSeconds: v.picklist(scrapeIntervals),
+            }),
+        )
+        .handler(async ({ context: { db, organizationId }, input }) => {
+            const [cluster] = await db
+                .select({
+                    id: clusters.id,
+                    configuration: clusters.initializationConfiguration,
+                    resourceId: clusterMonitoring.resourceId,
+                })
+                .from(clusters)
+                .leftJoin(clusterMonitoring, eq(clusterMonitoring.clusterId, clusters.id))
+                .where(
+                    and(
+                        eq(clusters.id, input.clusterId),
+                        eq(clusters.organizationId, organizationId),
+                    ),
+                )
+                .limit(1);
+
+            if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+
+            const { configuration, resourceId } = cluster;
+
+            if (!configuration || !resourceId)
+                throw new ORPCError("CONFLICT", {
+                    message: "Initialize monitoring before changing the scrape interval.",
+                });
+
+            if (configuration.scrapeIntervalSeconds === input.scrapeIntervalSeconds)
+                return { scrapeIntervalSeconds: input.scrapeIntervalSeconds };
+
+            await db.transaction(async (tx) => {
+                const [saved] = await tx
+                    .update(clusters)
+                    .set({
+                        initializationConfiguration: withConfigurationKey(
+                            "scrapeIntervalSeconds",
+                            input.scrapeIntervalSeconds,
+                        ),
+                    })
+                    .where(eq(clusters.id, cluster.id))
+                    .returning({ configuration: clusters.initializationConfiguration });
+
+                await tx
+                    .update(resources)
+                    .set({ settings: saved?.configuration, updatedAt: new Date() })
+                    .where(eq(resources.id, resourceId));
+
+                // Alloy only picks up a new interval when redeployed. One version behind makes the
+                // worker's next sweep roll the stack out again from this configuration, and unlike
+                // re-running initialization the cluster stays monitored meanwhile.
+                await tx
+                    .update(clusterMonitoring)
+                    .set({
+                        // Never raise it: a cluster that is further behind keeps its own catch-up.
+                        templateVersion: drizzleSql`least(coalesce(${clusterMonitoring.templateVersion}, 0), ${MONITORING_VERSION - 1})`,
+                    })
+                    .where(eq(clusterMonitoring.clusterId, cluster.id));
+            });
+
+            return { scrapeIntervalSeconds: input.scrapeIntervalSeconds };
+        }),
 };
+
+/**
+ * One key of a cluster's monitoring configuration, set in place: retention and the scrape interval
+ * are saved separately, and writing back a whole stale copy would undo a concurrent save.
+ */
+function withConfigurationKey(key: "retentionDays" | "scrapeIntervalSeconds", value: number) {
+    return drizzleSql`jsonb_set(${clusters.initializationConfiguration}, ${`{${key}}`}::text[], to_jsonb(${value}::int))`;
+}
 
 const monitoringFallbackHttpUrl = "http://clowder-monitoring-greptimedb.internal:4000";
 

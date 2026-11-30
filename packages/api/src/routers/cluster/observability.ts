@@ -10,6 +10,7 @@ import {
     MONITORING_DATABASE,
 } from "@clowder/workflows/monitoring-compose";
 import { decryptMonitoringPassword } from "@clowder/workflows/secrets";
+import { scrapeIntervalOf } from "@clowder/workflows/scrape-interval";
 import { and, asc, eq, getTableColumns, isNull, sql } from "drizzle-orm";
 import * as v from "valibot";
 import { organizationProcedure } from "../..";
@@ -17,28 +18,25 @@ import { formatComposeFile, resourceComposePrefix } from "../../compose";
 import { pinnedVolumeName } from "../../compose/volumes";
 import {
     chartPoints,
-    counterTotalQuery,
     dnsMetricNames,
     dnsMetricQueries,
     httpMetricNames,
     hostGroups,
     httpQueries,
-    httpSummaryQueries,
+    visitorsQuery,
     httpTrafficMetricNames,
     caddyMetricTables,
     parseServiceSeries,
     parseTotals,
     breakdown,
-    bucketQuantile,
-    summarizeServices,
-    type Total,
     visitorRequests,
-    httpSummaryParts,
     type HttpSummary,
-    type HttpSummaryPart,
     metricNames,
     metricQueries,
     metricWindow,
+    resumeAt,
+    withLatest,
+    type MetricWindow,
     parseMetricSeries,
     mysqlMetricNames,
     mysqlMetricQueries,
@@ -119,7 +117,8 @@ const serviceIdsInput = v.optional(
     v.pipe(v.array(v.pipe(v.string(), v.regex(serviceIdPattern))), v.maxLength(100)),
 );
 
-type MonitoringCluster = { id: string; password: string };
+/** `interval` is the cluster's scrape interval in seconds, which every time grid and rate() window follows. */
+type MonitoringCluster = { id: string; password: string; interval: number };
 
 function ucServices(cluster: MonitoringCluster, uc: UcClient) {
     return swr(`uc-services:${cluster.id}`, currentWindow(), () =>
@@ -169,6 +168,23 @@ async function queryRange(
         end,
         step,
     );
+}
+
+/**
+ * A fetch on the step grid from `from`, plus each series' sample at the newest scrape when the
+ * grid trails it, so a long range still ends at the latest value.
+ */
+async function gridWithLatest(
+    window: MetricWindow,
+    from: number,
+    run: (start: number, end: number) => Promise<PackedMetricSeries[]>,
+) {
+    const [grid, head] = await Promise.all([
+        run(from, window.end),
+        window.latest > window.end ? run(window.latest, window.latest) : [],
+    ]);
+
+    return withLatest(grid, head);
 }
 
 /**
@@ -224,10 +240,10 @@ function toContainer(
 
 type MetricResponse = {
     start: number;
+    /** The newest scrape the series reach, which trails past the step grid's end by up to a step. */
     end: number;
     step: number;
     series: PackedMetricSeries[];
-    totals?: PackedMetricSeries[];
     /**
      * HTTP metrics: whether the services have ingress hostnames and Alloy is recording traffic.
      * Database metrics: whether any exporter of that engine has been scraped yet.
@@ -273,11 +289,12 @@ async function volumeMetric(
     services: string[],
     pinned: string | undefined,
 ): Promise<MetricResponse> {
-    const { start, end, step } = metricWindow(range, points);
+    const window = metricWindow(range, cluster.interval, points);
+    const { start, step, latest: end } = window;
 
     return swr(
         `volume:${cluster.id}:${name}:${JSON.stringify(range)}:${points}:${prefix}:${volume}:${pinned}:${services.toSorted().join(",")}`,
-        end,
+        window.latest,
         async () => {
             try {
                 // The size table appears once a sidecar that reports volume sizes has been scraped.
@@ -290,6 +307,7 @@ async function volumeMetric(
                 const query = volumeMetricQueries(
                     cluster.id,
                     step,
+                    cluster.interval,
                     prefix,
                     volume,
                     services,
@@ -300,7 +318,9 @@ async function volumeMetric(
                     start,
                     end,
                     step,
-                    series: await queryRange(cluster, uc, query, start, end, step),
+                    series: await gridWithLatest(window, start, (first, last) =>
+                        queryRange(cluster, uc, query, first, last, step),
+                    ),
                     status: "ok" as const,
                 };
             } catch {
@@ -326,12 +346,13 @@ async function databaseMetric(
     points: ChartPoints,
     serviceIds: string[],
 ): Promise<MetricResponse> {
-    const { start, end, step } = metricWindow(range, points);
+    const window = metricWindow(range, cluster.interval, points);
+    const { start, step, latest: end } = window;
     const engine = isPostgresMetric(name) ? "postgres" : "mysql";
 
     return swr(
         `${engine}:${cluster.id}:${name}:${JSON.stringify(range)}:${points}:${serviceIds.toSorted().join(",")}`,
-        end,
+        window.latest,
         async () => {
             try {
                 const tables = engine === "postgres" ? postgresMetricTables : mysqlMetricTables;
@@ -340,14 +361,16 @@ async function databaseMetric(
                     return { start, end, step, series: [], status: "not-collecting" as const };
 
                 const query = isPostgresMetric(name)
-                    ? postgresMetricQueries(cluster.id, step, serviceIds)[name]
-                    : mysqlMetricQueries(cluster.id, step, serviceIds)[name];
+                    ? postgresMetricQueries(cluster.id, step, cluster.interval, serviceIds)[name]
+                    : mysqlMetricQueries(cluster.id, step, cluster.interval, serviceIds)[name];
 
                 return {
                     start,
                     end,
                     step,
-                    series: await queryRange(cluster, uc, query, start, end, step),
+                    series: await gridWithLatest(window, start, (first, last) =>
+                        queryRange(cluster, uc, query, first, last, step),
+                    ),
                     status: "ok" as const,
                 };
             } catch {
@@ -397,39 +420,54 @@ async function httpMetric(
     range: ObservabilityRange,
     points: ChartPoints,
     serviceIds: string[],
+    after: number | undefined,
 ): Promise<MetricResponse> {
-    const { start, end, step } = metricWindow(range, points);
+    const window = metricWindow(range, cluster.interval, points);
+    const { step } = window;
+    const from = resumeAt(window, after);
+    const shown = { start: window.start, end: window.latest, step };
     const [hosts, recorded] = await recordedHosts(cluster, uc, serviceIds);
-    const queries = httpQueries(cluster.id, step, hosts);
+    const queries = httpQueries(cluster.id, step, cluster.interval, hosts);
 
-    if (!queries) return { start, end, step, series: [], status: "no-routes" };
+    if (!queries) return { ...shown, series: [], status: "no-routes" };
 
     if (recorded === null) throw unreachable();
 
-    if (!recorded) return { start, end, step, series: [], status: "not-collecting" };
+    if (!recorded) return { ...shown, series: [], status: "not-collecting" };
 
     return swr(
-        `http:${cluster.id}:${name}:${JSON.stringify(range)}:${points}:${JSON.stringify([...hosts].sort())}`,
-        end,
+        `http:${cluster.id}:${name}:${JSON.stringify(range)}:${points}:${from}:${JSON.stringify([...hosts].sort())}`,
+        window.latest,
         async () => {
             try {
-                // Latency charts return every host's buckets, so they go a few hosts at a time.
-                const groups = queries[name].quantile === undefined ? [hosts] : hostGroups(hosts);
+                const groups = queries[name].batched ? hostGroups(hosts) : [hosts];
 
                 const series = await Promise.all(
                     groups.map(async (group) => {
-                        const query = httpQueries(cluster.id, step, group)?.[name];
+                        const query = httpQueries(cluster.id, step, cluster.interval, group)?.[
+                            name
+                        ];
 
                         if (!query) return [];
-                        const text = await queryText(cluster, uc, query.query, start, end, step);
 
-                        return query.perHost
-                            ? parseServiceSeries(text, start, end, step, group, query.quantile)
-                            : parseMetricSeries(text, start, end, step);
+                        return gridWithLatest(window, from, async (first, last) => {
+                            const text = await queryText(
+                                cluster,
+                                uc,
+                                query.query,
+                                first,
+                                last,
+                                step,
+                            );
+
+                            return query.perHost
+                                ? parseServiceSeries(text, first, last, step, group, query.quantile)
+                                : parseMetricSeries(text, first, last, step);
+                        });
                     }),
                 );
 
-                return { start, end, step, series: series.flat(), status: "ok" as const };
+                return { ...shown, series: series.flat(), status: "ok" as const };
             } catch {
                 throw unreachable();
             }
@@ -437,110 +475,47 @@ async function httpMetric(
     );
 }
 
-const noTraffic = (status: HttpSummary["status"]): HttpSummary => ({
-    status,
-    pending: [],
-    services: [],
-    latency: null,
-    visitors: null,
-});
-
-type HttpSummaryPatch = Partial<Pick<HttpSummary, HttpSummaryPart>>;
-
-/**
- * Range totals for the HTTP traffic page: per-service figures and who sent the requests. Each part
- * is cached and streamed on its own, so a slow visitor breakdown never holds back the totals.
- */
-async function* httpSummary(
+/** Who sent the requests over the range. Every other HTTP figure is worked out in the browser. */
+async function httpSummary(
     cluster: MonitoringCluster,
     uc: UcClient,
     range: ObservabilityRange,
     serviceIds: string[],
-): AsyncGenerator<HttpSummary> {
-    const { end, duration } = metricWindow(range);
+): Promise<HttpSummary> {
+    // Totals are read at the newest scrape, not the step grid, so they include the latest requests.
+    const { latest, duration } = metricWindow(range, cluster.interval);
     const [hosts, recorded] = await recordedHosts(cluster, uc, serviceIds);
-    const queries = httpSummaryQueries(cluster.id, duration, hosts);
+    const query = visitorsQuery(cluster.id, duration, hosts);
 
-    if (!queries) {
-        yield noTraffic("no-routes");
-
-        return;
-    }
+    if (!query) return { status: "no-routes", visitors: null };
 
     if (recorded === null) throw unreachable();
 
-    if (!recorded) {
-        yield noTraffic("not-collecting");
+    if (!recorded) return { status: "not-collecting", visitors: null };
 
-        return;
-    }
-
-    const key = `http-summary:${cluster.id}:${JSON.stringify(range)}:${JSON.stringify([...hosts].sort())}`;
-
-    const total = async (query: string) =>
-        parseTotals(await queryText(cluster, uc, query, end, end, 15));
-
-    // The services and the overall P95 both read the buckets, which is the heaviest scan.
-    let bucketScan: Promise<Total[]> | undefined;
-    const buckets = () => (bucketScan ??= total(queries.latency));
-
-    const services = async () => {
-        const [requests, bytes, latency] = await Promise.all([
-            total(queries.requests),
-            total(queries.bytes),
-            buckets(),
-        ]);
-
-        return summarizeServices(hosts, requests, bytes, latency);
-    };
-
-    const latency = async () => bucketQuantile(0.95, await buckets());
-
-    const visitors = async () => {
-        if (!(await collecting(cluster, uc, "visitors", [visitorRequests]))) return null;
-
-        const series = await total(queries.visitors);
-
-        return {
-            countries: breakdown(series, "country"),
-            clients: breakdown(series, "client"),
-            protocols: breakdown(series, "proto"),
-        };
-    };
-
-    function load<T>(part: HttpSummaryPart, query: () => Promise<T>) {
-        return swr(`${key}:${part}`, end, async () => {
+    return swr(
+        `http-visitors:${cluster.id}:${JSON.stringify(range)}:${JSON.stringify([...hosts].sort())}`,
+        latest,
+        async () => {
             try {
-                return await query();
+                if (!(await collecting(cluster, uc, "visitors", [visitorRequests])))
+                    return { status: "ok" as const, visitors: null };
+
+                const series = parseTotals(await queryText(cluster, uc, query, latest, latest, 15));
+
+                return {
+                    status: "ok" as const,
+                    visitors: {
+                        countries: breakdown(series, "country"),
+                        clients: breakdown(series, "client"),
+                        protocols: breakdown(series, "proto"),
+                    },
+                };
             } catch {
                 throw unreachable();
             }
-        });
-    }
-
-    const loading = new Map<HttpSummaryPart, Promise<[HttpSummaryPart, HttpSummaryPatch]>>([
-        ["services", load("services", services).then((value) => ["services", { services: value }])],
-        ["latency", load("latency", latency).then((value) => ["latency", { latency: value }])],
-        ["visitors", load("visitors", visitors).then((value) => ["visitors", { visitors: value }])],
-    ]);
-
-    const summary: HttpSummary = {
-        status: "ok",
-        pending: [...httpSummaryParts],
-        services: [],
-        latency: null,
-        visitors: null,
-    };
-
-    // Yields in completion order; race also handles the rejections of the parts still running.
-    while (loading.size) {
-        const [part, patch] = await Promise.race(loading.values());
-        loading.delete(part);
-        Object.assign(summary, patch, { pending: [...loading.keys()] });
-
-        // A copy, so every chunk the client caches is its own object.
-        yield { ...summary };
-    }
+        },
+    );
 }
 
 const monitoringMiddleware = organizationProcedure.middleware(
@@ -552,6 +527,7 @@ const monitoringMiddleware = organizationProcedure.middleware(
                 sidecarToken: clusters.sidecarToken,
                 sidecarCertificate: clusters.sidecarCertificate,
                 initializedAt: clusters.initializedAt,
+                configuration: clusters.initializationConfiguration,
                 password: clusterMonitoring.encryptedPassword,
                 monitoringResource: clusterMonitoring.resourceId,
                 monitoringProject: clusterMonitoring.projectId,
@@ -572,7 +548,11 @@ const monitoringMiddleware = organizationProcedure.middleware(
 
         return next({
             context: {
-                cluster: { ...cluster, password: cluster.password },
+                cluster: {
+                    ...cluster,
+                    password: cluster.password,
+                    interval: scrapeIntervalOf(cluster.configuration),
+                },
                 uc: ucClient(cluster.sidecarUrl, {
                     token: cluster.sidecarToken,
                     certificate: cluster.sidecarCertificate,
@@ -583,17 +563,28 @@ const monitoringMiddleware = organizationProcedure.middleware(
 );
 
 export const observabilityRouter = {
-    listObservableClusters: organizationProcedure.handler(({ context: { db, organizationId } }) =>
-        db
-            .select({
-                id: clusters.id,
-                name: clusters.name,
-                monitored: sql<boolean>`${clusters.initializedAt} is not null`,
-            })
-            .from(clusters)
-            // A cluster still being set up can't be monitored yet.
-            .where(and(eq(clusters.organizationId, organizationId), isNull(clusters.provisioning)))
-            .orderBy(asc(clusters.name)),
+    listObservableClusters: organizationProcedure.handler(
+        async ({ context: { db, organizationId } }) => {
+            const rows = await db
+                .select({
+                    id: clusters.id,
+                    name: clusters.name,
+                    monitored: sql<boolean>`${clusters.initializedAt} is not null`,
+                    configuration: clusters.initializationConfiguration,
+                })
+                .from(clusters)
+                // A cluster still being set up can't be monitored yet.
+                .where(
+                    and(eq(clusters.organizationId, organizationId), isNull(clusters.provisioning)),
+                )
+                .orderBy(asc(clusters.name));
+
+            // Pages refresh as often as their clusters are scraped.
+            return rows.map(({ configuration, ...row }) => ({
+                ...row,
+                scrapeIntervalSeconds: scrapeIntervalOf(configuration),
+            }));
+        },
     ),
     getObservabilityMachines: organizationProcedure
         .input(clusterInput)
@@ -692,6 +683,21 @@ export const observabilityRouter = {
         .handler(({ context: { cluster, uc }, input: { range, serviceIds } }) =>
             httpSummary(cluster, uc, range, serviceIds ?? []),
         ),
+    // Each service's ingress hostnames, so the browser can sum the raw host series per service.
+    getHttpRoutes: organizationProcedure
+        .input(clusterInput)
+        .use(monitoringMiddleware)
+        .handler(async ({ context: { cluster, uc } }) => {
+            try {
+                const hosts = await serviceHostMap(cluster, uc, []);
+
+                return [...hosts].flatMap(([serviceId, names]) =>
+                    names.length ? [{ serviceId, hosts: names }] : [],
+                );
+            } catch {
+                throw unreachable();
+            }
+        }),
     // HTTP, DNS, and database metrics share this procedure to stay within tsc's router type serialization limit.
     getObservabilityMetric: organizationProcedure
         .input(
@@ -722,16 +728,18 @@ export const observabilityRouter = {
                 range: rangeInput,
                 // Sparklines ask for fewer points than full-size charts.
                 points: v.optional(v.picklist(chartPoints), 120),
+                // Seconds of the newest sample the browser holds; only what follows it is fetched.
+                after: v.optional(v.pipe(v.number(), v.finite())),
             }),
         )
         .use(monitoringMiddleware)
         .handler(
             async ({
                 context: { db, cluster, uc },
-                input: { name, range, points, serviceIds, volume },
+                input: { name, range, points, serviceIds, volume, after },
             }): Promise<MetricResponse> => {
                 if (isHttpMetric(name))
-                    return httpMetric(cluster, uc, name, range, points, serviceIds ?? []);
+                    return httpMetric(cluster, uc, name, range, points, serviceIds ?? [], after);
 
                 if (isVolumeMetric(name)) {
                     if (!volume)
@@ -781,37 +789,33 @@ export const observabilityRouter = {
                     return databaseMetric(cluster, uc, name, range, points, serviceIds);
                 }
 
-                const window = metricWindow(range, points);
-                const { end, step } = window;
-                const start = latestOnly.has(name) && !serviceIds?.length ? end : window.start;
+                const window = metricWindow(range, cluster.interval, points);
+                const { step, latest: end } = window;
+
+                const start =
+                    latestOnly.has(name) && !serviceIds?.length ? window.end : window.start;
+
+                const from = Math.max(start, resumeAt(window, after));
 
                 return swr(
-                    `metric:${cluster.id}:${name}:${JSON.stringify(range)}:${points}:${serviceIds?.toSorted().join(",") ?? ""}`,
-                    end,
+                    `metric:${cluster.id}:${name}:${JSON.stringify(range)}:${points}:${from}:${serviceIds?.toSorted().join(",") ?? ""}`,
+                    window.latest,
                     async () => {
                         try {
                             const query = {
-                                ...metricQueries(cluster.id, step, serviceIds),
-                                ...dnsMetricQueries(cluster.id, step),
+                                ...metricQueries(cluster.id, step, cluster.interval, serviceIds),
+                                ...dnsMetricQueries(cluster.id, step, cluster.interval),
                             }[name];
 
-                            const counter = name === "dnsQueries" || name === "dnsErrors";
-
-                            const [series, totals] = await Promise.all([
-                                queryRange(cluster, uc, query, start, end, step),
-                                counter
-                                    ? queryRange(
-                                          cluster,
-                                          uc,
-                                          counterTotalQuery(query, end - start),
-                                          end,
-                                          end,
-                                          step,
-                                      )
-                                    : undefined,
-                            ]);
-
-                            return { start, end, step, series, totals, status: "ok" as const };
+                            return {
+                                start,
+                                end,
+                                step,
+                                series: await gridWithLatest(window, from, (first, last) =>
+                                    queryRange(cluster, uc, query, first, last, step),
+                                ),
+                                status: "ok" as const,
+                            };
                         } catch {
                             throw unreachable();
                         }
