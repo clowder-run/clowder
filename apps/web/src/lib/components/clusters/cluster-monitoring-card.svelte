@@ -37,7 +37,11 @@
         retryError: string;
         onretry: () => void;
         onopendialog: (
-            dialog: "monitoring" | "retention" | "reinitialize",
+            dialog:
+                | "monitoring"
+                | "retention"
+                | "scrape-interval"
+                | "reinitialize",
         ) => void;
     } = $props();
 
@@ -123,6 +127,33 @@
                                     aria-label="Edit retention"
                                     onclick={() =>
                                         onopendialog("retention")}
+                                >
+                                    <PencilSimple
+                                        aria-hidden="true"
+                                    />
+                                </Button>
+                            {/if}
+                        </dd>
+                    </div>
+                {/if}
+                {#if cluster.scrapeIntervalSeconds !== null}
+                    <div
+                        class="flex h-11 items-center justify-between gap-4 px-4"
+                    >
+                        <dt class="text-muted-foreground">
+                            Scrape interval
+                        </dt>
+                        <dd class="flex items-center gap-1.5">
+                            {cluster.scrapeIntervalSeconds} seconds
+                            {#if cluster.canInitialize}
+                                <Button
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    aria-label="Edit scrape interval"
+                                    onclick={() =>
+                                        onopendialog(
+                                            "scrape-interval",
+                                        )}
                                 >
                                     <PencilSimple
                                         aria-hidden="true"

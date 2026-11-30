@@ -1,5 +1,5 @@
 import type { MachineMetricName } from "@clowder/api/observability";
-import { metricTotals, type MachineData } from "$lib/observability";
+import { metric, rateTotal, type MachineData } from "$lib/observability";
 
 /** Require every visible machine to report; never present a partial total as complete. */
 export function counterTotal(machines: MachineData[], name: MachineMetricName) {
@@ -8,13 +8,10 @@ export function counterTotal(machines: MachineData[], name: MachineMetricName) {
     if (!machines.length) return null;
 
     for (const machine of machines) {
-        const points = metricTotals(machine.cluster, name, machine.id);
-        const value = points.at(-1)?.value ?? null;
+        const value = rateTotal(metric(machine.cluster, name, machine.id), machine.cluster.step);
 
         if (value === null) return null;
         total += value;
-
-        continue;
     }
 
     return total;

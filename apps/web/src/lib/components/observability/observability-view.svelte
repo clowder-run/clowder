@@ -3,6 +3,7 @@
     import { browser } from "$app/environment";
     import DnsView from "$lib/components/observability/dns-view.svelte";
     import HealthView from "$lib/components/observability/health-view.svelte";
+    import MachinesView from "$lib/components/observability/machines-view.svelte";
     import OverviewView from "$lib/components/observability/overview-view.svelte";
     import RangeControls from "$lib/components/observability/range-controls.svelte";
     import { useObservabilityRange } from "$lib/components/observability/range";
@@ -55,9 +56,13 @@
         serviceRows,
         serviceSeries,
         topServices,
-        unpackMetric,
         type ClusterData,
     } from "$lib/observability";
+    import {
+        metricQueryOptions,
+        useMetricSeries,
+        type MetricRequest,
+    } from "$lib/observability/metric-store.svelte";
     import { orpc } from "$lib/api/orpc";
     import {
         observabilityMetrics,
@@ -101,19 +106,13 @@
 
     const range = useObservabilityRange();
 
-    syncMetricCharts();
+    syncMetricCharts(range);
 
     const machineMetricNames = $derived(observabilityMetrics(view));
 
     const loadingTitles = {
-        overview: [
-            "Machines",
-            "CPU per machine",
-            "Memory by machine",
-            "Disk usage · all filesystems",
-            "Network · receive / send",
-            "Disk I/O · read / write",
-        ],
+        overview: ["Disk reads", "CPU", "Memory", "Network receive"],
+        machines: ["CPU by mode", "Memory", "Disk I/O", "Network"],
         dns: ["DNS queries", "DNS collection"],
         services: [
             "CPU by service",
@@ -157,15 +156,26 @@
         selection.filter((cluster) => !cluster.monitored),
     );
 
+    // New samples land once per scrape, so refresh as often as the fastest selected cluster scrapes.
+    const refresh = $derived(
+        1000 *
+            Math.min(
+                30,
+                ...monitoredSelection.map(
+                    (cluster) => cluster.scrapeIntervalSeconds,
+                ),
+            ),
+    );
+
     // Live refresh only makes sense for ranges ending now; a custom range is a fixed window.
     const options = $derived({
         enabled: browser,
         refetchInterval:
             filters.paused.current || range.custom
                 ? (false as const)
-                : 30_000,
+                : refresh,
         retry: false,
-        staleTime: 25_000,
+        staleTime: refresh - 5_000,
     });
 
     const machineQueries = createQueries(() => ({
@@ -187,24 +197,43 @@
         ),
     }));
 
-    // One query per metric so each chart renders as soon as its own data arrives.
-    const metricQueries = createQueries(() => ({
-        queries: monitoredSelection.flatMap((cluster) =>
-            machineMetricNames.map((name) =>
-                orpc.cluster.getObservabilityMetric.queryOptions({
-                    input: {
-                        clusterId: cluster.id,
-                        name,
-                        range: range.value,
-                        // Only drawn as the services table's ~96px sparkline.
-                        points: name === "serviceCpu" ? 24 : 120,
-                    },
-                    select: unpackMetric,
-                    ...options,
-                }),
-            ),
+    const metricRequests = $derived(
+        monitoredSelection.flatMap((cluster) =>
+            machineMetricNames.map((name): MetricRequest => ({
+                clusterId: cluster.id,
+                name,
+                range: range.value,
+                // Only drawn as the services table's ~96px sparkline.
+                points: name === "serviceCpu" ? 24 : 120,
+            })),
         ),
+    );
+
+    // One query per metric so each chart renders as soon as its own data arrives. Each refresh fetches
+    // only the newest samples; the series live in the browser's metric store.
+    const metricQueries = createQueries(() => ({
+        queries: metricRequests.map((request) => ({
+            ...metricQueryOptions(request),
+            ...options,
+        })),
     }));
+
+    const stored = useMetricSeries(() =>
+        metricQueries.flatMap((query) =>
+            query.data ? [query.data.window] : [],
+        ),
+    );
+
+    const metricResults = $derived(
+        metricQueries.map((query) => ({
+            data: query.data && {
+                ...query.data,
+                series: stored.current.get(query.data.window) ?? [],
+            },
+            error: query.error,
+            isPending: query.isPending,
+        })),
+    );
 
     const queries = $derived([
         ...machineQueries,
@@ -234,7 +263,7 @@
                               cluster,
                               machines,
                               services,
-                              metricQueries.slice(
+                              metricResults.slice(
                                   index * machineMetricNames.length,
                                   (index + 1) *
                                       machineMetricNames.length,
@@ -348,28 +377,45 @@
         ),
     );
 
-    const chartQueries = createQueries(() => ({
-        queries: (view === "services"
-            ? monitoredSelection
-            : []
-        ).flatMap((cluster, index) =>
-            serviceNames.map((name) =>
-                orpc.cluster.getObservabilityMetric.queryOptions({
-                    input: {
-                        clusterId: cluster.id,
-                        name,
-                        range: range.value,
-                        serviceIds: chartedIds[index] ?? [],
-                    },
-                    select: unpackMetric,
-                    ...options,
-                    enabled:
-                        options.enabled &&
-                        Boolean(chartedIds[index]?.length),
-                }),
-            ),
+    const chartRequests = $derived(
+        (view === "services" ? monitoredSelection : []).flatMap(
+            (cluster, index) =>
+                serviceNames.map((name): MetricRequest => ({
+                    clusterId: cluster.id,
+                    name,
+                    range: range.value,
+                    serviceIds: chartedIds[index] ?? [],
+                })),
         ),
+    );
+
+    const chartQueries = createQueries(() => ({
+        queries: chartRequests.map((request) => ({
+            ...metricQueryOptions(request),
+            ...options,
+            enabled:
+                options.enabled &&
+                Boolean(request.serviceIds?.length),
+        })),
     }));
+
+    const chartStored = useMetricSeries(() =>
+        chartQueries.flatMap((query) =>
+            query.data ? [query.data.window] : [],
+        ),
+    );
+
+    const chartResults = $derived(
+        chartQueries.map((query) => ({
+            data: query.data && {
+                ...query.data,
+                series:
+                    chartStored.current.get(query.data.window) ?? [],
+            },
+            error: query.error,
+            isPending: query.isPending,
+        })),
+    );
 
     const chartsPending = $derived(
         chartQueries.some(
@@ -403,7 +449,7 @@
                               cluster,
                               machines,
                               services,
-                              chartQueries.slice(
+                              chartResults.slice(
                                   index * serviceNames.length,
                                   (index + 1) * serviceNames.length,
                               ),
@@ -549,7 +595,7 @@
         </Popover>
         <!-- Machine, range and live controls only apply to clusters with monitoring. -->
         {#if monitoredSelection.length}
-            {#if view === "overview"}
+            {#if view === "machines"}
                 <ToggleGroup
                     variant="outline"
                     size="sm"
@@ -580,26 +626,29 @@
                     </ToggleGroupItem>
                 </ToggleGroup>
             {/if}
-            <Select
-                value={filters.machine.current}
-                items={machineOptions}
-                onValueChange={(value) => {
-                    filters.machine.current = value ?? "";
-                }}
-            >
-                <SelectTrigger
-                    aria-label="Filter by machine"
-                    class="w-full sm:w-52"
+            <!-- The machines page picks its machine with tabs instead. -->
+            {#if view !== "machines"}
+                <Select
+                    value={filters.machine.current}
+                    items={machineOptions}
+                    onValueChange={(value) => {
+                        filters.machine.current = value ?? "";
+                    }}
                 >
-                    <SelectValue placeholder="All machines" />
-                </SelectTrigger>
-                <SelectContent>
-                    {#each machineOptions as option (option.value)}<SelectItem
-                            value={option.value}
-                            label={option.label}
-                        />{/each}
-                </SelectContent>
-            </Select>
+                    <SelectTrigger
+                        aria-label="Filter by machine"
+                        class="w-full sm:w-52"
+                    >
+                        <SelectValue placeholder="All machines" />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {#each machineOptions as option (option.value)}<SelectItem
+                                value={option.value}
+                                label={option.label}
+                            />{/each}
+                    </SelectContent>
+                </Select>
+            {/if}
             <RangeControls
                 {range}
                 bind:paused={filters.paused.current}
@@ -617,7 +666,7 @@
 <div
     class={[
         "min-w-0 w-full space-y-4 overflow-x-clip pt-4 sm:space-y-6 sm:pt-6",
-        view === "services" &&
+        (view === "services" || view === "overview") &&
             "xl:flex xl:min-h-0 xl:flex-1 xl:flex-col",
     ]}
 >
@@ -722,8 +771,14 @@
     {:else if data.some((cluster) => cluster.available)}
         {#if view === "overview"}
             <OverviewView
-                {machines}
                 {visibleMachines}
+                {start}
+                {end}
+                {metricPending}
+            />
+        {:else if view === "machines"}
+            <MachinesView
+                {machines}
                 {start}
                 {end}
                 {metricPending}

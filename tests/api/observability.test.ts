@@ -19,7 +19,7 @@ import {
     type MetricName,
     type ObservabilityRange,
 } from "../../packages/api/src/observability";
-import type { HttpMetricName, HttpSummary } from "../../packages/api/src/observability";
+import type { HttpMetricName } from "../../packages/api/src/observability";
 import { observabilityRouter } from "../../packages/api/src/routers/cluster/observability";
 import { metricsRouter } from "../../packages/api/src/routers/cluster/metrics";
 
@@ -49,7 +49,8 @@ const databaseName = `observability_${randomUUID().replaceAll("-", "")}`;
 
 const secret = "observability-test-secret-at-least-32-characters";
 
-const end = Math.floor(Date.now() / 1000 / 30) * 30;
+// A multiple of every step the test asks for (up to 60 s), so each window's newest sample is this one.
+const end = Math.floor(Date.now() / 1000 / 180) * 180;
 
 let admin: ReturnType<typeof createDb>;
 
@@ -134,6 +135,7 @@ beforeAll(async () => {
         ["node_filesystem_size_bytes", 100],
         ["node_filesystem_avail_bytes", 20],
         ["container_memory_working_set_bytes", 128],
+        ["node_load1", 1.5],
     ]);
 
     const counters = [
@@ -145,6 +147,9 @@ beforeAll(async () => {
         "container_cpu_usage_seconds_total",
         "container_network_receive_bytes_total",
         "container_network_transmit_bytes_total",
+        "node_pressure_cpu_waiting_seconds_total",
+        "node_pressure_io_waiting_seconds_total",
+        "node_pressure_memory_waiting_seconds_total",
     ];
 
     for (const name of [...gauges.keys(), ...counters]) {
@@ -190,6 +195,8 @@ beforeAll(async () => {
                     "vfat",
                 );
             } else if (gauges.has(name)) add(gauges.get(name)!);
+            // 1.5 s stalled per 15 s scrape: tasks waited 10% of the time.
+            else if (name.startsWith("node_pressure")) add(index * 1.5);
             else if (name === "container_cpu_usage_seconds_total") add(index * 18);
             else {
                 add(index * 15000);
@@ -384,6 +391,11 @@ it("queries real GreptimeDB through the private transport, showing percent CPU a
     expect(result.unavailable).toEqual([]);
     expect(result.machines).toEqual([{ id: "machine-1", name: "Node", state: "Up" }]);
     expect(result.metrics.cpu?.[0]?.points.at(-1)?.value).toBeCloseTo(40);
+    // Idle and guest time are left out, so user is all of the busy time here.
+    expect(result.metrics.cpuMode?.map((series) => series.mode)).toEqual(["user"]);
+    expect(result.metrics.cpuMode?.[0]?.points.at(-1)?.value).toBeCloseTo(40);
+    expect(result.metrics.cpuPressure?.[0]?.points.at(-1)?.value).toBeCloseTo(10);
+    expect(result.metrics.load?.[0]?.points.at(-1)?.value).toBe(1.5);
     expect(result.metrics.serviceCpu?.[0]?.points.at(-1)?.value).toBeCloseTo(120);
     expect(result.metrics.memory?.[0]?.points.at(-1)?.value).toBe(768);
     expect(result.metrics.disk?.[0]?.points.at(-1)?.value).toBe(270);
@@ -450,10 +462,13 @@ it("queries real GreptimeDB through the private transport, showing percent CPU a
     const week = await metric("cpu", "7d");
     expect(week.end - week.start).toBeGreaterThanOrEqual(604800);
     expect(week.series[0]?.values.length).toBeLessThanOrEqual(121);
-    // Stale-while-revalidate: the next window serves the previous one while a refresh runs.
+    // Stale-while-revalidate: the next scrape serves the previous answer while a refresh runs.
     vi.spyOn(Date, "now").mockReturnValue((end + 30) * 1000);
     await expect(metric("cpu", "7d")).resolves.toEqual(week);
-    await vi.waitFor(async () => expect((await metric("cpu", "7d")).end).toBe(end + 30));
+    // The 7-day grid keeps its 84-minute step, and the newest scrape is added after it.
+    await vi.waitFor(async () =>
+        expect((await metric("cpu", "7d")).series[0]?.latest?.[0]).toBe(end + 30),
+    );
     await expect(metric("cpu", { from: end, to: end + 30 })).rejects.toMatchObject({
         code: "BAD_REQUEST",
     });
@@ -510,46 +525,56 @@ it("queries real GreptimeDB through the private transport, showing percent CPU a
         series: [{ serviceId: "web-id" }],
     });
 
-    // Status classes are summed across services; redirects (308, static_response) stay out.
-    const status = await http("httpStatus");
+    // The traffic page gets raw host series; redirects (308, static_response) stay out.
+    const status = await http("httpHostStatus", []);
     expect(
-        Object.fromEntries(status.series.map((item) => [item.statusClass, item.values.at(-1)])),
-    ).toEqual({ "2xx": expect.closeTo(1.5), "5xx": expect.closeTo(0.5) });
-    expect((await http("httpBandwidth")).series[0]?.values.at(-1)).toBeCloseTo(2000);
+        Object.fromEntries(
+            status.series.map((item) => [`${item.host} ${item.statusClass}`, item.values.at(-1)]),
+        ),
+    ).toEqual({
+        "app.example.com 2xx": expect.closeTo(1.5),
+        "app.example.com 5xx": expect.closeTo(0.5),
+    });
+    expect((await http("httpHostBytes", [])).series[0]).toMatchObject({ host: "app.example.com" });
+    const buckets = await http("httpHostBuckets", []);
+    expect(new Set(buckets.series.map((item) => item.le))).toContain("+Inf");
 
-    const snapshots: HttpSummary[] = [];
+    // A browser that holds samples up to `after` only gets the window from two steps before it.
+    const tail = await call(
+        observabilityRouter.getObservabilityMetric,
+        { clusterId, name: "httpHostBytes", range, after: status.end - status.step },
+        { context },
+    );
 
-    for await (const snapshot of await call(
+    expect(tail.start).toBe(status.start);
+    expect(tail.series[0]?.start).toBe(status.end - 3 * status.step);
+    expect(tail.series[0]?.values).toHaveLength(4);
+
+    // Hosts are mapped to services in the browser.
+    await expect(
+        call(observabilityRouter.getHttpRoutes, { clusterId }, { context }),
+    ).resolves.toEqual([{ serviceId: "web-id", hosts: ["app.example.com"] }]);
+
+    const summary = await call(
         observabilityRouter.getHttpSummary,
         { clusterId, range, serviceIds: ["web-id"] },
         { context },
-    ))
-        snapshots.push(snapshot);
-
-    // One snapshot per part as it finishes, each with fewer parts pending, ending complete.
-    expect(snapshots.map((snapshot) => snapshot.pending.length)).toEqual([2, 1, 0]);
-    const summary = snapshots.at(-1)!;
+    );
 
     expect(summary.status).toBe("ok");
-    expect(summary.latency).toBeGreaterThan(0);
-
-    // The counters move for 120s: 180 2xx and 60 5xx responses of 1 KB each.
-    const [web] = summary.services;
-    expect(web).toMatchObject({ serviceId: "web-id", hosts: ["app.example.com"] });
-    expect(web!.requests).toBeGreaterThan(200);
-    expect(web!.requests).toBeLessThan(280);
-    expect(web!.errors / web!.requests).toBeCloseTo(0.25, 1);
-    expect(web!.bytes / web!.requests).toBeCloseTo(1000, -1);
 
     // Other hosts (FR) stay out; requests without a known country have the empty key.
+    const visitors = summary.visitors!;
+    const counted = visitors.countries.reduce((sum, row) => sum + row.requests, 0);
+
     const share = (rows: { key: string; requests: number }[]) =>
         Object.fromEntries(
-            rows.map(({ key, requests }) => [key, Number((requests / web!.requests).toFixed(2))]),
+            rows.map(({ key, requests }) => [key, Number((requests / counted).toFixed(2))]),
         );
 
-    expect(share(summary.visitors!.countries)).toEqual({ US: 0.5, DE: 0.25, "": 0.25 });
-    expect(share(summary.visitors!.clients)).toEqual({ desktop: 0.5, bot: 0.25, mobile: 0.25 });
-    expect(share(summary.visitors!.protocols)).toEqual({ "HTTP/2.0": 0.5, "HTTP/1.1": 0.5 });
+    expect(share(visitors.countries)).toEqual({ US: 0.5, DE: 0.25, "": 0.25 });
+    expect(share(visitors.clients)).toEqual({ desktop: 0.5, bot: 0.25, mobile: 0.25 });
+    expect(share(visitors.protocols)).toEqual({ "HTTP/2.0": 0.5, "HTTP/1.1": 0.5 });
 }, 60000);
 
 it("preserves missing, NaN and stale samples as gaps rather than inventing zeros", () => {
@@ -583,7 +608,7 @@ it("preserves missing, NaN and stale samples as gaps rather than inventing zeros
 });
 
 it("scopes volume metrics to the resource's deployed names", () => {
-    const queries = volumeMetricQueries("cluster-1", 60, "app-k3f9", "data", ["web", "db.x"]);
+    const queries = volumeMetricQueries("cluster-1", 60, 30, "app-k3f9", "data", ["web", "db.x"]);
 
     expect(queries.volumeRead).toContain("rate(container_fs_reads_bytes_total{");
     expect(queries.volumeWrite).toContain("rate(container_fs_writes_bytes_total{");
@@ -594,7 +619,7 @@ it("scopes volume metrics to the resource's deployed names", () => {
     expect(queries.volumeSize).toContain(
         'clowder_volume_size_bytes{customer_id="cluster-1",volume="app-k3f9-data"}',
     );
-    expect(volumeMetricQueries("cluster-1", 60, undefined, "data", ["web"]).volumeSize).toContain(
-        'volume="data"',
-    );
+    expect(
+        volumeMetricQueries("cluster-1", 60, 30, undefined, "data", ["web"]).volumeSize,
+    ).toContain('volume="data"');
 });

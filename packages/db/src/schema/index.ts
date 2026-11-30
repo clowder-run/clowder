@@ -61,6 +61,8 @@ export type ClusterInitializationConfiguration = {
     /** Uncloud machine name. Legacy rows may still hold an ID; Uncloud accepts either. */
     machine: string;
     retentionDays: number;
+    /** Seconds between scrapes; absent on clusters set up before it was configurable (30s). */
+    scrapeIntervalSeconds?: number;
     /** Fixed managed volumes; omitted in new requests and defaulted server-side. */
     greptimeStorage?: MonitoringStorage;
     alloyStorage?: MonitoringStorage;

@@ -12,6 +12,7 @@
     import InitializeClusterDialog from "$lib/components/clusters/initialize-cluster-dialog.svelte";
     import RemoveMachineDialog from "$lib/components/clusters/remove-machine-dialog.svelte";
     import RetentionDialog from "$lib/components/clusters/retention-dialog.svelte";
+    import ScrapeIntervalDialog from "$lib/components/clusters/scrape-interval-dialog.svelte";
     import MonitoringConnectionDialog from "$lib/components/clusters/monitoring-connection-dialog.svelte";
     import { useHeaderActions } from "$lib/components/sidebar/header-actions";
     import {
@@ -175,6 +176,7 @@
             | "reinitialize"
             | "monitoring"
             | "retention"
+            | "scrape-interval"
             | "domain"
             | "remove-domain"
             | "add-machine",
@@ -511,5 +513,19 @@
         }
         {clusterId}
         currentDays={cluster.retentionDays}
+    />
+{/if}
+{#if cluster && cluster.scrapeIntervalSeconds !== null}
+    <ScrapeIntervalDialog
+        bind:open={
+            () => dialog.current === "scrape-interval",
+            (open) => {
+                if (!open && dialog.current === "scrape-interval") {
+                    void dialog.set(null);
+                }
+            }
+        }
+        {clusterId}
+        current={cluster.scrapeIntervalSeconds}
     />
 {/if}

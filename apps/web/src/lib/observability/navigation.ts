@@ -2,6 +2,7 @@ import { metricNames, type MachineMetricName } from "@clowder/api/observability"
 
 export const observabilityViews = [
     { id: "overview", title: "Overview", href: "/observability" },
+    { id: "machines", title: "Machines", href: "/observability/machines" },
     { id: "dns", title: "DNS", href: "/observability/dns" },
     { id: "http", title: "HTTP traffic", href: "/observability/http" },
     { id: "services", title: "Services", href: "/observability/services" },
@@ -31,6 +32,30 @@ export function observabilityHref(href: string, url: URL) {
     return search ? `${href}?${search}` : href;
 }
 
+/** What the overview's gauges, top lists and pressure cards draw. */
+const overviewMetrics = [
+    "cpu",
+    "cores",
+    "memory",
+    "memoryTotal",
+    "diskRead",
+    "diskWrite",
+    "networkIn",
+    "networkOut",
+    "cpuPressure",
+    "ioPressure",
+    "memoryPressure",
+    "load",
+] as const satisfies readonly MachineMetricName[];
+
+// Only the overview draws pressure and load.
+const overviewOnly = new Set<MachineMetricName>([
+    "cpuPressure",
+    "ioPressure",
+    "memoryPressure",
+    "load",
+]);
+
 /** Request only the metrics rendered by the current view. */
 export function observabilityMetrics(view: ObservabilityView): readonly MachineMetricName[] {
     switch (view) {
@@ -49,6 +74,10 @@ export function observabilityMetrics(view: ObservabilityView): readonly MachineM
                 "memoryTotal",
             ];
         case "overview":
-            return metricNames.filter((name) => !name.startsWith("service"));
+            return overviewMetrics;
+        case "machines":
+            return metricNames.filter(
+                (name) => !name.startsWith("service") && !overviewOnly.has(name),
+            );
     }
 }

@@ -4,6 +4,7 @@ import type {
 } from "@clowder/db/schema/index";
 import { parse, stringify } from "yaml";
 import { Predicate } from "effect";
+import { scrapeIntervalOf } from "./scrape-interval";
 
 export const GREPTIME_SERVICE = "clowder-monitoring-greptimedb";
 
@@ -16,7 +17,7 @@ export const MONITORING_DATABASE = "monitoring";
  * version out to every initialized cluster, and never a lower one. The pinned-hash test in
  * tests/workflows/monitoring.test.ts fails until this is bumped alongside a template edit.
  */
-export const MONITORING_VERSION = 5;
+export const MONITORING_VERSION = 6;
 
 export const GREPTIME_USERNAME = "clowder";
 
@@ -73,6 +74,7 @@ export function renderMonitoringCompose(
         ["MONITORING_MACHINE", config.machine],
         ["CLUSTER_ID", clusterId],
         ["RETENTION_DAYS", String(config.retentionDays)],
+        ["SCRAPE_INTERVAL", `${scrapeIntervalOf(config)}s`],
         ["SIDECAR_TOKEN", sidecarToken],
     ]);
 

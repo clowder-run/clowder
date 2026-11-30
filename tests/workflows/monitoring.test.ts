@@ -27,9 +27,24 @@ it("pins the monitoring template to its MONITORING_VERSION", () => {
         3: "bb591647fc2fd3dbecf076c064bdeb27d0ec096a77fc50e7327352c02c1bd3f2",
         4: "b67c177f6786a12145e3934731efd53550f7bb534104323577c8a58e4e94f377",
         5: "7a388e90d306bf596825c90e88a192c66389d0fca9e49779104027f14d43f5ff",
+        6: "64203c6c7b8766e33bb94c044758358c6a37e20d71ccf3a5b8bc1765a8a5a530",
     };
 
     expect(createHash("sha256").update(template).digest("hex")).toBe(versions[MONITORING_VERSION]);
+});
+
+it("scrapes at the cluster's interval, 30s for clusters that never chose one", () => {
+    const alloyFor = (settings: ClusterInitializationConfiguration) =>
+        parse(
+            renderMonitoringCompose(template, settings, "password", "cluster-1", "sidecar-token"),
+        );
+
+    expect(alloyFor(config).services[ALLOY_SERVICE].environment.SCRAPE_INTERVAL).toBe("30s");
+
+    const fast = alloyFor({ ...config, scrapeIntervalSeconds: 15 });
+    expect(fast.services[ALLOY_SERVICE].environment.SCRAPE_INTERVAL).toBe("15s");
+    // Every scrape follows the setting; none is left at a fixed interval.
+    expect(fast.configs.alloy_config.content).not.toMatch(/scrape_interval = "/);
 });
 
 it("returns SQL rows from all result sets in order, including nullable cells", () => {

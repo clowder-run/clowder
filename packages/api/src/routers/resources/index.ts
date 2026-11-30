@@ -20,6 +20,7 @@ import {
     MONITORING_DATABASE,
 } from "@clowder/workflows/monitoring-compose";
 import { decryptMonitoringPassword } from "@clowder/workflows/secrets";
+import { scrapeIntervalOf } from "@clowder/workflows/scrape-interval";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
@@ -433,6 +434,7 @@ export const resourcesRouter = {
                 ["GREPTIME_MACHINE", machine],
                 ["CLUSTER_ID", monitoring.clusterId],
                 ["RETENTION_DAYS", String(monitoring.configuration?.retentionDays ?? "")],
+                ["SCRAPE_INTERVAL", `${scrapeIntervalOf(monitoring.configuration)}s`],
             ]
                 .map(([key, value]) => `${key}=${value}`)
                 .join("\n");

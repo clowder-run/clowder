@@ -31,6 +31,12 @@
         createQuery,
     } from "@tanstack/svelte-query";
     import { watch } from "runed";
+    import ScrapeIntervalSelect from "./scrape-interval-select.svelte";
+    import {
+        DEFAULT_SCRAPE_INTERVAL,
+        scrapeIntervalOf,
+        type ScrapeInterval,
+    } from "@clowder/workflows/scrape-interval";
 
     // The submit button lives with the caller and targets this form through `formId`.
     // `ready` turns true once the sidecar listed at least one machine, so the caller knows
@@ -59,6 +65,10 @@
     let machine = $state("");
 
     let retentionDays = $state(14);
+
+    let scrapeInterval = $state<ScrapeInterval>(
+        DEFAULT_SCRAPE_INTERVAL,
+    );
 
     let hydrated = $state(false);
 
@@ -114,8 +124,8 @@
             : "",
     );
 
-    // Apply a saved configuration once. Storage is now fixed, so only the machine and
-    // retention carry over.
+    // Apply a saved configuration once. Storage is now fixed, so only the machine, retention
+    // and scrape interval carry over.
     watch(
         () => optionsQuery.data,
         (data) => {
@@ -125,6 +135,7 @@
                 data.machines[0]?.name ??
                 "";
             retentionDays = data.configuration?.retentionDays ?? 14;
+            scrapeInterval = scrapeIntervalOf(data.configuration);
             hydrated = true;
         },
     );
@@ -162,6 +173,7 @@
             configuration: {
                 machine,
                 retentionDays: retentionDaysValue,
+                scrapeIntervalSeconds: scrapeInterval,
             },
         });
     }
@@ -292,6 +304,19 @@
             </InputGroup>
             <FieldDescription>
                 Choose between 1 and 365 days of monitoring data.
+            </FieldDescription>
+        </Field>
+
+        <Field>
+            <Label for="scrape-interval" required>
+                Scrape interval
+            </Label>
+            <ScrapeIntervalSelect
+                id="scrape-interval"
+                bind:value={scrapeInterval}
+            />
+            <FieldDescription>
+                How often every machine's metrics are collected.
             </FieldDescription>
         </Field>
 
