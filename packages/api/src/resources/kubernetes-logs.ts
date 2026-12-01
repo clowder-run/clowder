@@ -14,6 +14,9 @@ type Resource = typeof resources.$inferSelect;
 // Like the Uncloud stream's replay: enough to see why a pod just failed.
 const TAIL_LINES = 200;
 
+// Container reads pause past this many buffered lines, until the viewer catches up.
+const MAX_QUEUED = 1_000;
+
 /** Where a Kubernetes resource's pods run, and the client that reads their logs. */
 type Target = { client: KubernetesClient; namespace: string; resource: Resource };
 
@@ -77,6 +80,10 @@ async function* followContainers(
 
     let open = 0;
 
+    // Resolved whenever the queue is emptied, or the stream ends, to resume paused readers.
+    let drained = Promise.withResolvers<void>();
+    signal.addEventListener("abort", () => drained.resolve(), { once: true });
+
     for (const pod of pods)
         for (const container of pod.containers) {
             open++;
@@ -104,6 +111,8 @@ async function* followContainers(
 
                         queue.push({ type: "logs", logs: [log] });
                         wake();
+
+                        if (queue.length >= MAX_QUEUED && !signal.aborted) await drained.promise;
                     }
                 } catch (error) {
                     if (!signal.aborted)
@@ -128,6 +137,8 @@ async function* followContainers(
         const others = queue.filter((event) => event.type !== "logs");
 
         queue.length = 0;
+        drained.resolve();
+        drained = Promise.withResolvers();
 
         if (logs.length) yield { type: "logs", logs };
 

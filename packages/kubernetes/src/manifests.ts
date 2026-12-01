@@ -23,6 +23,9 @@ const objectSchema = v.looseObject({
 
 export type KubernetesObject = v.InferOutput<typeof objectSchema>;
 
+/** Kinds whose rollout Clowder waits for, drawn on the canvas as services. */
+export const WORKLOAD_KINDS = new Set(["Deployment", "StatefulSet", "DaemonSet"]);
+
 // Workloads whose pods should carry the resource label too, so their logs can be found.
 // A spec holding a pod template, like a Deployment's or a CronJob's `jobTemplate.spec`.
 const podSpecSchema = v.looseObject({
@@ -95,6 +98,20 @@ export function parseManifests(text: string): KubernetesObject[] {
 
         if (seen.has(key)) throw new ManifestError(`${objectName(object)} is defined twice.`);
         seen.add(key);
+
+        // The canvas and logs know a workload by its name alone, as its pods are named.
+        if (WORKLOAD_KINDS.has(object.kind)) {
+            const twin = objects.find(
+                (other) =>
+                    WORKLOAD_KINDS.has(other.kind) && other.metadata.name === object.metadata.name,
+            );
+
+            if (twin)
+                throw new ManifestError(
+                    `${objectName(twin)} and ${objectName(object)} share a name; give each workload its own.`,
+                );
+        }
+
         objects.push(object);
     }
 

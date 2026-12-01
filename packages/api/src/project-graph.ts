@@ -8,8 +8,7 @@ import YAML from "yaml";
 import { internalHostname, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { composeConfigs, type GraphConfig } from "@clowder/uncloud/compose-configs";
 import { NAMED_VOLUME, volumeMounts } from "@clowder/uncloud/compose-volumes";
-import { parseManifests, projectNamespace } from "@clowder/kubernetes/manifests";
-import { WORKLOAD_KINDS } from "@clowder/kubernetes/rollout";
+import { parseManifests, projectNamespace, WORKLOAD_KINDS } from "@clowder/kubernetes/manifests";
 import type { Template } from "./templates";
 
 const volumeSchema = v.union([

@@ -17,10 +17,11 @@ import {
     objectName,
     parseManifests,
     prepareObjects,
+    WORKLOAD_KINDS,
     type KubernetesObject,
 } from "./manifests";
 import { podProblems, resourcePods } from "./pods";
-import { waitForRollout, WORKLOAD_KINDS } from "./rollout";
+import { waitForRollout } from "./rollout";
 
 // StatefulSets and DaemonSets have no deadline of their own; Deployments usually fail sooner.
 const ROLLOUT_TIMEOUT_MS = 10 * 60_000;

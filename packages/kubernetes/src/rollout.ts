@@ -3,9 +3,6 @@ import * as v from "valibot";
 import { resourcePath, type ResourceType } from "./apply";
 import type { KubernetesClient } from "./client";
 
-/** Kinds whose rollout Clowder waits for; everything else is done once applied. */
-export const WORKLOAD_KINDS = new Set(["Deployment", "StatefulSet", "DaemonSet"]);
-
 const count = v.optional(v.number(), 0);
 
 const workloadSchema = v.object({

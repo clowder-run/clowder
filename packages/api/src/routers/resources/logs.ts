@@ -400,7 +400,7 @@ async function requireLiveAccess(
             JOIN member m ON m.user_id = u.id AND m.organization_id = ${organizationId}
             JOIN clusters c ON c.organization_id = m.organization_id AND c.id = ${clusterId}
             JOIN projects p ON p.cluster_id = c.id AND p.id = ${projectId} AND p.is_internal IS NOT TRUE
-            JOIN resources r ON r.project_id = p.id AND r.id = ${resourceId} AND r.type IN ('compose', 'database')
+            JOIN resources r ON r.project_id = p.id AND r.id = ${resourceId} AND r.type IN ('compose', 'database', 'manifests')
             WHERE s.id = ${sessionId} AND s.user_id = ${userId} AND s.active_organization_id = ${organizationId}
             AND s.token = ${sessionToken}
             AND s.expires_at > now()
@@ -899,23 +899,8 @@ export const resourceLogsRouter = {
             ),
         )
         .handler(async ({ context, input, signal }) => {
-            if (!context.logCluster) {
-                const target = await kubernetesLogTarget(
-                    context.db,
-                    context.clusterId,
-                    context.resource,
-                );
-
-                return cancellableStream(
-                    (signal) => kubernetesLogEvents(target, input.serviceNames, signal),
-                    signal,
-                );
-            }
-
-            const logCluster = context.logCluster;
-
             return cancellableStream(async function* (signal): AsyncGenerator<ResourceLogEvent> {
-                const { db, session, organizationId } = context;
+                const { db, session, organizationId, clusterId } = context;
                 const controller = new AbortController();
                 const combined = AbortSignal.any([signal, controller.signal]);
                 let failure: ORPCError<string, unknown> | undefined;
@@ -923,7 +908,7 @@ export const resourceLogsRouter = {
                 const refreshers = new Map<string, () => Promise<void>>();
                 let rediscovering: ReturnType<typeof deployedServices> | undefined;
 
-                const rediscover = () => {
+                const rediscover = (logCluster: NonNullable<typeof context.logCluster>) => {
                     // Share a refresh when several services are recreated in the same deployment.
                     rediscovering ??= (async () => {
                         const [resource] = await db
@@ -961,7 +946,7 @@ export const resourceLogsRouter = {
                             organizationId,
                             input.projectId,
                             input.resourceId,
-                            logCluster.id,
+                            clusterId,
                             combined,
                         );
 
@@ -998,6 +983,26 @@ export const resourceLogsRouter = {
                     interval = setInterval(() => {
                         void check();
                     }, 15_000);
+
+                    if (!context.logCluster) {
+                        const target = await kubernetesLogTarget(db, clusterId, context.resource);
+
+                        for await (const event of kubernetesLogEvents(
+                            target,
+                            input.serviceNames,
+                            combined,
+                        )) {
+                            // Lines buffered before access was revoked must not reach the viewer.
+                            if (combined.aborted) break;
+                            yield event;
+                        }
+
+                        if (failure) throw failure;
+
+                        return;
+                    }
+
+                    const logCluster = context.logCluster;
                     let services: LogService[];
 
                     try {
@@ -1054,12 +1059,8 @@ export const resourceLogsRouter = {
 
                     for (const service of selected)
                         iterators.push(
-                            followServiceEvents(
-                                logCluster,
-                                service,
-                                combined,
-                                refreshers,
-                                rediscover,
+                            followServiceEvents(logCluster, service, combined, refreshers, () =>
+                                rediscover(logCluster),
                             ),
                         );
 

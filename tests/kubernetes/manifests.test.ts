@@ -60,6 +60,11 @@ describe("parseManifests", () => {
             "write each object as its own document",
         ],
         ["a duplicate", `${deployment}---\n${deployment}`, "Deployment/web is defined twice"],
+        [
+            "two workloads with one name",
+            `${deployment}---\n${deployment.replace("kind: Deployment", "kind: StatefulSet")}`,
+            "Deployment/web and StatefulSet/web share a name",
+        ],
     ])("rejects %s", (_, text, message) => {
         expect(() => parseManifests(text)).toThrow(ManifestError);
         expect(() => parseManifests(text)).toThrow(message);
