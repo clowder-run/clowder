@@ -76,6 +76,7 @@
             source: parseAsStringLiteral([
                 "connect",
                 "server",
+                "kubernetes",
             ]).withDefault("connect"),
         },
         { shallow: true, scroll: false },
@@ -266,6 +267,15 @@
                         })}
                 >
                     New cluster
+                </MenuItem>
+                <MenuItem
+                    onclick={() =>
+                        void list.set({
+                            dialog: "create-cluster",
+                            source: "kubernetes",
+                        })}
+                >
+                    Connect Kubernetes cluster
                 </MenuItem>
             </MenuPopup>
         </Menu>

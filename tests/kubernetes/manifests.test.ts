@@ -274,6 +274,7 @@ describe("podProblems", () => {
             podProblems([
                 {
                     metadata: { name: "web-1" },
+                    spec: { containers: [] },
                     status: {
                         conditions: [
                             {
@@ -288,6 +289,7 @@ describe("podProblems", () => {
                 },
                 {
                     metadata: { name: "web-2" },
+                    spec: { containers: [] },
                     status: {
                         conditions: [{ type: "PodScheduled", status: "True" }],
                         containerStatuses: [

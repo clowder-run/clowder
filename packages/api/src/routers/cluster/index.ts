@@ -1,5 +1,6 @@
 import { ORPCError } from "@orpc/server";
-import { latestProvisioningDeployments } from "@clowder/db/clusters";
+import type { Database } from "@clowder/db";
+import { kubernetesCredentials, latestProvisioningDeployments } from "@clowder/db/clusters";
 import {
     clusters,
     deployments,
@@ -9,14 +10,14 @@ import {
     s3Buckets,
     sandboxes,
 } from "@clowder/db/schema/index";
-import { unwrap, type SidecarColumns } from "@clowder/uncloud";
+import { unwrap, type ClusterDiagnostics, type SidecarColumns } from "@clowder/uncloud";
 import { checkCluster } from "@clowder/kubernetes/check";
 import { kubernetesClient } from "@clowder/kubernetes/client";
 import { and, asc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import { queueClusterHealthCheck } from "@clowder/workflows/runtime";
-import { clusterUc, organizationProcedure, uncloudMiddleware } from "../..";
+import { clusterUc, organizationProcedure, uncloudClient } from "../..";
 import { caddyRouter } from "./caddy";
 import { deploymentsRouter } from "./deployments";
 import { domainRouter } from "./domain";
@@ -44,6 +45,23 @@ async function getClusterDiagnostics(cluster: SidecarColumns) {
     } catch {
         return null;
     }
+}
+
+/** A Kubernetes cluster's health in the sidecar's diagnostics shape: degraded while the token lacks access. */
+async function kubernetesHealth(db: Database, clusterId: string, signal: AbortSignal) {
+    const credentials = await kubernetesCredentials(db, clusterId);
+
+    if (!credentials) return null;
+
+    const { missing } = await checkCluster(kubernetesClient(credentials), signal);
+
+    return {
+        status: missing.length ? ("degraded" as const) : ("healthy" as const),
+        issues: missing.map((access) => `The token can't ${access}.`),
+        links: [],
+        machines: [],
+        versionDrift: false,
+    } satisfies ClusterDiagnostics;
 }
 
 export const clusterRouter = {
@@ -209,7 +227,11 @@ export const clusterRouter = {
             // A cluster still being set up has no sidecar to ask yet.
             const diagnostics = provisioning
                 ? null
-                : await getClusterDiagnostics({ sidecarUrl, sidecarToken, sidecarCertificate });
+                : item.kind === "kubernetes"
+                  ? await kubernetesHealth(db, cluster.id, AbortSignal.timeout(10_000)).catch(
+                        () => null,
+                    )
+                  : await getClusterDiagnostics({ sidecarUrl, sidecarToken, sidecarCertificate });
 
             const [internalProject] = await db
                 .select({ id: projects.id })
@@ -452,16 +474,43 @@ export const clusterRouter = {
         }),
     healthz: organizationProcedure
         .input(clusterInput)
-        .use(uncloudMiddleware)
-        .handler(async ({ context: { uc }, signal }) => {
+        .handler(async ({ context: { db, organizationId }, input, signal }) => {
+            const [cluster] = await db
+                .select({
+                    kind: clusters.kind,
+                    sidecarUrl: clusters.sidecarUrl,
+                    sidecarToken: clusters.sidecarToken,
+                    sidecarCertificate: clusters.sidecarCertificate,
+                    provisioning: clusters.provisioning,
+                })
+                .from(clusters)
+                .where(
+                    and(
+                        eq(clusters.id, input.clusterId),
+                        eq(clusters.organizationId, organizationId),
+                    ),
+                )
+                .limit(1);
+
+            if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+
+            // Its sidecar doesn't exist until setup finishes.
+            if (cluster.provisioning)
+                throw new ORPCError("PRECONDITION_FAILED", {
+                    message: "This cluster is still being set up.",
+                });
+
+            const timeout = AbortSignal.any([
+                ...(signal ? [signal] : []),
+                AbortSignal.timeout(10_000),
+            ]);
+
             try {
+                if (cluster.kind === "kubernetes")
+                    return await kubernetesHealth(db, input.clusterId, timeout);
+
                 return await unwrap(
-                    uc.GET("/api/v1/cluster/diagnostics", {
-                        signal: AbortSignal.any([
-                            ...(signal ? [signal] : []),
-                            AbortSignal.timeout(10_000),
-                        ]),
-                    }),
+                    uncloudClient(cluster).GET("/api/v1/cluster/diagnostics", { signal: timeout }),
                 );
             } catch (error) {
                 if (signal?.aborted) throw error;

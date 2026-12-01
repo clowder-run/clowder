@@ -43,6 +43,7 @@
             },
             enabled:
                 cluster.id.length > 0 &&
+                !cluster.kubernetes &&
                 status === "ready" &&
                 !jobStatus,
             refetchInterval: 30_000,

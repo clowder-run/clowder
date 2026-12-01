@@ -556,6 +556,28 @@ describe("Kubernetes clusters in the API", () => {
         // Deployed manifests become the resource's spec, which the canvas reads too.
         await call(resourcesRouter.getProjectGraph, { projectId }, { context });
 
+        // Live logs come from pods/log, with the pod as the service and its workload as the name.
+        const scope = { projectId, resourceId: resource!.id };
+        const { services } = await call(resourcesRouter.listLogServices, scope, { context });
+
+        expect(services).toEqual([expect.objectContaining({ name: "web" })]);
+
+        const events = await call(
+            resourcesRouter.streamLogs,
+            { ...scope, serviceNames: ["web"] },
+            { context },
+        );
+
+        const lines: string[] = [];
+
+        for await (const event of events) {
+            if (event.type === "logs") lines.push(...event.logs.map((log) => log.message));
+
+            if (lines.includes("hello from clowder")) break;
+        }
+
+        expect(lines).toContain("hello from clowder");
+
         // Deleting the deploy's history doesn't leave its workloads behind when the resource goes.
         await db.$client.query("DELETE FROM deployments WHERE resource_id = $1", [resource!.id]);
         await call(

@@ -6,6 +6,9 @@ const podListSchema = v.object({
     items: v.array(
         v.object({
             metadata: v.object({ name: v.string() }),
+            spec: v.optional(v.object({ containers: v.array(v.object({ name: v.string() })) }), {
+                containers: [],
+            }),
             status: v.optional(
                 v.object({
                     conditions: v.optional(
@@ -92,6 +95,8 @@ export type PodLogOptions = {
     /** Keep the stream open for new lines; pass a `signal` to stop it. */
     follow?: boolean;
     tailLines?: number;
+    /** Prefix each line with its RFC 3339 time and a space. */
+    timestamps?: boolean;
     signal?: AbortSignal;
 };
 
@@ -109,6 +114,8 @@ export async function* podLogLines(
     if (options.follow) query.set("follow", "true");
 
     if (options.tailLines !== undefined) query.set("tailLines", String(options.tailLines));
+
+    if (options.timestamps) query.set("timestamps", "true");
 
     const response = await client.request(
         "GET",

@@ -63,4 +63,7 @@ export const [getCanvasActions, setCanvasActions] = createContext<{
 }>();
 
 /** The project's cluster, so cards can ask it how their containers are doing. */
-export const [getCanvasCluster, setCanvasCluster] = createContext<{ id: string }>();
+export const [getCanvasCluster, setCanvasCluster] = createContext<{
+    id: string;
+    kubernetes: boolean;
+}>();

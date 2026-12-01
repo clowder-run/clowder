@@ -393,6 +393,9 @@ importers:
       '@clowder/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@clowder/kubernetes':
+        specifier: workspace:*
+        version: link:../../packages/kubernetes
       '@clowder/s3':
         specifier: workspace:*
         version: link:../../packages/s3

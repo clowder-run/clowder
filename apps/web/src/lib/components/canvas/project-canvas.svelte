@@ -94,6 +94,7 @@
     let {
         projectId,
         clusterId,
+        kubernetes,
         isInternal,
         resources,
         graph,
@@ -103,6 +104,8 @@
     }: {
         projectId: string;
         clusterId: string;
+        /** Kubernetes clusters have no sidecar to report containers. */
+        kubernetes: boolean;
         /** Internal projects are managed by Clowder and take no new resources. */
         isInternal: boolean;
         resources: CanvasResource[];
@@ -242,6 +245,9 @@
         get id() {
             return clusterId;
         },
+        get kubernetes() {
+            return kubernetes;
+        },
     });
 
     onMount(() => {
@@ -334,7 +340,9 @@
                 (item) => item.id === resourceId,
             );
 
+            // Kubernetes workloads aren't started or stopped through the sidecar.
             if (
+                kubernetes ||
                 resource?.deploymentStatus !== "ready" ||
                 resource.bucketStatus ||
                 resource.sandboxStatus

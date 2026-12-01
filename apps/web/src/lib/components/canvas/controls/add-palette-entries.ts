@@ -71,7 +71,9 @@ export type Entry = {
         | { template: Template }
         | { bucket: { connectionId: string } }
         | { volumeService: VolumeTarget }
-        | { dialog: "sandbox" };
+        | { dialog: "sandbox" }
+        /** A Docker image to run on Kubernetes, configured in a dialog first. */
+        | { workload: string };
 };
 
 export const pageTitles: Record<AddPage, string> = {
@@ -140,6 +142,22 @@ export function rootEntries(hasVolumeTargets: boolean): Entry[] {
             icon: SquareTerminal,
             provider: undefined,
             target: { create: { name: "Empty Service" } },
+        },
+    ];
+}
+
+/** The first page on a Kubernetes cluster, which runs manifests: from an image or written by hand. */
+export function kubernetesRootEntries(): Entry[] {
+    return [
+        pageEntry("docker", "Docker Image", Container),
+        {
+            id: "empty",
+            label: "Empty Manifests",
+            description: undefined,
+            logo: null,
+            icon: SquareTerminal,
+            provider: undefined,
+            target: { create: { name: "Manifests", type: "manifests", manifests: "" } },
         },
     ];
 }
@@ -291,6 +309,7 @@ function imageEntry(
     reference: string,
     description: string | undefined,
     logo: string | null,
+    kubernetes: boolean,
 ): Entry {
     return {
         id: `image:${reference}`,
@@ -299,13 +318,15 @@ function imageEntry(
         logo,
         icon: Container,
         provider: undefined,
-        target: {
-            create: {
-                name: imageServiceName(reference),
-                compose: imageCompose(reference),
-                logoImage: reference,
-            },
-        },
+        target: kubernetes
+            ? { workload: reference }
+            : {
+                  create: {
+                      name: imageServiceName(reference),
+                      compose: imageCompose(reference),
+                      logoImage: reference,
+                  },
+              },
     };
 }
 
@@ -315,17 +336,28 @@ export function dockerHubSearchTerm(image: string) {
 }
 
 /** What was typed comes first, then Docker Hub's other matches. */
-export function dockerEntries(image: string, results: DockerHubResult[]): Entry[] {
+export function dockerEntries(
+    image: string,
+    results: DockerHubResult[],
+    kubernetes = false,
+): Entry[] {
     if (!parseImageReference(image)) return [];
 
     const repository = dockerHubRepository(image);
 
     return [
-        imageEntry(image, undefined, repository ? dockerHubLogoUrl(repository) : null),
+        imageEntry(image, undefined, repository ? dockerHubLogoUrl(repository) : null, kubernetes),
         ...(repository ? results : []).flatMap((result) =>
             dockerHubRepository(result.image) === repository
                 ? []
-                : [imageEntry(result.image, result.description ?? undefined, result.logo)],
+                : [
+                      imageEntry(
+                          result.image,
+                          result.description ?? undefined,
+                          result.logo,
+                          kubernetes,
+                      ),
+                  ],
         ),
     ];
 }

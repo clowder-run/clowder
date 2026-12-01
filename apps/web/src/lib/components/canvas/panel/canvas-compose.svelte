@@ -42,6 +42,11 @@
 
     const details = $derived(resourceQuery.data);
 
+    // Kubernetes manifests: no Compose formatting, and no sidecar to size images.
+    const manifests = $derived(resource.type === "manifests");
+
+    const kind = $derived(manifests ? "manifests" : "Compose file");
+
     const formatted = useQueryState(
         "formatted",
         parseAsBoolean
@@ -53,7 +58,7 @@
     const formattedQuery = createQuery(() =>
         orpc.resources.getFormattedCompose.queryOptions({
             input,
-            enabled: formatted.current,
+            enabled: formatted.current && !manifests,
             staleTime: 0,
             retry: false,
         }),
@@ -99,7 +104,7 @@
             error =
                 cause instanceof Error
                     ? cause.message
-                    : "Unable to update the Compose file.";
+                    : `Unable to update the ${kind}.`;
         } finally {
             saving = false;
         }
@@ -118,15 +123,19 @@
         class="flex h-10 shrink-0 items-center gap-3 border-b pr-2 pl-6 text-xs font-medium"
     >
         <p class="min-w-0 flex-1 truncate">
-            {details?.gitSource?.path ?? "compose.yaml"}
+            {details?.gitSource?.path ??
+                (manifests ? "manifests.yaml" : "compose.yaml")}
         </p>
-        <label class="flex cursor-pointer items-center gap-2">
-            <Checkbox
-                checked={formatted.current}
-                onCheckedChange={(next) => void formatted.set(next)}
-            />
-            Formatted
-        </label>
+        {#if !manifests}
+            <label class="flex cursor-pointer items-center gap-2">
+                <Checkbox
+                    checked={formatted.current}
+                    onCheckedChange={(next) =>
+                        void formatted.set(next)}
+                />
+                Formatted
+            </label>
+        {/if}
         <!-- Disabled rather than hidden in formatted view, so the header does not shift. -->
         {#if !readOnly}
             <Button
@@ -152,30 +161,35 @@
     {/if}
 
     {#if resourceQuery.isPending}
-        {@render loading("Loading Compose file")}
+        {@render loading(`Loading the ${kind}`)}
     {:else if resourceQuery.isError}
         <Alert
             variant="error"
             class="rounded-none border-x-0 border-t-0"
         >
             <AlertDescription>
-                Unable to load the Compose file: {resourceQuery.error
+                Unable to load the {kind}: {resourceQuery.error
                     .message}
             </AlertDescription>
         </Alert>
-    {:else if !formatted.current}
+    {:else if manifests || !formatted.current}
         <div class="compose min-h-0 flex-1">
             <CodeEditor
                 bind:value={compose}
                 bind:view
+                label={manifests
+                    ? "Kubernetes manifests YAML"
+                    : undefined}
                 readOnly={readOnly || saving}
             />
-            <EditorImageSizes
-                {view}
-                text={details?.draftSpec ?? ""}
-                {clusterId}
-                projectId={resource.projectId}
-            />
+            {#if !manifests}
+                <EditorImageSizes
+                    {view}
+                    text={details?.draftSpec ?? ""}
+                    {clusterId}
+                    projectId={resource.projectId}
+                />
+            {/if}
         </div>
     {:else if formattedQuery.isPending}
         {@render loading("Loading formatted Compose")}

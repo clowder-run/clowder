@@ -146,6 +146,7 @@ export const projectsRouter = {
                     description: projects.description,
                     clusterId: projects.clusterId,
                     clusterName: clusters.name,
+                    clusterKind: clusters.kind,
                     createdAt: projects.createdAt,
                     updatedAt: projects.updatedAt,
                     isInternal: projects.isInternal,

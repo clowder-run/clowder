@@ -58,8 +58,10 @@
 
     const isSandbox = $derived(resource.type === "sandbox");
 
-    // Source, networking and deploy settings only apply to Compose resources.
-    const isCompose = $derived(!isBucket && !isSandbox);
+    // Source, networking and deploy settings only apply to Compose resources, not Kubernetes manifests.
+    const isCompose = $derived(
+        !isBucket && !isSandbox && resource.type !== "manifests",
+    );
 
     // System-managed resources keep their source and cannot be deleted.
     // Treated as internal until the project loads, so Source and Delete never flash for one.

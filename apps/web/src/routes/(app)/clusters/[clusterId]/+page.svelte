@@ -87,6 +87,9 @@
 
     const issues = $derived(diagnostics?.issues ?? []);
 
+    // Kubernetes clusters have no sidecar: no machines, Caddy, domain or monitoring to show.
+    const kubernetes = $derived(cluster?.kind === "kubernetes");
+
     const isHealthy = $derived(diagnostics?.status === "healthy");
 
     const statusLabel = $derived(
@@ -214,7 +217,7 @@
                         "Unable to queue the health check."}
                 </span>
             {/if}
-            {#if cluster.canInitialize}
+            {#if cluster.canInitialize && !kubernetes}
                 <Button
                     variant="outline"
                     size="sm"
@@ -242,16 +245,20 @@
                     {/if}
                 </Button>
             {/if}
-            <Button
-                variant="outline"
-                size="sm"
-                href={`/observability?clusters=${cluster.id}`}
-                aria-label="Observability"
-            >
-                <ChartLine aria-hidden="true" />
-                <span class="max-sm:hidden">Observability</span>
-            </Button>
-            {#if canInitialize}
+            {#if !kubernetes}
+                <Button
+                    variant="outline"
+                    size="sm"
+                    href={`/observability?clusters=${cluster.id}`}
+                    aria-label="Observability"
+                >
+                    <ChartLine aria-hidden="true" />
+                    <span class="max-sm:hidden">Observability</span>
+                </Button>
+            {/if}
+            {#if kubernetes}
+                <!-- Monitoring runs on Uncloud clusters only. -->
+            {:else if canInitialize}
                 <Button
                     size="sm"
                     onclick={() => openDialog("initialize")}
@@ -380,7 +387,34 @@
             </EmptyContent>
         </Empty>
     {:else}
-        {#if diagnostics}
+        {#if kubernetes}
+            {#if diagnostics && issues.length > 0}
+                <Alert variant="warning">
+                    <CircleAlert aria-hidden="true" />
+                    <AlertTitle>
+                        The token is missing access
+                    </AlertTitle>
+                    <AlertDescription>
+                        <ul
+                            class="mt-2 space-y-1 text-sm text-muted-foreground"
+                        >
+                            {#each issues as issue (issue)}
+                                <li>{issue}</li>
+                            {/each}
+                        </ul>
+                    </AlertDescription>
+                </Alert>
+            {:else if !diagnostics}
+                <Alert variant="error">
+                    <CircleAlert aria-hidden="true" />
+                    <AlertTitle>API server unreachable</AlertTitle>
+                    <AlertDescription>
+                        Clowder couldn't reach the cluster's API
+                        server with its token.
+                    </AlertDescription>
+                </Alert>
+            {/if}
+        {:else if diagnostics}
             <ClusterSummaryStrip
                 machineCount={machines.length}
                 linkCount={links.length}
@@ -485,7 +519,7 @@
         : "initialize"}
     onInitialized={openDeployment}
 />
-{#if cluster?.canInitialize}
+{#if cluster?.canInitialize && !kubernetes}
     <ClusterDomainDialog {clusterId} />
     <AddMachineDialog {clusterId} />
     <RemoveMachineDialog {clusterId} {machines} />

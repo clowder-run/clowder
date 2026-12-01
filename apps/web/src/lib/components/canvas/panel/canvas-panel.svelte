@@ -88,6 +88,9 @@
 
     const isBucket = $derived(resource.type === "bucket");
 
+    // Kubernetes resources: their manifests in the Compose tab's editor, no sidecar-backed tabs.
+    const isManifests = $derived(resource.type === "manifests");
+
     const isPostgres = $derived(
         resource.type === "database" &&
             resource.engine === "postgresql",
@@ -105,7 +108,7 @@
     // Listing the cluster's images takes seconds, so it starts when the panel opens, not with Compose.
     $effect(() => {
         // prefetchQuery ignores `enabled`, so an unknown cluster is skipped here.
-        if (!isBucket && clusterId)
+        if (!isBucket && !isManifests && clusterId)
             void queryClient.prefetchQuery(
                 clusterImageSizes(clusterId, projectId),
             );
@@ -122,21 +125,32 @@
     const visibleTabs = $derived(
         isBucket
             ? (["files", "variables", "settings"] as const)
-            : resource.type === "sandbox"
-              ? showCompose.current
-                  ? ([
-                        "deployments",
-                        "terminal",
-                        "compose",
-                        "settings",
-                    ] as const)
-                  : (["deployments", "terminal", "settings"] as const)
-              : tabs.filter(
-                    (name) =>
-                        name !== "files" &&
-                        ((name !== "tables" && name !== "config") ||
-                            isPostgres),
-                ),
+            : isManifests
+              ? ([
+                    "deployments",
+                    "compose",
+                    "logs",
+                    "settings",
+                ] as const)
+              : resource.type === "sandbox"
+                ? showCompose.current
+                    ? ([
+                          "deployments",
+                          "terminal",
+                          "compose",
+                          "settings",
+                      ] as const)
+                    : ([
+                          "deployments",
+                          "terminal",
+                          "settings",
+                      ] as const)
+                : tabs.filter(
+                      (name) =>
+                          name !== "files" &&
+                          ((name !== "tables" && name !== "config") ||
+                              isPostgres),
+                  ),
     );
 
     // Matches project-canvas, so Back steps through tabs and stacked logs.
@@ -283,7 +297,9 @@
                     ]}
                     onclick={() => void tab.set(name)}
                 >
-                    {labels[name]}
+                    {name === "compose" && isManifests
+                        ? "Manifests"
+                        : labels[name]}
                 </button>
             {/each}
         </div>
