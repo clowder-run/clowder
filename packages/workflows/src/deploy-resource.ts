@@ -154,6 +154,13 @@ export async function deployResource(db: Database, deploymentId: string, signal:
                             resolveReferences(input.env, targets, domain, resourceId),
                     }));
                     break;
+                default: {
+                    // The column is plain text, so a kind this worker doesn't know must not report success.
+                    const reason = `Clowder can't deploy to "${String(cluster.kind)}" clusters.`;
+
+                    await log(reason, "error", "attempt-failed");
+                    throw new DeploymentError(reason);
+                }
             }
 
             // Publish the captured source and ready status together, before releasing

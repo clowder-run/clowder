@@ -835,6 +835,25 @@ describe("resource deployment worker", () => {
         expect(requestCount).toBe(count);
     });
 
+    it("fails without publishing on a cluster kind it can't deploy to", async () => {
+        await db.$client.query("UPDATE clusters SET kind = 'nomad' WHERE id = $1", [clusterId]);
+
+        try {
+            const id = await snapshot();
+            const count = requestCount;
+            await queueResourceDeployment(id);
+            const result = await terminal(id);
+
+            expect(result.status).toBe("failed");
+            expect(result.error).toBe(`Clowder can't deploy to "nomad" clusters.`);
+            expect(requestCount).toBe(count);
+        } finally {
+            await db.$client.query("UPDATE clusters SET kind = 'uncloud' WHERE id = $1", [
+                clusterId,
+            ]);
+        }
+    });
+
     it("does not send invalid private Compose input to the sidecar", async () => {
         const id = await snapshot();
         await db
