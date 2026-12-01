@@ -391,12 +391,15 @@ export function resolveReferences(
                     `Invalid variable reference ${reference}. Pick the resource after typing {{ so it is saved as {{ <resourceId>.KEY }}.`,
                 );
 
+            const target = targets.find((candidate) => candidate.id === id);
+
+            // Targets are queried by referenced id, so a self-reference finds its own resource here.
             if (id === resourceId)
                 throw new ComposeVariableError(
-                    `${reference} points at this resource itself. Use \${${key}} instead.`,
+                    target?.type === "manifests"
+                        ? `${reference} points at this resource itself. Write the value directly, or use $(${key}) to read an env entry set earlier in the same container.`
+                        : `${reference} points at this resource itself. Use \${${key}} instead.`,
                 );
-
-            const target = targets.find((candidate) => candidate.id === id);
 
             if (!target)
                 throw new ComposeVariableError(

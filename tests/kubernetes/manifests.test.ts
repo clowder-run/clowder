@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { capabilityMissing } from "../../packages/api/src/index";
 import {
     ManifestError,
@@ -483,6 +483,9 @@ describe("capabilityMissing", () => {
 });
 
 describe("references in container env", () => {
+    beforeEach(() => vi.stubEnv("APP_SECRET", "references-test-secret-at-least-32-bytes"));
+    afterEach(() => vi.unstubAllEnvs());
+
     const DB = "11111111-2222-4333-8444-555555555555";
     const BUCKET = "66666666-7777-4888-8999-aaaaaaaaaaaa";
     const RESOURCE = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -641,13 +644,17 @@ data:
 
         const before = annotation(applyReferences(objects, resolved, RESOURCE));
 
-        expect(before).toMatch(/^[0-9a-f]{16}$/u);
+        expect(before).toMatch(/^[0-9a-f]{64}$/u);
         expect(annotation(applyReferences(objects, resolved, RESOURCE))).toBe(before);
         expect(
             annotation(
                 applyReferences(objects, { ...resolved, [`${DB}.PASSWORD`]: "rotated" }, RESOURCE),
             ),
         ).not.toBe(before);
+
+        // Keyed by APP_SECRET, so the values can't be guessed from it.
+        vi.stubEnv("APP_SECRET", "another-references-secret-at-least-32-bytes");
+        expect(annotation(applyReferences(objects, resolved, RESOURCE))).not.toBe(before);
     });
 
     it("adds no Secret without references", () => {

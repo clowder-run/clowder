@@ -811,6 +811,12 @@ ${Object.entries(env)
         );
     });
 
+    it("explains a self-reference in Kubernetes terms", () => {
+        expect(() =>
+            resolveReferences(`A=${ref(WEB_ID, "SECRET_KEY")}`, [web], undefined, WEB_ID),
+        ).toThrow("Write the value directly, or use $(SECRET_KEY)");
+    });
+
     it("reports manifests it can't read", () => {
         expect(() =>
             resolveReferences(consumer({ A: ref(WEB_ID, "SECRET_KEY") }), [

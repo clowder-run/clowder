@@ -1,5 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHmac, hkdfSync } from "node:crypto";
 import * as v from "valibot";
+import { appSecret } from "@clowder/config/env";
 import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import { ManifestError, objectName, type KubernetesObject } from "./manifests";
 
@@ -125,8 +126,17 @@ export function applyReferences(
 
     if (pods.size === 0) return rewritten;
 
-    // shortcut: a short digest of the values sits in the pod template; HMAC it if that's ever a concern.
-    const digest = createHash("sha256").update(JSON.stringify(data)).digest("hex").slice(0, 16);
+    // Keyed, so whoever can read the workload can't test guesses of the values against it.
+    const digestKey = hkdfSync(
+        "sha256",
+        appSecret(),
+        "",
+        `clowder/kubernetes-references/v1/${resourceId}`,
+        32,
+    );
+    const digest = createHmac("sha256", Buffer.from(digestKey))
+        .update(JSON.stringify(data))
+        .digest("hex");
 
     for (const pod of pods)
         pod.metadata = {
