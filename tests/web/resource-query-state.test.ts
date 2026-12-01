@@ -52,6 +52,7 @@ function renderPage(component: typeof CreatePage, source: string, search = "") {
         name: "Project",
         clusterName: "Cluster",
         clusterKind: "uncloud",
+        clusterCapabilities: null,
         isInternal: false,
         managedResourceId: null,
         description: null,

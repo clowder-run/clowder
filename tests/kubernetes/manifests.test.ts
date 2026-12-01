@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { capabilityMissing } from "../../packages/api/src/index";
 import {
     ManifestError,
     parseManifests,
@@ -422,5 +423,35 @@ describe("kubernetesDistribution", () => {
         expect(kubernetesDistribution("v1.30.5-gke.1014001")).toBe("gke");
         expect(kubernetesDistribution("v1.30.4-eks-a737599")).toBe("eks");
         expect(kubernetesDistribution("v1.30.6")).toBe("kubernetes");
+    });
+});
+
+describe("capabilityMissing", () => {
+    const capabilities = { exec: false, volumes: true, gateways: false, observability: false };
+
+    it("passes a capability the cluster has", () => {
+        expect(() => capabilityMissing(capabilities, "volumes")).not.toThrow();
+    });
+
+    it("names the permission and how to grant it", () => {
+        expect(() => capabilityMissing(capabilities, "exec")).toThrow(
+            expect.objectContaining({
+                code: "PRECONDITION_FAILED",
+                message:
+                    "This needs permission to create pods/exec. Re-apply clowder.yaml to grant it, then reload the cluster's page.",
+            }),
+        );
+    });
+
+    it("names what to install when no permission is missing", () => {
+        expect(() => capabilityMissing(capabilities, "gateways")).toThrow(
+            "This needs the Gateway API.",
+        );
+    });
+
+    it("treats a cluster that hasn't been checked yet as missing it", () => {
+        expect(() => capabilityMissing(null, "volumes")).toThrow(
+            "This needs a default StorageClass and permission to list storage.k8s.io/storageclasses. Re-apply clowder.yaml to grant it, then reload the cluster's page.",
+        );
     });
 });

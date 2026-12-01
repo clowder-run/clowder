@@ -1,7 +1,8 @@
 import { ORPCError, os } from "@orpc/server";
 
 import { getOrganizationMembership } from "@clowder/db/organizations";
-import { clusters, projects, resources } from "@clowder/db/schema/index";
+import { clusters, projects, resources, type KubernetesCapability } from "@clowder/db/schema/index";
+import { missingCapabilityMessage } from "@clowder/kubernetes/check";
 import { hasSidecar, ucClient, type SidecarColumns } from "@clowder/uncloud";
 import { and, eq } from "drizzle-orm";
 
@@ -52,6 +53,21 @@ export const organizationProcedure = publicProcedure.use(async ({ context, next 
 export function uncloudOnly() {
     return new ORPCError("PRECONDITION_FAILED", {
         message: "This isn't available on Kubernetes clusters.",
+    });
+}
+
+/**
+ * For features that need an optional capability of a Kubernetes cluster. Null capabilities mean
+ * the cluster hasn't been checked since they were added, which counts as missing.
+ */
+export function capabilityMissing(
+    capabilities: Record<KubernetesCapability, boolean> | null,
+    capability: KubernetesCapability,
+) {
+    if (capabilities?.[capability]) return;
+
+    throw new ORPCError("PRECONDITION_FAILED", {
+        message: missingCapabilityMessage(capability),
     });
 }
 

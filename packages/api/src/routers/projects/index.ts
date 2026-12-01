@@ -3,6 +3,7 @@ import {
     clusterMonitoring,
     clusters,
     deployments,
+    kubernetesClusters,
     projectFavorites,
     projects,
     resources,
@@ -147,6 +148,8 @@ export const projectsRouter = {
                     clusterId: projects.clusterId,
                     clusterName: clusters.name,
                     clusterKind: clusters.kind,
+                    // Optional features of a Kubernetes cluster, which the canvas offers or hides.
+                    clusterCapabilities: kubernetesClusters.capabilities,
                     createdAt: projects.createdAt,
                     updatedAt: projects.updatedAt,
                     isInternal: projects.isInternal,
@@ -156,6 +159,7 @@ export const projectsRouter = {
                 })
                 .from(projects)
                 .innerJoin(clusters, eq(projects.clusterId, clusters.id))
+                .leftJoin(kubernetesClusters, eq(kubernetesClusters.clusterId, clusters.id))
                 .leftJoin(clusterMonitoring, eq(clusterMonitoring.projectId, projects.id))
                 .where(
                     and(

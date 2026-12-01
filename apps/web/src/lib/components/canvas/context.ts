@@ -1,3 +1,4 @@
+import type { KubernetesCapability } from "@clowder/db/schema/index";
 import { createContext } from "svelte";
 
 /** Shared clock so every card's "deployed 3m ago" ticks together. */
@@ -66,4 +67,6 @@ export const [getCanvasActions, setCanvasActions] = createContext<{
 export const [getCanvasCluster, setCanvasCluster] = createContext<{
     id: string;
     kubernetes: boolean;
+    /** A Kubernetes cluster's optional features; null on Uncloud or before its first check. */
+    capabilities: Record<KubernetesCapability, boolean> | null;
 }>();

@@ -74,6 +74,9 @@ export type ClusterKind = "uncloud" | "kubernetes";
 /** The Kubernetes distributions Clowder tells apart; anything else is plain `kubernetes`. */
 export type KubernetesDistribution = "k3s" | "rke2" | "gke" | "eks" | "kubernetes";
 
+/** Optional features a Kubernetes cluster may support, each gated on its own check. */
+export type KubernetesCapability = "exec" | "volumes" | "gateways" | "observability";
+
 export const clusters = t.pgTable(
     "clusters",
     {
@@ -136,6 +139,8 @@ export const kubernetesClusters = t.pgTable("kubernetes_clusters", {
     token: encryptedText("token", "kubernetes-token", "clowder").notNull(),
     // k3s, gke, ... as `/version` reported it on the last check; null until the first one.
     distribution: t.text("distribution").$type<KubernetesDistribution>(),
+    // Which optional features the last check found; null until the first one.
+    capabilities: t.jsonb("capabilities").$type<Record<KubernetesCapability, boolean>>(),
 });
 
 // Card and frame positions on the project canvas, keyed by node id.

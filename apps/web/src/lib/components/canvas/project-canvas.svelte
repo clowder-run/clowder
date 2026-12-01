@@ -28,6 +28,7 @@
         useQueryStates,
     } from "nuqs-svelte";
     import { onMount, untrack } from "svelte";
+    import type { KubernetesCapability } from "@clowder/db/schema/index";
     import CanvasApi from "./canvas-api.svelte";
     import CanvasDots from "./canvas-dots.svelte";
     import { CanvasLayout } from "./canvas-layout.svelte";
@@ -95,6 +96,7 @@
         projectId,
         clusterId,
         kubernetes,
+        capabilities,
         isInternal,
         resources,
         graph,
@@ -106,6 +108,7 @@
         clusterId: string;
         /** Kubernetes clusters have no sidecar to report containers. */
         kubernetes: boolean;
+        capabilities: Record<KubernetesCapability, boolean> | null;
         /** Internal projects are managed by Clowder and take no new resources. */
         isInternal: boolean;
         resources: CanvasResource[];
@@ -248,6 +251,9 @@
         },
         get kubernetes() {
             return kubernetes;
+        },
+        get capabilities() {
+            return capabilities;
         },
     });
 

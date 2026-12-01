@@ -1,0 +1,1 @@
+ALTER TABLE "kubernetes_clusters" ADD COLUMN "capabilities" jsonb;

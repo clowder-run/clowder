@@ -152,13 +152,60 @@ spec:
 `;
 
 describe("cluster check", () => {
-    it("accepts the shipped ServiceAccount and reports the missing Gateway API", async () => {
+    it("accepts the shipped ServiceAccount and reports what the cluster lacks", async () => {
         const check = await checkCluster(kubernetesClient(credentials));
 
         expect(check.version).toContain("k3s");
         expect(check.distribution).toBe("k3s");
         expect(check.missing).toEqual([]);
-        expect(check.gatewayApi).toBe(false);
+        expect(check.missingOptional).toEqual([]);
+        // local-path is the default StorageClass; no Traefik, so no Gateway API, and no components.
+        expect(check.capabilities).toEqual({
+            exec: true,
+            volumes: true,
+            gateways: false,
+            observability: false,
+        });
+    });
+
+    it("still accepts a role from before the optional permissions, without their features", async () => {
+        const documents = YAML.parseAllDocuments(
+            await readFile(
+                resolve(import.meta.dirname, "../../packages/kubernetes/src/service-account.yaml"),
+                "utf8",
+            ),
+        ).map((document) => document.toJSON());
+
+        const role = documents.find((document) => document.kind === "ClusterRole");
+
+        role.metadata.name = "clowder-before-capabilities";
+        role.rules = role.rules.filter(
+            (rule: { resources: string[] }) =>
+                !rule.resources.includes("pods/exec") && !rule.resources.includes("storageclasses"),
+        );
+
+        await k3s.copyContentToContainer([
+            { content: YAML.stringify(role), target: "/tmp/older-role.yaml" },
+        ]);
+        await kubectl("apply", "-f", "/tmp/older-role.yaml");
+        await kubectl("-n", "clowder-system", "create", "serviceaccount", "older");
+        await kubectl(
+            "create",
+            "clusterrolebinding",
+            "older",
+            "--clusterrole=clowder-before-capabilities",
+            "--serviceaccount=clowder-system:older",
+        );
+        const token = await kubectl("-n", "clowder-system", "create", "token", "older");
+
+        const check = await checkCluster(kubernetesClient({ ...credentials, token }));
+
+        expect(check.missing).toEqual([]);
+        expect(check.missingOptional).toEqual([
+            "create pods/exec",
+            "list storage.k8s.io/storageclasses",
+        ]);
+        expect(check.capabilities).toMatchObject({ exec: false, volumes: false });
     });
 
     it("lists what a token without the role can't do", async () => {
@@ -493,8 +540,22 @@ describe("Kubernetes clusters in the API", () => {
         expect(cluster).toMatchObject({
             kind: "kubernetes",
             distribution: "k3s",
-            gatewayApi: false,
+            capabilities: { exec: true, volumes: true, gateways: false, observability: false },
         });
+
+        // Clusters added before capabilities were checked fill them in on their next health check.
+        await db.$client.query(
+            "UPDATE kubernetes_clusters SET capabilities = NULL WHERE cluster_id = $1",
+            [cluster.id],
+        );
+
+        const overview = await call(
+            clusterRouter.getCluster,
+            { clusterId: cluster.id },
+            { context },
+        );
+
+        expect(overview.kubernetes?.capabilities).toEqual(cluster.capabilities);
 
         const { rows } = await db.$client.query<{ token: string }>(
             "SELECT token FROM kubernetes_clusters WHERE cluster_id = $1",
@@ -510,7 +571,12 @@ describe("Kubernetes clusters in the API", () => {
         const { items } = await call(clusterRouter.listClusters, undefined, { context });
 
         expect(items).toEqual([
-            expect.objectContaining({ id: cluster.id, kind: "kubernetes", diagnostics: null }),
+            expect.objectContaining({
+                id: cluster.id,
+                kind: "kubernetes",
+                capabilities: cluster.capabilities,
+                diagnostics: null,
+            }),
         ]);
 
         // Uncloud-only procedures say why instead of calling a sidecar that isn't there.

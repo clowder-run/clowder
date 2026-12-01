@@ -53,19 +53,22 @@ async function kubernetesHealth(db: Database, clusterId: string, signal: AbortSi
 
     if (!credentials) return null;
 
-    const { missing, version, distribution, gatewayApi } = await checkCluster(
+    const { missing, version, distribution, capabilities, missingOptional } = await checkCluster(
         kubernetesClient(credentials),
         signal,
     );
 
-    // Clusters added before detection, or upgraded to another distribution, catch up here.
+    // Clusters added before detection, upgraded, or given a newer role catch up here.
     await db
         .update(kubernetesClusters)
-        .set({ distribution })
+        .set({ distribution, capabilities })
         .where(
             and(
                 eq(kubernetesClusters.clusterId, clusterId),
-                sql`${kubernetesClusters.distribution} is distinct from ${distribution}`,
+                or(
+                    sql`${kubernetesClusters.distribution} is distinct from ${distribution}`,
+                    sql`${kubernetesClusters.capabilities} is distinct from ${JSON.stringify(capabilities)}::jsonb`,
+                ),
             ),
         );
 
@@ -77,7 +80,13 @@ async function kubernetesHealth(db: Database, clusterId: string, signal: AbortSi
             machines: [],
             versionDrift: false,
         } satisfies ClusterDiagnostics,
-        overview: { server: credentials.server, version, distribution, gatewayApi },
+        overview: {
+            server: credentials.server,
+            version,
+            distribution,
+            capabilities,
+            missingOptional,
+        },
     };
 }
 
@@ -127,6 +136,7 @@ export const clusterRouter = {
                     organizationId: clusters.organizationId,
                     kind: clusters.kind,
                     distribution: kubernetesClusters.distribution,
+                    capabilities: kubernetesClusters.capabilities,
                     initializedAt: clusters.initializedAt,
                     createdAt: clusters.createdAt,
                     updatedAt: clusters.updatedAt,
@@ -380,6 +390,7 @@ export const clusterRouter = {
                     clusterId: id,
                     ...credentials,
                     distribution: check.distribution,
+                    capabilities: check.capabilities,
                 });
 
                 return row!;
@@ -390,7 +401,7 @@ export const clusterRouter = {
                 projectCount: 0,
                 distribution: check.distribution,
                 version: check.version,
-                gatewayApi: check.gatewayApi,
+                capabilities: check.capabilities,
             };
         }),
 

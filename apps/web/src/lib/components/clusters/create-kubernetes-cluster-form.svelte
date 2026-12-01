@@ -1,10 +1,8 @@
 <script lang="ts">
-    import serviceAccount from "@clowder/kubernetes/service-account.yaml?raw";
     import {
         Alert,
         AlertDescription,
     } from "$lib/components/ui/alert";
-    import { Button } from "$lib/components/ui/button";
     import {
         Field,
         FieldDescription,
@@ -15,9 +13,8 @@
     import { toastManager } from "$lib/components/ui/toast";
     import { orpc, queryClient } from "$lib/api/orpc";
     import { createMutation } from "@tanstack/svelte-query";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import Copy from "phosphor-svelte/lib/CopyIcon";
     import ConnectionField from "./connection-field.svelte";
+    import CopyServiceAccountButton from "./copy-service-account-button.svelte";
 
     // The submit button lives with the caller and targets this form through `formId`.
     let {
@@ -40,8 +37,6 @@
 
     let token = $state("");
 
-    let copied = $state(false);
-
     const createMutationState = createMutation(() =>
         orpc.cluster.createKubernetesCluster.mutationOptions({
             onSuccess: async (cluster) => {
@@ -49,7 +44,7 @@
                     queryKey: orpc.cluster.listClusters.queryKey(),
                 });
 
-                if (!cluster.gatewayApi)
+                if (!cluster.capabilities.gateways)
                     toastManager.add({
                         type: "warning",
                         title: `Connected ${cluster.name}`,
@@ -78,17 +73,6 @@
             : "",
     );
 
-    async function copyServiceAccount() {
-        try {
-            await navigator.clipboard.writeText(serviceAccount);
-        } catch {
-            return;
-        }
-
-        copied = true;
-        setTimeout(() => (copied = false), 1500);
-    }
-
     function createCluster(event: SubmitEvent) {
         event.preventDefault();
 
@@ -114,21 +98,7 @@
     <Field>
         <Label>ServiceAccount</Label>
         <div>
-            <Button
-                variant="outline"
-                size="sm"
-                onclick={copyServiceAccount}
-            >
-                {#if copied}
-                    <Check
-                        class="text-success-foreground"
-                        aria-hidden="true"
-                    />
-                {:else}
-                    <Copy aria-hidden="true" />
-                {/if}
-                Copy clowder.yaml
-            </Button>
+            <CopyServiceAccountButton />
         </div>
         <FieldDescription>
             Save it as clowder.yaml. Its role covers what Clowder
