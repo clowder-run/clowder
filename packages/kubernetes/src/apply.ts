@@ -31,7 +31,10 @@ const listSchema = v.object({
         v.object({
             metadata: v.object({
                 name: v.string(),
-                ownerReferences: v.optional(v.array(v.unknown()), []),
+                managedFields: v.optional(
+                    v.array(v.object({ manager: v.string(), operation: v.optional(v.string()) })),
+                    [],
+                ),
             }),
         }),
     ),
@@ -250,8 +253,10 @@ export async function applyObject(
 }
 
 /**
- * Names of a resource's objects of one type that the cluster still has. Objects another object
- * owns, like a Deployment's ReplicaSets and pods, inherit the label but aren't counted.
+ * Names of a resource's objects of one type that Clowder applied and the cluster still has.
+ * Server-side apply records Clowder as a manager of those, so objects controllers made, like a
+ * Deployment's ReplicaSets and pods, aren't counted although they inherit the label, while an
+ * applied object a manifest gave an owner still is.
  */
 export async function labelledNames(
     client: KubernetesClient,
@@ -270,8 +275,12 @@ export async function labelledNames(
             { signal },
         );
 
-        return items.flatMap((item) =>
-            item.metadata.ownerReferences.length === 0 ? [item.metadata.name] : [],
+        return items.flatMap(({ metadata }) =>
+            metadata.managedFields.some(
+                (field) => field.manager === FIELD_MANAGER && field.operation === "Apply",
+            )
+                ? [metadata.name]
+                : [],
         );
     } catch (error) {
         // The namespace or the kind's CRD is gone, or the token can't list (so couldn't have

@@ -242,6 +242,48 @@ describe("deploying manifests", () => {
         );
     }, 180_000);
 
+    it("prunes an applied object its manifest gave an owner, but not controller-made children", async () => {
+        const ownNamespace = projectNamespace(randomUUID());
+        const owner = randomUUID();
+        const config = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: owner\n";
+
+        await deployToKubernetes(attempt(config, owner).attempt, client(), ownNamespace);
+
+        const uid = await kubectl(
+            "-n",
+            ownNamespace,
+            "get",
+            "configmap",
+            "owner",
+            "-o",
+            "jsonpath={.metadata.uid}",
+        );
+
+        const owned = busybox("owned").replace(
+            "metadata:\n  name: owned\n",
+            `metadata:\n  name: owned\n  ownerReferences:\n    - apiVersion: v1\n      kind: ConfigMap\n      name: owner\n      uid: ${uid}\n`,
+        );
+
+        const withOwned = [config, owned].join("---\n");
+        const removals = (logs: string[]) => logs.filter((line) => line.startsWith("Removing"));
+
+        await deployToKubernetes(attempt(withOwned, owner).attempt, client(), ownNamespace);
+
+        // Its ReplicaSet and pod now exist and carry the label too, but Clowder didn't apply them.
+        const again = attempt(withOwned, owner);
+
+        await deployToKubernetes(again.attempt, client(), ownNamespace);
+        expect(removals(again.logs)).toEqual([]);
+
+        const dropped = attempt(config, owner);
+
+        await deployToKubernetes(dropped.attempt, client(), ownNamespace);
+        expect(removals(dropped.logs)).toEqual([
+            "Removing Deployment/owned: it is no longer in the manifests.",
+        ]);
+        expect(await kubectl("-n", ownNamespace, "get", "deployments", "-o", "name")).toBe("");
+    }, 180_000);
+
     it("prunes what a failed deploy left behind, even when no manifest names its kind", async () => {
         const ownNamespace = projectNamespace(randomUUID());
         const owner = randomUUID();

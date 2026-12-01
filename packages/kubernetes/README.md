@@ -30,8 +30,9 @@ as the Uncloud deploy:
 2. **Own:** takes `object:<ns>/<plural>/<name>` locks, creates the namespace, and refuses objects
    that belong to another resource or weren't made by Clowder.
 3. **Prune:** deletes this resource's labelled objects that the manifests no longer have, across
-   every kind the cluster serves, so whatever a failed deploy left behind is found too. Objects
-   another object owns (a Deployment's ReplicaSets and pods) are skipped. Each deletion is in the
+   every kind the cluster serves, so whatever a failed deploy left behind is found too. Only
+   objects Clowder applied count (their `managedFields` name the `clowder` apply manager), so
+   children controllers made from them, like a Deployment's ReplicaSets and pods, are left alone. Each deletion is in the
    foreground and waited for, so old pods have stopped before their replacement starts.
    PersistentVolumeClaims are kept, like Uncloud volumes.
 4. **Apply:** server-side apply with field manager `clowder` (`force=true`, so hand edits are
