@@ -120,14 +120,17 @@
         { shallow: true, scroll: false },
     );
 
+    // Monitoring runs on Uncloud clusters only, so the URL can't open its dialog for Kubernetes.
     const canInitialize = $derived(
         clusterQuery.isSuccess &&
+            !kubernetes &&
             cluster?.canInitialize === true &&
             initializationStatus === "uninitialized",
     );
 
     const canReinitialize = $derived(
         clusterQuery.isSuccess &&
+            !kubernetes &&
             cluster?.canInitialize === true &&
             (initializationStatus === "failed" ||
                 initializationStatus === "ready"),
