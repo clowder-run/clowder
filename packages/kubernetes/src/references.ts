@@ -1,0 +1,146 @@
+import { createHash } from "node:crypto";
+import * as v from "valibot";
+import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
+import { ManifestError, objectName, type KubernetesObject } from "./manifests";
+
+// `{{ <resourceId>.KEY }}` in container env. A resolved value never lands in a workload: it goes
+// into the resource's own Secret, which the env entry reads through `secretKeyRef`.
+
+/** On pod templates whose env reads the Secret: changes when a resolved value does, so pods restart. */
+export const REFERENCES_ANNOTATION = "clowder.run/references";
+
+const envSchema = v.looseObject({ name: v.string(), value: v.optional(v.string()) });
+
+const containerSchema = v.looseObject({
+    name: v.string(),
+    env: v.optional(v.array(envSchema)),
+});
+
+const podSchema = v.looseObject({
+    metadata: v.optional(
+        v.looseObject({ annotations: v.optional(v.record(v.string(), v.string())) }),
+    ),
+    spec: v.looseObject({
+        containers: v.array(containerSchema),
+        initContainers: v.optional(v.array(containerSchema)),
+    }),
+});
+
+// Deployments, StatefulSets, DaemonSets, ReplicaSets and Jobs.
+const templatedSchema = v.looseObject({ spec: v.looseObject({ template: podSchema }) });
+
+const cronJobSchema = v.looseObject({
+    spec: v.looseObject({
+        jobTemplate: v.looseObject({ spec: v.looseObject({ template: podSchema }) }),
+    }),
+});
+
+/** The object's pod (template), narrowed in place so edits land in `object`. */
+function podOf(object: KubernetesObject) {
+    if (v.is(templatedSchema, object)) return object.spec.template;
+
+    if (v.is(cronJobSchema, object)) return object.spec.jobTemplate.spec.template;
+
+    if (object.kind === "Pod" && v.is(podSchema, object)) return object;
+}
+
+/** Every container env entry, init containers included, with its object and container. */
+export function containerEnv(objects: KubernetesObject[]) {
+    return objects.flatMap((object) => {
+        const pod = podOf(object);
+
+        if (!pod) return [];
+
+        return [...(pod.spec.initContainers ?? []), ...pod.spec.containers].flatMap((container) =>
+            (container.env ?? []).map((entry) => ({ object, pod, container, entry })),
+        );
+    });
+}
+
+function hasReference(value: string | undefined): value is string {
+    return value !== undefined && value.search(VARIABLE_REFERENCE) !== -1;
+}
+
+/** Every container env `value` that holds a `{{ x.KEY }}` reference. */
+export function extractReferences(objects: KubernetesObject[]) {
+    return containerEnv(objects).flatMap(({ object, container, entry }) =>
+        hasReference(entry.value)
+            ? [
+                  {
+                      object: objectName(object),
+                      container: container.name,
+                      key: entry.name,
+                      text: entry.value,
+                  },
+              ]
+            : [],
+    );
+}
+
+/**
+ * Rewrites each env entry holding a reference to read `clowder-refs-<resourceId>` instead, and
+ * returns the objects with that Secret first, so it exists before any pod needs it. `resolved` is
+ * keyed by `<resourceId>.<KEY>`. A reference anywhere else, which would deploy as literal text,
+ * throws; only real resource ids count there, so `{{ $labels.instance }}` in configs keeps working.
+ */
+export function applyReferences(
+    objects: KubernetesObject[],
+    resolved: Record<string, string>,
+    resourceId: string,
+): KubernetesObject[] {
+    const rewritten = structuredClone(objects);
+    const name = `clowder-refs-${resourceId}`;
+    const data: Record<string, string> = {};
+    const pods = new Set<v.InferOutput<typeof podSchema>>();
+
+    for (const { pod, entry } of containerEnv(rewritten)) {
+        if (!hasReference(entry.value)) continue;
+
+        const value = entry.value.replaceAll(
+            VARIABLE_REFERENCE,
+            (reference, id: string, key: string) => {
+                const found = resolved[`${referenceResourceId(id)}.${key}`];
+
+                if (found === undefined)
+                    throw new ManifestError(`Unresolved variable reference ${reference}.`);
+
+                return found;
+            },
+        );
+
+        // Positional, since newer clusters allow env names a Secret key can't hold.
+        const key = `ref-${Object.keys(data).length}`;
+
+        data[key] = Buffer.from(value).toString("base64");
+        delete entry.value;
+        entry.valueFrom = { secretKeyRef: { name, key } };
+        pods.add(pod);
+    }
+
+    for (const [reference, id = ""] of JSON.stringify(rewritten).matchAll(VARIABLE_REFERENCE))
+        if (referenceResourceId(id))
+            throw new ManifestError(
+                `${reference} only works as the value of a container env entry; it would deploy as literal text here.`,
+            );
+
+    if (pods.size === 0) return rewritten;
+
+    // shortcut: a short digest of the values sits in the pod template; HMAC it if that's ever a concern.
+    const digest = createHash("sha256").update(JSON.stringify(data)).digest("hex").slice(0, 16);
+
+    for (const pod of pods)
+        pod.metadata = {
+            ...pod.metadata,
+            annotations: { ...pod.metadata?.annotations, [REFERENCES_ANNOTATION]: digest },
+        };
+
+    const secret: KubernetesObject = {
+        apiVersion: "v1",
+        kind: "Secret",
+        metadata: { name },
+        type: "Opaque",
+        data,
+    };
+
+    return [secret, ...rewritten];
+}

@@ -146,10 +146,11 @@ export function rootEntries(hasVolumeTargets: boolean): Entry[] {
     ];
 }
 
-/** The first page on a Kubernetes cluster, which runs manifests: from an image or written by hand. */
+/** The first page on a Kubernetes cluster: manifests from an image or written by hand, and buckets. */
 export function kubernetesRootEntries(): Entry[] {
     return [
         pageEntry("docker", "Docker Image", Container),
+        pageEntry("bucket", "Bucket", HardDrive),
         {
             id: "empty",
             label: "Empty Manifests",

@@ -21,6 +21,7 @@ import {
     type KubernetesObject,
 } from "./manifests";
 import { podProblems, resourcePods } from "./pods";
+import { applyReferences } from "./references";
 import { waitForRollout } from "./rollout";
 
 // StatefulSets and DaemonSets have no deadline of their own; Deployments usually fail sooner.
@@ -81,12 +82,14 @@ export async function removeFromKubernetes(
 
 /**
  * Deploys a resource's manifests into `namespace`: removes the objects it no longer has, applies
- * the rest with server-side apply, then waits for its workloads to roll out.
+ * the rest with server-side apply, then waits for its workloads to roll out. `references` holds
+ * the resolved `{{ id.KEY }}` values its container env reads, keyed by `<resourceId>.<KEY>`.
  */
 export async function deployToKubernetes(
     attempt: DeploymentAttempt,
     client: KubernetesClient,
     namespace: string,
+    references: Record<string, string> = {},
 ) {
     const { resourceId, signal, log } = attempt;
 
@@ -102,7 +105,11 @@ export async function deployToKubernetes(
     let types: ResourceType[];
 
     try {
-        objects = prepareObjects(parseManifests(attempt.spec), namespace, resourceId);
+        objects = prepareObjects(
+            applyReferences(parseManifests(attempt.spec), references, resourceId),
+            namespace,
+            resourceId,
+        );
         types = await resolveTypes(discover, objects);
     } catch (error) {
         if (!(error instanceof ManifestError)) throw error;

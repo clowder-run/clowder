@@ -6,7 +6,7 @@ import { projectNamespace } from "@clowder/kubernetes/manifests";
 import { podLogLines, resourcePods } from "@clowder/kubernetes/pods";
 import { ORPCError } from "@orpc/server";
 
-import { manifestServices } from "../project-graph";
+import { manifestServices } from "@clowder/kubernetes/services";
 import type { ResourceLog, ResourceLogEvent } from "../routers/resources/logs";
 
 type Resource = typeof resources.$inferSelect;

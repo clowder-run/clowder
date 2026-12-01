@@ -129,6 +129,15 @@ spec:
           command: ["sh", "-c", "echo hello from clowder; sleep 3600"]
 `;
 
+// Adds env to the container of `busybox`.
+const withEnv = (manifest: string, env: Record<string, string>) =>
+    `${manifest}          env:\n${Object.entries(env)
+        .map(
+            ([key, value]) =>
+                `            - name: ${key}\n              value: ${JSON.stringify(value)}`,
+        )
+        .join("\n")}\n`;
+
 const service = `apiVersion: v1
 kind: Service
 metadata:
@@ -711,4 +720,99 @@ describe("Kubernetes clusters in the API", () => {
             await kubectl("-n", projectNamespace(projectId), "get", "services", "-o", "name"),
         ).toBe("");
     }, 180_000);
+
+    it("hands referenced values to pods through a Secret, never the workload", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "refs", clusterId: cluster!.id },
+            { context },
+        );
+
+        const projectId = project.id!;
+        const namespace = projectNamespace(projectId);
+
+        const create = async (name: string, manifests: string) =>
+            (await call(
+                resourcesRouter.createResource,
+                { projectId, name, type: "manifests", manifests },
+                { context },
+            ))!.id;
+
+        const deploy = async (resourceId: string) => {
+            const { id } = await call(
+                resourcesRouter.deploy,
+                { projectId, resourceId },
+                { context },
+            );
+
+            await deployResource(db, id, AbortSignal.timeout(150_000));
+
+            const { rows } = await db.$client.query<{ status: string }>(
+                "SELECT status FROM deployments WHERE id = $1",
+                [id],
+            );
+
+            expect(rows[0]?.status).toBe("ready");
+        };
+
+        const database = (password: string) =>
+            [withEnv(busybox("web"), { PASSWORD: password }), service].join("---\n");
+
+        const dbId = await create("db", database("s3cret"));
+
+        await deploy(dbId);
+
+        const appId = await create(
+            "app",
+            withEnv(busybox("app"), {
+                DB_PASS: `{{ ${dbId}.PASSWORD }}`,
+                DB_URL: `http://{{ ${dbId}.WEB_INTERNAL_HOST }}:80`,
+            }),
+        );
+
+        await deploy(appId);
+
+        // A pod still shutting down after a rollout may refuse exec.
+        const env = (key: string) =>
+            kubectl("-n", namespace, "exec", "deploy/app", "--", "printenv", key).catch(() => "");
+
+        expect(await env("DB_PASS")).toBe("s3cret");
+        expect(await env("DB_URL")).toBe(`http://web.${namespace}.svc.cluster.local:80`);
+
+        const workload = await kubectl("-n", namespace, "get", "deployment", "app", "-o", "json");
+
+        expect(workload).not.toContain("s3cret");
+        expect(workload).toContain(`clowder-refs-${appId}`);
+
+        // The app's manifests are unchanged, but its next deploy restarts pods with the new value.
+        await db.$client.query("UPDATE resources SET draft_spec = $2 WHERE id = $1", [
+            dbId,
+            database("rotated"),
+        ]);
+        await deploy(dbId);
+        await deploy(appId);
+
+        for (let tries = 0; (await env("DB_PASS")) !== "rotated" && tries < 30; tries++)
+            await new Promise((done) => setTimeout(done, 1_000));
+
+        expect(await env("DB_PASS")).toBe("rotated");
+
+        // A broken reference fails before anything is queued.
+        await db.$client.query("UPDATE resources SET draft_spec = $2 WHERE id = $1", [
+            appId,
+            withEnv(busybox("app"), { X: `{{ ${dbId}.NOPE }}` }),
+        ]);
+        await expect(
+            call(resourcesRouter.deploy, { projectId, resourceId: appId }, { context }),
+        ).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message: 'Resource "db" has no variable NOPE.',
+        });
+    }, 300_000);
 });

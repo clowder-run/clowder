@@ -10,9 +10,14 @@ import {
     composeVariables,
     resourceComposePrefix,
     resourceEnv,
+    serviceVariable,
     type VariableReferences,
 } from "@clowder/uncloud/compose";
+import { formatEnvValue } from "@clowder/config/env-lines";
 import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
+import { parseManifests, projectNamespace } from "@clowder/kubernetes/manifests";
+import { applyReferences, containerEnv, extractReferences } from "@clowder/kubernetes/references";
+import { manifestServices } from "@clowder/kubernetes/services";
 
 export type ReferenceTarget = {
     id: string;
@@ -20,6 +25,8 @@ export type ReferenceTarget = {
     slug: string;
     projectId: string;
     projectName: string;
+    // "manifests" exposes its container env; anything else its Compose and Variables.
+    type?: string;
     // Raw jsonb; read through `resourceEnv` and `resourceComposePrefix`.
     settings: unknown;
     // Last deployed spec, so built-in hosts match what is running.
@@ -62,7 +69,35 @@ function bucketVariables(target: ReferenceTarget, bucket: NonNullable<ReferenceT
 }
 
 /**
- * Compose, database and bucket resources a reference may point at: same cluster, never internal projects.
+ * The `.env` text a resource's references live in: its Variables, or for manifests, one line per
+ * container env value in `spec` that holds one. Manifests that don't parse hold none; deploying
+ * them reports why.
+ */
+export function referenceEnv(
+    resource: { type?: string | null; settings: unknown },
+    spec: string | null,
+) {
+    if (resource.type !== "manifests") return resourceEnv(resource);
+
+    let references: ReturnType<typeof extractReferences>;
+
+    try {
+        references = extractReferences(parseManifests(spec ?? ""));
+    } catch {
+        return "";
+    }
+
+    // Only the references themselves, so no value needs quoting a `.env` can't do.
+    return references
+        .map(
+            ({ text }, index) =>
+                `R${index}=${formatEnvValue((text.match(VARIABLE_REFERENCE) ?? []).join(" "))}`,
+        )
+        .join("\n");
+}
+
+/**
+ * Compose, database, manifests and bucket resources a reference may point at: same cluster, never internal projects.
  * The cluster scope is the tenancy boundary, since env text can hold any UUID.
  * With `ids`, also every resource those reference in turn, since a chained reference
  * resolves through each of them.
@@ -79,7 +114,7 @@ export async function referenceTargets(db: Database, clusterId: string, ids?: st
         const referenced = new Set(
             [...found.values()].flatMap((row) => {
                 try {
-                    return referencedResourceIds(resourceEnv(row));
+                    return referencedResourceIds(referenceEnv(row, row.spec));
                 } catch {
                     // Unreadable Variables reference nothing; resolving them reports the error.
                     return [];
@@ -97,14 +132,14 @@ export async function referenceTargets(db: Database, clusterId: string, ids?: st
 
 async function queryTargets(db: Database, clusterId: string, ids?: string[]) {
     const { rows } = await db.$client.query<ReferenceTarget>(
-        `SELECT r.id, r.name, r.slug, r.project_id AS "projectId", p.name AS "projectName", r.settings,
+        `SELECT r.id, r.name, r.slug, r.project_id AS "projectId", p.name AS "projectName", r.type, r.settings,
                 coalesce(r.spec, r.draft_spec, '') AS spec,
                 coalesce(r.draft_spec, r.spec, '') AS "draftSpec"
          FROM resources r
          JOIN projects p ON p.id = r.project_id
          WHERE p.cluster_id = $1
            AND p.is_internal IS NOT TRUE
-           AND r.type IN ('compose', 'database', 'bucket')
+           AND r.type IN ('compose', 'database', 'manifests', 'bucket')
            -- A bucket without its S3 row has no settings to expose; never fall back to its env.
            AND (r.type <> 'bucket' OR EXISTS (SELECT 1 FROM s3_buckets b WHERE b.resource_id = r.id))
            AND ($2::uuid[] IS NULL OR r.id = ANY($2::uuid[]))
@@ -189,8 +224,55 @@ function readVariables(target: ReferenceTarget, domain?: string, references?: Va
 }
 
 /**
+ * A manifests target's variables: `CLOWDER_*` identity, `<WORKLOAD>_INTERNAL_HOST` for workloads a
+ * Service selects, and each container env `value`, the first container setting a key winning.
+ * With `references`, the target's own references in those values are filled in.
+ */
+function manifestVariables(target: ReferenceTarget, references?: VariableReferences) {
+    let objects: ReturnType<typeof parseManifests>;
+    let services: ReturnType<typeof manifestServices>;
+
+    try {
+        objects = parseManifests(target.spec);
+        services = manifestServices(target.spec, projectNamespace(target.projectId));
+    } catch (error) {
+        const reason = error instanceof Error ? error.message : "Invalid manifests.";
+
+        throw new ComposeVariableError(`Unable to read variables from "${target.name}": ${reason}`);
+    }
+
+    const hosts = services.flatMap(({ name, internalHostname }): [string, string][] =>
+        internalHostname ? [[`${serviceVariable(name)}_INTERNAL_HOST`, internalHostname]] : [],
+    );
+
+    const builtins = {
+        ...Object.fromEntries(hosts),
+        CLOWDER_PROJECT_NAME: target.projectName,
+        CLOWDER_PROJECT_ID: target.projectId,
+        CLOWDER_RESOURCE_NAME: target.name,
+        CLOWDER_RESOURCE_ID: target.id,
+    };
+
+    const env: Record<string, string> = {};
+
+    // An unresolved reference stays as text, so resolving it reports why.
+    const fill = (value: string) =>
+        value.replaceAll(
+            VARIABLE_REFERENCE,
+            (reference, id: string, key: string) =>
+                references?.[`${referenceResourceId(id)}.${key}`] ?? reference,
+        );
+
+    for (const { entry } of containerEnv(objects))
+        if (entry.value !== undefined) env[entry.name] ??= fill(entry.value);
+
+    return { builtins, env };
+}
+
+/**
  * Variables a target exposes to references: built-ins, its own resolved `.env`, and what its
  * Compose `environment` sets. Variables win a shared key, though the container sees Compose's.
+ * Manifests expose `manifestVariables`, their env winning a shared key; buckets their S3 settings.
  */
 export function referenceVariables(
     target: ReferenceTarget,
@@ -198,6 +280,12 @@ export function referenceVariables(
     references?: VariableReferences,
 ): VariableReferences {
     if (target.bucket) return bucketVariables(target, target.bucket);
+
+    if (target.type === "manifests") {
+        const { builtins, env } = manifestVariables(target, references);
+
+        return { ...builtins, ...env };
+    }
 
     const { variables, compose } = readVariables(target, domain, references);
 
@@ -208,10 +296,26 @@ export function referenceVariables(
 export function referenceKeys(target: ReferenceTarget) {
     if (target.bucket) return BUCKET_KEYS.map((key) => ({ key, source: "clowder" as const }));
 
-    const own = parseEnv(resourceEnv(target));
     const keys = new Map<string, ReferenceSource>();
+    const specs = new Set([target.spec, target.draftSpec ?? target.spec]);
 
-    for (const spec of new Set([target.spec, target.draftSpec ?? target.spec])) {
+    if (target.type === "manifests") {
+        for (const spec of specs)
+            try {
+                const { builtins, env } = manifestVariables({ ...target, spec });
+
+                for (const key of Object.keys({ ...builtins, ...env }))
+                    keys.set(key, key in env ? "variables" : "clowder");
+            } catch {
+                // Manifests that don't parse only lose their keys.
+            }
+
+        return sortedKeys(keys);
+    }
+
+    const own = parseEnv(resourceEnv(target));
+
+    for (const spec of specs) {
         let read: ReturnType<typeof readVariables>;
 
         try {
@@ -228,6 +332,10 @@ export function referenceKeys(target: ReferenceTarget) {
     // Unreadable Compose still leaves the target's own Variables to offer.
     if (keys.size === 0) for (const key of Object.keys(own)) keys.set(key, "variables");
 
+    return sortedKeys(keys);
+}
+
+function sortedKeys(keys: Map<string, ReferenceSource>) {
     return Array.from(keys, ([key, source]) => ({ key, source })).toSorted((a, b) =>
         a.key < b.key ? -1 : 1,
     );
@@ -305,7 +413,7 @@ export function resolveReferences(
 
                 try {
                     const nested = resolveReferences(
-                        resourceEnv(target),
+                        referenceEnv(target, target.spec),
                         targets,
                         domain,
                         id,
@@ -357,4 +465,37 @@ export async function checkVariableReferences(
 
     // The worker fetches the real domain; any value satisfies `${CLOWDER_DOMAIN:?}` here.
     resolveReferences(envText, targets, "clowder-domain.invalid", resourceId);
+}
+
+/**
+ * Resolves the references in a manifests resource's container env, keyed by `<resourceId>.<KEY>`.
+ * A broken one throws ComposeVariableError.
+ */
+export async function resolveManifestReferences(
+    db: Database,
+    clusterId: string,
+    resourceId: string,
+    spec: string,
+) {
+    const envText = referenceEnv({ type: "manifests", settings: null }, spec);
+    const ids = referencedResourceIds(envText);
+
+    const targets = ids.length > 0 ? await referenceTargets(db, clusterId, ids) : [];
+
+    return resolveReferences(envText, targets, undefined, resourceId);
+}
+
+/**
+ * Deploy-time check for manifests: a broken reference throws ComposeVariableError, and one
+ * outside a container env value throws ManifestError.
+ */
+export async function checkManifestReferences(
+    db: Database,
+    clusterId: string,
+    resourceId: string,
+    spec: string,
+) {
+    const resolved = await resolveManifestReferences(db, clusterId, resourceId, spec);
+
+    applyReferences(parseManifests(spec), resolved, resourceId);
 }

@@ -2,6 +2,10 @@
     import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
     import CodeEditor from "$lib/components/shared/code-editor.svelte";
     import ReferenceInput from "$lib/components/variables/reference-input.svelte";
+    import {
+        displayReferences,
+        hasReference,
+    } from "$lib/components/variables/reference-options";
     import VariableReferencePicker from "$lib/components/variables/variable-reference-picker.svelte";
     import {
         Alert,
@@ -40,7 +44,6 @@
         parseAsString,
         useQueryState,
     } from "nuqs-svelte";
-    import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
     import * as v from "valibot";
     import {
         VariableHeader,
@@ -182,21 +185,6 @@
         if (!next.delete(key)) next.add(key);
 
         revealed = next;
-    }
-
-    function hasReference(value: string) {
-        return [...value.matchAll(VARIABLE_REFERENCE)].length > 0;
-    }
-
-    // `{{ <id>.KEY }}` reads better as `{{ Name.KEY }}`.
-    function display(value: string) {
-        return value.replace(
-            VARIABLE_REFERENCE,
-            (reference, id: string, key: string) =>
-                names.has(id)
-                    ? `{{ ${names.get(id)}.${key} }}`
-                    : reference,
-        );
     }
 
     let saving = $state(false);
@@ -674,7 +662,10 @@
                     {:else}
                         <VariableValue
                             name={variable.key}
-                            value={display(variable.value)}
+                            value={displayReferences(
+                                variable.value,
+                                names,
+                            )}
                             {visible}
                             ontoggle={() => toggle(variable.id)}
                             oncopy={() =>

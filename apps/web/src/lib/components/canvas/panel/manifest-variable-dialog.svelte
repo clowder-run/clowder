@@ -16,6 +16,8 @@
     import { Field } from "$lib/components/ui/field";
     import { Input } from "$lib/components/ui/input";
     import { Label } from "$lib/components/ui/label";
+    import ReferenceInput from "$lib/components/variables/reference-input.svelte";
+    import type { ReferenceTarget } from "$lib/components/variables/reference-options";
     import ManifestContainerField from "./manifest-container-field.svelte";
     import {
         containerKey,
@@ -24,6 +26,9 @@
 
     let {
         containers,
+        targets,
+        projectId,
+        loading,
         taken,
         pending,
         error,
@@ -31,6 +36,10 @@
         onclose,
     }: {
         containers: ManifestContainer[];
+        /** Resources whose variables the value may reference. */
+        targets: ReferenceTarget[];
+        projectId: string;
+        loading: boolean;
         /** Whether the container already sets `key`. */
         taken: (target: ManifestContainer, key: string) => boolean;
         pending: boolean;
@@ -71,6 +80,10 @@
     const ready = $derived(
         chosen !== undefined && validKey && !keyTaken && !pending,
     );
+
+    function submit() {
+        if (ready && chosen) onsubmit(chosen, name, value);
+    }
 </script>
 
 <Dialog
@@ -91,9 +104,7 @@
                 class="space-y-4"
                 onsubmit={(event) => {
                     event.preventDefault();
-
-                    if (ready && chosen)
-                        onsubmit(chosen, name, value);
+                    submit();
                 }}
             >
                 {#if error}
@@ -139,14 +150,17 @@
                     {/if}
                 </Field>
                 <Field>
-                    <Label for="manifest-variable-value">Value</Label>
-                    <Input
-                        id="manifest-variable-value"
+                    <Label>Value</Label>
+                    <ReferenceInput
                         bind:value
-                        class="font-mono"
-                        autocomplete="off"
-                        spellcheck={false}
-                        disabled={pending}
+                        label="Value"
+                        {targets}
+                        {projectId}
+                        {loading}
+                        onsubmit={submit}
+                        onescape={() => {
+                            if (!pending) onclose();
+                        }}
                     />
                 </Field>
             </form>

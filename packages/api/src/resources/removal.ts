@@ -19,8 +19,8 @@ import { addVolumeCard } from "@clowder/db/volumes";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import YAML from "yaml";
-import { prefixName, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
-import { referencedResourceIds } from "@clowder/workflows/references";
+import { prefixName, resourceComposePrefix } from "@clowder/uncloud/compose";
+import { referencedResourceIds, referenceEnv } from "@clowder/workflows/references";
 import { snapshotServices } from "@clowder/uncloud/stale-services";
 import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 
@@ -220,6 +220,7 @@ export async function removeResources(
     const others = await tx
         .select({
             name: resources.name,
+            type: resources.type,
             settings: resources.settings,
             spec: resources.spec,
             draftSpec: resources.draftSpec,
@@ -235,7 +236,9 @@ export async function removeResources(
         );
 
     for (const other of others) {
-        const target = referencedResourceIds(resourceEnv(other)).find((id) => names.has(id));
+        const target = referencedResourceIds(
+            referenceEnv(other, other.draftSpec ?? other.spec),
+        ).find((id) => names.has(id));
 
         if (target)
             throw new ORPCError("CONFLICT", {

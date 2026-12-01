@@ -11,6 +11,7 @@ import {
 } from "../../packages/uncloud/src/compose";
 import {
     referencedResourceIds,
+    referenceEnv,
     referenceKeys,
     referenceVariables,
     resolveReferences,
@@ -20,6 +21,7 @@ import {
     referenceResourceId,
     VARIABLE_REFERENCE,
 } from "../../packages/config/src/variable-reference";
+import { projectNamespace } from "../../packages/kubernetes/src/manifests";
 
 const POSTGRES_ID = "11111111-2222-4333-8444-555555555555";
 
@@ -656,5 +658,164 @@ describe("bucket references", () => {
         expect(() =>
             resolveReferences(`A=${ref(BUCKET_ID, "S3_BUCKET")}`, [bucket("provisioning")]),
         ).toThrow('Bucket "files" is not ready yet.');
+    });
+});
+
+describe("manifests references", () => {
+    beforeEach(() => vi.stubEnv("APP_SECRET", "references-test-secret-at-least-32-bytes"));
+    afterEach(() => vi.unstubAllEnvs());
+
+    const WEB_ID = "cccccccc-7777-4888-8999-aaaaaaaaaaaa";
+    const API_ID = "dddddddd-7777-4888-8999-aaaaaaaaaaaa";
+    const BUCKET_ID = "eeeeeeee-7777-4888-8999-aaaaaaaaaaaa";
+
+    const deployment = (name: string, env: Record<string, string>) => `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+spec:
+  selector:
+    matchLabels:
+      app: ${name}
+  template:
+    metadata:
+      labels:
+        app: ${name}
+    spec:
+      containers:
+        - name: ${name}
+          image: ${name}
+          env:
+${Object.entries(env)
+    .map(
+        ([key, value]) =>
+            `            - name: ${key}\n              value: ${JSON.stringify(value)}`,
+    )
+    .join("\n")}
+            - name: FROM_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: own
+                  key: token
+`;
+
+    const manifests = (id: string, name: string, spec: string): ReferenceTarget => ({
+        ...target(id, name, "", spec),
+        type: "manifests",
+    });
+
+    const service =
+        "apiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  selector:\n    app: web\n";
+
+    const web = manifests(
+        WEB_ID,
+        "web",
+        `${deployment("web", { SECRET_KEY: "abc", TOKEN_COPY: ref(API_ID, "TOKEN") })}---\n${service}`,
+    );
+
+    const api = manifests(API_ID, "api", deployment("api", { TOKEN: "t0k" }));
+
+    // Encrypting needs APP_SECRET, which is only stubbed once a test runs.
+    const bucket = (): ReferenceTarget => ({
+        ...target(BUCKET_ID, "files", "", ""),
+        type: "bucket",
+        bucket: {
+            name: "files",
+            status: "ready",
+            encryptedCredentials: encryptS3BucketCredentials(
+                { accessKey: "AK", secretKey: "SK" },
+                BUCKET_ID,
+            ),
+            connection: {
+                id: BUCKET_ID,
+                organizationId: "org",
+                provider: "generic",
+                endpoint: "https://s3.example.com",
+                region: "us-east-1",
+                forcePathStyle: true,
+                encryptedCredentials: encryptS3Secret(
+                    JSON.stringify({ accessKey: "shared", secretKey: "shared" }),
+                    {
+                        kind: "connection-credentials",
+                        organizationId: "org",
+                        connectionId: BUCKET_ID,
+                    },
+                ),
+                providerAccountId: null,
+                encryptedApiToken: null,
+            },
+        },
+    });
+
+    const host = `web.${projectNamespace(PROJECT_ID)}.svc.cluster.local`;
+
+    const consumer = (env: Record<string, string>) =>
+        referenceEnv({ type: "manifests", settings: null }, deployment("consumer", env));
+
+    it("exposes literal env values, workload hosts and identity, never valueFrom", () => {
+        const variables = referenceVariables(web);
+
+        expect(variables).toMatchObject({
+            SECRET_KEY: "abc",
+            WEB_INTERNAL_HOST: host,
+            CLOWDER_PROJECT_ID: PROJECT_ID,
+            CLOWDER_RESOURCE_ID: WEB_ID,
+            CLOWDER_RESOURCE_NAME: "web",
+        });
+        expect(variables).not.toHaveProperty("FROM_SECRET");
+        expect(referenceKeys(web)).toEqual(
+            expect.arrayContaining([
+                { key: "SECRET_KEY", source: "variables" },
+                { key: "WEB_INTERNAL_HOST", source: "clowder" },
+            ]),
+        );
+    });
+
+    it("reads its references from container env only", () => {
+        const env = consumer({ HOST: `http://${ref(WEB_ID, "WEB_INTERNAL_HOST")}:80`, PLAIN: "x" });
+
+        expect(referencedResourceIds(env)).toEqual([WEB_ID]);
+        expect(referenceEnv({ type: "manifests", settings: null }, "kind: [")).toBe("");
+        // Other resources keep reading their Variables.
+        expect(referenceEnv({ settings: { env: "A=1" } }, "kind: [")).toBe("A=1");
+    });
+
+    it("resolves manifests → manifests, through a target's own reference", () => {
+        const env = consumer({
+            HOST: ref(WEB_ID, "WEB_INTERNAL_HOST"),
+            KEY: ref(WEB_ID, "SECRET_KEY"),
+            TOKEN: ref(WEB_ID, "TOKEN_COPY"),
+        });
+
+        expect(resolveReferences(env, [web, api])).toEqual({
+            [`${WEB_ID}.WEB_INTERNAL_HOST`]: host,
+            [`${WEB_ID}.SECRET_KEY`]: "abc",
+            [`${WEB_ID}.TOKEN_COPY`]: "t0k",
+        });
+    });
+
+    it("resolves manifests → bucket", () => {
+        expect(resolveReferences(consumer({ B: ref(BUCKET_ID, "S3_BUCKET") }), [bucket()])).toEqual(
+            { [`${BUCKET_ID}.S3_BUCKET`]: "files" },
+        );
+    });
+
+    it("rejects a value that leads back to itself", () => {
+        const loop = [
+            manifests(WEB_ID, "a", deployment("a", { X: ref(API_ID, "Y") })),
+            manifests(API_ID, "b", deployment("b", { Y: ref(WEB_ID, "X") })),
+        ];
+
+        expect(() => resolveReferences(consumer({ L: ref(WEB_ID, "X") }), loop)).toThrow(
+            "which references it in turn",
+        );
+    });
+
+    it("reports manifests it can't read", () => {
+        expect(() =>
+            resolveReferences(consumer({ A: ref(WEB_ID, "SECRET_KEY") }), [
+                { ...web, spec: "kind: [", draftSpec: "kind: [" },
+            ]),
+        ).toThrow('Unable to read variables from "web"');
     });
 });

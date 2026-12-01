@@ -10,7 +10,7 @@ import {
 } from "@clowder/db/schema/index";
 import { ComposeVariableError } from "@clowder/uncloud/compose";
 import { ManifestError, parseManifests } from "@clowder/kubernetes/manifests";
-import { checkVariableReferences } from "@clowder/workflows/references";
+import { checkManifestReferences, checkVariableReferences } from "@clowder/workflows/references";
 import { and, eq, inArray } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
@@ -129,14 +129,15 @@ export async function insertResourceDeployment(
                     "Save a valid Compose spec containing at least one service before deploying.",
             });
         }
+    }
 
-        // Fail fast on broken references; the worker resolves them again at deploy time.
-        try {
-            await checkVariableReferences(db, clusterId, resource.id, spec, env);
-        } catch (error) {
-            if (!(error instanceof ComposeVariableError)) throw error;
-            throw new ORPCError("BAD_REQUEST", { message: error.message });
-        }
+    // Fail fast on broken references; the worker resolves them again at deploy time.
+    try {
+        if (manifests) await checkManifestReferences(db, clusterId, resource.id, spec);
+        else await checkVariableReferences(db, clusterId, resource.id, spec, env);
+    } catch (error) {
+        if (!(error instanceof ComposeVariableError || error instanceof ManifestError)) throw error;
+        throw new ORPCError("BAD_REQUEST", { message: error.message });
     }
 
     const [active] = await tx

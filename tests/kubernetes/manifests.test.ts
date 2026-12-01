@@ -5,11 +5,37 @@ import {
     parseManifests,
     prepareObjects,
     projectNamespace,
+    type KubernetesObject,
 } from "../../packages/kubernetes/src/manifests";
 import { resolveTypes, resourceKey } from "../../packages/kubernetes/src/apply";
 import { kubernetesDistribution } from "../../packages/kubernetes/src/check";
 import { describePod, podProblems } from "../../packages/kubernetes/src/pods";
 import { rolloutState } from "../../packages/kubernetes/src/rollout";
+import {
+    applyReferences,
+    extractReferences,
+    REFERENCES_ANNOTATION,
+} from "../../packages/kubernetes/src/references";
+import * as v from "valibot";
+
+const secretSchema = v.object({ data: v.record(v.string(), v.string()) });
+
+const containerSchema = v.object({ env: v.array(v.looseObject({ name: v.string() })) });
+
+// Just the Deployment fields these tests read.
+const podSchema = v.object({
+    spec: v.object({
+        template: v.object({
+            metadata: v.optional(
+                v.object({ annotations: v.optional(v.record(v.string(), v.string())) }),
+            ),
+            spec: v.object({
+                containers: v.array(containerSchema),
+                initContainers: v.optional(v.array(containerSchema), []),
+            }),
+        }),
+    }),
+});
 
 const deployment = `apiVersion: apps/v1
 kind: Deployment
@@ -453,5 +479,201 @@ describe("capabilityMissing", () => {
         expect(() => capabilityMissing(null, "volumes")).toThrow(
             "This needs a default StorageClass and permission to list storage.k8s.io/storageclasses. Re-apply clowder.yaml to grant it, then reload the cluster's page.",
         );
+    });
+});
+
+describe("references in container env", () => {
+    const DB = "11111111-2222-4333-8444-555555555555";
+    const BUCKET = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+    const RESOURCE = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+
+    const manifests = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      initContainers:
+        - name: migrate
+          image: migrate
+          env:
+            - name: DATABASE_URL
+              value: "postgres://{{ ${DB}.USER }}:{{ ${DB}.PASSWORD }}@db:5432"
+      containers:
+        - name: web
+          image: nginx
+          env:
+            - name: PLAIN
+              value: hello
+            - name: BUCKET
+              value: "{{ ${BUCKET}.S3_BUCKET }}"
+            - name: OWN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: mine
+                  key: token
+        - name: sidecar
+          image: busybox
+          env:
+            - name: BUCKET
+              value: "{{ ${BUCKET}.S3_BUCKET }}"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+spec:
+  schedule: "@daily"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: backup
+              image: busybox
+              env:
+                - name: PASSWORD
+                  value: "{{ ${DB}.PASSWORD }}"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alerts
+data:
+  rule: "{{ $labels.instance }} is down"
+`;
+
+    const resolved = {
+        [`${DB}.USER`]: "app",
+        [`${DB}.PASSWORD`]: "s3cret",
+        [`${BUCKET}.S3_BUCKET`]: "files",
+    };
+
+    const objects = parseManifests(manifests);
+
+    it("finds every env value holding one, init containers and CronJobs included", () => {
+        expect(extractReferences(objects)).toEqual([
+            {
+                object: "Deployment/web",
+                container: "migrate",
+                key: "DATABASE_URL",
+                text: `postgres://{{ ${DB}.USER }}:{{ ${DB}.PASSWORD }}@db:5432`,
+            },
+            {
+                object: "Deployment/web",
+                container: "web",
+                key: "BUCKET",
+                text: `{{ ${BUCKET}.S3_BUCKET }}`,
+            },
+            {
+                object: "Deployment/web",
+                container: "sidecar",
+                key: "BUCKET",
+                text: `{{ ${BUCKET}.S3_BUCKET }}`,
+            },
+            {
+                object: "CronJob/backup",
+                container: "backup",
+                key: "PASSWORD",
+                text: `{{ ${DB}.PASSWORD }}`,
+            },
+        ]);
+    });
+
+    it("moves resolved values into the resource's Secret and reads them from there", () => {
+        const applied = applyReferences(objects, resolved, RESOURCE);
+        const [secret, web, backup, alerts] = applied;
+        const text = JSON.stringify([web, backup]);
+
+        expect(secret).toMatchObject({
+            kind: "Secret",
+            metadata: { name: `clowder-refs-${RESOURCE}` },
+        });
+
+        const data = Object.values(v.parse(secretSchema, secret).data).map((value) =>
+            Buffer.from(value, "base64").toString(),
+        );
+
+        expect(data).toEqual(["postgres://app:s3cret@db:5432", "files", "files", "s3cret"]);
+        // Neither the values nor the references reach the workloads.
+        expect(text).not.toContain("s3cret");
+        expect(text).not.toContain("{{ ");
+
+        const env = (object: KubernetesObject | undefined, container: number, init = false) =>
+            v.parse(podSchema, object).spec.template.spec[init ? "initContainers" : "containers"][
+                container
+            ]!.env;
+
+        expect(env(web, 0, true)).toEqual([
+            {
+                name: "DATABASE_URL",
+                valueFrom: { secretKeyRef: { name: `clowder-refs-${RESOURCE}`, key: "ref-0" } },
+            },
+        ]);
+        // Literal values and the user's own secretKeyRef stay as written.
+        expect(env(web, 0)).toEqual([
+            { name: "PLAIN", value: "hello" },
+            {
+                name: "BUCKET",
+                valueFrom: { secretKeyRef: { name: `clowder-refs-${RESOURCE}`, key: "ref-1" } },
+            },
+            { name: "OWN_SECRET", valueFrom: { secretKeyRef: { name: "mine", key: "token" } } },
+        ]);
+        expect(JSON.stringify(backup)).toContain('"key":"ref-3"');
+        expect(alerts).toEqual(objects[2]);
+        // The input is never modified.
+        expect(JSON.stringify(objects)).toContain(`{{ ${DB}.PASSWORD }}`);
+    });
+
+    it("restarts pods when a resolved value changes", () => {
+        const annotation = (applied: KubernetesObject[]) =>
+            v.parse(podSchema, applied[1]).spec.template.metadata?.annotations?.[
+                REFERENCES_ANNOTATION
+            ];
+
+        const before = annotation(applyReferences(objects, resolved, RESOURCE));
+
+        expect(before).toMatch(/^[0-9a-f]{16}$/u);
+        expect(annotation(applyReferences(objects, resolved, RESOURCE))).toBe(before);
+        expect(
+            annotation(
+                applyReferences(objects, { ...resolved, [`${DB}.PASSWORD`]: "rotated" }, RESOURCE),
+            ),
+        ).not.toBe(before);
+    });
+
+    it("adds no Secret without references", () => {
+        const plain = parseManifests(deployment);
+
+        expect(extractReferences(plain)).toEqual([]);
+        expect(applyReferences(plain, {}, RESOURCE)).toEqual(plain);
+    });
+
+    it("refuses an unresolved reference and one outside an env value", () => {
+        expect(() => applyReferences(objects, {}, RESOURCE)).toThrow(
+            `Unresolved variable reference {{ ${DB}.USER }}.`,
+        );
+        expect(() =>
+            applyReferences(
+                parseManifests(`${deployment}---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config
+data:
+  url: "{{ ${DB}.URL }}"
+`),
+                resolved,
+                RESOURCE,
+            ),
+        ).toThrow(`{{ ${DB}.URL }} only works as the value of a container env entry`);
     });
 });
