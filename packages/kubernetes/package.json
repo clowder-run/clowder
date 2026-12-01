@@ -1,0 +1,27 @@
+{
+    "name": "@clowder/kubernetes",
+    "private": true,
+    "type": "module",
+    "exports": {
+        "./*": {
+            "types": "./src/*.ts",
+            "default": "./src/*.ts"
+        }
+    },
+    "scripts": {
+        "build": "tsc -b",
+        "check-types": "tsc -b",
+        "test": "pnpm --dir ../.. exec vp test run tests/kubernetes"
+    },
+    "dependencies": {
+        "@clowder/config": "workspace:*",
+        "@clowder/db": "workspace:*",
+        "undici": "^8.10.2",
+        "valibot": "catalog:",
+        "yaml": "catalog:"
+    },
+    "devDependencies": {
+        "@types/node": "^26.4.1",
+        "typescript": "catalog:"
+    }
+}

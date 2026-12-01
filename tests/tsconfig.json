@@ -9,6 +9,7 @@
         "api/**/*.ts",
         "cache/**/*.ts",
         "uncloud/**/*.ts",
+        "kubernetes/**/*.ts",
         "workflows/**/*.ts",
         "e2e/**/*.ts"
     ]

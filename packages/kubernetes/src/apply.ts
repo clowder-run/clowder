@@ -1,0 +1,221 @@
+import * as v from "valibot";
+import { KubernetesApiError, type KubernetesClient } from "./client";
+import {
+    MANAGED_BY_LABEL,
+    ManifestError,
+    objectName,
+    RESOURCE_LABEL,
+    type KubernetesObject,
+} from "./manifests";
+
+const FIELD_MANAGER = "clowder";
+
+const resourceListSchema = v.object({
+    resources: v.array(v.object({ name: v.string(), kind: v.string(), namespaced: v.boolean() })),
+});
+
+const listSchema = v.object({
+    items: v.array(
+        v.object({
+            metadata: v.object({ name: v.string() }),
+        }),
+    ),
+});
+
+const existingSchema = v.object({
+    metadata: v.object({ labels: v.optional(v.record(v.string(), v.string()), {}) }),
+});
+
+/** Where the API serves one kind: `/apis/apps/v1/namespaces/<ns>/deployments`. */
+export type ResourceType = {
+    apiVersion: string;
+    kind: string;
+    plural: string;
+    namespaced: boolean;
+};
+
+/**
+ * Looks kinds up in the API server's discovery documents, so custom resources work like built-in
+ * ones. One per deploy: the cache lives as long as the returned function.
+ */
+export function discovery(client: KubernetesClient, signal?: AbortSignal) {
+    const lists = new Map<string, Promise<v.InferOutput<typeof resourceListSchema> | null>>();
+
+    return async (apiVersion: string, kind: string): Promise<ResourceType | null> => {
+        let list = lists.get(apiVersion);
+
+        if (!list) {
+            list = client
+                .json(resourceListSchema, "GET", groupPath(apiVersion), { signal })
+                .catch((error: Error) => {
+                    if (error instanceof KubernetesApiError && error.status === 404) return null;
+
+                    throw error;
+                });
+            lists.set(apiVersion, list);
+        }
+
+        // Subresources such as `deployments/scale` share their parent's kind.
+        const resource = (await list)?.resources.find(
+            (entry) => entry.kind === kind && !entry.name.includes("/"),
+        );
+
+        return resource
+            ? { apiVersion, kind, plural: resource.name, namespaced: resource.namespaced }
+            : null;
+    };
+}
+
+export type Discovery = ReturnType<typeof discovery>;
+
+function groupPath(apiVersion: string) {
+    return apiVersion.includes("/") ? `/apis/${apiVersion}` : `/api/${apiVersion}`;
+}
+
+/** The collection path for a type in `namespace`, or the object's path when `name` is given. */
+export function resourcePath(type: ResourceType, namespace: string, name?: string) {
+    const collection = `${groupPath(type.apiVersion)}/namespaces/${namespace}/${type.plural}`;
+
+    return name ? `${collection}/${encodeURIComponent(name)}` : collection;
+}
+
+/** Each object's type; unknown and cluster-scoped kinds are rejected before anything is applied. */
+export async function resolveTypes(discover: Discovery, objects: KubernetesObject[]) {
+    const types: ResourceType[] = [];
+
+    for (const object of objects) {
+        const type = await discover(object.apiVersion, object.kind);
+
+        if (!type)
+            throw new ManifestError(
+                `The cluster doesn't serve ${object.kind} in ${object.apiVersion}; install its CRD first.`,
+            );
+
+        if (!type.namespaced)
+            throw new ManifestError(
+                `${objectName(object)} is cluster-scoped; Clowder only deploys objects inside the project's namespace.`,
+            );
+
+        types.push(type);
+    }
+
+    return types;
+}
+
+/** Creates the project's namespace, or leaves it as it is. */
+export async function ensureNamespace(
+    client: KubernetesClient,
+    namespace: string,
+    signal?: AbortSignal,
+) {
+    await client.send(
+        "PATCH",
+        `/api/v1/namespaces/${namespace}?fieldManager=${FIELD_MANAGER}&force=true`,
+        {
+            contentType: "application/apply-patch+yaml",
+            body: JSON.stringify({
+                apiVersion: "v1",
+                kind: "Namespace",
+                metadata: { name: namespace, labels: { [MANAGED_BY_LABEL]: "clowder" } },
+            }),
+            signal,
+        },
+    );
+}
+
+/**
+ * Throws when the object already exists but belongs to another resource or wasn't made by
+ * Clowder, so a deploy never takes over something it doesn't own.
+ */
+export async function assertOwnable(
+    client: KubernetesClient,
+    type: ResourceType,
+    object: KubernetesObject,
+    resourceId: string,
+    signal?: AbortSignal,
+) {
+    const namespace = object.metadata.namespace ?? "";
+
+    try {
+        const existing = await client.json(
+            existingSchema,
+            "GET",
+            resourcePath(type, namespace, object.metadata.name),
+            { signal },
+        );
+
+        const owner = existing.metadata.labels[RESOURCE_LABEL];
+
+        if (owner === resourceId) return;
+
+        throw new ManifestError(
+            owner
+                ? `${objectName(object)} already belongs to another resource in this project. Rename it.`
+                : `${objectName(object)} already exists in ${namespace} and wasn't deployed by Clowder. Rename it or delete the existing one.`,
+        );
+    } catch (error) {
+        if (error instanceof KubernetesApiError && error.status === 404) return;
+
+        throw error;
+    }
+}
+
+/** Server-side apply as Clowder's field manager, taking over fields someone changed by hand. */
+export async function applyObject(
+    client: KubernetesClient,
+    type: ResourceType,
+    object: KubernetesObject,
+    signal?: AbortSignal,
+) {
+    await client.send(
+        "PATCH",
+        `${resourcePath(type, object.metadata.namespace ?? "", object.metadata.name)}?fieldManager=${FIELD_MANAGER}&force=true`,
+        { contentType: "application/apply-patch+yaml", body: JSON.stringify(object), signal },
+    );
+}
+
+/** Names of a resource's objects of one type that the cluster still has. */
+export async function labelledNames(
+    client: KubernetesClient,
+    type: ResourceType,
+    namespace: string,
+    resourceId: string,
+    signal?: AbortSignal,
+) {
+    const selector = encodeURIComponent(`${RESOURCE_LABEL}=${resourceId}`);
+
+    try {
+        const { items } = await client.json(
+            listSchema,
+            "GET",
+            `${resourcePath(type, namespace)}?labelSelector=${selector}`,
+            { signal },
+        );
+
+        return items.map((item) => item.metadata.name);
+    } catch (error) {
+        // The namespace or the kind's CRD is gone, so there's nothing left of this type.
+        if (error instanceof KubernetesApiError && error.status === 404) return [];
+
+        throw error;
+    }
+}
+
+/** Deletes an object, letting its dependants (a Deployment's pods) go in the background. */
+export async function deleteObject(
+    client: KubernetesClient,
+    type: ResourceType,
+    namespace: string,
+    name: string,
+    signal?: AbortSignal,
+) {
+    try {
+        await client.send("DELETE", resourcePath(type, namespace, name), {
+            contentType: "application/json",
+            body: JSON.stringify({ propagationPolicy: "Background" }),
+            signal,
+        });
+    } catch (error) {
+        if (!(error instanceof KubernetesApiError && error.status === 404)) throw error;
+    }
+}
