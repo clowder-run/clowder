@@ -2,7 +2,7 @@ import { appSecret } from "@clowder/config/env";
 import { ORPCError } from "@orpc/server";
 import { createDeployment } from "@clowder/db/deployments";
 import { clusterMonitoring, clusters, resources } from "@clowder/db/schema/index";
-import { ucClient, unwrap } from "@clowder/uncloud";
+import { unwrap } from "@clowder/uncloud";
 import {
     GREPTIME_USERNAME,
     MONITORING_DATABASE,
@@ -14,7 +14,7 @@ import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { and, eq, inArray, sql as drizzleSql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import * as v from "valibot";
-import { organizationProcedure, uncloudMiddleware } from "../..";
+import { organizationProcedure, uncloudClient, uncloudMiddleware } from "../..";
 
 const clusterInput = v.object({ clusterId: v.pipe(v.string(), v.uuid()) });
 
@@ -190,10 +190,7 @@ export const initializationRouter = {
 
                 if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
 
-                const uc = ucClient(cluster.sidecarUrl, {
-                    token: cluster.sidecarToken,
-                    certificate: cluster.sidecarCertificate,
-                });
+                const uc = uncloudClient(cluster);
 
                 const machines = await unwrap(
                     uc.GET("/api/v1/machines", {
@@ -339,10 +336,7 @@ export const initializationRouter = {
                         "Stored monitoring credentials are unreadable. Re-run initialization to issue fresh ones.",
                 });
 
-            const uc = ucClient(cluster.sidecarUrl, {
-                token: cluster.sidecarToken,
-                certificate: cluster.sidecarCertificate,
-            });
+            const uc = uncloudClient(cluster);
 
             try {
                 await sql(

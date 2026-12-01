@@ -2,7 +2,7 @@ import type { Database } from "@clowder/db";
 import { finishProvisioning, setProvisioningInitState } from "@clowder/db/clusters";
 import { appendDeploymentLog, setDeploymentStatus } from "@clowder/db/deployments";
 import type { ClusterProvisioning } from "@clowder/db/schema/index";
-import { ucClient } from "./index";
+import { hasSidecar, ucClient } from "./index";
 import { access, rm, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { join } from "node:path";
@@ -284,6 +284,8 @@ export async function provisionCluster(
 
         if (!cluster?.provisioning || !cluster.provisioningSecrets)
             throw new Error("This cluster is already set up.");
+
+        if (!hasSidecar(cluster)) throw new Error("Only Uncloud clusters run this.");
 
         // SAFETY: provisioningCredentials wrote this JSON, and the column is authenticated encryption.
         const secrets = JSON.parse(cluster.provisioningSecrets) as ProvisioningSecrets;

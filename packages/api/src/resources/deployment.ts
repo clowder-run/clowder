@@ -9,6 +9,7 @@ import {
     resources,
 } from "@clowder/db/schema/index";
 import { ComposeVariableError } from "@clowder/uncloud/compose";
+import { ManifestError, parseManifests } from "@clowder/kubernetes/manifests";
 import { checkVariableReferences } from "@clowder/workflows/references";
 import { and, eq, inArray } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
@@ -60,6 +61,17 @@ export async function readComposeConfigFiles(
     return Object.fromEntries([...paths].map(([file, path]) => [file, contents[path] ?? ""]));
 }
 
+/** The manifests' objects; a BAD_REQUEST says what's wrong with them. */
+export function validateManifests(spec: string) {
+    try {
+        return parseManifests(spec);
+    } catch (error) {
+        if (!(error instanceof ManifestError)) throw error;
+
+        throw new ORPCError("BAD_REQUEST", { message: error.message });
+    }
+}
+
 /**
  * Validates the saved draft and records a queued deployment of it. Call inside the transaction
  * that locked the resource row, then enqueue the returned id after it commits.
@@ -81,8 +93,14 @@ export async function insertResourceDeployment(
 ): Promise<string> {
     const spec = resource.draftSpec;
 
+    const manifests = resource.type === "manifests";
+
     if (!spec?.trim())
-        throw new ORPCError("BAD_REQUEST", { message: "Save a Compose spec before deploying." });
+        throw new ORPCError("BAD_REQUEST", {
+            message: manifests
+                ? "Save the manifests before deploying."
+                : "Save a Compose spec before deploying.",
+        });
 
     const size = [spec, ...Object.values(configFiles)].reduce(
         (total, text) => total + Buffer.byteLength(text),
@@ -96,23 +114,29 @@ export async function insertResourceDeployment(
 
     const prefix = resourceComposePrefix(resource) ?? "";
 
-    try {
-        if (formatComposeFile(spec, prefix).serviceCount === 0)
-            throw new Error("Compose must contain at least one service.");
-    } catch {
-        throw new ORPCError("BAD_REQUEST", {
-            message: "Save a valid Compose spec containing at least one service before deploying.",
-        });
-    }
-
-    // Fail fast on broken references; the worker resolves them again at deploy time.
     const env = resourceEnv(resource);
 
-    try {
-        await checkVariableReferences(db, clusterId, resource.id, spec, env);
-    } catch (error) {
-        if (!(error instanceof ComposeVariableError)) throw error;
-        throw new ORPCError("BAD_REQUEST", { message: error.message });
+    if (manifests) {
+        if (validateManifests(spec).length === 0)
+            throw new ORPCError("BAD_REQUEST", { message: "The manifests define no objects." });
+    } else {
+        try {
+            if (formatComposeFile(spec, prefix).serviceCount === 0)
+                throw new Error("Compose must contain at least one service.");
+        } catch {
+            throw new ORPCError("BAD_REQUEST", {
+                message:
+                    "Save a valid Compose spec containing at least one service before deploying.",
+            });
+        }
+
+        // Fail fast on broken references; the worker resolves them again at deploy time.
+        try {
+            await checkVariableReferences(db, clusterId, resource.id, spec, env);
+        } catch (error) {
+            if (!(error instanceof ComposeVariableError)) throw error;
+            throw new ORPCError("BAD_REQUEST", { message: error.message });
+        }
     }
 
     const [active] = await tx

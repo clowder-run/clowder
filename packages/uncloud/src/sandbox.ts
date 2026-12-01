@@ -11,7 +11,7 @@ import {
     type SandboxDeploymentName,
     type SandboxRow,
 } from "@clowder/db/sandboxes";
-import { ucClient, UcApiError, unwrap, type UcClient } from "./index";
+import { hasSidecar, ucClient, UcApiError, unwrap, type UcClient } from "./index";
 import { setTimeout as sleep } from "node:timers/promises";
 import { stringify } from "yaml";
 import { deployCompose } from "./deploy-compose";
@@ -146,6 +146,8 @@ async function runAttempt(
         const found = await getSandboxWork(db, resourceId);
 
         if (!found) throw new Error("The sandbox no longer exists.");
+
+        if (!hasSidecar(found.cluster)) throw new Error("Only Uncloud clusters run this.");
 
         const uc = ucClient(found.cluster.sidecarUrl, {
             token: found.cluster.sidecarToken,

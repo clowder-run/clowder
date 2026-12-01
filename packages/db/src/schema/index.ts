@@ -69,7 +69,7 @@ export type ClusterInitializationConfiguration = {
 };
 
 /** What runs the cluster, and so how Clowder deploys to it. */
-export type ClusterKind = "uncloud";
+export type ClusterKind = "uncloud" | "kubernetes";
 
 export const clusters = t.pgTable(
     "clusters",
@@ -77,8 +77,9 @@ export const clusters = t.pgTable(
         id: t.uuid("id").primaryKey(),
         name: t.text("name").notNull(),
         kind: t.text("kind").$type<ClusterKind>().notNull().default("uncloud"),
-        sidecarUrl: t.text("sidecar_url").notNull(),
-        sidecarToken: encryptedText("sidecar_token", "sidecar-token").notNull(),
+        // Null on Kubernetes clusters, which have no sidecar; their credentials are in `kubernetes_clusters`.
+        sidecarUrl: t.text("sidecar_url"),
+        sidecarToken: encryptedText("sidecar_token", "sidecar-token"),
         // The self-signed certificate Clowder pinned for a cluster it created; null trusts public CAs.
         sidecarCertificate: t.text("sidecar_certificate"),
         // Set while Clowder creates the cluster on a server over SSH, and cleared once it's ready.
@@ -119,6 +120,18 @@ export const clusters = t.pgTable(
     },
     (table) => [t.index("clusters_organization_idx").on(table.organizationId)],
 );
+
+// How Clowder reaches a Kubernetes cluster's API server. Never return this table through the API.
+export const kubernetesClusters = t.pgTable("kubernetes_clusters", {
+    clusterId: t
+        .uuid("cluster_id")
+        .primaryKey()
+        .references(() => clusters.id, { onDelete: "cascade" }),
+    server: t.text("server").notNull(),
+    // PEM CA bundle for the API server; null trusts public CAs.
+    certificate: t.text("certificate"),
+    token: encryptedText("token", "kubernetes-token", "clowder").notNull(),
+});
 
 // Card and frame positions on the project canvas, keyed by node id.
 export type CanvasLayout = Record<string, { x: number; y: number }>;

@@ -1,12 +1,12 @@
 import { ORPCError } from "@orpc/server";
 import { clusters, projects, resourceGroups, resources } from "@clowder/db/schema/index";
 import { resourceSlug } from "@clowder/db/slug";
-import { ucClient, unwrap } from "@clowder/uncloud";
+import { unwrap } from "@clowder/uncloud";
 import { and, eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 
-import { organizationProcedure } from "../..";
+import { organizationProcedure, uncloudClient } from "../..";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import {
     expandSecrets,
@@ -18,6 +18,7 @@ import {
 import { gitSourceInput, loadGitCompose, validateCompose } from "./git";
 import { gitText } from "../connections";
 import { fetchDockerHubLogo, searchDockerHub } from "../../docker-hub";
+import { validateManifests } from "../../resources/deployment";
 
 export const resourceCreateRouter = {
     createResource: organizationProcedure
@@ -26,10 +27,12 @@ export const resourceCreateRouter = {
                 projectId: v.pipe(v.string(), v.uuid()),
                 name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
                 description: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(500))),
-                type: v.optional(v.picklist(["compose"]), "compose"),
+                type: v.optional(v.picklist(["compose", "manifests"]), "compose"),
                 git: v.optional(gitSourceInput),
                 /** A starting Compose draft, e.g. one service running a Docker image. */
                 compose: v.optional(gitText),
+                /** Starting Kubernetes manifests, for a `manifests` resource. */
+                manifests: v.optional(gitText),
                 /** A Docker image whose Docker Hub logo, if any, becomes the icon. */
                 logoImage: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(512))),
                 template: v.optional(
@@ -87,6 +90,7 @@ export const resourceCreateRouter = {
             const [project] = await db
                 .select({
                     id: projects.id,
+                    kind: clusters.kind,
                     sidecarUrl: clusters.sidecarUrl,
                     sidecarToken: clusters.sidecarToken,
                     sidecarCertificate: clusters.sidecarCertificate,
@@ -106,6 +110,30 @@ export const resourceCreateRouter = {
                 throw new ORPCError("NOT_FOUND", { message: "Project not found." });
             }
 
+            // Kubernetes clusters run manifests, and only they do.
+            if ((project.kind === "kubernetes") !== (input.type === "manifests"))
+                throw new ORPCError("BAD_REQUEST", {
+                    message:
+                        project.kind === "kubernetes"
+                            ? "Resources on Kubernetes clusters are manifests."
+                            : "Manifests resources need a Kubernetes cluster.",
+                });
+
+            if (input.type === "manifests" && (input.template || input.git || input.compose))
+                throw new ORPCError("BAD_REQUEST", {
+                    message:
+                        "Start a manifests resource from manifests, not a template, Git or Compose.",
+                });
+
+            if (input.manifests !== undefined) {
+                if (input.type !== "manifests")
+                    throw new ORPCError("BAD_REQUEST", {
+                        message: "Only manifests resources take manifests.",
+                    });
+
+                validateManifests(input.manifests);
+            }
+
             const domain =
                 version &&
                 /\{\{\s*DNS\s*\}\}/iu.test(
@@ -113,12 +141,7 @@ export const resourceCreateRouter = {
                         .map(({ compose, env }) => compose + env)
                         .join(),
                 )
-                    ? await unwrap(
-                          ucClient(project.sidecarUrl, {
-                              token: project.sidecarToken,
-                              certificate: project.sidecarCertificate,
-                          }).GET("/api/v1/cluster/domain"),
-                      ).then(
+                    ? await unwrap(uncloudClient(project).GET("/api/v1/cluster/domain")).then(
                           ({ domain }) => domain,
                           () => {
                               throw new ORPCError("BAD_REQUEST", {
@@ -202,6 +225,7 @@ export const resourceCreateRouter = {
                                 draftSpec: pasted.compose,
                                 settings: { env: pasted.env },
                             }),
+                            ...(input.manifests !== undefined && { draftSpec: input.manifests }),
                             id: randomUUID(),
                             name: input.name.trim(),
                             slug: resourceSlug(input.name),

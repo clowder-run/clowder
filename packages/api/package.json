@@ -20,6 +20,7 @@
         "@clowder/cache": "workspace:*",
         "@clowder/config": "workspace:*",
         "@clowder/db": "workspace:*",
+        "@clowder/kubernetes": "workspace:*",
         "@clowder/s3": "workspace:*",
         "@clowder/uncloud": "workspace:*",
         "@clowder/workflows": "workspace:*",

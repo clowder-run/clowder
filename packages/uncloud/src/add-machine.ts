@@ -6,7 +6,14 @@ import {
 } from "@clowder/db/clusters";
 import { appendDeploymentLog, setDeploymentStatus } from "@clowder/db/deployments";
 import type { PendingMachine } from "@clowder/db/schema/index";
-import { serveUncloudSocket, UcApiError, ucClient, unwrap, type UcClient } from "./index";
+import {
+    hasSidecar,
+    serveUncloudSocket,
+    UcApiError,
+    ucClient,
+    unwrap,
+    type UcClient,
+} from "./index";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -434,6 +441,8 @@ export async function addMachine(db: Database, deploymentId: string, signal: Abo
             throw new Error(
                 "No server is waiting to be added. Add it again from the cluster page.",
             );
+
+        if (!hasSidecar(cluster)) throw new Error("Only Uncloud clusters run this.");
 
         const uc = ucClient(cluster.sidecarUrl, {
             token: cluster.sidecarToken,

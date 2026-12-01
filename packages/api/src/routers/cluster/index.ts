@@ -3,17 +3,20 @@ import { latestProvisioningDeployments } from "@clowder/db/clusters";
 import {
     clusters,
     deployments,
+    kubernetesClusters,
     projects,
     resources,
     s3Buckets,
     sandboxes,
 } from "@clowder/db/schema/index";
-import { ucClient, unwrap } from "@clowder/uncloud";
+import { unwrap, type SidecarColumns } from "@clowder/uncloud";
+import { checkCluster } from "@clowder/kubernetes/check";
+import { kubernetesClient } from "@clowder/kubernetes/client";
 import { and, asc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import { queueClusterHealthCheck } from "@clowder/workflows/runtime";
-import { organizationProcedure, uncloudMiddleware } from "../..";
+import { clusterUc, organizationProcedure, uncloudMiddleware } from "../..";
 import { caddyRouter } from "./caddy";
 import { deploymentsRouter } from "./deployments";
 import { domainRouter } from "./domain";
@@ -28,17 +31,15 @@ const clusterInput = v.object({
     clusterId: v.pipe(v.string(), v.uuid()),
 });
 
-async function getClusterDiagnostics(
-    sidecarUrl: string,
-    sidecarToken: string,
-    sidecarCertificate: string | null,
-) {
+async function getClusterDiagnostics(cluster: SidecarColumns) {
+    // Kubernetes clusters have no sidecar to diagnose.
+    const uc = clusterUc(cluster);
+
+    if (!uc) return null;
+
     try {
         return await unwrap(
-            ucClient(sidecarUrl, { token: sidecarToken, certificate: sidecarCertificate }).GET(
-                "/api/v1/cluster/diagnostics",
-                { signal: AbortSignal.timeout(10_000) },
-            ),
+            uc.GET("/api/v1/cluster/diagnostics", { signal: AbortSignal.timeout(10_000) }),
         );
     } catch {
         return null;
@@ -89,6 +90,7 @@ export const clusterRouter = {
                     id: clusters.id,
                     name: clusters.name,
                     organizationId: clusters.organizationId,
+                    kind: clusters.kind,
                     initializedAt: clusters.initializedAt,
                     createdAt: clusters.createdAt,
                     updatedAt: clusters.updatedAt,
@@ -130,11 +132,11 @@ export const clusterRouter = {
                         const diagnostics =
                             input?.includeDiagnostics === false || provisioning
                                 ? null
-                                : await getClusterDiagnostics(
+                                : await getClusterDiagnostics({
                                       sidecarUrl,
                                       sidecarToken,
                                       sidecarCertificate,
-                                  );
+                                  });
 
                         const setup = provisioning
                             ? {
@@ -166,6 +168,7 @@ export const clusterRouter = {
                     id: clusters.id,
                     name: clusters.name,
                     organizationId: clusters.organizationId,
+                    kind: clusters.kind,
                     initializedAt: clusters.initializedAt,
                     initializationStatus: clusters.initializationStatus,
                     initializationError: clusters.initializationError,
@@ -206,7 +209,7 @@ export const clusterRouter = {
             // A cluster still being set up has no sidecar to ask yet.
             const diagnostics = provisioning
                 ? null
-                : await getClusterDiagnostics(sidecarUrl, sidecarToken, sidecarCertificate);
+                : await getClusterDiagnostics({ sidecarUrl, sidecarToken, sidecarCertificate });
 
             const [internalProject] = await db
                 .select({ id: projects.id })
@@ -269,6 +272,74 @@ export const clusterRouter = {
                 });
 
             return { ...cluster, projectCount: 0 };
+        }),
+
+    createKubernetesCluster: organizationProcedure
+        .input(
+            v.object({
+                name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
+                server: v.pipe(
+                    v.string(),
+                    v.trim(),
+                    v.maxLength(500),
+                    v.url("Enter a valid API server URL."),
+                    v.regex(/^https:\/\//i, "The API server URL must start with https://."),
+                ),
+                /** PEM CA bundle of the API server; omitted when a public CA signed it. */
+                certificate: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(65_536))),
+                token: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(8192)),
+            }),
+        )
+        .handler(async ({ context: { db, organizationId }, input }) => {
+            const credentials = {
+                server: input.server,
+                token: input.token,
+                certificate: input.certificate || null,
+            };
+
+            const check = await checkCluster(
+                kubernetesClient(credentials),
+                AbortSignal.timeout(15_000),
+            ).catch((error) => {
+                const reason = error instanceof Error ? error.message : "it didn't answer";
+
+                throw new ORPCError("BAD_REQUEST", {
+                    message: `Couldn't connect to the API server: ${reason}`,
+                });
+            });
+
+            if (check.missing.length)
+                throw new ORPCError("BAD_REQUEST", {
+                    message: `The token can't ${check.missing.join(", ")}. Apply Clowder's ServiceAccount and use its token.`,
+                });
+
+            const id = randomUUID();
+
+            const cluster = await db.transaction(async (tx) => {
+                const [row] = await tx
+                    .insert(clusters)
+                    .values({ id, name: input.name, kind: "kubernetes", organizationId })
+                    .returning({
+                        id: clusters.id,
+                        name: clusters.name,
+                        kind: clusters.kind,
+                        organizationId: clusters.organizationId,
+                        initializedAt: clusters.initializedAt,
+                        createdAt: clusters.createdAt,
+                        updatedAt: clusters.updatedAt,
+                    });
+
+                await tx.insert(kubernetesClusters).values({ clusterId: id, ...credentials });
+
+                return row!;
+            });
+
+            return {
+                ...cluster,
+                projectCount: 0,
+                version: check.version,
+                gatewayApi: check.gatewayApi,
+            };
         }),
 
     deleteCluster: organizationProcedure

@@ -12,7 +12,7 @@ import {
     type DeploymentMetadata,
     type DeploymentStatus,
 } from "@clowder/db/schema/index";
-import { ucClient, unwrap } from "@clowder/uncloud";
+import { unwrap } from "@clowder/uncloud";
 import {
     GREPTIME_SERVICE,
     ALLOY_SERVICE,
@@ -28,6 +28,7 @@ import {
     organizationProcedure,
     resourceMiddleware,
     resourceReadMiddleware,
+    uncloudClient,
     uncloudMiddleware,
 } from "../..";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
@@ -159,9 +160,11 @@ export const resourcesRouter = {
                 const locked = await lockedComposeResource(tx, input);
 
                 // A Git source would put them back on the next sync, so its file stays as written.
-                const { compose, env } = locked.gitSource
-                    ? { compose: input.spec, env: resourceEnv(locked) }
-                    : moveComposeEnvironment(input.spec, resourceEnv(locked));
+                // Manifests keep their env too; drafts are only checked on deploy.
+                const { compose, env } =
+                    locked.gitSource || locked.type === "manifests"
+                        ? { compose: input.spec, env: resourceEnv(locked) }
+                        : moveComposeEnvironment(input.spec, resourceEnv(locked));
 
                 const [resource] = await tx
                     .update(resources)
@@ -413,10 +416,9 @@ export const resourcesRouter = {
 
             // Pre-rename configurations stored an ID; show its current name when reachable.
             const machine = await unwrap(
-                ucClient(monitoring.sidecarUrl, {
-                    token: monitoring.sidecarToken,
-                    certificate: monitoring.sidecarCertificate,
-                }).GET("/api/v1/machines", { signal: AbortSignal.timeout(5_000) }),
+                uncloudClient(monitoring).GET("/api/v1/machines", {
+                    signal: AbortSignal.timeout(5_000),
+                }),
             ).then(
                 ({ items }) => machineName(items, saved),
                 () => saved,

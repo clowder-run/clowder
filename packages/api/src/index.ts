@@ -2,7 +2,7 @@ import { ORPCError, os } from "@orpc/server";
 
 import { getOrganizationMembership } from "@clowder/db/organizations";
 import { clusters, projects, resources } from "@clowder/db/schema/index";
-import { ucClient } from "@clowder/uncloud";
+import { hasSidecar, ucClient, type SidecarColumns } from "@clowder/uncloud";
 import { and, eq } from "drizzle-orm";
 
 import type { Context } from "./context";
@@ -48,6 +48,32 @@ export const organizationProcedure = publicProcedure.use(async ({ context, next 
     return next({ context: { organizationId } });
 });
 
+/** For Uncloud-only features, which need the sidecar Kubernetes clusters don't have. */
+export function uncloudOnly() {
+    return new ORPCError("PRECONDITION_FAILED", {
+        message: "This isn't available on Kubernetes clusters.",
+    });
+}
+
+/** The cluster's Uncloud API, or null on a Kubernetes cluster. */
+export function clusterUc(cluster: SidecarColumns) {
+    if (!hasSidecar(cluster)) return null;
+
+    return ucClient(cluster.sidecarUrl, {
+        token: cluster.sidecarToken,
+        certificate: cluster.sidecarCertificate,
+    });
+}
+
+/** The cluster's Uncloud API; Kubernetes clusters have no sidecar to call. */
+export function uncloudClient(cluster: SidecarColumns) {
+    const uc = clusterUc(cluster);
+
+    if (!uc) throw uncloudOnly();
+
+    return uc;
+}
+
 export const uncloudMiddleware = organizationProcedure.middleware(
     async ({ context: { db, organizationId }, next }, input: { clusterId: string }) => {
         const [cluster] = await db
@@ -73,14 +99,7 @@ export const uncloudMiddleware = organizationProcedure.middleware(
                 message: "This cluster is still being set up.",
             });
 
-        return next({
-            context: {
-                uc: ucClient(cluster.sidecarUrl, {
-                    token: cluster.sidecarToken,
-                    certificate: cluster.sidecarCertificate,
-                }),
-            },
-        });
+        return next({ context: { uc: uncloudClient(cluster) } });
     },
 );
 

@@ -9,7 +9,12 @@ import {
     resources,
     volumes,
 } from "@clowder/db/schema/index";
-import { ucClient, unwrap, type UcClient } from "@clowder/uncloud";
+import { unwrap, type UcClient } from "@clowder/uncloud";
+import { kubernetesCredentials } from "@clowder/db/clusters";
+import { uncloudClient } from "../index";
+import { kubernetesClient } from "@clowder/kubernetes/client";
+import { removeFromKubernetes } from "@clowder/kubernetes/deploy";
+import { projectNamespace } from "@clowder/kubernetes/manifests";
 import { addVolumeCard } from "@clowder/db/volumes";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
@@ -21,7 +26,7 @@ import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 
 type Resource = typeof resources.$inferSelect;
 
-type Transaction = Pick<Database, "select" | "delete" | "insert" | "update">;
+type Transaction = Pick<Database, "select" | "selectDistinct" | "delete" | "insert" | "update">;
 
 /** What a resource last put on the cluster: the Compose and prefix of its last deploy. */
 async function lastDeploy(tx: Transaction, resource: Resource) {
@@ -106,6 +111,49 @@ async function existingVolumes(uc: UcClient, names: string[]) {
     }
 
     return machines;
+}
+
+/** Deletes the objects each resource put on a Kubernetes cluster, before its row goes. */
+async function removeKubernetesObjects(tx: Transaction, clusterId: string, removed: Resource[]) {
+    // Resources that never had a deploy have nothing on the cluster, so drafts go while it's down.
+    const attempted = await tx
+        .selectDistinct({ resourceId: deployments.resourceId })
+        .from(deployments)
+        .where(
+            and(
+                eq(deployments.name, "DeployResource"),
+                inArray(
+                    deployments.resourceId,
+                    removed.map((resource) => resource.id),
+                ),
+            ),
+        );
+
+    const deployed = new Set(attempted.map((row) => row.resourceId));
+
+    const targets = removed.flatMap((resource) =>
+        deployed.has(resource.id)
+            ? [{ namespace: projectNamespace(resource.projectId), resourceId: resource.id }]
+            : [],
+    );
+
+    if (!targets.length) return;
+
+    const credentials = await kubernetesCredentials(tx, clusterId);
+
+    if (!credentials) throw new Error("The Kubernetes cluster has no credentials.");
+
+    await removeFromKubernetes(
+        kubernetesClient(credentials),
+        targets,
+        AbortSignal.timeout(60_000),
+    ).catch((error) => {
+        const reason = error instanceof Error ? error.message : "the API server did not respond";
+
+        throw new ORPCError("BAD_GATEWAY", {
+            message: `Could not remove the resources from the cluster: ${reason}`,
+        });
+    });
 }
 
 /**
@@ -193,6 +241,7 @@ export async function removeResources(
 
     const [cluster] = await tx
         .select({
+            kind: clusters.kind,
             sidecarUrl: clusters.sidecarUrl,
             sidecarToken: clusters.sidecarToken,
             sidecarCertificate: clusters.sidecarCertificate,
@@ -201,10 +250,17 @@ export async function removeResources(
         .where(eq(clusters.id, clusterId))
         .limit(1);
 
-    const uc = ucClient(cluster!.sidecarUrl, {
-        token: cluster!.sidecarToken,
-        certificate: cluster!.sidecarCertificate,
-    });
+    if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+
+    if (cluster.kind === "kubernetes") {
+        await removeKubernetesObjects(tx, clusterId, removed);
+        await tx.delete(resources).where(inArray(resources.id, ids));
+        await deleteEmptyGroups(tx, [...new Set(removed.map((resource) => resource.projectId))]);
+
+        return;
+    }
+
+    const uc = uncloudClient(cluster);
 
     const deployed = [];
 

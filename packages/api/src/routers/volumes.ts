@@ -1,11 +1,11 @@
 import { ORPCError } from "@orpc/server";
 import { deleteEmptyGroups } from "@clowder/db/groups";
 import { clusters, projects, resources, volumes } from "@clowder/db/schema/index";
-import { ucClient, UcApiError, unwrap } from "@clowder/uncloud";
+import { UcApiError, unwrap } from "@clowder/uncloud";
 import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 import * as v from "valibot";
 
-import { organizationProcedure, uncloudMiddleware } from "..";
+import { organizationProcedure, uncloudClient, uncloudMiddleware } from "..";
 
 const id = v.pipe(v.string(), v.uuid());
 
@@ -57,10 +57,7 @@ export const volumesRouter = {
 
                 if (!volume) throw new ORPCError("NOT_FOUND", { message: "Volume not found." });
 
-                const uc = ucClient(volume.sidecarUrl, {
-                    token: volume.sidecarToken,
-                    certificate: volume.sidecarCertificate,
-                });
+                const uc = uncloudClient(volume);
 
                 const signal = AbortSignal.timeout(30_000);
 

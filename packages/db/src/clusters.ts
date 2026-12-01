@@ -1,6 +1,12 @@
 import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Database } from "./index";
-import { clusters, deployments, type ClusterProvisioning, type PendingMachine } from "./schema";
+import {
+    clusters,
+    deployments,
+    kubernetesClusters,
+    type ClusterProvisioning,
+    type PendingMachine,
+} from "./schema";
 
 /**
  * Rewrites sidecar tokens stored before they were encrypted. Reading decrypts them (plaintext
@@ -158,4 +164,19 @@ export async function latestProvisioningDeployments(db: Database, clusterIds: st
         .orderBy(deployments.clusterId, desc(deployments.createdAt));
 
     return new Map(rows.map((row) => [row.clusterId, row]));
+}
+
+/** How Clowder reaches a Kubernetes cluster's API server; undefined for any other cluster. */
+export async function kubernetesCredentials(db: Pick<Database, "select">, clusterId: string) {
+    const [credentials] = await db
+        .select({
+            server: kubernetesClusters.server,
+            token: kubernetesClusters.token,
+            certificate: kubernetesClusters.certificate,
+        })
+        .from(kubernetesClusters)
+        .where(eq(kubernetesClusters.clusterId, clusterId))
+        .limit(1);
+
+    return credentials;
 }

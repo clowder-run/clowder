@@ -2,7 +2,7 @@ import { appSecret } from "@clowder/config/env";
 import { ORPCError } from "@orpc/server";
 import { currentWindow, swr } from "@clowder/cache";
 import { clusterMonitoring, clusters, projects, resources } from "@clowder/db/schema/index";
-import { ucClient, unwrap, type UcClient } from "@clowder/uncloud";
+import { unwrap, type UcClient } from "@clowder/uncloud";
 import { monitoringRequest, sql as greptimeSql } from "@clowder/uncloud/greptime";
 import {
     ALLOY_SERVICE,
@@ -13,7 +13,7 @@ import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { scrapeIntervalOf } from "@clowder/uncloud/scrape-interval";
 import { and, asc, eq, getTableColumns, isNull, sql } from "drizzle-orm";
 import * as v from "valibot";
-import { organizationProcedure } from "../..";
+import { organizationProcedure, uncloudClient } from "../..";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { pinnedVolumeName } from "@clowder/uncloud/compose-volumes";
 import {
@@ -553,10 +553,7 @@ const monitoringMiddleware = organizationProcedure.middleware(
                     password: cluster.password,
                     interval: scrapeIntervalOf(cluster.configuration),
                 },
-                uc: ucClient(cluster.sidecarUrl, {
-                    token: cluster.sidecarToken,
-                    certificate: cluster.sidecarCertificate,
-                }),
+                uc: uncloudClient(cluster),
             },
         });
     },
