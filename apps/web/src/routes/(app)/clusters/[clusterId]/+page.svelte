@@ -12,7 +12,7 @@
     import ClusterSummaryStrip from "$lib/components/clusters/cluster-summary-strip.svelte";
     import InitializeClusterDialog from "$lib/components/clusters/initialize-cluster-dialog.svelte";
     import KubernetesCapabilitiesAlert, {
-        listedCapabilities,
+        kubernetesFeatures,
     } from "$lib/components/clusters/kubernetes-capabilities-alert.svelte";
     import RemoveMachineDialog from "$lib/components/clusters/remove-machine-dialog.svelte";
     import RetentionDialog from "$lib/components/clusters/retention-dialog.svelte";
@@ -99,9 +99,9 @@
     const kubernetes = $derived(cluster?.kind === "kubernetes");
 
     const availableFeatures = $derived(
-        listedCapabilities.filter(
-            (capability) =>
-                cluster?.kubernetes?.capabilities[capability],
+        kubernetesFeatures.filter(
+            (feature) =>
+                cluster?.kubernetes?.capabilities[feature.capability],
         ).length,
     );
 
@@ -123,7 +123,7 @@
                   {
                       label: "Features",
                       icon: PuzzlePiece,
-                      value: `${availableFeatures} of ${listedCapabilities.length}`,
+                      value: `${availableFeatures} of ${kubernetesFeatures.length}`,
                       hint: "Optional features this cluster supports",
                   },
                   {

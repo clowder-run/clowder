@@ -4,53 +4,26 @@
         KubernetesDistribution,
     } from "@clowder/db/schema/index";
 
-    // Logs and metrics wait for the components stack, which has nothing to install yet.
-    export const listedCapabilities = [
-        "exec",
-        "volumes",
-        "gateways",
-    ] satisfies KubernetesCapability[];
-
-    const features: Record<
-        (typeof listedCapabilities)[number],
-        { name: string; needs: string }
-    > = {
-        exec: {
-            name: "Terminal",
-            needs: "Needs permission to exec into pods.",
-        },
-        volumes: {
+    /**
+     * The optional features Clowder offers on Kubernetes so far; the cluster page lists the ones
+     * that are off and counts them all. Add a feature here when it ships.
+     */
+    export const kubernetesFeatures: {
+        capability: KubernetesCapability;
+        name: string;
+        needs: string;
+        hint: (distribution: KubernetesDistribution | null) => string;
+    }[] = [
+        {
+            capability: "volumes",
             name: "Volumes",
             needs: "Needs a default StorageClass.",
+            hint: (distribution) =>
+                distribution === "k3s"
+                    ? "k3s ships local-path unless it was started with --disable=local-storage."
+                    : "Mark one with the storageclass.kubernetes.io/is-default-class annotation.",
         },
-        gateways: {
-            name: "Domains",
-            needs: "Needs the Gateway API.",
-        },
-    };
-
-    function hint(
-        capability: KubernetesCapability,
-        distribution: KubernetesDistribution | null,
-    ) {
-        if (capability === "volumes")
-            return distribution === "k3s"
-                ? "k3s ships local-path unless it was started with --disable=local-storage."
-                : "Mark one with the storageclass.kubernetes.io/is-default-class annotation.";
-
-        if (capability !== "gateways") return null;
-
-        switch (distribution) {
-            case "k3s":
-                return "Turn on the Gateway API provider in k3s's bundled Traefik.";
-            case "gke":
-                return "Enable the Gateway API on the GKE cluster.";
-            case "eks":
-                return "Install the AWS Load Balancer Controller with Gateway API support.";
-            default:
-                return "Install the Gateway API and a controller such as Envoy Gateway or Traefik.";
-        }
-    }
+    ];
 </script>
 
 <script lang="ts">
@@ -75,8 +48,8 @@
     } = $props();
 
     const missing = $derived(
-        listedCapabilities.filter(
-            (capability) => !capabilities[capability],
+        kubernetesFeatures.filter(
+            (feature) => !capabilities[feature.capability],
         ),
     );
 </script>
@@ -87,13 +60,13 @@
         <AlertTitle>Some features are off on this cluster</AlertTitle>
         <AlertDescription>
             <ul class="mt-2 space-y-1 text-sm text-muted-foreground">
-                {#each missing as capability (capability)}
+                {#each missing as feature (feature.capability)}
                     <li>
                         <span class="font-medium text-foreground">
-                            {features[capability].name}:
+                            {feature.name}:
                         </span>
-                        {features[capability].needs}
-                        {hint(capability, distribution)}
+                        {feature.needs}
+                        {feature.hint(distribution)}
                     </li>
                 {/each}
             </ul>

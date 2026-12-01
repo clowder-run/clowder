@@ -243,6 +243,31 @@ describe("cluster check", () => {
         expect(missing).not.toContain("patch apps/deployments");
     });
 
+    it("turns off a feature, not the whole check, when its probe fails", async () => {
+        const client = kubernetesClient(credentials);
+        const probes = ["/apis/storage.k8s.io/", "/apis/gateway.networking.k8s.io/", "/alloy"];
+
+        const broken = (path: string) =>
+            probes.some((probe) => path.includes(probe))
+                ? Promise.reject(new KubernetesApiError(500, "the probe broke"))
+                : null;
+
+        const check = await checkCluster({
+            ...client,
+            json: (schema, method, path, options) =>
+                broken(path) ?? client.json(schema, method, path, options),
+            send: (method, path, options) => broken(path) ?? client.send(method, path, options),
+        });
+
+        expect(check.missing).toEqual([]);
+        expect(check.capabilities).toEqual({
+            exec: true,
+            volumes: false,
+            gateways: false,
+            observability: false,
+        });
+    });
+
     it("rejects a wrong token and an API server it can't verify", async () => {
         await expect(
             checkCluster(kubernetesClient({ ...credentials, token: "wrong" })),

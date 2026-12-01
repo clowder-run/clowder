@@ -126,16 +126,33 @@ export type ClusterCheck = {
     missingOptional: string[];
 };
 
-/** False when the API server answers 404 (not installed) or 403 (not allowed to look). */
+/** False when the API server answers 404: it isn't installed. */
 async function exists(client: KubernetesClient, path: string, signal?: AbortSignal) {
     try {
         await client.send("GET", path, { signal });
 
         return true;
     } catch (error) {
-        if (error instanceof KubernetesApiError && [403, 404].includes(error.status)) return false;
+        if (error instanceof KubernetesApiError && error.status === 404) return false;
 
         throw error;
+    }
+}
+
+/** An optional feature's probe; a failure turns off that feature, never the whole check. */
+async function probe(
+    capability: KubernetesCapability,
+    run: () => Promise<boolean>,
+    signal?: AbortSignal,
+) {
+    try {
+        return await run();
+    } catch (error) {
+        if (signal?.aborted) throw error;
+
+        console.warn(`Checking the Kubernetes ${capability} capability failed:`, error);
+
+        return false;
     }
 }
 
@@ -192,12 +209,19 @@ export async function checkCluster(
     const capabilities = {
         exec: exec.length === 0,
         // Listing StorageClasses is itself optional, so an older token isn't asked to.
-        volumes: volumes.length === 0 && (await hasDefaultStorageClass(client, signal)),
+        volumes:
+            volumes.length === 0 &&
+            (await probe("volumes", () => hasDefaultStorageClass(client, signal), signal)),
         gateways:
             gateways.length === 0 &&
-            (await exists(client, "/apis/gateway.networking.k8s.io/v1", signal)),
+            (await probe(
+                "gateways",
+                () => exists(client, "/apis/gateway.networking.k8s.io/v1", signal),
+                signal,
+            )),
         observability:
-            observability.length === 0 && (await exists(client, ALLOY_DAEMONSET, signal)),
+            observability.length === 0 &&
+            (await probe("observability", () => exists(client, ALLOY_DAEMONSET, signal), signal)),
     };
 
     return {
