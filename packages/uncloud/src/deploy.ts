@@ -1,0 +1,220 @@
+import type { Database } from "@clowder/db";
+import { DeploymentError, type DeploymentAttempt } from "@clowder/db/deployments";
+import type { resourceDeploymentInputs } from "@clowder/db/schema/index";
+import { parseEnv } from "node:util";
+import YAML from "yaml";
+import {
+    ComposeVariableError,
+    composeImages,
+    formatComposeFile,
+    inlineComposeConfigs,
+    interpolateCompose,
+    type ResourceIdentity,
+    type VariableReferences,
+} from "./compose";
+import { composeDatabaseService } from "./database-engines";
+import { deployCompose, environmentCredentials } from "./deploy-compose";
+import { ucClient, unwrap } from "./index";
+import { deployedServiceNames, staleServices } from "./stale-services";
+
+/** `{{ id.KEY }}` references: the deploy job resolves them once Uncloud supplies the cluster domain. */
+export type UncloudReferences = {
+    /** Text that may use CLOWDER_DOMAIN: the Compose, its Variables and every referenced resource. */
+    sources: string[];
+    resolve: (domain: string | undefined) => VariableReferences;
+};
+
+// A built-in variable from before the rename, used unescaped (`$$` is a literal `$`).
+const LEGACY_VARIABLE =
+    /(?<!\$)(?:\$\$)*\$\{?STOAT_(?:DOMAIN|PREFIX|PROJECT_ID|PROJECT_NAME|RESOURCE_ID|RESOURCE_NAME)(?![A-Za-z0-9_])/u;
+
+/** Whether Compose uses a built-in variable or the extension key from before the rename. */
+export function usesLegacyNames(compose: string) {
+    let found = false;
+
+    // Parsed, so comments that mention the old names don't count.
+    YAML.visit(YAML.parseDocument(compose), {
+        Pair: (_, pair) => {
+            if (YAML.isScalar(pair.key) && pair.key.value === "x-stoat") found = true;
+        },
+        Scalar: (_, scalar) => {
+            if (LEGACY_VARIABLE.test(String(scalar.value))) found = true;
+        },
+    });
+
+    return found;
+}
+
+/**
+ * Deploys a resource's Compose to its Uncloud cluster: removes the services it no longer has,
+ * then deploys the rest through the sidecar. Returns the database engine the Compose declares.
+ */
+export async function deployToUncloud(
+    db: Database,
+    attempt: DeploymentAttempt,
+    input: typeof resourceDeploymentInputs.$inferSelect,
+    identity: ResourceIdentity | undefined,
+    references: UncloudReferences,
+) {
+    const { clusterId, resourceId, spec: deployedSpec, signal, log } = attempt;
+
+    const cluster = await db.query.clusters.findFirst({
+        columns: { sidecarUrl: true, sidecarToken: true, sidecarCertificate: true },
+        where: { id: clusterId },
+    });
+
+    if (!cluster) throw new Error("The cluster no longer exists.");
+
+    const uc = ucClient(cluster.sidecarUrl, {
+        token: cluster.sidecarToken,
+        certificate: cluster.sidecarCertificate,
+    });
+
+    // Stored Compose was migrated, but Compose from Git still says what the repository says,
+    // and the legacy domain variable would otherwise resolve to an empty hostname without an error.
+    if (usesLegacyNames(deployedSpec)) {
+        const message =
+            "Rename STOAT_* variables to CLOWDER_* and x-stoat to x-clowder in the Compose file.";
+
+        await log(message, "error", "attempt-failed");
+        throw new DeploymentError(message);
+    }
+
+    let domain: string | undefined;
+
+    // Only ask the sidecar when CLOWDER_DOMAIN is used, including by referenced resources.
+    if (/CLOWDER_DOMAIN/u.test(references.sources.join("\n"))) {
+        attempt.setStep("Loading the cluster domain.");
+        ({ domain } = await unwrap(uc.GET("/api/v1/cluster/domain")));
+    }
+
+    attempt.setStep("Formatting Compose snapshot.");
+    await log("Formatting Compose snapshot.");
+    let spec: string;
+    let resolved: VariableReferences;
+
+    try {
+        resolved = references.resolve(domain);
+        spec = interpolateCompose(
+            deployedSpec,
+            input.env,
+            input.prefix ?? undefined,
+            domain,
+            resolved,
+            identity,
+        );
+    } catch (error) {
+        if (!(error instanceof ComposeVariableError)) throw error;
+        await log(error.message, "error", "attempt-failed");
+        throw new DeploymentError(error.message);
+    }
+
+    // History shows what shipped; Variables and referenced resources may change later.
+    await db.$client.query(
+        `UPDATE deployments SET metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('images', $2::jsonb)
+         WHERE id = $1`,
+        [attempt.deploymentId, JSON.stringify(composeImages(spec))],
+    );
+
+    const compose = formatComposeFile(
+        inlineComposeConfigs(spec, input.configFiles),
+        input.prefix ?? undefined,
+    );
+
+    if (compose.serviceCount === 0) {
+        const reason = "Compose file defines no services.";
+
+        await log(reason, "error", "attempt-failed");
+        throw new DeploymentError(reason);
+    }
+
+    let engine: string | undefined;
+
+    try {
+        engine = composeDatabaseService(deployedSpec)?.engine;
+    } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+
+        await log(reason, "error", "attempt-failed");
+        throw new DeploymentError(reason);
+    }
+
+    await log(`Formatted ${compose.serviceCount} service(s).`);
+
+    // Renamed, deleted or moved services would otherwise keep running beside their replacement,
+    // possibly on the same volume, so they go before the new Compose starts. Volumes stay.
+    attempt.setStep("Removing services the Compose file no longer has.");
+
+    // This resource's own names can't change meanwhile: it holds its resource lock.
+    const { own } = await deployedServiceNames(db, clusterId, resourceId);
+
+    // Services left by a failed deploy are in no snapshot, but still carry this resource's prefix.
+    const leftovers = input.prefix
+        ? await unwrap(uc.GET("/api/v1/services", { signal })).then(
+              ({ items }) =>
+                  items
+                      .map((item) => item.name)
+                      .filter((name) => name.startsWith(`${input.prefix}-`)),
+              () => [],
+          )
+        : [];
+
+    // Every service this deploy creates or may remove. Deploys sharing none run in parallel;
+    // one that shares a name (a service moved between resources) waits, so stale removal
+    // below always sees the other deploy's finished snapshot.
+    attempt.setStep("Waiting for deployments using the same services.");
+    await attempt.acquire(
+        [...compose.serviceNames, ...own, ...leftovers].map((name) => `service:${name}`),
+    );
+
+    // Read after locking: a deploy we waited for may have just taken one of these services.
+    const { others } = await deployedServiceNames(db, clusterId, resourceId);
+
+    for (const name of staleServices([...own, ...leftovers], compose.serviceNames, others)) {
+        signal.throwIfAborted();
+        await log(`Removing ${name}: it is no longer in the Compose file. Its volumes are kept.`);
+
+        const result = await uc
+            .DELETE("/api/v1/services/{id}", {
+                params: { path: { id: name } },
+                signal,
+            })
+            .catch(() => null);
+
+        // Already gone is what we wanted. Anything else stops the deploy: the old service may
+        // still run on the volume its replacement would start on.
+        if (!result || (!result.response.ok && result.response.status !== 404)) {
+            const reason = `Could not remove ${name}: ${result?.error?.error ?? "the sidecar did not respond"}. Remove it from the cluster by hand, then deploy again.`;
+
+            await log(reason, "error", "attempt-failed");
+            throw new DeploymentError(reason);
+        }
+    }
+
+    attempt.setStep("Deploying Compose to the cluster.");
+    await log("Deploying Compose to the cluster.");
+    await attempt.setProgress(5);
+    await deployCompose(
+        uc,
+        compose.yaml,
+        signal,
+        log,
+        undefined,
+        // `.env` and referenced values may not appear in the Compose environment,
+        // e.g. `image: app:${TAG}`, so they get the same key-based masking here.
+        [
+            cluster.sidecarToken,
+            ...Object.entries(parseEnv(input.env)).flatMap(([key, value = ""]) =>
+                environmentCredentials(key, value),
+            ),
+            // Reference keys are `<resourceId>.<KEY>`.
+            ...Object.entries(resolved).flatMap(([reference, value]) =>
+                environmentCredentials(reference.slice(reference.lastIndexOf(".") + 1), value),
+            ),
+        ],
+        attempt.setProgress,
+        input.recreate,
+    );
+
+    return { engine };
+}

@@ -68,11 +68,15 @@ export type ClusterInitializationConfiguration = {
     alloyStorage?: MonitoringStorage;
 };
 
+/** What runs the cluster, and so how Clowder deploys to it. */
+export type ClusterKind = "uncloud";
+
 export const clusters = t.pgTable(
     "clusters",
     {
         id: t.uuid("id").primaryKey(),
         name: t.text("name").notNull(),
+        kind: t.text("kind").$type<ClusterKind>().notNull().default("uncloud"),
         sidecarUrl: t.text("sidecar_url").notNull(),
         sidecarToken: encryptedText("sidecar_token", "sidecar-token").notNull(),
         // The self-signed certificate Clowder pinned for a cluster it created; null trusts public CAs.
