@@ -8,7 +8,7 @@ import { sshKeyPair } from "@clowder/uncloud/ssh-key";
 import { and, eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
-import { organizationProcedure, uncloudMiddleware } from "../..";
+import { organizationProcedure, uncloudMiddleware, uncloudOnly } from "../..";
 import { assertNoAttempt, assertReachableHost, serverInput } from "./provisioning";
 
 const clusterId = v.pipe(v.string(), v.uuid());
@@ -51,6 +51,7 @@ async function lockCluster(tx: Transaction, organizationId: string, clusterId: s
     const [cluster] = await tx
         .select({
             id: clusters.id,
+            kind: clusters.kind,
             provisioning: clusters.provisioning,
             pendingMachine: clusters.pendingMachine,
         })
@@ -59,6 +60,8 @@ async function lockCluster(tx: Transaction, organizationId: string, clusterId: s
         .for("update");
 
     if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+
+    if (cluster.kind === "kubernetes") throw uncloudOnly();
 
     // Machines join through the sidecar, which a cluster still being set up doesn't have yet.
     if (cluster.provisioning)

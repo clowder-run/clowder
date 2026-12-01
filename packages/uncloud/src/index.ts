@@ -425,6 +425,20 @@ export async function openTerminal(
 
 export type UcClient = ReturnType<typeof ucClient>;
 
+/** A cluster row's sidecar columns. Kubernetes clusters have no sidecar, so theirs are null. */
+export type SidecarColumns = {
+    sidecarUrl: string | null;
+    sidecarToken: string | null;
+    sidecarCertificate: string | null;
+};
+
+/** Whether the cluster runs Uncloud, which is what gives it a sidecar. */
+export function hasSidecar<Cluster extends SidecarColumns>(
+    cluster: Cluster,
+): cluster is Cluster & { sidecarUrl: string; sidecarToken: string } {
+    return cluster.sidecarUrl !== null && cluster.sidecarToken !== null;
+}
+
 /**
  * Base64-encodes Compose file contents for `stream.deployCompose()`.
  *

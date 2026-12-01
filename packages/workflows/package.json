@@ -19,6 +19,7 @@
     "dependencies": {
         "@clowder/config": "workspace:*",
         "@clowder/db": "workspace:*",
+        "@clowder/kubernetes": "workspace:*",
         "@clowder/s3": "workspace:*",
         "@clowder/uncloud": "workspace:*",
         "@effect/sql-pg": "4.0.0-rc.116",

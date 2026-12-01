@@ -1,4 +1,5 @@
 import type { Database } from "@clowder/db";
+import { kubernetesCredentials } from "@clowder/db/clusters";
 import {
     appendDeploymentLog,
     DeploymentError,
@@ -7,11 +8,14 @@ import {
 } from "@clowder/db/deployments";
 import { resourceEnv, type ResourceIdentity } from "@clowder/uncloud/compose";
 import { deployToUncloud } from "@clowder/uncloud/deploy";
+import { kubernetesClient } from "@clowder/kubernetes/client";
+import { deployToKubernetes } from "@clowder/kubernetes/deploy";
+import { projectNamespace } from "@clowder/kubernetes/manifests";
 import { YAMLParseError } from "yaml";
 import { referencedResourceIds, referenceTargets, resolveReferences } from "./references";
 
 export const RESOURCE_FAILURE_MESSAGE =
-    "Resource deployment failed. Check the Compose configuration and sidecar connectivity, then retry.";
+    "Resource deployment failed. Check its configuration and that Clowder can reach the cluster, then retry.";
 
 export async function deployResource(db: Database, deploymentId: string, signal: AbortSignal) {
     let step = "Loading deployment input.";
@@ -154,6 +158,20 @@ export async function deployResource(db: Database, deploymentId: string, signal:
                             resolveReferences(input.env, targets, domain, resourceId),
                     }));
                     break;
+                case "kubernetes": {
+                    // shortcut: Variables and references aren't applied to manifests yet; users set env in them.
+                    const credentials = await kubernetesCredentials(db, deployment.clusterId);
+
+                    if (!credentials || !identity) throw new Error(RESOURCE_FAILURE_MESSAGE);
+
+                    await deployToKubernetes(
+                        attempt,
+                        kubernetesClient(credentials),
+                        projectNamespace(identity.projectId),
+                    );
+                    break;
+                }
+
                 default: {
                     // The column is plain text, so a kind this worker doesn't know must not report success.
                     const reason = `Clowder can't deploy to "${String(cluster.kind)}" clusters.`;

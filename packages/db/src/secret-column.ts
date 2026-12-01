@@ -23,10 +23,10 @@ function open(
     return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
 }
 
-export function encryptColumnValue(purpose: string, plaintext: string) {
+export function encryptColumnValue(purpose: string, plaintext: string, label = "stoat") {
     const salt = randomBytes(16);
     const nonce = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", key(purpose, salt), nonce);
+    const cipher = createCipheriv("aes-256-gcm", key(purpose, salt, label), nonce);
     const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
 
     return `${PREFIX}${[salt, nonce, cipher.getAuthTag(), ciphertext]
@@ -34,7 +34,7 @@ export function encryptColumnValue(purpose: string, plaintext: string) {
         .join(".")}`;
 }
 
-export function decryptColumnValue(purpose: string, stored: string) {
+export function decryptColumnValue(purpose: string, stored: string, label = "stoat") {
     // Rows written before encryption hold the plaintext and keep working until rewritten.
     if (!stored.startsWith(PREFIX)) return stored;
 
@@ -47,8 +47,11 @@ export function decryptColumnValue(purpose: string, stored: string) {
         throw new Error(`Stored ${purpose} is not a valid encrypted value.`);
 
     try {
-        return open(purpose, salt, nonce, tag, ciphertext, "stoat");
-    } catch {
+        return open(purpose, salt, nonce, tag, ciphertext, label);
+    } catch (error) {
+        // Only legacy-labelled columns hold values that pre-release build re-encrypted.
+        if (label !== "stoat") throw error;
+
         return open(purpose, salt, nonce, tag, ciphertext, "clowder");
     }
 }
@@ -59,12 +62,14 @@ export function isEncryptedColumnValue(stored: string) {
 
 /**
  * A text column encrypted with APP_SECRET. Reads and writes stay plain strings in code. Without
- * APP_SECRET (tests that never set it) values are stored as they are, like legacy rows.
+ * APP_SECRET (tests that never set it) values are stored as they are, like legacy rows. New columns
+ * pass "clowder" as the key label; "stoat" is kept for the columns that already hold data.
  */
-export function encryptedText(name: string, purpose: string) {
+export function encryptedText(name: string, purpose: string, label = "stoat") {
     return customType<{ data: string; driverData: string }>({
         dataType: () => "text",
-        toDriver: (value) => (process.env.APP_SECRET ? encryptColumnValue(purpose, value) : value),
-        fromDriver: (value) => decryptColumnValue(purpose, value),
+        toDriver: (value) =>
+            process.env.APP_SECRET ? encryptColumnValue(purpose, value, label) : value,
+        fromDriver: (value) => decryptColumnValue(purpose, value, label),
     })(name);
 }

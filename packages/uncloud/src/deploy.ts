@@ -14,7 +14,7 @@ import {
 } from "./compose";
 import { composeDatabaseService } from "./database-engines";
 import { deployCompose, environmentCredentials } from "./deploy-compose";
-import { ucClient, unwrap } from "./index";
+import { hasSidecar, ucClient, unwrap } from "./index";
 import { deployedServiceNames, staleServices } from "./stale-services";
 
 /** `{{ id.KEY }}` references: the deploy job resolves them once Uncloud supplies the cluster domain. */
@@ -64,6 +64,8 @@ export async function deployToUncloud(
     });
 
     if (!cluster) throw new Error("The cluster no longer exists.");
+
+    if (!hasSidecar(cluster)) throw new Error("Only Uncloud clusters run this.");
 
     const uc = ucClient(cluster.sidecarUrl, {
         token: cluster.sidecarToken,

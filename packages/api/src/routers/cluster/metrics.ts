@@ -1,13 +1,12 @@
 import { appSecret } from "@clowder/config/env";
 import { ORPCError } from "@orpc/server";
 import { clusterMonitoring, clusters } from "@clowder/db/schema/index";
-import { ucClient } from "@clowder/uncloud";
 import { sql as greptimeSql } from "@clowder/uncloud/greptime";
 import { MONITORING_DATABASE } from "@clowder/uncloud/monitoring-compose";
 import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { and, eq } from "drizzle-orm";
 import * as v from "valibot";
-import { organizationProcedure } from "../..";
+import { organizationProcedure, uncloudClient } from "../..";
 import { excludedFilesystemMounts, excludedFilesystemTypes } from "../../observability";
 
 export type Usage = { used: number; total: number } | null;
@@ -77,10 +76,7 @@ export const metricsRouter = {
                         cluster.id,
                     );
 
-                    const uc = ucClient(cluster.sidecarUrl, {
-                        token: cluster.sidecarToken,
-                        certificate: cluster.sidecarCertificate,
-                    });
+                    const uc = uncloudClient(cluster);
 
                     // The cluster id comes from our own database and is a validated UUID.
                     const customer = `'${cluster.id}'`;

@@ -2,7 +2,7 @@ import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
 import { getSandboxWork, SANDBOX_PREFIX } from "@clowder/db/sandboxes";
 import { clusters, projects, resources } from "@clowder/db/schema/index";
-import { openTerminal } from "@clowder/uncloud";
+import { hasSidecar, openTerminal } from "@clowder/uncloud";
 import { prefixName } from "@clowder/uncloud/compose";
 import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
@@ -10,7 +10,13 @@ import type { Duplex } from "node:stream";
 import { Client, type ClientChannel } from "ssh2";
 import * as v from "valibot";
 
-import { organizationProcedure, publicProcedure, requireAuth, resourceMiddleware } from "..";
+import {
+    organizationProcedure,
+    publicProcedure,
+    requireAuth,
+    resourceMiddleware,
+    uncloudOnly,
+} from "..";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { cancellableStream } from "../stream";
 
@@ -50,6 +56,8 @@ async function containerShell(
         .where(eq(projects.id, resource.projectId));
 
     if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+
+    if (!hasSidecar(cluster)) throw uncloudOnly();
 
     // Only the resource's own services: any other name could reach Clowder's or root's containers.
     const prefix = resourceComposePrefix(resource);

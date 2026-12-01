@@ -6,7 +6,7 @@ import {
     setMonitoringVersion,
     updateMonitoringPassword,
 } from "@clowder/db/initialization";
-import { ucClient, UcApiError, unwrap, type UcClient, type Service } from "./index";
+import { hasSidecar, ucClient, UcApiError, unwrap, type UcClient, type Service } from "./index";
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import * as v from "valibot";
@@ -232,6 +232,8 @@ export function createInitializeClusterHandler(
             if (!acquired) throw new Error("Cluster initialization is already running.");
             signal.throwIfAborted();
             const cluster = await getInitialization(db, clusterId);
+
+            if (!hasSidecar(cluster)) throw new Error("Only Uncloud clusters run this.");
 
             // Initialized clusters only re-run to roll out a newer monitoring version, never an
             // older one: a worker from before an update must not undo what a newer one deployed.

@@ -50,3 +50,15 @@ it("refuses a value encrypted for another purpose", () => {
 
     expect(() => decryptColumnValue("sidecar-token", stored)).toThrow();
 });
+
+it("round-trips a value under a new column's own key label", () => {
+    const stored = encryptColumnValue("kubernetes-token", "token-123", "clowder");
+
+    expect(decryptColumnValue("kubernetes-token", stored, "clowder")).toBe("token-123");
+});
+
+it("doesn't fall back to another label for a new column", () => {
+    const stored = encryptColumnValue("kubernetes-token", "token-123");
+
+    expect(() => decryptColumnValue("kubernetes-token", stored, "clowder")).toThrow();
+});

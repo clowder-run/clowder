@@ -28,8 +28,55 @@ const ROLLOUT_TIMEOUT_MS = 10 * 60_000;
 // Pods get 30s to stop by default; this leaves room for longer grace periods.
 const DELETE_TIMEOUT_MS = 5 * 60_000;
 
-// Pruning one would delete its volume's data, like removing an Uncloud volume.
+// Pruning one would delete its volume's data.
 const KEPT_KINDS = new Set(["PersistentVolumeClaim"]);
+
+/**
+ * Every kind the cluster serves, not just those a resource's manifests name: a failed deploy may
+ * have left any of them. PersistentVolumeClaims are left out.
+ */
+async function removableTypes(client: KubernetesClient, signal?: AbortSignal) {
+    return (await prunableTypes(client, signal)).filter((type) => !KEPT_KINDS.has(type.kind));
+}
+
+/** The objects Clowder applied for a resource, by type. */
+function appliedObjects(
+    client: KubernetesClient,
+    types: ResourceType[],
+    namespace: string,
+    resourceId: string,
+    signal?: AbortSignal,
+) {
+    return Promise.all(
+        types.map(async (type) => ({
+            type,
+            names: await labelledNames(client, type, namespace, resourceId, signal),
+        })),
+    );
+}
+
+/**
+ * Deletes removed resources' objects without waiting for them to go. Their PersistentVolumeClaims
+ * are kept, like Uncloud volumes.
+ */
+export async function removeFromKubernetes(
+    client: KubernetesClient,
+    removed: { namespace: string; resourceId: string }[],
+    signal?: AbortSignal,
+) {
+    const types = await removableTypes(client, signal);
+
+    for (const { namespace, resourceId } of removed)
+        for (const { type, names } of await appliedObjects(
+            client,
+            types,
+            namespace,
+            resourceId,
+            signal,
+        ))
+            // A zero timeout sends the deletion without waiting for it.
+            for (const name of names) await deleteObject(client, type, namespace, name, 0, signal);
+}
 
 /**
  * Deploys a resource's manifests into `namespace`: removes the objects it no longer has, applies
@@ -97,19 +144,15 @@ export async function deployToKubernetes(
         objects.map((object, index) => `${resourceKey(types[index]!)}/${object.metadata.name}`),
     );
 
-    // Every kind, not just those the manifests name: a failed deploy may have left any of them.
-    const prunable = (await prunableTypes(client, signal)).filter(
-        (type) => !KEPT_KINDS.has(type.kind),
-    );
+    const removable = await removableTypes(client, signal);
 
-    const found = await Promise.all(
-        prunable.map(async (type) => ({
-            type,
-            names: await labelledNames(client, type, namespace, resourceId, signal),
-        })),
-    );
-
-    for (const { type, names } of found)
+    for (const { type, names } of await appliedObjects(
+        client,
+        removable,
+        namespace,
+        resourceId,
+        signal,
+    ))
         for (const name of names) {
             if (keep.has(`${resourceKey(type)}/${name}`)) continue;
 

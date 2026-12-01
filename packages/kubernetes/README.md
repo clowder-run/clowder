@@ -43,6 +43,9 @@ as the Uncloud deploy:
 
 Failures the user can fix throw `DeploymentError` after logging them.
 
+`removeFromKubernetes(client, removed)` deletes removed resources' objects the same way pruning finds
+them, without waiting for them to go, and keeps their PersistentVolumeClaims.
+
 ## Layout
 
 | File                   | Purpose                                                                |
@@ -53,7 +56,7 @@ Failures the user can fix throw `DeploymentError` after logging them.
 | `rollout.ts`           | `rolloutState()`, `waitForRollout()`                                   |
 | `pods.ts`              | A resource's pods, why they aren't running, `podLogLines()`            |
 | `check.ts`             | `checkCluster()`: version, missing permissions, Gateway API            |
-| `deploy.ts`            | `deployToKubernetes()`                                                 |
+| `deploy.ts`            | `deployToKubernetes()`, `removeFromKubernetes()`                       |
 | `service-account.yaml` | The ServiceAccount, token and ClusterRole users apply                  |
 
 ## Tests

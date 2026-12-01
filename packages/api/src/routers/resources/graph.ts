@@ -8,13 +8,12 @@ import {
     sandboxes,
     volumes,
 } from "@clowder/db/schema/index";
-import { ucClient } from "@clowder/uncloud";
 import { composeSystemVariables } from "@clowder/uncloud/compose";
 import { referenceTargets, referenceKeys } from "@clowder/workflows/references";
 import { and, asc, desc, eq, ne, or, sql } from "drizzle-orm";
 import * as v from "valibot";
 
-import { organizationProcedure, resourceReadMiddleware } from "../..";
+import { clusterUc, organizationProcedure, resourceReadMiddleware } from "../..";
 import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { templates } from "../../templates";
 import { assertProjectVisible } from "./access";
@@ -42,11 +41,11 @@ export const resourceGraphRouter = {
                 .limit(1);
 
             // Hostless `x-ports` live on the cluster domain, left out while the sidecar is unreachable.
-            const domain = cluster
-                ? await ucClient(cluster.sidecarUrl, {
-                      token: cluster.sidecarToken,
-                      certificate: cluster.sidecarCertificate,
-                  })
+            // Kubernetes clusters have none.
+            const uc = cluster ? clusterUc(cluster) : null;
+
+            const domain = uc
+                ? await uc
                       .GET("/api/v1/cluster/domain", { signal: AbortSignal.timeout(5_000) })
                       .then(({ data }) => data?.domain)
                       .catch(() => undefined)
@@ -285,13 +284,11 @@ export const resourceGraphRouter = {
 
             if (!project) throw new ORPCError("NOT_FOUND", { message: "Project not found." });
 
-            // CLOWDER_DOMAIN is simply left out while the sidecar is unreachable.
-            const { data } = await ucClient(project.sidecarUrl, {
-                token: project.sidecarToken,
-                certificate: project.sidecarCertificate,
-            })
-                .GET("/api/v1/cluster/domain", { signal: AbortSignal.timeout(5_000) })
-                .catch(() => ({ data: undefined }));
+            // CLOWDER_DOMAIN is simply left out while the sidecar is unreachable, and on Kubernetes.
+            const data = await clusterUc(project)
+                ?.GET("/api/v1/cluster/domain", { signal: AbortSignal.timeout(5_000) })
+                .then(({ data }) => data)
+                .catch(() => undefined);
 
             const identity = {
                 projectId: resource.projectId,

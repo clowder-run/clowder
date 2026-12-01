@@ -11,6 +11,7 @@ import {
 } from "@clowder/db/schema/index";
 import {
     sidecarFetch,
+    hasSidecar,
     ucClient,
     UcApiError,
     unwrap,
@@ -27,7 +28,7 @@ import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { and, desc, DrizzleQueryError, eq, sql } from "drizzle-orm";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import * as v from "valibot";
-import { organizationProcedure, requireAuth, resourceReadMiddleware } from "../..";
+import { organizationProcedure, requireAuth, resourceReadMiddleware, uncloudOnly } from "../..";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { cancellableStream } from "../../stream";
 
@@ -816,6 +817,9 @@ const logProcedure = organizationProcedure
             );
 
         if (!cluster) throw new ORPCError("NOT_FOUND");
+
+        // shortcut: logs come from the sidecar and Greptime; read pods/log once Kubernetes has a logs tab.
+        if (!hasSidecar(cluster)) throw uncloudOnly();
 
         return next({ context: { logCluster: cluster } });
     });

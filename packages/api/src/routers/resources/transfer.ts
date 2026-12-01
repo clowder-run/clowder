@@ -42,7 +42,7 @@ const copyName = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100));
 
 async function editableProject(db: Executor, organizationId: string, projectId: string) {
     const [project] = await db
-        .select({ id: projects.id, clusterId: projects.clusterId })
+        .select({ id: projects.id, clusterId: projects.clusterId, kind: clusters.kind })
         .from(projects)
         .innerJoin(clusters, eq(projects.clusterId, clusters.id))
         .where(
@@ -55,6 +55,12 @@ async function editableProject(db: Executor, organizationId: string, projectId: 
         .limit(1);
 
     if (!project) throw new ORPCError("NOT_FOUND", { message: "Project not found." });
+
+    // Only Compose resources move, and Kubernetes clusters run manifests.
+    if (project.kind === "kubernetes")
+        throw new ORPCError("BAD_REQUEST", {
+            message: "Resources can't be moved or copied to or from Kubernetes clusters.",
+        });
 
     return project;
 }

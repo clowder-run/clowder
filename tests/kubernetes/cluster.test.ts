@@ -1,4 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { call } from "@orpc/server";
+import { createDb } from "@clowder/db";
+import { kubernetesCredentials } from "@clowder/db/clusters";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
+import type { Context } from "../../packages/api/src/context";
+import { clusterRouter } from "../../packages/api/src/routers/cluster";
+import { projectsRouter } from "../../packages/api/src/routers/projects";
+import { resourcesRouter } from "../../packages/api/src/routers/resources";
+import { deployResource } from "../../packages/workflows/src/deploy-resource";
+import { insertUserWithOrganization } from "../users";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { DeploymentError, type DeploymentAttempt } from "@clowder/db/deployments";
@@ -11,7 +21,7 @@ import {
     kubernetesClient,
     type KubernetesCredentials,
 } from "../../packages/kubernetes/src/client";
-import { deployToKubernetes } from "../../packages/kubernetes/src/deploy";
+import { deployToKubernetes, removeFromKubernetes } from "../../packages/kubernetes/src/deploy";
 import { projectNamespace } from "../../packages/kubernetes/src/manifests";
 import { podLogLines, resourcePods } from "../../packages/kubernetes/src/pods";
 
@@ -372,4 +382,190 @@ describe("deploying manifests", () => {
             /Deployment\/broken didn't roll out: broken-.*(ErrImagePull|ImagePullBackOff)/u,
         );
     }, 120_000);
+});
+
+describe("removing a resource", () => {
+    it("deletes its objects but keeps its volumes and other resources' objects", async () => {
+        const client = kubernetesClient(credentials);
+        const namespace = projectNamespace(randomUUID());
+        const removed = randomUUID();
+        const kept = randomUUID();
+
+        await deployToKubernetes(
+            attempt([busybox("web"), service, claim].join("---\n"), removed).attempt,
+            client,
+            namespace,
+        );
+        await deployToKubernetes(attempt(busybox("other"), kept).attempt, client, namespace);
+
+        await removeFromKubernetes(client, [{ namespace, resourceId: removed }]);
+
+        const remaining = () =>
+            kubectl(
+                "-n",
+                namespace,
+                "get",
+                "deployments,services",
+                "-l",
+                `clowder.run/resource=${removed}`,
+                "-o",
+                "name",
+            );
+
+        // Deletion runs in the foreground, so the Deployment goes once its pods have stopped.
+        for (let tries = 0; (await remaining()) && tries < 60; tries++)
+            await new Promise((done) => setTimeout(done, 1_000));
+
+        expect(await remaining()).toBe("");
+        expect(await kubectl("-n", namespace, "get", "pvc", "-o", "name")).toBe(
+            "persistentvolumeclaim/data",
+        );
+        expect(await kubectl("-n", namespace, "get", "deployments", "-o", "name")).toBe(
+            "deployment.apps/other",
+        );
+    }, 240_000);
+});
+
+describe("Kubernetes clusters in the API", () => {
+    const databaseName = `clowder_kubernetes_api_test_${randomUUID().replaceAll("-", "")}`;
+    let admin: ReturnType<typeof createDb>;
+    let db: ReturnType<typeof createDb>;
+    let context: Context;
+
+    beforeAll(async () => {
+        process.env.APP_SECRET = "a-secure-test-encryption-key-32-characters";
+        admin = createDb({ DATABASE_URL: process.env.DATABASE_URL! });
+        await admin.$client.query(`CREATE DATABASE "${databaseName}"`);
+        const url = new URL(process.env.DATABASE_URL!);
+        url.pathname = `/${databaseName}`;
+        db = createDb({ DATABASE_URL: url.toString() });
+        await migrate(db, { migrationsFolder: resolve("packages/db/src/migrations") });
+
+        const organizationId = await insertUserWithOrganization(
+            db,
+            "kube",
+            "Kube",
+            "kube@example.test",
+        );
+
+        // SAFETY: router authorization reads only the identity and active organization.
+        context = {
+            db,
+            session: { user: { id: "kube" }, session: { activeOrganizationId: organizationId } },
+        } as Context;
+    });
+
+    afterAll(async () => {
+        await db?.$client.end();
+        await admin?.$client.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+        await admin?.$client.end();
+    });
+
+    it("adds a cluster only with a token that works, and keeps the token encrypted", async () => {
+        const input = {
+            name: "k3s",
+            server: credentials.server,
+            token: credentials.token,
+            certificate: credentials.certificate ?? undefined,
+        };
+
+        await expect(
+            call(clusterRouter.createKubernetesCluster, { ...input, token: "wrong" }, { context }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+        const cluster = await call(clusterRouter.createKubernetesCluster, input, { context });
+
+        expect(cluster).toMatchObject({ kind: "kubernetes", gatewayApi: false });
+
+        const { rows } = await db.$client.query<{ token: string }>(
+            "SELECT token FROM kubernetes_clusters WHERE cluster_id = $1",
+            [cluster.id],
+        );
+
+        expect(rows[0]?.token.startsWith("enc:v1:")).toBe(true);
+        expect(await kubernetesCredentials(db, cluster.id)).toEqual({
+            ...credentials,
+            certificate: credentials.certificate?.trim(),
+        });
+
+        const { items } = await call(clusterRouter.listClusters, undefined, { context });
+
+        expect(items).toEqual([
+            expect.objectContaining({ id: cluster.id, kind: "kubernetes", diagnostics: null }),
+        ]);
+
+        // Uncloud-only procedures say why instead of calling a sidecar that isn't there.
+        await expect(
+            call(clusterRouter.getDomain, { clusterId: cluster.id }, { context }),
+        ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "apps", clusterId: cluster.id },
+            { context },
+        );
+
+        await expect(
+            call(
+                resourcesRouter.createResource,
+                { projectId: project.id!, name: "compose", compose: "services: {}\n" },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+        await expect(
+            call(
+                resourcesRouter.createResource,
+                { projectId: project.id!, name: "bad", type: "manifests", manifests: "kind: [" },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+        const manifests = [busybox("web"), service].join("---\n");
+        const projectId = project.id!;
+
+        const resource = await call(
+            resourcesRouter.createResource,
+            { projectId, name: "web", type: "manifests", manifests },
+            { context },
+        );
+
+        expect(resource).toMatchObject({ type: "manifests", draftSpec: manifests });
+
+        // The canvas can't draw manifests yet, but a project holding them still loads.
+        await call(resourcesRouter.getProjectGraph, { projectId }, { context });
+
+        const { id } = await call(
+            resourcesRouter.deploy,
+            { projectId, resourceId: resource!.id },
+            { context },
+        );
+
+        await deployResource(db, id, AbortSignal.timeout(150_000));
+
+        const { rows: deployed } = await db.$client.query<{ status: string }>(
+            "SELECT status FROM deployments WHERE id = $1",
+            [id],
+        );
+
+        expect(deployed[0]?.status).toBe("ready");
+        expect(
+            await kubectl("-n", projectNamespace(projectId), "get", "deployments", "-o", "name"),
+        ).toBe("deployment.apps/web");
+
+        // Deployed manifests become the resource's spec, which the canvas reads too.
+        await call(resourcesRouter.getProjectGraph, { projectId }, { context });
+
+        // Deleting the deploy's history doesn't leave its workloads behind when the resource goes.
+        await db.$client.query("DELETE FROM deployments WHERE resource_id = $1", [resource!.id]);
+        await call(
+            resourcesRouter.deleteResource,
+            { projectId, resourceIds: [resource!.id] },
+            { context },
+        );
+
+        expect(
+            await kubectl("-n", projectNamespace(projectId), "get", "services", "-o", "name"),
+        ).toBe("");
+    }, 180_000);
 });

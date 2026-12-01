@@ -1493,6 +1493,54 @@
                 }
             }
         },
+        "/cluster/createKubernetesCluster": {
+            "post": {
+                "operationId": "cluster.createKubernetesCluster",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 100
+                                    },
+                                    "server": {
+                                        "type": "string",
+                                        "maxLength": 500,
+                                        "format": "uri",
+                                        "pattern": "^https:\\/\\/"
+                                    },
+                                    "certificate": {
+                                        "type": "string",
+                                        "maxLength": 65536
+                                    },
+                                    "token": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 8192
+                                    }
+                                },
+                                "required": [
+                                    "name",
+                                    "server",
+                                    "token"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
         "/cluster/deleteCluster": {
             "post": {
                 "operationId": "cluster.deleteCluster",
@@ -4145,7 +4193,8 @@
                                     },
                                     "type": {
                                         "enum": [
-                                            "compose"
+                                            "compose",
+                                            "manifests"
                                         ],
                                         "type": "string",
                                         "default": "compose"
@@ -4180,6 +4229,10 @@
                                         ]
                                     },
                                     "compose": {
+                                        "type": "string",
+                                        "maxLength": 1048576
+                                    },
+                                    "manifests": {
                                         "type": "string",
                                         "maxLength": 1048576
                                     },
