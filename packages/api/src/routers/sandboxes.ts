@@ -9,7 +9,7 @@ import {
     type SandboxStatus,
     volumes,
 } from "@clowder/db/schema/index";
-import { sandboxSpec } from "@clowder/workflows/sandbox";
+import { sandboxSpec } from "@clowder/uncloud/sandbox";
 import {
     getSandboxWork,
     queueSandboxDeployment,

@@ -8,13 +8,13 @@ import {
     ComposeMoveError,
     moveComposeService,
     retargetServiceReferences,
-} from "../../packages/api/src/compose/move";
+} from "../../packages/uncloud/src/compose-move";
 import { buildProjectGraph } from "../../packages/api/src/project-graph";
 import {
     formatComposeFile,
     interpolateCompose,
     resourceComposePrefix,
-} from "../../packages/workflows/src/compose";
+} from "../../packages/uncloud/src/compose";
 import { referencedResourceIds, resolveReferences } from "../../packages/workflows/src/references";
 
 const PROJECT_ID = "cccccccc-0000-4000-8000-000000000000";

@@ -13,7 +13,7 @@
         serviceUpdateOrder,
         setServiceUpdateOrder,
         type UpdateOrder,
-    } from "@clowder/workflows/update-order";
+    } from "@clowder/uncloud/update-order";
     import * as v from "valibot";
     import type { CanvasResource, CanvasService } from "../../graph";
     import SettingsTitle from "./settings-title.svelte";

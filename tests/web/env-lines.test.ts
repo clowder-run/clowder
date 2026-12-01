@@ -8,7 +8,7 @@ import {
     parseEnvLines,
     removeEnvVariable,
     setEnvVariable,
-} from "../../packages/workflows/src/env-lines";
+} from "../../packages/config/src/env-lines";
 
 const sample = [
     "# Database",

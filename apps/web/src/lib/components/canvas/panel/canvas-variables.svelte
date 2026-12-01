@@ -40,7 +40,7 @@
         parseAsString,
         useQueryState,
     } from "nuqs-svelte";
-    import { VARIABLE_REFERENCE } from "@clowder/workflows/variable-reference";
+    import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
     import * as v from "valibot";
     import {
         VariableHeader,
@@ -51,7 +51,7 @@
         parseEnvLines,
         removeEnvVariable,
         setEnvVariable,
-    } from "@clowder/workflows/env-lines";
+    } from "@clowder/config/env-lines";
     import {
         applyComposeSections,
         composeEnvironment,

@@ -20,12 +20,16 @@
         "test": "pnpm --dir ../.. exec vp test run tests/uncloud"
     },
     "dependencies": {
+        "@clowder/config": "workspace:*",
+        "@clowder/db": "workspace:*",
+        "@clowder/s3": "workspace:*",
         "openapi-fetch": "^0.17.0",
+        "selfsigned": "^5.5.0",
         "undici": "^8.10.2",
-        "valibot": "catalog:"
+        "valibot": "catalog:",
+        "yaml": "catalog:"
     },
     "devDependencies": {
-        "@clowder/config": "workspace:*",
         "@types/node": "^26.4.1",
         "openapi-typescript": "^7.13.0",
         "typescript": "catalog:"

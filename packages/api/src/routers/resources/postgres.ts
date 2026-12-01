@@ -15,8 +15,8 @@ import {
     resourceComposePrefix,
     resourceEnv,
     serviceVariable,
-} from "@clowder/workflows/compose";
-import { parseEnvLines, setEnvVariable } from "@clowder/workflows/env-lines";
+} from "@clowder/uncloud/compose";
+import { parseEnvLines, setEnvVariable } from "@clowder/config/env-lines";
 import {
     referencedResourceIds,
     referenceKeys,
@@ -30,7 +30,7 @@ import * as v from "valibot";
 import YAML, { isSeq } from "yaml";
 
 import { organizationProcedure, resourceMiddleware, uncloudMiddleware } from "../..";
-import { postgresService } from "../../compose";
+import { postgresService } from "@clowder/uncloud/compose-ports";
 import { databaseEngine } from "../../databases";
 import { composeServices } from "../../project-graph";
 

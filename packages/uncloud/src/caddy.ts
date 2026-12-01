@@ -1,6 +1,6 @@
 import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import template from "../../../internal/caddy/compose.yaml?raw";
-import { formatEnvValue } from "./env-lines";
+import { formatEnvValue } from "@clowder/config/env-lines";
 import { setServiceCaddy } from "./ingress";
 
 /** Uncloud only treats a service with this name as the cluster's ingress. */

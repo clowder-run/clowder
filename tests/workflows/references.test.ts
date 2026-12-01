@@ -8,7 +8,7 @@ import {
     composeSystemVariables,
     composeVariables,
     interpolateCompose,
-} from "../../packages/workflows/src/compose";
+} from "../../packages/uncloud/src/compose";
 import {
     referencedResourceIds,
     referenceKeys,
@@ -19,7 +19,7 @@ import {
 import {
     referenceResourceId,
     VARIABLE_REFERENCE,
-} from "../../packages/workflows/src/variable-reference";
+} from "../../packages/config/src/variable-reference";
 
 const POSTGRES_ID = "11111111-2222-4333-8444-555555555555";
 

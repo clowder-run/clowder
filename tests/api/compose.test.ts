@@ -2,20 +2,20 @@ import { describe, expect, it } from "vite-plus/test";
 
 import YAML from "yaml";
 
+import { moveComposeEnvironment } from "../../packages/uncloud/src/compose-ports";
 import {
     formatComposeFile,
-    moveComposeEnvironment,
     resourceComposePrefix,
     rewriteComposeHostname,
     unformatComposeFile,
-} from "../../packages/api/src/compose";
+} from "../../packages/uncloud/src/compose";
 import {
     composeConfigFiles,
     composeImages,
     ComposeVariableError,
     inlineComposeConfigs,
     interpolateCompose,
-} from "../../packages/workflows/src/compose";
+} from "../../packages/uncloud/src/compose";
 import { resourceSlug } from "../../packages/db/src/slug";
 
 describe("formatComposeFile", () => {

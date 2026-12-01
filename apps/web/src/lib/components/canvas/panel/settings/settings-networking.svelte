@@ -22,7 +22,7 @@
         type HostIngress,
         type HttpIngress,
         type IngressEntry,
-    } from "@clowder/workflows/ingress";
+    } from "@clowder/uncloud/ingress";
     import { createQuery } from "@tanstack/svelte-query";
     import type { Component, Snippet } from "svelte";
     import type { CanvasResource, CanvasService } from "../../graph";

@@ -6,7 +6,7 @@ import {
 } from "@clowder/db/clusters";
 import { appendDeploymentLog, setDeploymentStatus } from "@clowder/db/deployments";
 import type { PendingMachine } from "@clowder/db/schema/index";
-import { serveUncloudSocket, UcApiError, ucClient, unwrap, type UcClient } from "@clowder/uncloud";
+import { serveUncloudSocket, UcApiError, ucClient, unwrap, type UcClient } from "./index";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";

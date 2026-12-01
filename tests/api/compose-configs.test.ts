@@ -11,8 +11,8 @@ import {
     removeConfig,
     setConfigContent,
     updateConfigMount,
-} from "../../packages/api/src/compose/configs";
-import { interpolateCompose } from "../../packages/workflows/src/compose";
+} from "../../packages/uncloud/src/compose-configs";
+import { interpolateCompose } from "../../packages/uncloud/src/compose";
 
 const compose = `services:
   web:

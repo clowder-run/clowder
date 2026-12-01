@@ -22,6 +22,7 @@
         "@clowder/db": "workspace:*",
         "@clowder/s3": "workspace:*",
         "@clowder/trees": "workspace:*",
+        "@clowder/uncloud": "workspace:*",
         "@clowder/workflows": "workspace:*",
         "@codemirror/lang-yaml": "^6.1.3",
         "@codemirror/language": "^6.12.4",

@@ -10,8 +10,8 @@ import {
     resources,
 } from "@clowder/db/schema/index";
 import type { LogEvent } from "@clowder/uncloud";
-import { ALLOY_SERVICE, GREPTIME_SERVICE } from "@clowder/workflows/monitoring-compose";
-import { encryptMonitoringPassword } from "@clowder/workflows/secrets";
+import { ALLOY_SERVICE, GREPTIME_SERVICE } from "../../packages/uncloud/src/monitoring-compose";
+import { encryptMonitoringPassword } from "../../packages/uncloud/src/secrets";
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { execFile } from "node:child_process";

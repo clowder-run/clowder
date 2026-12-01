@@ -9,5 +9,15 @@
     },
     "include": ["src/**/*.ts"],
     "exclude": ["src/**/*.test.ts"],
-    "references": []
+    "references": [
+        {
+            "path": "../config"
+        },
+        {
+            "path": "../db"
+        },
+        {
+            "path": "../s3"
+        }
+    ]
 }

@@ -1,5 +1,5 @@
-import { postgresService } from "../../packages/api/src/compose";
-import { composeDatabaseService } from "@clowder/workflows/database-engines";
+import { postgresService } from "../../packages/uncloud/src/compose-ports";
+import { composeDatabaseService } from "../../packages/uncloud/src/database-engines";
 import { describe, expect, it } from "vite-plus/test";
 
 const compose = (engine: string) =>

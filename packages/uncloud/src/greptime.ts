@@ -1,6 +1,6 @@
-import { unwrap, type UcClient } from "@clowder/uncloud";
+import { unwrap, type UcClient } from "./index";
 import { GREPTIME_SERVICE } from "./monitoring-compose";
-import { Schema } from "effect";
+import * as v from "valibot";
 
 export class GreptimeResponseTooLargeError extends Error {
     constructor() {
@@ -9,25 +9,22 @@ export class GreptimeResponseTooLargeError extends Error {
 }
 
 export function readSqlRows(stdout: string): unknown[][] {
-    const result = Schema.decodeUnknownSync(
-        Schema.Struct({
-            code: Schema.optionalKey(Schema.Number),
-            error: Schema.optionalKey(Schema.String),
-            output: Schema.optionalKey(
-                Schema.Array(
-                    Schema.Struct({
-                        records: Schema.optionalKey(
-                            Schema.Struct({
-                                rows: Schema.optionalKey(
-                                    Schema.Array(Schema.Array(Schema.Unknown)),
-                                ),
-                            }),
+    const result = v.parse(
+        v.object({
+            code: v.exactOptional(v.number()),
+            error: v.exactOptional(v.string()),
+            output: v.exactOptional(
+                v.array(
+                    v.object({
+                        records: v.exactOptional(
+                            v.object({ rows: v.exactOptional(v.array(v.array(v.unknown()))) }),
                         ),
                     }),
                 ),
             ),
         }),
-    )(JSON.parse(stdout));
+        JSON.parse(stdout),
+    );
 
     if (result.error || (result.code !== undefined && result.code !== 0) || !result.output)
         throw new Error("Monitoring database query failed.");

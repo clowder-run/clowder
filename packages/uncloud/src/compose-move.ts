@@ -5,8 +5,8 @@ import {
     loadsResourceEnv,
     rewriteComposeHostname,
     serviceVariable,
-} from "@clowder/workflows/compose";
-import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/workflows/variable-reference";
+} from "./compose";
+import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import YAML, { isAlias, isMap, isScalar, isSeq } from "yaml";
 import type { Document, YAMLMap } from "yaml";
 

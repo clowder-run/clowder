@@ -16,7 +16,7 @@ import {
     resourceDeploymentInputs,
     resources,
 } from "@clowder/db/schema/index";
-import { interpolateComposeVariables } from "@clowder/workflows/ingress";
+import { interpolateComposeVariables } from "@clowder/uncloud/ingress";
 import { cancelDeploymentJob } from "@clowder/workflows/runtime";
 import { markSandboxFailed } from "@clowder/db/sandboxes";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";

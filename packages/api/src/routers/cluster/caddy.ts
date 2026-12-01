@@ -7,8 +7,8 @@ import {
     caddyCompose,
     caddyVariables,
     withCaddyMounts,
-} from "@clowder/workflows/caddy";
-import { missingMetricsSubdirectives, withCaddyMetrics } from "@clowder/workflows/caddy-metrics";
+} from "@clowder/uncloud/caddy";
+import { missingMetricsSubdirectives, withCaddyMetrics } from "@clowder/uncloud/caddy-metrics";
 import { and, eq, inArray } from "drizzle-orm";
 import * as v from "valibot";
 import { organizationProcedure, uncloudMiddleware } from "../..";

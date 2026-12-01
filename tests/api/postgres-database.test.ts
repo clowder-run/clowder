@@ -1,6 +1,6 @@
 import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
-import { interpolateCompose } from "@clowder/workflows/compose";
+import { interpolateCompose } from "../../packages/uncloud/src/compose";
 import { referenceTargets, resolveReferences } from "@clowder/workflows/references";
 import { clusters, projects, resources } from "@clowder/db/schema/index";
 import { eq } from "drizzle-orm";

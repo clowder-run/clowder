@@ -12,7 +12,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { organizationProcedure } from "../..";
-import { composeConfigFiles } from "../../compose";
+import { composeConfigFiles } from "@clowder/uncloud/compose";
 import { editableResource } from "./access";
 import { unpushedGitSource } from "./git";
 import { getBoundGitRepository, getGitConnection, gitMessage } from "../connections";

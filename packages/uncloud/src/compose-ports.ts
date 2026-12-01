@@ -1,5 +1,5 @@
-import { composeDatabaseService } from "@clowder/workflows/database-engines";
-import { setEnvVariable } from "@clowder/workflows/env-lines";
+import { composeDatabaseService } from "./database-engines";
+import { setEnvVariable } from "@clowder/config/env-lines";
 import * as v from "valibot";
 import YAML, { isMap, isScalar, isSeq } from "yaml";
 
@@ -12,7 +12,7 @@ export {
     rewriteComposeHostname,
     unformatComposeFile,
     type FormattedCompose,
-} from "@clowder/workflows/compose";
+} from "./compose";
 
 // Long-syntax ports are normalized to the short `[host_ip:]published:target/protocol` form.
 const portSchema = v.union([

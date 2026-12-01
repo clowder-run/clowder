@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
-import { postgresService } from "../../packages/api/src/compose";
+import { postgresService } from "../../packages/uncloud/src/compose-ports";
 import type { Context } from "../../packages/api/src/context";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
 import { insertUserWithOrganization } from "../users";

@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 
 import { organizationProcedure, resourceMiddleware } from "../..";
-import { composeConfigFiles } from "../../compose";
+import { composeConfigFiles } from "@clowder/uncloud/compose";
 import { getBoundGitRepository } from "../connections";
 import { readComposeConfigFiles } from "../../resources/deployment";
 import {
@@ -17,7 +17,7 @@ import {
     nextVolumeName,
     remountVolume,
     removeVolume,
-} from "../../compose/volumes";
+} from "@clowder/uncloud/compose-volumes";
 import {
     addConfig,
     attachConfig,
@@ -27,7 +27,7 @@ import {
     removeConfig,
     setConfigContent,
     updateConfigMount,
-} from "../../compose/configs";
+} from "@clowder/uncloud/compose-configs";
 
 const volumeInput = {
     projectId: v.pipe(v.string(), v.uuid()),

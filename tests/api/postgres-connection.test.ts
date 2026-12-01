@@ -5,7 +5,7 @@ import {
     enablePostgresPort,
     postgresService,
     publishedPortNumbers,
-} from "../../packages/api/src/compose";
+} from "../../packages/uncloud/src/compose-ports";
 
 const compose =
     '# Keep this comment\nservices:\n  db:\n    image: "postgres:18"\n    volumes: [data:/var/lib/postgresql]\nvolumes:\n  data: {}\n';

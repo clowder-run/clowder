@@ -393,6 +393,9 @@ importers:
       '@clowder/trees':
         specifier: workspace:*
         version: link:../../packages/trees
+      '@clowder/uncloud':
+        specifier: workspace:*
+        version: link:../../packages/uncloud
       '@clowder/workflows':
         specifier: workspace:*
         version: link:../../packages/workflows
@@ -812,19 +815,31 @@ importers:
 
   packages/uncloud:
     dependencies:
+      '@clowder/config':
+        specifier: workspace:*
+        version: link:../config
+      '@clowder/db':
+        specifier: workspace:*
+        version: link:../db
+      '@clowder/s3':
+        specifier: workspace:*
+        version: link:../s3
       openapi-fetch:
         specifier: ^0.17.0
         version: 0.17.0
+      selfsigned:
+        specifier: ^5.5.0
+        version: 5.5.0
       undici:
         specifier: ^8.10.2
         version: 8.12.4
       valibot:
         specifier: 'catalog:'
         version: 1.5.0(typescript@6.0.3)
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
     devDependencies:
-      '@clowder/config':
-        specifier: workspace:*
-        version: link:../config
       '@types/node':
         specifier: ^26.4.1
         version: 26.6.6
@@ -861,9 +876,6 @@ importers:
       effect-mq:
         specifier: 0.7.0
         version: 0.7.0(patch_hash=30fc057f40fb5532f7e8c22247cbcccbb8db53d1896a6aa8a8a65d508857896d)(@effect/sql-pg@4.0.0-rc.116(effect@4.0.0-rc.116))(drizzle-orm@1.0.0-rc.5-5935859(@effect/sql-pg@4.0.0-rc.116(effect@4.0.0-rc.116))(@types/pg@8.23.1)(effect@4.0.0-rc.116)(pg@8.23.1)(valibot@1.5.0(typescript@6.0.3))(zod@4.6.2))(effect@4.0.0-rc.116)
-      selfsigned:
-        specifier: ^5.5.0
-        version: 5.5.0
       yaml:
         specifier: ^2.8.1
         version: 2.9.1

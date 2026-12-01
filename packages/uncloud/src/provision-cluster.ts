@@ -2,14 +2,13 @@ import type { Database } from "@clowder/db";
 import { finishProvisioning, setProvisioningInitState } from "@clowder/db/clusters";
 import { appendDeploymentLog, setDeploymentStatus } from "@clowder/db/deployments";
 import type { ClusterProvisioning } from "@clowder/db/schema/index";
-import { ucClient } from "@clowder/uncloud";
+import { ucClient } from "./index";
 import { access, rm, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { generate } from "selfsigned";
 import { stringify } from "yaml";
-import { Effect } from "effect";
 import sidecarCompose from "../../../internal/sidecar/compose.yaml?raw";
 import { ensureCaddyResource, queueCaddyDeployment } from "@clowder/db/caddy";
 import { caddyCompose, CLUSTER_STORAGE_CADDY } from "./caddy";
@@ -28,8 +27,6 @@ import {
     type Workspace,
 } from "./ssh-setup";
 import { sshKeyPair } from "./ssh-key";
-import { DeployResource } from "./jobs";
-import { JobStoreLive } from "./store";
 
 // What `clusters.provisioning_secrets` holds until the cluster is ready.
 type ProvisioningSecrets = { sshKey: string; tlsKey: string };
@@ -213,7 +210,12 @@ export function provisioningLock(clusterId: string) {
 }
 
 // This never fails setup: stock Caddy still serves the cluster.
-async function deployClusterStorageCaddy(db: Database, clusterId: string, log: Log) {
+async function deployClusterStorageCaddy(
+    db: Database,
+    clusterId: string,
+    log: Log,
+    enqueueDeployment: EnqueueDeployment,
+) {
     const { image, caddyfile } = CLUSTER_STORAGE_CADDY;
 
     try {
@@ -222,18 +224,23 @@ async function deployClusterStorageCaddy(db: Database, clusterId: string, log: L
         const deploymentId = await queueCaddyDeployment(db, clusterId, resourceId, spec);
 
         // The queued row is the outbox, so a failed enqueue is picked up by the next sweep.
-        if (deploymentId)
-            await Effect.runPromise(
-                DeployResource.enqueue({ deploymentId }).pipe(Effect.provide(JobStoreLive)),
-            ).catch(() => {});
+        if (deploymentId) await enqueueDeployment(deploymentId).catch(() => {});
         log(`Deploying ${image} so every machine's Caddy shares certificates through the cluster.`);
     } catch {
         log("Couldn't switch Caddy to cluster storage. Change it on the cluster's Caddy resource.");
     }
 }
 
+/** Queues a `DeployResource` job; the worker owns the job queue. */
+export type EnqueueDeployment = (deploymentId: string) => Promise<void>;
+
 /** Runs one setup attempt, the `ProvisionCluster` deployment `deploymentId`. */
-export async function provisionCluster(db: Database, deploymentId: string, signal: AbortSignal) {
+export async function provisionCluster(
+    db: Database,
+    deploymentId: string,
+    signal: AbortSignal,
+    enqueueDeployment: EnqueueDeployment,
+) {
     const claimed = await db.$client.query<{ clusterId: string }>(
         `UPDATE deployments SET status = 'running', error = NULL, finished_at = NULL, updated_at = now()
          WHERE id = $1 AND name = 'ProvisionCluster' AND status IN ('queued', 'running')
@@ -316,7 +323,8 @@ export async function provisionCluster(db: Database, deploymentId: string, signa
             signal,
         );
 
-        if (cluster.provisioning.caddyStorage) await deployClusterStorageCaddy(db, clusterId, log);
+        if (cluster.provisioning.caddyStorage)
+            await deployClusterStorageCaddy(db, clusterId, log, enqueueDeployment);
 
         log("Cluster is ready.");
         await pending;

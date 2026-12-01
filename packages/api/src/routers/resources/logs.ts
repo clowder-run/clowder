@@ -17,18 +17,18 @@ import {
     type LogEvent,
     type Service,
 } from "@clowder/uncloud";
-import { sql as greptimeSql, GreptimeResponseTooLargeError } from "@clowder/workflows/greptime";
+import { sql as greptimeSql, GreptimeResponseTooLargeError } from "@clowder/uncloud/greptime";
 import {
     ALLOY_SERVICE,
     GREPTIME_SERVICE,
     MONITORING_DATABASE,
-} from "@clowder/workflows/monitoring-compose";
-import { decryptMonitoringPassword } from "@clowder/workflows/secrets";
+} from "@clowder/uncloud/monitoring-compose";
+import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { and, desc, DrizzleQueryError, eq, sql } from "drizzle-orm";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import * as v from "valibot";
 import { organizationProcedure, requireAuth, resourceReadMiddleware } from "../..";
-import { formatComposeFile, resourceComposePrefix } from "../../compose";
+import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { cancellableStream } from "../../stream";
 
 export type ResourceLog = {

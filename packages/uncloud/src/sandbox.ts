@@ -11,7 +11,7 @@ import {
     type SandboxDeploymentName,
     type SandboxRow,
 } from "@clowder/db/sandboxes";
-import { ucClient, UcApiError, unwrap, type UcClient } from "@clowder/uncloud";
+import { ucClient, UcApiError, unwrap, type UcClient } from "./index";
 import { setTimeout as sleep } from "node:timers/promises";
 import { stringify } from "yaml";
 import { deployCompose } from "./deploy-compose";

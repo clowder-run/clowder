@@ -22,7 +22,7 @@
     import { Input } from "$lib/components/ui/input";
     import { Label } from "$lib/components/ui/label";
     import { orpc, queryClient } from "$lib/api/orpc";
-    import { isClusterDomain } from "@clowder/workflows/ingress";
+    import { isClusterDomain } from "@clowder/uncloud/ingress";
     import Info from "phosphor-svelte/lib/InfoIcon";
     import {
         createMutation,

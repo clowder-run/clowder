@@ -8,7 +8,7 @@ import {
     resourceDeploymentInputs,
     resources,
 } from "@clowder/db/schema/index";
-import { ComposeVariableError } from "@clowder/workflows/compose";
+import { ComposeVariableError } from "@clowder/uncloud/compose";
 import { checkVariableReferences } from "@clowder/workflows/references";
 import { and, eq, inArray } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
@@ -19,7 +19,7 @@ import {
     formatComposeFile,
     resourceComposePrefix,
     resourceEnv,
-} from "../compose";
+} from "@clowder/uncloud/compose";
 import { readGitFiles, validateGitPath, type GitRepository } from "../git";
 
 type Transaction = Pick<Database, "select" | "insert">;

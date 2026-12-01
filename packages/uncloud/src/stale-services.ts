@@ -35,8 +35,7 @@ export function staleServices(
     return [...new Set(previous)].filter((name) => !keep.has(name)).toSorted();
 }
 
-// Raw SQL: this package's drizzle-orm is the effect-mq v1 build, not the app's, so its operators
-// must not be mixed with @clowder/db tables.
+// Raw SQL: this package has no drizzle-orm of its own to build queries on @clowder/db tables.
 
 /** The latest successful deployment's snapshot for each resource on a cluster. */
 async function latestSnapshots(db: Database, clusterId: string) {

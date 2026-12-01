@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import { UcApiError, unwrap, type UcClient } from "@clowder/uncloud";
-import { isClusterDomain } from "@clowder/workflows/ingress";
+import { isClusterDomain } from "@clowder/uncloud/ingress";
 import * as v from "valibot";
 import { organizationProcedure, uncloudMiddleware } from "../..";
 

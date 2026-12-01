@@ -3,12 +3,12 @@
 
 import YAML, { isAlias, isMap, isNode, isScalar, isSeq, YAMLMap } from "yaml";
 import type { Node } from "yaml";
-import { Predicate } from "effect";
+import { isObject, isString } from "./guards";
 import { posix } from "node:path";
 import { parseEnv } from "node:util";
-import { parseAllAssignments } from "./env-lines";
+import { parseAllAssignments } from "@clowder/config/env-lines";
 import { parseIngressComposeWith } from "./ingress";
-import { referenceResourceId, VARIABLE_REFERENCE } from "./variable-reference";
+import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 
 export interface FormattedCompose {
     serviceCount: number;
@@ -26,7 +26,7 @@ export function resourceComposePrefix(resource: {
     slug: string;
     settings: unknown;
 }): string | undefined {
-    if (Predicate.isObject(resource.settings) && resource.settings.prefixNames === false) {
+    if (isObject(resource.settings) && resource.settings.prefixNames === false) {
         return undefined;
     }
 
@@ -86,7 +86,7 @@ const prefixShortVolumeSpec = (spec: string, rename: Rename): string => {
 };
 
 const prefixVolumeMount = (node: Node, rename: Rename): void => {
-    if (isScalar(node) && Predicate.isString(node.value)) {
+    if (isScalar(node) && isString(node.value)) {
         node.value = prefixShortVolumeSpec(node.value, rename);
 
         return;
@@ -110,7 +110,7 @@ const prefixVolumeMount = (node: Node, rename: Rename): void => {
 
     const source = node.get("source", true);
 
-    if (isScalar(source) && Predicate.isString(source.value) && isNamedVolumeSource(source.value)) {
+    if (isScalar(source) && isString(source.value) && isNamedVolumeSource(source.value)) {
         source.value = rename(source.value);
     }
 };
@@ -131,7 +131,7 @@ const prefixServiceVolumes = (service: YAMLMap, rename: Rename): void => {
 
 const prefixTopLevelNames = (entries: YAMLMap, rename: Rename): void => {
     for (const pair of entries.items) {
-        if (!isScalar(pair.key) || !Predicate.isString(pair.key.value)) {
+        if (!isScalar(pair.key) || !isString(pair.key.value)) {
             continue;
         }
 
@@ -148,7 +148,7 @@ const prefixServiceConfigs = (service: YAMLMap, rename: Rename): void => {
 
     if (isSeq(configs)) {
         for (const item of configs.items) {
-            if (isScalar(item) && Predicate.isString(item.value)) {
+            if (isScalar(item) && isString(item.value)) {
                 item.value = rename(item.value);
                 continue;
             }
@@ -156,7 +156,7 @@ const prefixServiceConfigs = (service: YAMLMap, rename: Rename): void => {
             if (isMap(item)) {
                 const source = item.get("source", true);
 
-                if (isScalar(source) && Predicate.isString(source.value)) {
+                if (isScalar(source) && isString(source.value)) {
                     source.value = rename(source.value);
                 }
 
@@ -169,7 +169,7 @@ const prefixServiceConfigs = (service: YAMLMap, rename: Rename): void => {
         return;
     }
 
-    if (isScalar(configs) && Predicate.isString(configs.value)) {
+    if (isScalar(configs) && isString(configs.value)) {
         configs.value = rename(configs.value);
 
         return;
@@ -178,7 +178,7 @@ const prefixServiceConfigs = (service: YAMLMap, rename: Rename): void => {
     if (isMap(configs)) {
         const source = configs.get("source", true);
 
-        if (isScalar(source) && Predicate.isString(source.value)) {
+        if (isScalar(source) && isString(source.value)) {
             source.value = rename(source.value);
         }
 
@@ -206,7 +206,7 @@ const prefixServiceLinks = (service: YAMLMap, rename: Rename): void => {
     }
 
     for (const item of links.items) {
-        if (isScalar(item) && Predicate.isString(item.value)) {
+        if (isScalar(item) && isString(item.value)) {
             item.value = prefixColonRef(item.value, rename);
         }
     }
@@ -221,7 +221,7 @@ const prefixServiceExtends = (service: YAMLMap, rename: Rename): void => {
 
     const target = extendsNode.get("service", true);
 
-    if (isScalar(target) && Predicate.isString(target.value)) {
+    if (isScalar(target) && isString(target.value)) {
         target.value = rename(target.value);
     }
 };
@@ -234,7 +234,7 @@ const prefixServiceVolumesFrom = (service: YAMLMap, rename: Rename): void => {
     }
 
     for (const item of volumesFrom.items) {
-        if (isScalar(item) && Predicate.isString(item.value)) {
+        if (isScalar(item) && isString(item.value)) {
             item.value = prefixColonRef(item.value, rename);
         }
     }
@@ -245,7 +245,7 @@ const NETWORK_MODE_SERVICE_PREFIX = "service:";
 const prefixServiceNetworkMode = (service: YAMLMap, rename: Rename): void => {
     const mode = service.get("network_mode", true);
 
-    if (!isScalar(mode) || !Predicate.isString(mode.value)) {
+    if (!isScalar(mode) || !isString(mode.value)) {
         return;
     }
 
@@ -263,7 +263,7 @@ const prefixServiceSecrets = (service: YAMLMap, rename: Rename): void => {
 
     if (isSeq(secrets)) {
         for (const item of secrets.items) {
-            if (isScalar(item) && Predicate.isString(item.value)) {
+            if (isScalar(item) && isString(item.value)) {
                 item.value = rename(item.value);
                 continue;
             }
@@ -271,7 +271,7 @@ const prefixServiceSecrets = (service: YAMLMap, rename: Rename): void => {
             if (isMap(item)) {
                 const source = item.get("source", true);
 
-                if (isScalar(source) && Predicate.isString(source.value)) {
+                if (isScalar(source) && isString(source.value)) {
                     source.value = rename(source.value);
                 }
 
@@ -284,7 +284,7 @@ const prefixServiceSecrets = (service: YAMLMap, rename: Rename): void => {
         return;
     }
 
-    if (isScalar(secrets) && Predicate.isString(secrets.value)) {
+    if (isScalar(secrets) && isString(secrets.value)) {
         secrets.value = rename(secrets.value);
 
         return;
@@ -293,7 +293,7 @@ const prefixServiceSecrets = (service: YAMLMap, rename: Rename): void => {
     if (isMap(secrets)) {
         const source = secrets.get("source", true);
 
-        if (isScalar(source) && Predicate.isString(source.value)) {
+        if (isScalar(source) && isString(source.value)) {
             source.value = rename(source.value);
         }
 
@@ -308,7 +308,7 @@ const prefixDependsOn = (service: YAMLMap, rename: Rename): void => {
 
     if (isSeq(dependsOn)) {
         for (const item of dependsOn.items) {
-            if (isScalar(item) && Predicate.isString(item.value)) {
+            if (isScalar(item) && isString(item.value)) {
                 item.value = rename(item.value);
             }
         }
@@ -318,7 +318,7 @@ const prefixDependsOn = (service: YAMLMap, rename: Rename): void => {
 
     if (isMap(dependsOn)) {
         for (const pair of dependsOn.items) {
-            if (isScalar(pair.key) && Predicate.isString(pair.key.value)) {
+            if (isScalar(pair.key) && isString(pair.key.value)) {
                 pair.key.value = rename(pair.key.value);
             }
         }
@@ -335,7 +335,7 @@ const prefixCaddyUpstreams = (
 ): void => {
     const caddy = service.get("x-caddy", true);
 
-    if (!isScalar(caddy) || !Predicate.isString(caddy.value)) {
+    if (!isScalar(caddy) || !isString(caddy.value)) {
         return;
     }
 
@@ -491,7 +491,7 @@ function transformComposeNames(compose: string, rename: Rename): FormattedCompos
     const rawNames = new Set<string>();
 
     for (const pair of serviceMap.items) {
-        if (!isScalar(pair.key) || !Predicate.isString(pair.key.value)) {
+        if (!isScalar(pair.key) || !isString(pair.key.value)) {
             throw new Error("Invalid service name");
         }
 
@@ -501,7 +501,7 @@ function transformComposeNames(compose: string, rename: Rename): FormattedCompos
     const serviceNames: string[] = [];
 
     for (const pair of serviceMap.items) {
-        if (!isScalar(pair.key) || !Predicate.isString(pair.key.value)) {
+        if (!isScalar(pair.key) || !isString(pair.key.value)) {
             throw new Error("Invalid service name");
         }
 
@@ -534,9 +534,7 @@ export function formatComposeFile(compose: string, prefix?: string): FormattedCo
 }
 
 export const resourceEnv = (resource: { settings: unknown }): string =>
-    Predicate.isObject(resource.settings) && Predicate.isString(resource.settings.env)
-        ? resource.settings.env
-        : "";
+    isObject(resource.settings) && isString(resource.settings.env) ? resource.settings.env : "";
 
 // Uncloud reads `configs.*.file` next to a temporary copy of the Compose file, so relative
 // paths never resolve. Git-backed resources ship those files with each deployment instead.
@@ -550,7 +548,7 @@ function relativeConfigFiles(doc: YAML.Document) {
 
         return isMap(config) &&
             isScalar(file) &&
-            Predicate.isString(file.value) &&
+            isString(file.value) &&
             !posix.isAbsolute(file.value)
             ? [{ config, file: file.value }]
             : [];
@@ -618,7 +616,7 @@ export function interpolateCompose(
 
     YAML.visit(doc, {
         Scalar(key, node) {
-            if (key !== "key" && Predicate.isString(node.value)) node.value = expand(node.value);
+            if (key !== "key" && isString(node.value)) node.value = expand(node.value);
         },
     });
 
@@ -642,10 +640,10 @@ export function composeImages(compose: string) {
     const config: unknown = YAML.parse(compose, { merge: true, maxAliasCount: 100 });
     const images: Record<string, string> = {};
 
-    if (!Predicate.isObject(config) || !Predicate.isObject(config.services)) return images;
+    if (!isObject(config) || !isObject(config.services)) return images;
 
     for (const [name, service] of Object.entries(config.services))
-        if (Predicate.isObject(service) && Predicate.isString(service.image))
+        if (isObject(service) && isString(service.image))
             images[name] = service.image.replaceAll("$$", "$");
 
     return images;
@@ -663,7 +661,7 @@ function envFiles(service: YAMLMap) {
         const path = isMap(entry) ? entry.get("path") : isScalar(entry) ? entry.value : entry;
 
         return {
-            path: Predicate.isString(path) ? path : String(path),
+            path: isString(path) ? path : String(path),
             required: !isMap(entry) || entry.get("required") !== false,
         };
     });
@@ -820,7 +818,7 @@ export function assertNoComposeReference(compose: string) {
 
     YAML.visit(YAML.parseDocument(compose), {
         Scalar(_, node) {
-            if (!Predicate.isString(node.value)) return;
+            if (!isString(node.value)) return;
 
             for (const [reference, id = ""] of node.value.matchAll(VARIABLE_REFERENCE))
                 if (referenceResourceId(id)) found ??= reference;
@@ -995,7 +993,7 @@ function systemVariables(
 
     if (isMap(services))
         for (const { key } of services.items)
-            if (isScalar(key) && Predicate.isString(key.value)) {
+            if (isScalar(key) && isString(key.value)) {
                 const variable = serviceVariable(key.value);
                 const name = prefixName(key.value, prefix);
                 const hostname = hostnames.get(key.value);

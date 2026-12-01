@@ -12,9 +12,9 @@ import {
 import * as uncloud from "@clowder/uncloud";
 import { getDeploymentWithLogs } from "@clowder/db/deployments";
 import { listOutdatedMonitoring, setInitializationStatus } from "@clowder/db/initialization";
-import { createInitializeClusterHandler } from "@clowder/workflows/initialize-cluster";
-import { MONITORING_VERSION } from "@clowder/workflows/monitoring-compose";
-import { encryptMonitoringPassword } from "@clowder/workflows/secrets";
+import { createInitializeClusterHandler } from "../../packages/uncloud/src/initialize-cluster";
+import { MONITORING_VERSION } from "../../packages/uncloud/src/monitoring-compose";
+import { encryptMonitoringPassword } from "../../packages/uncloud/src/secrets";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
