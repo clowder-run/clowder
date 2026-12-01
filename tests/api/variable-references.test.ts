@@ -15,7 +15,7 @@ import * as runtime from "@clowder/workflows/runtime";
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { resourceEnv } from "../../packages/api/src/compose";
+import { resourceEnv } from "../../packages/uncloud/src/compose";
 import type { Context } from "../../packages/api/src/context";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
 import { templates } from "../../packages/api/src/templates";

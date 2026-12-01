@@ -14,9 +14,9 @@ import { addVolumeCard } from "@clowder/db/volumes";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import YAML from "yaml";
-import { prefixName, resourceComposePrefix, resourceEnv } from "@clowder/workflows/compose";
+import { prefixName, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { referencedResourceIds } from "@clowder/workflows/references";
-import { snapshotServices } from "@clowder/workflows/stale-services";
+import { snapshotServices } from "@clowder/uncloud/stale-services";
 import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 
 type Resource = typeof resources.$inferSelect;

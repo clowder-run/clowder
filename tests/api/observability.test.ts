@@ -2,7 +2,7 @@ import * as v from "valibot";
 import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
 import { clusterMonitoring, clusters, projects, resources } from "@clowder/db/schema/index";
-import { encryptMonitoringPassword } from "@clowder/workflows/secrets";
+import { encryptMonitoringPassword } from "../../packages/uncloud/src/secrets";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";

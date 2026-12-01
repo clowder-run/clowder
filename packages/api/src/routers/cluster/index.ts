@@ -22,7 +22,7 @@ import { machinesRouter } from "./machines";
 import { metricsRouter } from "./metrics";
 import { observabilityRouter } from "./observability";
 import { provisioningRouter, provisioningStatus } from "./provisioning";
-import { scrapeIntervalOf } from "@clowder/workflows/scrape-interval";
+import { scrapeIntervalOf } from "@clowder/uncloud/scrape-interval";
 
 const clusterInput = v.object({
     clusterId: v.pipe(v.string(), v.uuid()),

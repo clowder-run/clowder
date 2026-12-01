@@ -1,6 +1,6 @@
 import { ucClient } from "@clowder/uncloud";
 import { expect, it } from "vite-plus/test";
-import { deployCompose, environmentCredentials } from "../../packages/workflows/src/deploy-compose";
+import { deployCompose, environmentCredentials } from "../../packages/uncloud/src/deploy-compose";
 
 it("keeps diagnostics while masking merged, list, multiline, URL and overlapping credentials", async () => {
     const secrets = [

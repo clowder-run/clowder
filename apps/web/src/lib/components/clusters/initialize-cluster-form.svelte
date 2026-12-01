@@ -36,7 +36,7 @@
         DEFAULT_SCRAPE_INTERVAL,
         scrapeIntervalOf,
         type ScrapeInterval,
-    } from "@clowder/workflows/scrape-interval";
+    } from "@clowder/uncloud/scrape-interval";
 
     // The submit button lives with the caller and targets this form through `formId`.
     // `ready` turns true once the sidecar listed at least one machine, so the caller knows

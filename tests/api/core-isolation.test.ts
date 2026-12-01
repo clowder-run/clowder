@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { call, createRouterClient } from "@orpc/server";
 import { createDb } from "@clowder/db";
-import { resourceEnv } from "@clowder/workflows/compose";
+import { resourceEnv } from "../../packages/uncloud/src/compose";
 import { checkVariableReferences, referenceTargets } from "@clowder/workflows/references";
-import { encryptMonitoringPassword } from "@clowder/workflows/secrets";
+import { encryptMonitoringPassword } from "../../packages/uncloud/src/secrets";
 import {
     clusterMonitoring,
     clusters,

@@ -11,13 +11,13 @@ import {
 } from "@clowder/db/schema/index";
 import { resourceSlug } from "@clowder/db/slug";
 import { referencedResourceIds } from "@clowder/workflows/references";
-import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/workflows/variable-reference";
+import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import { and, asc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { organizationProcedure } from "../..";
-import { resourceEnv } from "../../compose";
-import { unpinVolumeNames } from "../../compose/move";
+import { resourceEnv } from "@clowder/uncloud/compose";
+import { unpinVolumeNames } from "@clowder/uncloud/compose-move";
 import { composeResourceTypes } from "../../databases";
 
 type Executor = Pick<Database, "select">;

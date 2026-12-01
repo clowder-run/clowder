@@ -6,7 +6,7 @@ import { and, eq } from "drizzle-orm";
 import * as v from "valibot";
 
 import { organizationProcedure, requireAuth, resourceMiddleware } from "../..";
-import { formatComposeFile } from "../../compose";
+import { formatComposeFile } from "@clowder/uncloud/compose";
 import { gitBlobId, listGitFiles, pushGitFile, readGitFile, validateGitPath } from "../../git";
 import {
     getGitConnection,

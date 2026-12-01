@@ -14,7 +14,7 @@ import { decryptS3Secret, encryptS3Secret } from "../../packages/s3/src/secrets"
 import {
     decryptMonitoringPassword,
     encryptMonitoringPassword,
-} from "../../packages/workflows/src/secrets";
+} from "../../packages/uncloud/src/secrets";
 
 const secret = "renamed-labels-test-secret-at-least-32-bytes";
 

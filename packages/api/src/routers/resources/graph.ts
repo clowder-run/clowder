@@ -9,13 +9,13 @@ import {
     volumes,
 } from "@clowder/db/schema/index";
 import { ucClient } from "@clowder/uncloud";
-import { composeSystemVariables } from "@clowder/workflows/compose";
+import { composeSystemVariables } from "@clowder/uncloud/compose";
 import { referenceTargets, referenceKeys } from "@clowder/workflows/references";
 import { and, asc, desc, eq, ne, or, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { organizationProcedure, resourceReadMiddleware } from "../..";
-import { resourceComposePrefix, resourceEnv } from "../../compose";
+import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { templates } from "../../templates";
 import { assertProjectVisible } from "./access";
 import { getBoundGitRepository } from "../connections";

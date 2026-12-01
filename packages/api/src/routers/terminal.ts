@@ -3,7 +3,7 @@ import type { Database } from "@clowder/db";
 import { getSandboxWork, SANDBOX_PREFIX } from "@clowder/db/sandboxes";
 import { clusters, projects, resources } from "@clowder/db/schema/index";
 import { openTerminal } from "@clowder/uncloud";
-import { prefixName } from "@clowder/workflows/compose";
+import { prefixName } from "@clowder/uncloud/compose";
 import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import type { Duplex } from "node:stream";
@@ -11,7 +11,7 @@ import { Client, type ClientChannel } from "ssh2";
 import * as v from "valibot";
 
 import { organizationProcedure, publicProcedure, requireAuth, resourceMiddleware } from "..";
-import { formatComposeFile, resourceComposePrefix } from "../compose";
+import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { cancellableStream } from "../stream";
 
 export type TerminalEvent = { type: "open"; id: string } | { type: "output"; data: string };

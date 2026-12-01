@@ -1,7 +1,9 @@
 # @clowder/uncloud
 
 Typed TypeScript client for the [Uncloud](https://uncloud.run) HTTP API exposed by
-the sidecar in [`apps/sidecar`](../../apps/sidecar).
+the sidecar in [`apps/sidecar`](../../apps/sidecar), plus the rest of Clowder's Uncloud-specific
+server code: Compose handling, ingress, Caddy, monitoring and the bodies of the Uncloud jobs
+that `@clowder/workflows` runs.
 
 Types are generated from the sidecar's OpenAPI spec with `openapi-typescript`; the
 client is [`openapi-fetch`](https://openapi-ts.dev/openapi-fetch/), plus small
@@ -141,8 +143,9 @@ scopes, and the API includes `execMachine` and `execContainer`, which run comman
 with host-root-equivalent privileges on cluster machines. Anyone holding the token
 can do everything.
 
-- Server-side only. Never import this into browser code, and never ship the token
-  to a client.
+- The client (`src/index.ts`) is server-side only. Never import it into browser code,
+  and never ship the token to a client. Pure helpers such as `ingress.ts`, `compose.ts`
+  and `update-order.ts` are imported by `apps/web` too, so they must not import the client.
 - Never expose it through an unauthenticated route — put it behind
   `protectedProcedure` in `packages/api`.
 - Never build exec commands or service specs from unvalidated user input.
@@ -186,14 +189,17 @@ fields you need.
 
 ## Layout
 
-| Path                      | Purpose                                             |
-| ------------------------- | --------------------------------------------------- |
-| `openapi.json`            | Vendored spec, generated from the Go source.        |
-| `src/generated/schema.ts` | Generated types. Never edit by hand.                |
-| `src/index.ts`            | `ucClient()`, stream helpers, `encodeComposeFile()` |
-| `src/sse.ts`              | SSE reader — the part codegen cannot produce        |
-| `src/errors.ts`           | `UcApiError`, `unwrap()`                            |
-| `src/types.ts`            | Named aliases over the generated schemas            |
+| Path                                                       | Purpose                                             |
+| ---------------------------------------------------------- | --------------------------------------------------- |
+| `openapi.json`                                             | Vendored spec, generated from the Go source.        |
+| `src/generated/schema.ts`                                  | Generated types. Never edit by hand.                |
+| `src/index.ts`                                             | `ucClient()`, stream helpers, `encodeComposeFile()` |
+| `src/sse.ts`                                               | SSE reader — the part codegen cannot produce        |
+| `src/errors.ts`                                            | `UcApiError`, `unwrap()`                            |
+| `src/types.ts`                                             | Named aliases over the generated schemas            |
+| `src/compose*.ts`                                          | Compose formatting, interpolation and canvas edits  |
+| `src/ingress.ts`                                           | `x-ports` / `x-caddy` parsing and validation        |
+| `src/*-cluster.ts`, `src/add-machine.ts`, `src/sandbox.ts` | Uncloud job bodies, run by `@clowder/workflows`     |
 
 ## Tests
 
@@ -207,3 +213,5 @@ pnpm test
 a multi-byte character, CRLF, multi-line `data:` payloads, and keep-alive comments.
 `client.test.ts` runs the client against a real local HTTP server, so URL building,
 query serialisation, error mapping and streaming are all exercised end to end.
+The suites for the Uncloud logic (Compose, ingress, Caddy, monitoring, sandboxes, SSH setup)
+live there too; the database-backed ones need Docker, like every backend test.

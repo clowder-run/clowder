@@ -11,8 +11,8 @@ import {
     resourceComposePrefix,
     resourceEnv,
     type VariableReferences,
-} from "./compose";
-import { referenceResourceId, VARIABLE_REFERENCE } from "./variable-reference";
+} from "@clowder/uncloud/compose";
+import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 
 export type ReferenceTarget = {
     id: string;

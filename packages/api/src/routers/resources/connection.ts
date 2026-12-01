@@ -13,12 +13,14 @@ import {
 import {
     composePublishedPorts,
     enablePostgresPort,
-    formatComposeFile,
-    internalHostname,
     postgresService,
     publishedPortNumbers,
+} from "@clowder/uncloud/compose-ports";
+import {
+    formatComposeFile,
+    internalHostname,
     resourceComposePrefix,
-} from "../../compose";
+} from "@clowder/uncloud/compose";
 import { databaseEngine } from "../../databases";
 import { lockedComposeResource, resourceEditInput } from "./git";
 import { postgresEnv } from "./postgres";

@@ -1,7 +1,7 @@
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createWorkspace, machineState } from "@clowder/workflows/ssh-setup";
+import { createWorkspace, machineState } from "../../packages/uncloud/src/ssh-setup";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 // Runs the remote command here instead, against the machine.json next to this script.

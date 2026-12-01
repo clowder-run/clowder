@@ -3,13 +3,13 @@ import { createHash } from "node:crypto";
 import type { ClusterInitializationConfiguration } from "@clowder/db/schema/index";
 import { describe, expect, it } from "vite-plus/test";
 import { parse, stringify } from "yaml";
-import { readSqlRows } from "../../packages/workflows/src/initialize-cluster";
+import { readSqlRows } from "../../packages/uncloud/src/initialize-cluster";
 import {
     ALLOY_SERVICE,
     GREPTIME_SERVICE,
     MONITORING_VERSION,
     renderMonitoringCompose,
-} from "../../packages/workflows/src/monitoring-compose";
+} from "../../packages/uncloud/src/monitoring-compose";
 
 const config: ClusterInitializationConfiguration = {
     machine: "machine-1",

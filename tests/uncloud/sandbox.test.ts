@@ -15,7 +15,7 @@ import {
     sandboxes,
     volumes,
 } from "@clowder/db/schema/index";
-import { destroySandbox, provisionSandbox, sandboxLock } from "@clowder/workflows/sandbox";
+import { destroySandbox, provisionSandbox, sandboxLock } from "../../packages/uncloud/src/sandbox";
 import { call } from "@orpc/server";
 import { asc, eq, inArray } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";

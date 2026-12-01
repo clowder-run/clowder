@@ -6,10 +6,10 @@ import {
     setMonitoringVersion,
     updateMonitoringPassword,
 } from "@clowder/db/initialization";
-import { ucClient, UcApiError, unwrap, type UcClient, type Service } from "@clowder/uncloud";
+import { ucClient, UcApiError, unwrap, type UcClient, type Service } from "./index";
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { Schema } from "effect";
+import * as v from "valibot";
 import {
     ALLOY_SERVICE,
     GREPTIME_SERVICE,
@@ -55,16 +55,15 @@ export async function deployMonitoring(
 function healthy(service: Service, machines: string[], requireHealthcheck: boolean) {
     return machines.every((id) =>
         service.containers.some((entry) => {
-            const state = Schema.decodeUnknownSync(
-                Schema.UndefinedOr(
-                    Schema.Struct({
-                        Running: Schema.optionalKey(Schema.Boolean),
-                        Health: Schema.optionalKey(
-                            Schema.Struct({ Status: Schema.optionalKey(Schema.String) }),
-                        ),
+            const state = v.parse(
+                v.undefinedable(
+                    v.object({
+                        Running: v.exactOptional(v.boolean()),
+                        Health: v.exactOptional(v.object({ Status: v.exactOptional(v.string()) })),
                     }),
                 ),
-            )(entry.container.State);
+                entry.container.State,
+            );
 
             if (entry.machineId !== id || state?.Running !== true) return false;
 
@@ -147,13 +146,10 @@ function ownedBy(service: Service, ownership: string) {
     return (
         service.containers.length > 0 &&
         service.containers.every(({ container }) => {
-            const config = Schema.decodeUnknownSync(
-                Schema.UndefinedOr(
-                    Schema.Struct({
-                        Env: Schema.optionalKey(Schema.Array(Schema.String)),
-                    }),
-                ),
-            )(container.Config);
+            const config = v.parse(
+                v.undefinedable(v.object({ Env: v.exactOptional(v.array(v.string())) })),
+                container.Config,
+            );
 
             return config?.Env?.includes(ownership) === true;
         })

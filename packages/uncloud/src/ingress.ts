@@ -2,7 +2,7 @@
 // edit them back into the YAML, preserving comments and formatting.
 // Docs: https://uncloud.run/docs/concepts/ingress/publishing-services
 
-import { Predicate } from "effect";
+import { isNumber, isObject, isString } from "./guards";
 import YAML, { Scalar, isMap, isScalar, isSeq } from "yaml";
 import type { Document, YAMLMap } from "yaml";
 
@@ -771,7 +771,7 @@ interface ComposeRecord {
 }
 
 function isComposeRecord(value: ComposeValue | undefined): value is ComposeRecord {
-    return Predicate.isObject(value);
+    return isObject(value);
 }
 
 function readServices(composeText: string): ComposeRecord {
@@ -845,7 +845,7 @@ export function parseIngressComposeWith(composeText: string, lookup: VarLookup):
                 });
             } else {
                 for (const item of ports) {
-                    if (Predicate.isString(item)) {
+                    if (isString(item)) {
                         const trimmed = item.trim();
 
                         if (trimmed === "") {
@@ -858,7 +858,7 @@ export function parseIngressComposeWith(composeText: string, lookup: VarLookup):
                         }
 
                         parsePortSpec(name, expand(trimmed), entries, issues, trimmed);
-                    } else if (Predicate.isNumber(item)) {
+                    } else if (isNumber(item)) {
                         parsePortSpec(name, String(item), entries, issues, String(item));
                     } else {
                         issues.push({
@@ -873,7 +873,7 @@ export function parseIngressComposeWith(composeText: string, lookup: VarLookup):
         const caddy = service["x-caddy"];
 
         if (caddy !== undefined) {
-            if (!Predicate.isString(caddy)) {
+            if (!isString(caddy)) {
                 issues.push({
                     service: name,
                     message: `Service "${name}" has an invalid x-caddy value; use a Caddyfile string.`,
@@ -980,7 +980,7 @@ function findService(map: YAMLMap, serviceName: string): YAMLMap {
     for (const pair of map.items) {
         const key = pair.key;
 
-        if (isScalar(key) && Predicate.isString(key.value) && key.value === serviceName) {
+        if (isScalar(key) && isString(key.value) && key.value === serviceName) {
             if (!isMap(pair.value))
                 throw new Error(`Service "${serviceName}" has no configuration mapping.`);
 
@@ -1016,8 +1016,8 @@ export function addIngressToCompose(
     for (const item of ports.items) {
         if (!isScalar(item)) continue;
 
-        const value = Predicate.isString(item.value) ? item.value : null;
-        const numeric = Predicate.isNumber(item.value) ? String(item.value) : null;
+        const value = isString(item.value) ? item.value : null;
+        const numeric = isNumber(item.value) ? String(item.value) : null;
 
         if (value === trimmed || numeric === trimmed)
             throw new Error(`That publish entry already exists on service "${serviceName}".`);

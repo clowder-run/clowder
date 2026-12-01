@@ -11,9 +11,9 @@ import { listOutdatedMonitoring, setInitializationStatus } from "@clowder/db/ini
 import { s3FailureMessage } from "@clowder/s3";
 import { JobSchedules, JobStore, Worker } from "effect-mq";
 import { Cause, Effect, Layer } from "effect";
-import { addMachine } from "./add-machine";
-import { createInitializeClusterHandler } from "./initialize-cluster";
-import { MONITORING_VERSION } from "./monitoring-compose";
+import { addMachine } from "@clowder/uncloud/add-machine";
+import { createInitializeClusterHandler } from "@clowder/uncloud/initialize-cluster";
+import { MONITORING_VERSION } from "@clowder/uncloud/monitoring-compose";
 import { deployResource, RESOURCE_FAILURE_MESSAGE } from "./deploy-resource";
 import { runHealthCheck } from "./health-check";
 import {
@@ -30,9 +30,9 @@ import {
     WatchGitSources,
 } from "./jobs";
 import { deliverNotification, notifyDeploymentSettled } from "./notifications/send";
-import { provisionCluster } from "./provision-cluster";
+import { provisionCluster } from "@clowder/uncloud/provision-cluster";
 import { reconcileBucket } from "./reconcile-bucket";
-import { destroySandbox, provisionSandbox } from "./sandbox";
+import { destroySandbox, provisionSandbox } from "@clowder/uncloud/sandbox";
 import { JobStoreLive, PgLive } from "./store";
 
 // One pool for the whole worker; it ends when the worker layer is released.
@@ -167,9 +167,14 @@ function jobHandlersLive(db: Database, watchGitSources: GitWatcher) {
             ({ deploymentId }) =>
                 attempt(
                     (signal) =>
-                        provisionCluster(db, deploymentId, signal).then(() =>
-                            notifyDeploymentSettled(db, deploymentId),
-                        ),
+                        provisionCluster(db, deploymentId, signal, (id) =>
+                            Effect.runPromise(
+                                DeployResource.enqueue({ deploymentId: id }).pipe(
+                                    Effect.provide(JobStoreLive),
+                                    Effect.asVoid,
+                                ),
+                            ),
+                        ).then(() => notifyDeploymentSettled(db, deploymentId)),
                     // provisionCluster records its own failure; uc's messages carry no secrets.
                     (error) => error,
                 ),

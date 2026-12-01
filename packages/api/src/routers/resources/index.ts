@@ -18,9 +18,9 @@ import {
     ALLOY_SERVICE,
     GREPTIME_USERNAME,
     MONITORING_DATABASE,
-} from "@clowder/workflows/monitoring-compose";
-import { decryptMonitoringPassword } from "@clowder/workflows/secrets";
-import { scrapeIntervalOf } from "@clowder/workflows/scrape-interval";
+} from "@clowder/uncloud/monitoring-compose";
+import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
+import { scrapeIntervalOf } from "@clowder/uncloud/scrape-interval";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
@@ -30,12 +30,8 @@ import {
     resourceReadMiddleware,
     uncloudMiddleware,
 } from "../..";
-import {
-    formatComposeFile,
-    moveComposeEnvironment,
-    resourceComposePrefix,
-    resourceEnv,
-} from "../../compose";
+import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
+import { formatComposeFile, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { composeResourceTypes } from "../../databases";
 import { imageKey } from "../../image-reference";
 import { registryImageSize } from "../../registry";

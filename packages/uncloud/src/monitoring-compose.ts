@@ -3,7 +3,7 @@ import type {
     MonitoringStorage,
 } from "@clowder/db/schema/index";
 import { parse, stringify } from "yaml";
-import { Predicate } from "effect";
+import { isString } from "./guards";
 import { scrapeIntervalOf } from "./scrape-interval";
 
 export const GREPTIME_SERVICE = "clowder-monitoring-greptimedb";
@@ -114,8 +114,7 @@ export function renderMonitoringCompose(
             mount(storage, target, key, compose),
             ...(service.volumes ?? []).filter(
                 (value) =>
-                    (Predicate.isString(value) ? (value.split(":")[1] ?? value) : value.target) !==
-                    target,
+                    (isString(value) ? (value.split(":")[1] ?? value) : value.target) !== target,
             ),
         ];
     }
@@ -123,7 +122,7 @@ export function renderMonitoringCompose(
     const volumeSources = new Set(
         [greptime, alloy].flatMap((service) =>
             (service.volumes ?? []).map((value) =>
-                Predicate.isString(value)
+                isString(value)
                     ? value.split(":")[0]
                     : value.type === "volume"
                       ? value.source

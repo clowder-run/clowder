@@ -4,7 +4,7 @@ import { parseEnv } from "node:util";
 import * as v from "valibot";
 import { describe, expect, it } from "vite-plus/test";
 import YAML from "yaml";
-import { postgresService } from "../../packages/api/src/compose";
+import { postgresService } from "../../packages/uncloud/src/compose-ports";
 import { databaseEngines } from "../../packages/api/src/databases";
 import {
     expandSecrets,
@@ -14,8 +14,8 @@ import {
     summarizeVersion,
     templates,
 } from "../../packages/api/src/templates";
-import { formatComposeFile, interpolateCompose } from "../../packages/workflows/src/compose";
-import { VARIABLE_REFERENCE } from "../../packages/workflows/src/variable-reference";
+import { formatComposeFile, interpolateCompose } from "../../packages/uncloud/src/compose";
+import { VARIABLE_REFERENCE } from "../../packages/config/src/variable-reference";
 
 const renderedSchema = v.object({
     services: v.record(

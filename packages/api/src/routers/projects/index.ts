@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import { referencedResourceIds } from "@clowder/workflows/references";
 import { organizationProcedure } from "../..";
-import { resourceEnv } from "../../compose";
+import { resourceEnv } from "@clowder/uncloud/compose";
 import { composeServices, templateMatcher } from "../../project-graph";
 import { templates } from "../../templates";
 import { databaseExporterEngine, databaseServerEngine } from "../../observability";

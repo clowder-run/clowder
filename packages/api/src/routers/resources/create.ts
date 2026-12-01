@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 
 import { organizationProcedure } from "../..";
-import { moveComposeEnvironment } from "../../compose";
+import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import {
     expandSecrets,
     fillVariables,

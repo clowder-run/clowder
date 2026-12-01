@@ -18,7 +18,7 @@ import {
     removeServiceCaddy,
     setServiceCaddy,
     specError,
-} from "../../packages/workflows/src/ingress";
+} from "../../packages/uncloud/src/ingress";
 
 const composeWith = (body: string): string => `services:\n${body}`;
 

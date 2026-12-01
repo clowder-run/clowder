@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { snapshotServices, staleServices } from "../../packages/workflows/src/stale-services";
+import { snapshotServices, staleServices } from "../../packages/uncloud/src/stale-services";
 
 const compose = (...names: string[]) =>
     `services:\n${names.map((name) => `  ${name}:\n    image: nginx\n`).join("")}`;

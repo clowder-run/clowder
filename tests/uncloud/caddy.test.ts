@@ -12,14 +12,14 @@ import {
     caddyCompose,
     caddyVariables,
     withCaddyMounts,
-} from "../../packages/workflows/src/caddy";
-import { interpolateCompose } from "../../packages/workflows/src/compose";
+} from "../../packages/uncloud/src/caddy";
+import { interpolateCompose } from "../../packages/uncloud/src/compose";
 import {
     missingMetricsSubdirectives,
     withCaddyMetrics,
-} from "../../packages/workflows/src/caddy-metrics";
-import { parseIngressCompose } from "../../packages/workflows/src/ingress";
-import { ALLOY_SERVICE } from "../../packages/workflows/src/monitoring-compose";
+} from "../../packages/uncloud/src/caddy-metrics";
+import { parseIngressCompose } from "../../packages/uncloud/src/ingress";
+import { ALLOY_SERVICE } from "../../packages/uncloud/src/monitoring-compose";
 
 describe("caddy resource compose", () => {
     it("is Uncloud's caddy service with the image and global Caddyfile as given", () => {

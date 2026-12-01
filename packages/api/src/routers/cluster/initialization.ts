@@ -7,10 +7,10 @@ import {
     GREPTIME_USERNAME,
     MONITORING_DATABASE,
     MONITORING_VERSION,
-} from "@clowder/workflows/monitoring-compose";
-import { scrapeIntervals } from "@clowder/workflows/scrape-interval";
-import { sql } from "@clowder/workflows/greptime";
-import { decryptMonitoringPassword } from "@clowder/workflows/secrets";
+} from "@clowder/uncloud/monitoring-compose";
+import { scrapeIntervals } from "@clowder/uncloud/scrape-interval";
+import { sql } from "@clowder/uncloud/greptime";
+import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { and, eq, inArray, sql as drizzleSql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import * as v from "valibot";

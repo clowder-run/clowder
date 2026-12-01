@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-    serviceUpdateOrder,
-    setServiceUpdateOrder,
-} from "../../packages/workflows/src/update-order";
+import { serviceUpdateOrder, setServiceUpdateOrder } from "../../packages/uncloud/src/update-order";
 
 const compose = `services:
   db:

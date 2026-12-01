@@ -9,10 +9,16 @@ import { cancelDeployment } from "@clowder/db/deployments";
 import { organizationHasInfrastructure } from "@clowder/db/organizations";
 import { clusters, deploymentLogs, deployments } from "@clowder/db/schema/index";
 import * as uncloud from "@clowder/uncloud";
-import { caddyCompose, CLUSTER_STORAGE_CADDY } from "@clowder/workflows/caddy";
-import { withCaddyMetrics } from "@clowder/workflows/caddy-metrics";
-import { provisionCluster, provisioningCredentials } from "@clowder/workflows/provision-cluster";
-import { isAllowedServerAddress, isPrivateServerAddress } from "@clowder/workflows/server-address";
+import { caddyCompose, CLUSTER_STORAGE_CADDY } from "../../packages/uncloud/src/caddy";
+import { withCaddyMetrics } from "../../packages/uncloud/src/caddy-metrics";
+import {
+    provisionCluster,
+    provisioningCredentials,
+} from "../../packages/uncloud/src/provision-cluster";
+import {
+    isAllowedServerAddress,
+    isPrivateServerAddress,
+} from "../../packages/uncloud/src/server-address";
 import { and, eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -20,6 +26,9 @@ import type { Context } from "../../packages/api/src/context";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
 import { projectsRouter } from "../../packages/api/src/routers/projects";
 import { insertUserWithOrganization } from "../users";
+
+// The job queue isn't running in these tests; a queued deployment row is enough.
+const noEnqueue = async () => {};
 
 const secret = "a-secure-test-encryption-key-32-characters";
 
@@ -214,7 +223,9 @@ describe("cluster provisioning (PostgreSQL)", () => {
     async function attempt(clusterId: string, reset = false) {
         const deploymentId = await start(clusterId, reset);
 
-        await provisionCluster(db, deploymentId, new AbortController().signal).catch(() => {});
+        await provisionCluster(db, deploymentId, new AbortController().signal, noEnqueue).catch(
+            () => {},
+        );
 
         const [cluster] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
 
@@ -403,7 +414,7 @@ describe("cluster provisioning (PostgreSQL)", () => {
         vi.mocked(uncloud.ucClient).mockReturnValueOnce(
             cancelling as typeof cancelling & ReturnType<typeof uncloud.ucClient>,
         );
-        await provisionCluster(db, deploymentId, new AbortController().signal);
+        await provisionCluster(db, deploymentId, new AbortController().signal, noEnqueue);
 
         const [cluster] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
 
@@ -428,7 +439,7 @@ describe("cluster provisioning (PostgreSQL)", () => {
         const clusterId = await create();
         const deploymentId = await start(clusterId);
         const controller = new AbortController();
-        const running = provisionCluster(db, deploymentId, controller.signal);
+        const running = provisionCluster(db, deploymentId, controller.signal, noEnqueue);
 
         await vi.waitFor(() => expect(existsSync(join(bin, "interrupted"))).toBe(true), {
             timeout: 5_000,
@@ -454,7 +465,9 @@ describe("cluster provisioning (PostgreSQL)", () => {
             await other.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [
                 `stoat:provision:${clusterId}`,
             ]);
-            await provisionCluster(db, deploymentId, new AbortController().signal).catch(() => {});
+            await provisionCluster(db, deploymentId, new AbortController().signal, noEnqueue).catch(
+                () => {},
+            );
         } finally {
             other.release(true);
         }
@@ -476,7 +489,7 @@ describe("cluster provisioning (PostgreSQL)", () => {
         const clusterId = await create();
         const deploymentId = await start(clusterId);
         const controller = new AbortController();
-        const running = provisionCluster(db, deploymentId, controller.signal);
+        const running = provisionCluster(db, deploymentId, controller.signal, noEnqueue);
 
         await vi.waitFor(() => expect(existsSync(join(bin, "interrupted"))).toBe(true), {
             timeout: 5_000,
@@ -490,7 +503,9 @@ describe("cluster provisioning (PostgreSQL)", () => {
 
         // The released job runs again and asks for a reset instead of refusing Clowder's own cluster.
         await writeFile(join(bin, "ssh-mode"), "member");
-        await provisionCluster(db, deploymentId, new AbortController().signal).catch(() => {});
+        await provisionCluster(db, deploymentId, new AbortController().signal, noEnqueue).catch(
+            () => {},
+        );
 
         const [deployment] = await db
             .select()

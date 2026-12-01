@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
     decryptMonitoringPassword,
     encryptMonitoringPassword,
-} from "../../packages/workflows/src/secrets";
+} from "../../packages/uncloud/src/secrets";
 
 describe("monitoring credentials", () => {
     const key = "a-secure-test-encryption-key-32-characters";

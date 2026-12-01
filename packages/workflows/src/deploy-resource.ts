@@ -11,11 +11,15 @@ import {
     interpolateCompose,
     resourceEnv,
     type ResourceIdentity,
-} from "./compose";
-import { composeDatabaseService } from "./database-engines";
-import { deployCompose, DeploymentError, environmentCredentials } from "./deploy-compose";
+} from "@clowder/uncloud/compose";
+import { composeDatabaseService } from "@clowder/uncloud/database-engines";
+import {
+    deployCompose,
+    DeploymentError,
+    environmentCredentials,
+} from "@clowder/uncloud/deploy-compose";
 import { referencedResourceIds, referenceTargets, resolveReferences } from "./references";
-import { deployedServiceNames, staleServices } from "./stale-services";
+import { deployedServiceNames, staleServices } from "@clowder/uncloud/stale-services";
 
 export const RESOURCE_FAILURE_MESSAGE =
     "Resource deployment failed. Check the Compose configuration and sidecar connectivity, then retry.";

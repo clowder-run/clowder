@@ -1,4 +1,4 @@
-import { serviceVariable } from "@clowder/workflows/compose";
+import { serviceVariable } from "@clowder/uncloud/compose";
 
 import { databaseServerEngine, type MetricsEngine } from "./observability";
 import { composeServices } from "./project-graph";

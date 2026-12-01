@@ -47,7 +47,7 @@
     } from "$lib/components/ui/toggle-group";
     import { randomName } from "$lib/random-name";
     import { downloadText } from "$lib/utils";
-    import { sshKeyPair } from "@clowder/workflows/ssh-key";
+    import { sshKeyPair } from "@clowder/uncloud/ssh-key";
     import {
         createMutation,
         createQuery,

@@ -23,7 +23,7 @@
     import {
         DEFAULT_SCRAPE_INTERVAL,
         type ScrapeInterval,
-    } from "@clowder/workflows/scrape-interval";
+    } from "@clowder/uncloud/scrape-interval";
     import Info from "phosphor-svelte/lib/InfoIcon";
     import { createMutation } from "@tanstack/svelte-query";
     import { watch } from "runed";

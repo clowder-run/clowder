@@ -8,7 +8,7 @@ import * as v from "valibot";
 
 import { organizationProcedure } from "../..";
 import { deployTarget } from "./deploy";
-import { resourceComposePrefix, resourceEnv } from "../../compose";
+import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { getBoundGitRepository } from "../connections";
 import { removeResources } from "../../resources/removal";
 import { readComposeConfigFiles } from "../../resources/deployment";
@@ -18,7 +18,7 @@ import {
     retargetServiceReferences,
     serviceConfigFiles,
     type ComposeMove,
-} from "../../compose/move";
+} from "@clowder/uncloud/compose-move";
 
 export const resourceMoveRouter = {
     // Drag a service onto another resource on the canvas: both drafts change, nothing deploys.

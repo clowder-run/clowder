@@ -9,8 +9,8 @@ import { markPendingMachineJoining, setPendingMachineJoined } from "@clowder/db/
 import { cancelDeployment } from "@clowder/db/deployments";
 import { clusters, deploymentLogs, deployments } from "@clowder/db/schema/index";
 import * as uncloud from "@clowder/uncloud";
-import { addMachine, clusterVersion } from "@clowder/workflows/add-machine";
-import { ALLOY_SERVICE } from "@clowder/workflows/monitoring-compose";
+import { addMachine, clusterVersion } from "../../packages/uncloud/src/add-machine";
+import { ALLOY_SERVICE } from "../../packages/uncloud/src/monitoring-compose";
 import { eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";

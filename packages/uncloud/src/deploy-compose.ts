@@ -1,11 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
-import {
-    type DeployComposeEvent,
-    encodeComposeFile,
-    UcApiError,
-    type UcClient,
-} from "@clowder/uncloud";
-import { Predicate } from "effect";
+import { type DeployComposeEvent, encodeComposeFile, UcApiError, type UcClient } from "./index";
+import { isBoolean, isNumber, isObject, isString } from "./guards";
 import { parse } from "yaml";
 
 export class DeploymentError extends Error {}
@@ -74,26 +69,22 @@ export async function deployCompose(
     for (const value of credentials) add(value);
     const config: unknown = parse(compose, { merge: true, maxAliasCount: 100 });
 
-    if (Predicate.isObject(config) && Predicate.isObject(config.services)) {
+    if (isObject(config) && isObject(config.services)) {
         for (const service of Object.values(config.services)) {
-            if (!Predicate.isObject(service)) continue;
+            if (!isObject(service)) continue;
 
             for (const environment of [
                 service.environment,
-                Predicate.isObject(service.build) ? service.build.args : undefined,
+                isObject(service.build) ? service.build.args : undefined,
             ]) {
-                if (Predicate.isObject(environment) && !Array.isArray(environment)) {
+                if (isObject(environment) && !Array.isArray(environment)) {
                     for (const [key, value] of Object.entries(environment)) {
-                        if (
-                            Predicate.isString(value) ||
-                            Predicate.isNumber(value) ||
-                            Predicate.isBoolean(value)
-                        )
+                        if (isString(value) || isNumber(value) || isBoolean(value))
                             addEnvironment(key, String(value));
                     }
                 } else if (Array.isArray(environment)) {
                     for (const entry of environment) {
-                        if (!Predicate.isString(entry)) continue;
+                        if (!isString(entry)) continue;
                         const separator = entry.indexOf("=");
 
                         if (separator !== -1)
@@ -104,10 +95,9 @@ export async function deployCompose(
         }
     }
 
-    if (Predicate.isObject(config) && Predicate.isObject(config.secrets)) {
+    if (isObject(config) && isObject(config.secrets)) {
         for (const secret of Object.values(config.secrets)) {
-            if (Predicate.isObject(secret) && Predicate.isString(secret.content))
-                add(secret.content);
+            if (isObject(secret) && isString(secret.content)) add(secret.content);
         }
     }
 
@@ -115,9 +105,7 @@ export async function deployCompose(
 
     // Service names are already public in logs, and a value like "/" is no secret.
     const serviceNames =
-        Predicate.isObject(config) && Predicate.isObject(config.services)
-            ? Object.keys(config.services)
-            : [];
+        isObject(config) && isObject(config.services) ? Object.keys(config.services) : [];
 
     for (const value of values) {
         if (!/[\p{L}\p{N}]/u.test(value) || serviceNames.some((name) => name.includes(value)))
@@ -184,7 +172,7 @@ export async function followDeployment(
         for await (const event of events) {
             signal.throwIfAborted();
 
-            if (!Predicate.isObject(event)) throw new Error("Invalid Uncloud deployment event.");
+            if (!isObject(event)) throw new Error("Invalid Uncloud deployment event.");
 
             switch (event.type) {
                 case "plan": {
@@ -196,7 +184,7 @@ export async function followDeployment(
                     );
 
                     for (const op of operations) {
-                        if (!Predicate.isObject(op)) continue;
+                        if (!isObject(op)) continue;
 
                         const detail = [
                             op.action,
@@ -208,7 +196,7 @@ export async function followDeployment(
                             op.machine,
                             op.order,
                         ]
-                            .filter(Predicate.isString)
+                            .filter(isString)
                             .join(" ");
 
                         if (detail) await log(detail, "info", "plan");
@@ -223,7 +211,7 @@ export async function followDeployment(
                     const detail = [
                         ...new Set(
                             [event.parentId, event.id, event.text, event.statusText].filter(
-                                Predicate.isString,
+                                isString,
                             ),
                         ),
                     ]
@@ -252,7 +240,7 @@ export async function followDeployment(
                     if (phase === "error")
                         failure = detail || "Uncloud reported deployment failure.";
 
-                    if (phase === "done" && Predicate.isString(event.id)) {
+                    if (phase === "done" && isString(event.id)) {
                         finished.add(event.id);
                         await report(
                             10 +
@@ -266,7 +254,7 @@ export async function followDeployment(
 
                 case "error":
                     failure =
-                        Predicate.isString(event.error) && event.error.trim()
+                        isString(event.error) && event.error.trim()
                             ? event.error
                             : "Uncloud reported deployment failure.";
                     await log(failure, "error", "error");
@@ -274,7 +262,7 @@ export async function followDeployment(
                 case "complete":
                     complete = true;
                     await log(
-                        Predicate.isString(event.status) ? event.status : "Deployment complete.",
+                        isString(event.status) ? event.status : "Deployment complete.",
                         "info",
                         "complete",
                     );

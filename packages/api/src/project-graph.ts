@@ -1,13 +1,13 @@
 import { SANDBOX_DATA, sandboxServiceName } from "@clowder/db/sandboxes";
-import { interpolateCompose } from "@clowder/workflows/compose";
-import { parseIngressCompose } from "@clowder/workflows/ingress";
+import { interpolateCompose } from "@clowder/uncloud/compose";
+import { parseIngressCompose } from "@clowder/uncloud/ingress";
 import { referencedResourceIds } from "@clowder/workflows/references";
 import * as v from "valibot";
 import YAML from "yaml";
 
-import { internalHostname, resourceComposePrefix, resourceEnv } from "./compose";
-import { composeConfigs, type GraphConfig } from "./compose/configs";
-import { NAMED_VOLUME, volumeMounts } from "./compose/volumes";
+import { internalHostname, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
+import { composeConfigs, type GraphConfig } from "@clowder/uncloud/compose-configs";
+import { NAMED_VOLUME, volumeMounts } from "@clowder/uncloud/compose-volumes";
 import type { Template } from "./templates";
 
 const volumeSchema = v.union([

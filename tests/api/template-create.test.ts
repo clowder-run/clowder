@@ -6,14 +6,11 @@ import { clusters, projects, resourceGroups, resources } from "@clowder/db/schem
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { resourceEnv } from "../../packages/api/src/compose";
+import { resourceEnv } from "../../packages/uncloud/src/compose";
 import type { Context } from "../../packages/api/src/context";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
 import { summarizeVersion, templates } from "../../packages/api/src/templates";
-import {
-    composeServiceVariables,
-    resourceComposePrefix,
-} from "../../packages/workflows/src/compose";
+import { composeServiceVariables, resourceComposePrefix } from "../../packages/uncloud/src/compose";
 import {
     referencedResourceIds,
     referenceTargets,

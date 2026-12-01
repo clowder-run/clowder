@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sshKeyPair } from "@clowder/workflows/ssh-key";
+import { sshKeyPair } from "../../packages/uncloud/src/ssh-key";
 import { describe, expect, it } from "vite-plus/test";
 
 const hasSshKeygen = !spawnSync("ssh-keygen", ["-?"]).error;

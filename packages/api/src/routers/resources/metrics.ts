@@ -6,7 +6,7 @@ import {
     interpolateCompose,
     resourceComposePrefix,
     resourceEnv,
-} from "@clowder/workflows/compose";
+} from "@clowder/uncloud/compose";
 import {
     referencedResourceIds,
     referenceKeys,

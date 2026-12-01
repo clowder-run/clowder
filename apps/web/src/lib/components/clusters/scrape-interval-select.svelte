@@ -10,7 +10,7 @@
         DEFAULT_SCRAPE_INTERVAL,
         scrapeIntervals,
         type ScrapeInterval,
-    } from "@clowder/workflows/scrape-interval";
+    } from "@clowder/uncloud/scrape-interval";
 
     let {
         id,

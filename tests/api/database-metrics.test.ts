@@ -1,4 +1,4 @@
-import { composeVariables, interpolateCompose } from "@clowder/workflows/compose";
+import { composeVariables, interpolateCompose } from "../../packages/uncloud/src/compose";
 import {
     referenceKeys,
     resolveReferences,
