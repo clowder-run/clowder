@@ -814,5 +814,25 @@ describe("Kubernetes clusters in the API", () => {
             code: "BAD_REQUEST",
             message: 'Resource "db" has no variable NOPE.',
         });
+
+        // Without references, the next deploy prunes the Secret.
+        await db.$client.query("UPDATE resources SET draft_spec = $2 WHERE id = $1", [
+            appId,
+            busybox("app"),
+        ]);
+        await deploy(appId);
+
+        expect(
+            await kubectl(
+                "-n",
+                namespace,
+                "get",
+                "secret",
+                `clowder-refs-${appId}`,
+                "--ignore-not-found",
+                "-o",
+                "name",
+            ),
+        ).toBe("");
     }, 300_000);
 });
