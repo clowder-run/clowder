@@ -242,6 +242,9 @@ importers:
       '@clowder/db':
         specifier: workspace:*
         version: link:packages/db
+      '@clowder/kubernetes':
+        specifier: workspace:*
+        version: link:packages/kubernetes
       '@clowder/s3':
         specifier: workspace:*
         version: link:packages/s3
@@ -263,6 +266,9 @@ importers:
       '@playwright/test':
         specifier: 1.62.1
         version: 1.62.1
+      '@testcontainers/k3s':
+        specifier: ^12.2.2
+        version: 12.2.2(bare-buffer@3.7.3)(supports-color@10.2.2)
       '@testcontainers/postgresql':
         specifier: ^12.2.2
         version: 12.2.2(bare-buffer@3.7.3)(supports-color@10.2.2)
@@ -724,6 +730,10 @@ importers:
         version: 6.0.3
 
   packages/config:
+    dependencies:
+      undici:
+        specifier: ^8.10.2
+        version: 8.12.4
     devDependencies:
       typescript:
         specifier: 'catalog:'
@@ -753,6 +763,31 @@ importers:
       varlock:
         specifier: 'catalog:'
         version: 1.18.0
+
+  packages/kubernetes:
+    dependencies:
+      '@clowder/config':
+        specifier: workspace:*
+        version: link:../config
+      '@clowder/db':
+        specifier: workspace:*
+        version: link:../db
+      undici:
+        specifier: ^8.10.2
+        version: 8.12.4
+      valibot:
+        specifier: 'catalog:'
+        version: 1.5.0(typescript@6.0.3)
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
+    devDependencies:
+      '@types/node':
+        specifier: ^26.4.1
+        version: 26.6.6
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
 
   packages/s3:
     dependencies:
@@ -3637,6 +3672,9 @@ packages:
 
   '@tanstack/virtual-core@3.19.11':
     resolution: {integrity: sha512-/5iHb0RHBvj8Di59FDs4ESNm45jls33aZAi4zccVXZjc/6ZvwQP6nzEYeT6weXjTf9E6/vrp2JhYWRyO+ZP13A==}
+
+  '@testcontainers/k3s@12.2.2':
+    resolution: {integrity: sha512-Fi0bwJ/sw5wIoHyY+F4lH5ePZJ0d+jKUSisBoG29p2TvJRa/XmiGxE9zRmcd3XHMVg0KgsPnTAqXO3kHLX89Cg==}
 
   '@testcontainers/postgresql@12.2.2':
     resolution: {integrity: sha512-ePhFeUswU6aHJ1HETznfnVKuR0KYtGkMfqE1DTltgSt21WokXFby/I+c7g/fPXSE9sfxfE+GtyoUeohejpVcSA==}
@@ -9808,6 +9846,16 @@ snapshots:
   '@tanstack/table-core@8.21.3': {}
 
   '@tanstack/virtual-core@3.19.11': {}
+
+  '@testcontainers/k3s@12.2.2(bare-buffer@3.7.3)(supports-color@10.2.2)':
+    dependencies:
+      tar-stream: 3.2.2(bare-buffer@3.7.3)
+      testcontainers: 12.2.2(bare-buffer@3.7.3)(supports-color@10.2.2)
+    transitivePeerDependencies:
+      - bare-abort-controller
+      - bare-buffer
+      - react-native-b4a
+      - supports-color
 
   '@testcontainers/postgresql@12.2.2(bare-buffer@3.7.3)(supports-color@10.2.2)':
     dependencies:

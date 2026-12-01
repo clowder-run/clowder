@@ -1,0 +1,123 @@
+import { setTimeout as delay } from "node:timers/promises";
+import * as v from "valibot";
+import { resourcePath, type ResourceType } from "./apply";
+import type { KubernetesClient } from "./client";
+
+/** Kinds whose rollout Clowder waits for; everything else is done once applied. */
+export const WORKLOAD_KINDS = new Set(["Deployment", "StatefulSet", "DaemonSet"]);
+
+const count = v.optional(v.number(), 0);
+
+const workloadSchema = v.object({
+    metadata: v.object({ generation: v.optional(v.number(), 0) }),
+    spec: v.object({
+        replicas: v.optional(v.number(), 1),
+        updateStrategy: v.optional(
+            v.object({
+                type: v.optional(v.string()),
+                rollingUpdate: v.optional(v.object({ partition: v.optional(v.number()) })),
+            }),
+            {},
+        ),
+    }),
+    status: v.optional(
+        v.object({
+            observedGeneration: count,
+            replicas: count,
+            updatedReplicas: count,
+            readyReplicas: count,
+            availableReplicas: count,
+            currentRevision: v.optional(v.string()),
+            updateRevision: v.optional(v.string()),
+            desiredNumberScheduled: count,
+            updatedNumberScheduled: count,
+            numberAvailable: count,
+            conditions: v.optional(
+                v.array(v.object({ type: v.string(), reason: v.optional(v.string()) })),
+                [],
+            ),
+        }),
+        {},
+    ),
+});
+
+type Workload = v.InferOutput<typeof workloadSchema>;
+
+export type RolloutState = "progressing" | "ready" | "failed";
+
+/** Whether a workload finished rolling out, following `kubectl rollout status`. */
+export function rolloutState(kind: string, workload: Workload): RolloutState {
+    // Missing status fields parse as 0, like a workload the controller hasn't seen yet.
+    const { metadata, spec, status } = workload;
+
+    if (status.observedGeneration < metadata.generation) return "progressing";
+
+    if (kind === "Deployment") {
+        const deadline = status.conditions.some(
+            (condition) =>
+                condition.type === "Progressing" && condition.reason === "ProgressDeadlineExceeded",
+        );
+
+        if (deadline) return "failed";
+
+        return status.updatedReplicas >= spec.replicas &&
+            status.replicas <= status.updatedReplicas &&
+            status.availableReplicas >= status.updatedReplicas
+            ? "ready"
+            : "progressing";
+    }
+
+    if (kind === "StatefulSet") {
+        if (spec.updateStrategy.type === "OnDelete") return "ready";
+
+        if (status.readyReplicas < spec.replicas) return "progressing";
+
+        // Pods below the partition stay on the old revision on purpose.
+        const partition = spec.updateStrategy.rollingUpdate?.partition;
+
+        // The API server defaults it to 0, which leaves nothing on the old revision.
+        if (partition !== undefined && partition > 0)
+            return status.updatedReplicas >= spec.replicas - partition ? "ready" : "progressing";
+
+        return status.updatedReplicas >= spec.replicas &&
+            status.currentRevision === status.updateRevision
+            ? "ready"
+            : "progressing";
+    }
+
+    return status.updatedNumberScheduled >= status.desiredNumberScheduled &&
+        status.numberAvailable >= status.desiredNumberScheduled
+        ? "ready"
+        : "progressing";
+}
+
+/**
+ * Polls a workload until it is ready, its Deployment deadline passes, or `timeoutMs` runs out.
+ * shortcut: polls every 2s instead of watching; switch to `?watch=1` if clusters get many deploys.
+ */
+export async function waitForRollout(
+    client: KubernetesClient,
+    type: ResourceType,
+    namespace: string,
+    name: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+): Promise<Exclude<RolloutState, "progressing">> {
+    const deadline = Date.now() + timeoutMs;
+
+    for (;;) {
+        const workload = await client.json(
+            workloadSchema,
+            "GET",
+            resourcePath(type, namespace, name),
+            { signal },
+        );
+
+        const state = rolloutState(type.kind, workload);
+
+        if (state !== "progressing") return state;
+
+        if (Date.now() >= deadline) return "failed";
+        await delay(2_000, undefined, { signal });
+    }
+}

@@ -15,6 +15,33 @@ export type Deployment = typeof deployments.$inferSelect;
 
 export type DeploymentLog = typeof deploymentLogs.$inferSelect;
 
+/** A failure whose message is shown as is; whoever throws it has already logged it. */
+export class DeploymentError extends Error {}
+
+export type DeploymentLogLevel = "info" | "debug" | "error";
+
+export type DeploymentLogger = (
+    text: string,
+    level: DeploymentLogLevel,
+    event: string,
+) => Promise<void>;
+
+/** What a `DeployResource` attempt hands the cluster-specific deploy, e.g. Uncloud's. */
+export type DeploymentAttempt = {
+    deploymentId: string;
+    clusterId: string;
+    resourceId: string;
+    /** The source being deployed, e.g. Compose for Uncloud. */
+    spec: string;
+    signal: AbortSignal;
+    log: (text: string, level?: DeploymentLogLevel, event?: string) => Promise<void>;
+    /** Names the current step for the failure message, without logging it. */
+    setStep: (step: string) => void;
+    /** Waits for cluster advisory locks on these keys; they are held until the attempt ends. */
+    acquire: (keys: string[]) => Promise<void>;
+    setProgress: (percent: number) => Promise<void>;
+};
+
 const MAX_LOGS = 2000;
 
 export async function createDeployment(
