@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import * as v from "valibot";
 import { KubernetesApiError, type KubernetesClient } from "./client";
 import {
@@ -67,6 +68,16 @@ export function discovery(client: KubernetesClient, signal?: AbortSignal) {
 }
 
 export type Discovery = ReturnType<typeof discovery>;
+
+/**
+ * Identifies a kind across its API versions but not across groups, which may share a plural:
+ * `apps/deployments`, `/services` for the core group.
+ */
+export function resourceKey(type: ResourceType) {
+    const group = type.apiVersion.includes("/") ? type.apiVersion.split("/")[0] : "";
+
+    return `${group}/${type.plural}`;
+}
 
 function groupPath(apiVersion: string) {
     return apiVersion.includes("/") ? `/apis/${apiVersion}` : `/api/${apiVersion}`;
@@ -201,21 +212,38 @@ export async function labelledNames(
     }
 }
 
-/** Deletes an object, letting its dependants (a Deployment's pods) go in the background. */
+/**
+ * Deletes an object in the foreground and waits until it is gone. A Deployment only disappears
+ * once its pods have stopped, so a replacement never mounts the same volume while they still run.
+ * False when it is still terminating after `timeoutMs`.
+ */
 export async function deleteObject(
     client: KubernetesClient,
     type: ResourceType,
     namespace: string,
     name: string,
+    timeoutMs: number,
     signal?: AbortSignal,
 ) {
+    const path = resourcePath(type, namespace, name);
+    const deadline = Date.now() + timeoutMs;
+
     try {
-        await client.send("DELETE", resourcePath(type, namespace, name), {
+        await client.send("DELETE", path, {
             contentType: "application/json",
-            body: JSON.stringify({ propagationPolicy: "Background" }),
+            body: JSON.stringify({ propagationPolicy: "Foreground" }),
             signal,
         });
+
+        while (Date.now() < deadline) {
+            await client.send("GET", path, { signal });
+            await delay(1_000, undefined, { signal });
+        }
+
+        return false;
     } catch (error) {
-        if (!(error instanceof KubernetesApiError && error.status === 404)) throw error;
+        if (error instanceof KubernetesApiError && error.status === 404) return true;
+
+        throw error;
     }
 }

@@ -24,13 +24,30 @@ const objectSchema = v.looseObject({
 export type KubernetesObject = v.InferOutput<typeof objectSchema>;
 
 // Workloads whose pods should carry the resource label too, so their logs can be found.
-const podTemplateSchema = v.looseObject({
-    spec: v.looseObject({
-        template: v.looseObject({
-            metadata: v.optional(v.looseObject({ labels: v.optional(labelsSchema) }), {}),
-        }),
+// A spec holding a pod template, like a Deployment's or a CronJob's `jobTemplate.spec`.
+const podSpecSchema = v.looseObject({
+    template: v.looseObject({
+        metadata: v.optional(v.looseObject({ labels: v.optional(labelsSchema) }), {}),
     }),
 });
+
+const workloadSchema = v.looseObject({ spec: podSpecSchema });
+
+const cronJobSchema = v.looseObject({
+    spec: v.looseObject({ jobTemplate: v.looseObject({ spec: podSpecSchema }) }),
+});
+
+function labelPods(spec: v.InferOutput<typeof podSpecSchema>, labels: Record<string, string>) {
+    const { template } = spec;
+
+    return {
+        ...spec,
+        template: {
+            ...template,
+            metadata: { ...template.metadata, labels: { ...template.metadata.labels, ...labels } },
+        },
+    };
+}
 
 /** `Kind/name`, as objects are named in logs and errors. */
 export function objectName(object: KubernetesObject) {
@@ -112,23 +129,23 @@ export function prepareObjects(
             },
         };
 
-        const workload = v.safeParse(podTemplateSchema, prepared);
+        const workload = v.safeParse(workloadSchema, prepared);
 
-        if (!workload.success) return prepared;
+        if (workload.success) return { ...prepared, spec: labelPods(workload.output.spec, labels) };
 
-        const { spec } = workload.output;
-        const { template } = spec;
+        const cronJob = v.safeParse(cronJobSchema, prepared);
+
+        if (!cronJob.success) return prepared;
+
+        const { spec } = cronJob.output;
 
         return {
             ...prepared,
             spec: {
                 ...spec,
-                template: {
-                    ...template,
-                    metadata: {
-                        ...template.metadata,
-                        labels: { ...template.metadata.labels, ...labels },
-                    },
+                jobTemplate: {
+                    ...spec.jobTemplate,
+                    spec: labelPods(spec.jobTemplate.spec, labels),
                 },
             },
         };

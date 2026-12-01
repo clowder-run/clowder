@@ -1,18 +1,35 @@
 import * as v from "valibot";
 import { KubernetesApiError, type KubernetesClient } from "./client";
 
-// What Clowder needs to deploy, as checked when a cluster is added. `service-account.yaml` grants it.
-const REQUIRED_ACCESS = [
+// The kinds `service-account.yaml` lets Clowder deploy, by API group.
+const MANAGED_KINDS = [
+    { group: "", resource: "services" },
+    { group: "", resource: "configmaps" },
+    { group: "", resource: "secrets" },
+    { group: "", resource: "persistentvolumeclaims" },
+    { group: "", resource: "serviceaccounts" },
+    { group: "apps", resource: "deployments" },
+    { group: "apps", resource: "statefulsets" },
+    { group: "apps", resource: "daemonsets" },
+    { group: "batch", resource: "jobs" },
+    { group: "batch", resource: "cronjobs" },
+    { group: "networking.k8s.io", resource: "ingresses" },
+    { group: "networking.k8s.io", resource: "networkpolicies" },
+    { group: "gateway.networking.k8s.io", resource: "httproutes" },
+    { group: "autoscaling", resource: "horizontalpodautoscalers" },
+    { group: "policy", resource: "poddisruptionbudgets" },
+];
+
+// A deploy reads (ownership, rollouts, deletes), lists (pruning), applies and deletes each kind.
+const DEPLOY_VERBS = ["get", "list", "patch", "delete"];
+
+// What Clowder needs to deploy, as checked when a cluster is added.
+const REQUIRED_ACCESS: { verb: string; group: string; resource: string; subresource?: string }[] = [
     { verb: "create", group: "", resource: "namespaces" },
     { verb: "patch", group: "", resource: "namespaces" },
-    { verb: "patch", group: "apps", resource: "deployments" },
-    { verb: "delete", group: "apps", resource: "deployments" },
-    { verb: "patch", group: "", resource: "services" },
-    { verb: "patch", group: "", resource: "secrets" },
-    { verb: "patch", group: "", resource: "persistentvolumeclaims" },
     { verb: "list", group: "", resource: "pods" },
     { verb: "get", group: "", resource: "pods", subresource: "log" },
-    { verb: "patch", group: "gateway.networking.k8s.io", resource: "httproutes" },
+    ...MANAGED_KINDS.flatMap((kind) => DEPLOY_VERBS.map((verb) => ({ verb, ...kind }))),
 ];
 
 const versionSchema = v.object({ gitVersion: v.string() });
@@ -35,29 +52,34 @@ export async function checkCluster(
 ): Promise<ClusterCheck> {
     const { gitVersion } = await client.json(versionSchema, "GET", "/version", { signal });
 
-    const missing: string[] = [];
-
-    for (const access of REQUIRED_ACCESS) {
-        const { status } = await client.json(
-            reviewSchema,
-            "POST",
-            "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
-            {
-                contentType: "application/json",
-                body: JSON.stringify({
-                    apiVersion: "authorization.k8s.io/v1",
-                    kind: "SelfSubjectAccessReview",
-                    spec: { resourceAttributes: access },
-                }),
-                signal,
-            },
-        );
-
-        if (!status.allowed)
-            missing.push(
-                `${access.verb} ${access.group ? `${access.group}/` : ""}${access.resource}${access.subresource ? `/${access.subresource}` : ""}`,
+    const allowed = await Promise.all(
+        REQUIRED_ACCESS.map(async (access) => {
+            const { status } = await client.json(
+                reviewSchema,
+                "POST",
+                "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
+                {
+                    contentType: "application/json",
+                    body: JSON.stringify({
+                        apiVersion: "authorization.k8s.io/v1",
+                        kind: "SelfSubjectAccessReview",
+                        spec: { resourceAttributes: access },
+                    }),
+                    signal,
+                },
             );
-    }
+
+            return status.allowed;
+        }),
+    );
+
+    const missing = REQUIRED_ACCESS.flatMap((access, index) =>
+        allowed[index]
+            ? []
+            : [
+                  `${access.verb} ${access.group ? `${access.group}/` : ""}${access.resource}${access.subresource ? `/${access.subresource}` : ""}`,
+              ],
+    );
 
     let gatewayApi = true;
 

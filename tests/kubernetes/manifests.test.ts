@@ -5,6 +5,7 @@ import {
     prepareObjects,
     projectNamespace,
 } from "../../packages/kubernetes/src/manifests";
+import { resourceKey } from "../../packages/kubernetes/src/apply";
 import { podProblems } from "../../packages/kubernetes/src/pods";
 import { rolloutState } from "../../packages/kubernetes/src/rollout";
 
@@ -115,6 +116,40 @@ describe("prepareObjects", () => {
         });
     });
 
+    it("labels the pods a CronJob's jobs start", () => {
+        const cronJob = `apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: backup
+              image: busybox
+`;
+
+        const [prepared] = prepareObjects(parseManifests(cronJob), namespace, "resource-1");
+
+        expect(prepared).toMatchObject({
+            spec: {
+                schedule: "0 3 * * *",
+                jobTemplate: {
+                    spec: {
+                        template: {
+                            metadata: { labels: { "clowder.run/resource": "resource-1" } },
+                            spec: { restartPolicy: "OnFailure" },
+                        },
+                    },
+                },
+            },
+        });
+    });
+
     it("rejects an object that names another namespace", () => {
         const text =
             "apiVersion: v1\nkind: Service\nmetadata:\n  name: web\n  namespace: kube-system\n";
@@ -200,6 +235,27 @@ describe("rolloutState", () => {
         ).toBe("ready");
     });
 
+    it("counts a partitioned StatefulSet as done once the pods above the partition updated", () => {
+        const partitioned = (updatedReplicas: number) => {
+            const value = status({
+                readyReplicas: 3,
+                updatedReplicas,
+                currentRevision: "a",
+                updateRevision: "b",
+            });
+
+            value.spec.replicas = 3;
+
+            return {
+                ...value,
+                spec: { ...value.spec, updateStrategy: { rollingUpdate: { partition: 2 } } },
+            };
+        };
+
+        expect(rolloutState("StatefulSet", partitioned(0))).toBe("progressing");
+        expect(rolloutState("StatefulSet", partitioned(1))).toBe("ready");
+    });
+
     it("waits for a DaemonSet to be available on every scheduled node", () => {
         const scheduled = { desiredNumberScheduled: 3, updatedNumberScheduled: 3 };
 
@@ -242,5 +298,24 @@ describe("podProblems", () => {
                 },
             ]),
         ).toEqual(["web-1: Unschedulable (0/1 nodes are available)", "web-2: ImagePullBackOff"]);
+    });
+});
+
+describe("resourceKey", () => {
+    const type = (apiVersion: string, plural: string) => ({
+        apiVersion,
+        kind: "Widget",
+        plural,
+        namespaced: true,
+    });
+
+    it("tells groups that share a plural apart, but not versions of one group", () => {
+        expect(resourceKey(type("alpha.example.com/v1", "widgets"))).not.toBe(
+            resourceKey(type("beta.example.com/v1", "widgets")),
+        );
+        expect(resourceKey(type("alpha.example.com/v1", "widgets"))).toBe(
+            resourceKey(type("alpha.example.com/v2", "widgets")),
+        );
+        expect(resourceKey(type("v1", "services"))).toBe("/services");
     });
 });

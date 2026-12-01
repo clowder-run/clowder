@@ -160,6 +160,31 @@ describe("cluster check", () => {
         expect(missing).toContain("get pods/log");
     });
 
+    it("notices a role that can apply Deployments but not list them", async () => {
+        await kubectl(
+            "create",
+            "clusterrole",
+            "partial",
+            "--verb=get,patch,delete",
+            "--resource=deployments.apps",
+        );
+        await kubectl("-n", "clowder-system", "create", "serviceaccount", "partial");
+        await kubectl(
+            "create",
+            "clusterrolebinding",
+            "partial",
+            "--clusterrole=partial",
+            "--serviceaccount=clowder-system:partial",
+        );
+        const token = await kubectl("-n", "clowder-system", "create", "token", "partial");
+
+        const { missing } = await checkCluster(kubernetesClient({ ...credentials, token }));
+
+        expect(missing).toContain("list apps/deployments");
+        expect(missing).not.toContain("get apps/deployments");
+        expect(missing).not.toContain("patch apps/deployments");
+    });
+
     it("rejects a wrong token and an API server it can't verify", async () => {
         await expect(
             checkCluster(kubernetesClient({ ...credentials, token: "wrong" })),
@@ -205,6 +230,10 @@ describe("deploying manifests", () => {
 
         expect(logs).toContain("Removing Deployment/web: it is no longer in the manifests.");
         expect(logs).toContain("Removing Service/web: it is no longer in the manifests.");
+        // Pruning waits for the old pods to stop before the replacement is applied.
+        expect(await kubectl("-n", namespace, "get", "pods", "-l", "app=web", "-o", "name")).toBe(
+            "",
+        );
         expect(await kubectl("-n", namespace, "get", "deployments", "-o", "name")).toBe(
             "deployment.apps/app",
         );

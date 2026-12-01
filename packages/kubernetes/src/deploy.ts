@@ -7,6 +7,7 @@ import {
     ensureNamespace,
     labelledNames,
     resolveTypes,
+    resourceKey,
     type ResourceType,
 } from "./apply";
 import { KubernetesApiError, type KubernetesClient } from "./client";
@@ -22,6 +23,9 @@ import { waitForRollout, WORKLOAD_KINDS } from "./rollout";
 
 // StatefulSets and DaemonSets have no deadline of their own; Deployments usually fail sooner.
 const ROLLOUT_TIMEOUT_MS = 10 * 60_000;
+
+// Pods get 30s to stop by default; this leaves room for longer grace periods.
+const DELETE_TIMEOUT_MS = 5 * 60_000;
 
 // Pruning one would delete its volume's data, like removing an Uncloud volume.
 const KEPT_KINDS = new Set(["PersistentVolumeClaim"]);
@@ -66,7 +70,7 @@ export async function deployToKubernetes(
     await attempt.acquire(
         objects.map(
             (object, index) =>
-                `object:${namespace}/${types[index]!.plural}/${object.metadata.name}`,
+                `object:${namespace}/${resourceKey(types[index]!)}/${object.metadata.name}`,
         ),
     );
 
@@ -86,27 +90,34 @@ export async function deployToKubernetes(
 
     await attempt.setProgress(10);
 
-    // Removed before applying, so a renamed workload never runs beside its replacement on one volume.
+    // Removed, and waited for, before applying, so a renamed workload never runs beside its
+    // replacement on one volume.
     attempt.setStep("Removing objects the manifests no longer have.");
+
     const keep = new Set(
-        objects.map((object, index) => `${types[index]!.plural}/${object.metadata.name}`),
+        objects.map((object, index) => `${resourceKey(types[index]!)}/${object.metadata.name}`),
     );
+
     const previous = previousSpec ? safeParseManifests(previousSpec) : [];
     const candidates = new Map<string, ResourceType>();
 
     for (const object of [...previous, ...objects]) {
         const type = await discover(object.apiVersion, object.kind);
 
-        if (type?.namespaced && !KEPT_KINDS.has(type.kind)) candidates.set(type.plural, type);
+        if (type?.namespaced && !KEPT_KINDS.has(type.kind)) candidates.set(resourceKey(type), type);
     }
 
     for (const type of candidates.values())
         for (const name of await labelledNames(client, type, namespace, resourceId, signal)) {
-            if (keep.has(`${type.plural}/${name}`)) continue;
+            if (keep.has(`${resourceKey(type)}/${name}`)) continue;
 
             signal.throwIfAborted();
             await log(`Removing ${type.kind}/${name}: it is no longer in the manifests.`);
-            await deleteObject(client, type, namespace, name, signal);
+
+            if (!(await deleteObject(client, type, namespace, name, DELETE_TIMEOUT_MS, signal)))
+                return fail(
+                    `${type.kind}/${name} is still shutting down after 5 minutes. Deploy again once it is gone.`,
+                );
         }
 
     attempt.setStep("Applying the manifests.");

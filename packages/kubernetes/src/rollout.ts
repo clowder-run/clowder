@@ -12,7 +12,13 @@ const workloadSchema = v.object({
     metadata: v.object({ generation: v.optional(v.number(), 0) }),
     spec: v.object({
         replicas: v.optional(v.number(), 1),
-        updateStrategy: v.optional(v.object({ type: v.optional(v.string()) }), {}),
+        updateStrategy: v.optional(
+            v.object({
+                type: v.optional(v.string()),
+                rollingUpdate: v.optional(v.object({ partition: v.optional(v.number()) })),
+            }),
+            {},
+        ),
     }),
     status: v.optional(
         v.object({
@@ -64,8 +70,16 @@ export function rolloutState(kind: string, workload: Workload): RolloutState {
     if (kind === "StatefulSet") {
         if (spec.updateStrategy.type === "OnDelete") return "ready";
 
-        return status.readyReplicas >= spec.replicas &&
-            status.updatedReplicas >= spec.replicas &&
+        if (status.readyReplicas < spec.replicas) return "progressing";
+
+        // Pods below the partition stay on the old revision on purpose.
+        const partition = spec.updateStrategy.rollingUpdate?.partition;
+
+        // The API server defaults it to 0, which leaves nothing on the old revision.
+        if (partition !== undefined && partition > 0)
+            return status.updatedReplicas >= spec.replicas - partition ? "ready" : "progressing";
+
+        return status.updatedReplicas >= spec.replicas &&
             status.currentRevision === status.updateRevision
             ? "ready"
             : "progressing";
