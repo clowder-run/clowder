@@ -204,7 +204,7 @@ describe("deploying manifests", () => {
     it("creates the namespace, applies the objects and waits for the rollout", async () => {
         const { attempt: deploy, logs } = attempt(first, resourceId);
 
-        await deployToKubernetes(deploy, client(), namespace, null);
+        await deployToKubernetes(deploy, client(), namespace);
 
         expect(logs).toContain("Deployment/web is ready.");
         expect(await kubectl("-n", namespace, "get", "service", "web", "-o", "name")).toBe(
@@ -221,12 +221,12 @@ describe("deploying manifests", () => {
     }, 180_000);
 
     it("redeploys idempotently, then prunes what the manifests dropped but keeps volumes", async () => {
-        await deployToKubernetes(attempt(first, resourceId).attempt, client(), namespace, null);
+        await deployToKubernetes(attempt(first, resourceId).attempt, client(), namespace);
 
         const renamed = busybox("app");
         const { attempt: deploy, logs } = attempt(renamed, resourceId);
 
-        await deployToKubernetes(deploy, client(), namespace, first);
+        await deployToKubernetes(deploy, client(), namespace);
 
         expect(logs).toContain("Removing Deployment/web: it is no longer in the manifests.");
         expect(logs).toContain("Removing Service/web: it is no longer in the manifests.");
@@ -242,10 +242,43 @@ describe("deploying manifests", () => {
         );
     }, 180_000);
 
+    it("prunes what a failed deploy left behind, even when no manifest names its kind", async () => {
+        const ownNamespace = projectNamespace(randomUUID());
+        const owner = randomUUID();
+        const settings = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n";
+
+        const invalidService =
+            "apiVersion: v1\nkind: Service\nmetadata:\n  name: broken\nspec:\n  ports:\n    - port: nope\n";
+
+        await deployToKubernetes(attempt(settings, owner).attempt, client(), ownNamespace);
+
+        // Applies the Deployment, then fails on the Service.
+        await expect(
+            deployToKubernetes(
+                attempt([busybox("orphan"), invalidService].join("---\n"), owner).attempt,
+                client(),
+                ownNamespace,
+            ),
+        ).rejects.toThrow("Couldn't apply Service/broken");
+        expect(await kubectl("-n", ownNamespace, "get", "deployments", "-o", "name")).toBe(
+            "deployment.apps/orphan",
+        );
+
+        const { attempt: deploy, logs } = attempt(settings, owner);
+
+        await deployToKubernetes(deploy, client(), ownNamespace);
+
+        expect(logs).toContain("Removing Deployment/orphan: it is no longer in the manifests.");
+        expect(await kubectl("-n", ownNamespace, "get", "deployments", "-o", "name")).toBe("");
+        expect(
+            await kubectl("-n", ownNamespace, "get", "configmap", "settings", "-o", "name"),
+        ).toBe("configmap/settings");
+    }, 180_000);
+
     it("refuses objects owned by another resource or created by hand", async () => {
         const other = attempt(busybox("app"), randomUUID());
 
-        await expect(deployToKubernetes(other.attempt, client(), namespace, null)).rejects.toThrow(
+        await expect(deployToKubernetes(other.attempt, client(), namespace)).rejects.toThrow(
             "Deployment/app already belongs to another resource in this project",
         );
 
@@ -256,7 +289,7 @@ describe("deploying manifests", () => {
             resourceId,
         );
 
-        await expect(deployToKubernetes(manual.attempt, client(), namespace, null)).rejects.toThrow(
+        await expect(deployToKubernetes(manual.attempt, client(), namespace)).rejects.toThrow(
             "ConfigMap/manual already exists",
         );
         expect(manual.logs.at(-1)).toContain("wasn't deployed by Clowder");
@@ -276,7 +309,7 @@ describe("deploying manifests", () => {
     ])("rejects %s before applying anything", async (_, spec, message) => {
         const { attempt: deploy } = attempt(spec, randomUUID());
 
-        const error = await deployToKubernetes(deploy, client(), namespace, null).catch(
+        const error = await deployToKubernetes(deploy, client(), namespace).catch(
             (caught: Error) => caught,
         );
 
@@ -292,7 +325,7 @@ describe("deploying manifests", () => {
         const { attempt: deploy } = attempt(broken, randomUUID());
 
         await expect(
-            deployToKubernetes(deploy, client(), projectNamespace(randomUUID()), null),
+            deployToKubernetes(deploy, client(), projectNamespace(randomUUID())),
         ).rejects.toThrow(
             /Deployment\/broken didn't roll out: broken-.*(ErrImagePull|ImagePullBackOff)/u,
         );

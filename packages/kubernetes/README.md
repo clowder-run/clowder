@@ -20,7 +20,7 @@ Server-side only: the ServiceAccount token can change the whole cluster.
 
 ## Deploying (`deploy.ts`)
 
-`deployToKubernetes(attempt, client, namespace, previousSpec)` takes the same `DeploymentAttempt`
+`deployToKubernetes(attempt, client, namespace)` takes the same `DeploymentAttempt`
 as the Uncloud deploy:
 
 1. **Check:** `parseManifests` (multi-document YAML; no lists, `generateName` or duplicates), then
@@ -29,8 +29,11 @@ as the Uncloud deploy:
    work, and rejects unknown and cluster-scoped kinds before anything is applied.
 2. **Own:** takes `object:<ns>/<plural>/<name>` locks, creates the namespace, and refuses objects
    that belong to another resource or weren't made by Clowder.
-3. **Prune:** deletes this resource's labelled objects that the manifests no longer have, for every
-   kind in the previous or new manifests. PersistentVolumeClaims are kept, like Uncloud volumes.
+3. **Prune:** deletes this resource's labelled objects that the manifests no longer have, across
+   every kind the cluster serves, so whatever a failed deploy left behind is found too. Objects
+   another object owns (a Deployment's ReplicaSets and pods) are skipped. Each deletion is in the
+   foreground and waited for, so old pods have stopped before their replacement starts.
+   PersistentVolumeClaims are kept, like Uncloud volumes.
 4. **Apply:** server-side apply with field manager `clowder` (`force=true`, so hand edits are
    taken back).
 5. **Roll out:** polls Deployments, StatefulSets and DaemonSets until ready (`kubectl rollout status`

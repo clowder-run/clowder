@@ -6,6 +6,7 @@ import {
     discovery,
     ensureNamespace,
     labelledNames,
+    prunableTypes,
     resolveTypes,
     resourceKey,
     type ResourceType,
@@ -33,13 +34,11 @@ const KEPT_KINDS = new Set(["PersistentVolumeClaim"]);
 /**
  * Deploys a resource's manifests into `namespace`: removes the objects it no longer has, applies
  * the rest with server-side apply, then waits for its workloads to roll out.
- * `previousSpec` is the last deployed manifests, so kinds the new ones dropped are pruned too.
  */
 export async function deployToKubernetes(
     attempt: DeploymentAttempt,
     client: KubernetesClient,
     namespace: string,
-    previousSpec: string | null,
 ) {
     const { resourceId, signal, log } = attempt;
 
@@ -98,17 +97,20 @@ export async function deployToKubernetes(
         objects.map((object, index) => `${resourceKey(types[index]!)}/${object.metadata.name}`),
     );
 
-    const previous = previousSpec ? safeParseManifests(previousSpec) : [];
-    const candidates = new Map<string, ResourceType>();
+    // Every kind, not just those the manifests name: a failed deploy may have left any of them.
+    const prunable = (await prunableTypes(client, signal)).filter(
+        (type) => !KEPT_KINDS.has(type.kind),
+    );
 
-    for (const object of [...previous, ...objects]) {
-        const type = await discover(object.apiVersion, object.kind);
+    const found = await Promise.all(
+        prunable.map(async (type) => ({
+            type,
+            names: await labelledNames(client, type, namespace, resourceId, signal),
+        })),
+    );
 
-        if (type?.namespaced && !KEPT_KINDS.has(type.kind)) candidates.set(resourceKey(type), type);
-    }
-
-    for (const type of candidates.values())
-        for (const name of await labelledNames(client, type, namespace, resourceId, signal)) {
+    for (const { type, names } of found)
+        for (const name of names) {
             if (keep.has(`${resourceKey(type)}/${name}`)) continue;
 
             signal.throwIfAborted();
@@ -166,14 +168,5 @@ export async function deployToKubernetes(
 
         await log(`${objectName(object)} is ready.`);
         await attempt.setProgress(40 + Math.round((55 * (index + 1)) / workloads.length));
-    }
-}
-
-// The previous manifests deployed once, so they parse; if not, prune only what the new ones name.
-function safeParseManifests(spec: string) {
-    try {
-        return parseManifests(spec);
-    } catch {
-        return [];
     }
 }

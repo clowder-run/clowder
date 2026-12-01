@@ -12,13 +12,27 @@ import {
 const FIELD_MANAGER = "clowder";
 
 const resourceListSchema = v.object({
-    resources: v.array(v.object({ name: v.string(), kind: v.string(), namespaced: v.boolean() })),
+    resources: v.array(
+        v.object({
+            name: v.string(),
+            kind: v.string(),
+            namespaced: v.boolean(),
+            verbs: v.optional(v.array(v.string()), []),
+        }),
+    ),
+});
+
+const groupListSchema = v.object({
+    groups: v.array(v.object({ preferredVersion: v.object({ groupVersion: v.string() }) })),
 });
 
 const listSchema = v.object({
     items: v.array(
         v.object({
-            metadata: v.object({ name: v.string() }),
+            metadata: v.object({
+                name: v.string(),
+                ownerReferences: v.optional(v.array(v.unknown()), []),
+            }),
         }),
     ),
 });
@@ -90,9 +104,13 @@ export function resourcePath(type: ResourceType, namespace: string, name?: strin
     return name ? `${collection}/${encodeURIComponent(name)}` : collection;
 }
 
-/** Each object's type; unknown and cluster-scoped kinds are rejected before anything is applied. */
+/**
+ * Each object's type; unknown and cluster-scoped kinds, and one object written twice under
+ * different versions of its API, are rejected before anything is applied.
+ */
 export async function resolveTypes(discover: Discovery, objects: KubernetesObject[]) {
     const types: ResourceType[] = [];
+    const seen = new Set<string>();
 
     for (const object of objects) {
         const type = await discover(object.apiVersion, object.kind);
@@ -107,10 +125,56 @@ export async function resolveTypes(discover: Discovery, objects: KubernetesObjec
                 `${objectName(object)} is cluster-scoped; Clowder only deploys objects inside the project's namespace.`,
             );
 
+        const key = `${resourceKey(type)}/${object.metadata.name}`;
+
+        if (seen.has(key)) throw new ManifestError(`${objectName(object)} is defined twice.`);
+        seen.add(key);
         types.push(type);
     }
 
     return types;
+}
+
+/**
+ * Every namespaced kind the cluster serves that can be listed and deleted, in each API group's
+ * preferred version. Pruning looks through all of them, so objects a failed deploy created are
+ * found even when no manifest names their kind any more.
+ */
+export async function prunableTypes(client: KubernetesClient, signal?: AbortSignal) {
+    const { groups } = await client.json(groupListSchema, "GET", "/apis", { signal });
+    const versions = ["v1", ...groups.map((group) => group.preferredVersion.groupVersion)];
+
+    const lists = await Promise.all(
+        versions.map((apiVersion) =>
+            client
+                .json(resourceListSchema, "GET", groupPath(apiVersion), { signal })
+                .then(({ resources }) =>
+                    resources.flatMap((resource): ResourceType[] =>
+                        resource.namespaced &&
+                        !resource.name.includes("/") &&
+                        resource.verbs.includes("list") &&
+                        resource.verbs.includes("delete")
+                            ? [
+                                  {
+                                      apiVersion,
+                                      kind: resource.kind,
+                                      plural: resource.name,
+                                      namespaced: true,
+                                  },
+                              ]
+                            : [],
+                    ),
+                )
+                .catch((error: Error) => {
+                    // An aggregated API that is down (often metrics.k8s.io) can't hold our objects now.
+                    if (error instanceof KubernetesApiError) return [];
+
+                    throw error;
+                }),
+        ),
+    );
+
+    return lists.flat();
 }
 
 /** Creates the project's namespace, or leaves it as it is. */
@@ -185,7 +249,10 @@ export async function applyObject(
     );
 }
 
-/** Names of a resource's objects of one type that the cluster still has. */
+/**
+ * Names of a resource's objects of one type that the cluster still has. Objects another object
+ * owns, like a Deployment's ReplicaSets and pods, inherit the label but aren't counted.
+ */
 export async function labelledNames(
     client: KubernetesClient,
     type: ResourceType,
@@ -203,10 +270,14 @@ export async function labelledNames(
             { signal },
         );
 
-        return items.map((item) => item.metadata.name);
+        return items.flatMap((item) =>
+            item.metadata.ownerReferences.length === 0 ? [item.metadata.name] : [],
+        );
     } catch (error) {
-        // The namespace or the kind's CRD is gone, so there's nothing left of this type.
-        if (error instanceof KubernetesApiError && error.status === 404) return [];
+        // The namespace or the kind's CRD is gone, or the token can't list (so couldn't have
+        // created) this kind: there's nothing of this resource to find.
+        if (error instanceof KubernetesApiError && (error.status === 404 || error.status === 403))
+            return [];
 
         throw error;
     }

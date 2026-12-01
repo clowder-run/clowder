@@ -5,7 +5,7 @@ import {
     prepareObjects,
     projectNamespace,
 } from "../../packages/kubernetes/src/manifests";
-import { resourceKey } from "../../packages/kubernetes/src/apply";
+import { resolveTypes, resourceKey } from "../../packages/kubernetes/src/apply";
 import { podProblems } from "../../packages/kubernetes/src/pods";
 import { rolloutState } from "../../packages/kubernetes/src/rollout";
 
@@ -317,5 +317,26 @@ describe("resourceKey", () => {
             resourceKey(type("alpha.example.com/v2", "widgets")),
         );
         expect(resourceKey(type("v1", "services"))).toBe("/services");
+    });
+});
+
+describe("resolveTypes", () => {
+    it("rejects one object written under two versions of its API", async () => {
+        const widget = (version: string) =>
+            `apiVersion: example.com/${version}\nkind: Widget\nmetadata:\n  name: main\n`;
+
+        const objects = parseManifests(`${widget("v1")}---\n${widget("v2")}`);
+
+        // Both versions are served, and they are the same objects underneath.
+        const discover = async (apiVersion: string, kind: string) => ({
+            apiVersion,
+            kind,
+            plural: "widgets",
+            namespaced: true,
+        });
+
+        await expect(resolveTypes(discover, objects)).rejects.toThrow(
+            new ManifestError("Widget/main is defined twice."),
+        );
     });
 });
