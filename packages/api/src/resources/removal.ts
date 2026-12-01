@@ -115,7 +115,8 @@ async function existingVolumes(uc: UcClient, names: string[]) {
 
 /** Deletes the objects each resource put on a Kubernetes cluster, before its row goes. */
 async function removeKubernetesObjects(tx: Transaction, clusterId: string, removed: Resource[]) {
-    // Resources that never had a deploy have nothing on the cluster, so drafts go while it's down.
+    // Every resource is cleaned up, since deployment history can be deleted. Only when none has a
+    // published spec or a recorded attempt may an unreachable cluster be skipped, so drafts still go.
     const attempted = await tx
         .selectDistinct({ resourceId: deployments.resourceId })
         .from(deployments)
@@ -129,25 +130,28 @@ async function removeKubernetesObjects(tx: Transaction, clusterId: string, remov
             ),
         );
 
-    const deployed = new Set(attempted.map((row) => row.resourceId));
+    const recorded = new Set(attempted.map((row) => row.resourceId));
 
-    const targets = removed.flatMap((resource) =>
-        deployed.has(resource.id)
-            ? [{ namespace: projectNamespace(resource.projectId), resourceId: resource.id }]
-            : [],
-    );
-
-    if (!targets.length) return;
+    const required = removed.some((resource) => resource.spec?.trim() || recorded.has(resource.id));
 
     const credentials = await kubernetesCredentials(tx, clusterId);
 
-    if (!credentials) throw new Error("The Kubernetes cluster has no credentials.");
+    if (!credentials) {
+        if (required) throw new Error("The Kubernetes cluster has no credentials.");
+
+        return;
+    }
 
     await removeFromKubernetes(
         kubernetesClient(credentials),
-        targets,
+        removed.map((resource) => ({
+            namespace: projectNamespace(resource.projectId),
+            resourceId: resource.id,
+        })),
         AbortSignal.timeout(60_000),
     ).catch((error) => {
+        if (!required) return;
+
         const reason = error instanceof Error ? error.message : "the API server did not respond";
 
         throw new ORPCError("BAD_GATEWAY", {

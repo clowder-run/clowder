@@ -555,5 +555,17 @@ describe("Kubernetes clusters in the API", () => {
 
         // Deployed manifests become the resource's spec, which the canvas reads too.
         await call(resourcesRouter.getProjectGraph, { projectId }, { context });
+
+        // Deleting the deploy's history doesn't leave its workloads behind when the resource goes.
+        await db.$client.query("DELETE FROM deployments WHERE resource_id = $1", [resource!.id]);
+        await call(
+            resourcesRouter.deleteResource,
+            { projectId, resourceIds: [resource!.id] },
+            { context },
+        );
+
+        expect(
+            await kubectl("-n", projectNamespace(projectId), "get", "services", "-o", "name"),
+        ).toBe("");
     }, 180_000);
 });
