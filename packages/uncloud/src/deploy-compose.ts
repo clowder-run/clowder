@@ -1,15 +1,8 @@
+import { DeploymentError, type DeploymentLogger } from "@clowder/db/deployments";
 import { stripVTControlCharacters } from "node:util";
 import { type DeployComposeEvent, encodeComposeFile, UcApiError, type UcClient } from "./index";
 import { isBoolean, isNumber, isObject, isString } from "./guards";
 import { parse } from "yaml";
-
-export class DeploymentError extends Error {}
-
-export type DeploymentLogger = (
-    text: string,
-    level: "info" | "debug" | "error",
-    event: string,
-) => Promise<void>;
 
 // Values under these keys are credentials, e.g. a template's `POSTGRES_PASSWORD: {{ 32 }}`.
 // Others (`NODE_ENV=production`, `REPLICAS=2`, ports, image tags) stay readable in logs.

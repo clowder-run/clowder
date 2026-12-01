@@ -1,0 +1,1 @@
+ALTER TABLE "clusters" ADD COLUMN "kind" text DEFAULT 'uncloud' NOT NULL;

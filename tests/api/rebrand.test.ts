@@ -1,5 +1,5 @@
 import { createDb } from "@clowder/db";
-import { usesLegacyNames } from "@clowder/workflows/deploy-resource";
+import { usesLegacyNames } from "@clowder/uncloud/deploy";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
