@@ -30,6 +30,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import * as v from "valibot";
 import { organizationProcedure, requireAuth, resourceReadMiddleware, uncloudOnly } from "../..";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
+import { describePod, resourcePods } from "@clowder/kubernetes/pods";
 import { cancellableStream } from "../../stream";
 import {
     kubernetesLogEvents,
@@ -864,6 +865,21 @@ export const resourceLogsRouter = {
                     message: "Unable to inspect deployed log services. Check sidecar connectivity.",
                 });
             }
+        },
+    ),
+
+    /** The resource's pods as `kubectl describe pod` prints them. */
+    describePods: logProcedure.handler(
+        async ({ context: { db, logCluster, clusterId, resource }, signal }) => {
+            if (logCluster)
+                throw new ORPCError("PRECONDITION_FAILED", {
+                    message: "Only resources on Kubernetes clusters have pods.",
+                });
+
+            const { client, namespace } = await kubernetesLogTarget(db, clusterId, resource);
+            const pods = await resourcePods(client, namespace, resource.id, bounded(signal));
+
+            return pods.map((pod) => ({ name: pod.metadata.name, description: describePod(pod) }));
         },
     ),
 

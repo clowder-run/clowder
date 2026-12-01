@@ -85,7 +85,12 @@ export function imageManifests(
             },
         };
 
-    return [deployment, service, httpRoute]
-        .flatMap((object) => (object ? [YAML.stringify(object)] : []))
-        .join("---\n");
+    return (
+        [deployment, service, httpRoute]
+            // Without aliasDuplicateObjects the shared `labels` would come out as `&a1` / `*a1`.
+            .flatMap((object) =>
+                object ? [YAML.stringify(object, { aliasDuplicateObjects: false })] : [],
+            )
+            .join("---\n")
+    );
 }

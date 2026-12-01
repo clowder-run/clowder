@@ -6,7 +6,8 @@ import {
     projectNamespace,
 } from "../../packages/kubernetes/src/manifests";
 import { resolveTypes, resourceKey } from "../../packages/kubernetes/src/apply";
-import { podProblems } from "../../packages/kubernetes/src/pods";
+import { kubernetesDistribution } from "../../packages/kubernetes/src/check";
+import { describePod, podProblems } from "../../packages/kubernetes/src/pods";
 import { rolloutState } from "../../packages/kubernetes/src/rollout";
 
 const deployment = `apiVersion: apps/v1
@@ -340,5 +341,81 @@ describe("resolveTypes", () => {
         await expect(resolveTypes(discover, objects)).rejects.toThrow(
             new ManifestError("Widget/main is defined twice."),
         );
+    });
+});
+
+describe("describePod", () => {
+    it("prints a pod like kubectl describe, with each container's state", () => {
+        const text = describePod({
+            metadata: {
+                name: "web-1",
+                namespace: "clowder-p",
+                labels: { app: "web", tier: "front" },
+            },
+            spec: {
+                nodeName: "k3s",
+                containers: [
+                    {
+                        name: "web",
+                        image: "nginx:alpine",
+                        ports: [{ containerPort: 80 }],
+                        resources: { limits: { memory: "128Mi" } },
+                    },
+                ],
+            },
+            status: {
+                phase: "Running",
+                podIP: "10.42.0.9",
+                hostIP: "172.18.0.2",
+                conditions: [{ type: "Ready", status: "True" }],
+                containerStatuses: [
+                    {
+                        name: "web",
+                        ready: true,
+                        restartCount: 2,
+                        state: { running: { startedAt: "2026-12-01T15:00:00Z" } },
+                        lastState: { terminated: { reason: "OOMKilled", exitCode: 137 } },
+                    },
+                ],
+            },
+        });
+
+        expect(text).toBe(
+            [
+                "Name:               web-1",
+                "Namespace:          clowder-p",
+                "Node:               k3s/172.18.0.2",
+                "Labels:             app=web",
+                "                    tier=front",
+                "Status:             Running",
+                "IP:                 10.42.0.9",
+                "Containers:",
+                "  web:",
+                "    Image:          nginx:alpine",
+                "    Ports:          80/TCP",
+                "    State:          Running",
+                "      Started:      2026-12-01T15:00:00Z",
+                "    Last State:     Terminated",
+                "      Reason:       OOMKilled",
+                "      Exit Code:    137",
+                "    Ready:          True",
+                "    Restart Count:  2",
+                "    Limits:",
+                "      memory:       128Mi",
+                "Conditions:",
+                "  Type   Status",
+                "  Ready  True",
+            ].join("\n"),
+        );
+    });
+});
+
+describe("kubernetesDistribution", () => {
+    it("tells distributions apart by their version suffix", () => {
+        expect(kubernetesDistribution("v1.31.2+k3s1")).toBe("k3s");
+        expect(kubernetesDistribution("v1.31.4+rke2r1")).toBe("rke2");
+        expect(kubernetesDistribution("v1.30.5-gke.1014001")).toBe("gke");
+        expect(kubernetesDistribution("v1.30.4-eks-a737599")).toBe("eks");
+        expect(kubernetesDistribution("v1.30.6")).toBe("kubernetes");
     });
 });

@@ -47,21 +47,38 @@ async function getClusterDiagnostics(cluster: SidecarColumns) {
     }
 }
 
-/** A Kubernetes cluster's health in the sidecar's diagnostics shape: degraded while the token lacks access. */
+/** A Kubernetes cluster's health in the sidecar's diagnostics shape (degraded while the token lacks access), plus what its overview shows. */
 async function kubernetesHealth(db: Database, clusterId: string, signal: AbortSignal) {
     const credentials = await kubernetesCredentials(db, clusterId);
 
     if (!credentials) return null;
 
-    const { missing } = await checkCluster(kubernetesClient(credentials), signal);
+    const { missing, version, distribution, gatewayApi } = await checkCluster(
+        kubernetesClient(credentials),
+        signal,
+    );
+
+    // Clusters added before detection, or upgraded to another distribution, catch up here.
+    await db
+        .update(kubernetesClusters)
+        .set({ distribution })
+        .where(
+            and(
+                eq(kubernetesClusters.clusterId, clusterId),
+                sql`${kubernetesClusters.distribution} is distinct from ${distribution}`,
+            ),
+        );
 
     return {
-        status: missing.length ? ("degraded" as const) : ("healthy" as const),
-        issues: missing.map((access) => `The token can't ${access}.`),
-        links: [],
-        machines: [],
-        versionDrift: false,
-    } satisfies ClusterDiagnostics;
+        diagnostics: {
+            status: missing.length ? ("degraded" as const) : ("healthy" as const),
+            issues: missing.map((access) => `The token can't ${access}.`),
+            links: [],
+            machines: [],
+            versionDrift: false,
+        } satisfies ClusterDiagnostics,
+        overview: { server: credentials.server, version, distribution, gatewayApi },
+    };
 }
 
 export const clusterRouter = {
@@ -109,6 +126,7 @@ export const clusterRouter = {
                     name: clusters.name,
                     organizationId: clusters.organizationId,
                     kind: clusters.kind,
+                    distribution: kubernetesClusters.distribution,
                     initializedAt: clusters.initializedAt,
                     createdAt: clusters.createdAt,
                     updatedAt: clusters.updatedAt,
@@ -120,9 +138,10 @@ export const clusterRouter = {
                 })
                 .from(clusters)
                 .leftJoin(projects, eq(projects.clusterId, clusters.id))
+                .leftJoin(kubernetesClusters, eq(kubernetesClusters.clusterId, clusters.id))
                 .where(conditions)
-                // The primary key determines every other cluster column.
-                .groupBy(clusters.id)
+                // The primary keys determine every other column.
+                .groupBy(clusters.id, kubernetesClusters.clusterId)
                 .orderBy(asc(clusters.createdAt))
                 .limit(limit)
                 .offset(offset);
@@ -224,13 +243,18 @@ export const clusterRouter = {
                 ...item
             } = cluster;
 
+            const kubernetes =
+                item.kind === "kubernetes"
+                    ? await kubernetesHealth(db, cluster.id, AbortSignal.timeout(10_000)).catch(
+                          () => null,
+                      )
+                    : null;
+
             // A cluster still being set up has no sidecar to ask yet.
             const diagnostics = provisioning
                 ? null
                 : item.kind === "kubernetes"
-                  ? await kubernetesHealth(db, cluster.id, AbortSignal.timeout(10_000)).catch(
-                        () => null,
-                    )
+                  ? (kubernetes?.diagnostics ?? null)
                   : await getClusterDiagnostics({ sidecarUrl, sidecarToken, sidecarCertificate });
 
             const [internalProject] = await db
@@ -247,6 +271,7 @@ export const clusterRouter = {
                     ? scrapeIntervalOf(initializationConfiguration)
                     : null,
                 diagnostics,
+                kubernetes: kubernetes?.overview ?? null,
                 // shortcut: always true since roles were removed; drop it once the cluster page stops reading it.
                 canInitialize: true,
                 internalProjectId: internalProject?.id ?? null,
@@ -351,7 +376,11 @@ export const clusterRouter = {
                         updatedAt: clusters.updatedAt,
                     });
 
-                await tx.insert(kubernetesClusters).values({ clusterId: id, ...credentials });
+                await tx.insert(kubernetesClusters).values({
+                    clusterId: id,
+                    ...credentials,
+                    distribution: check.distribution,
+                });
 
                 return row!;
             });
@@ -359,6 +388,7 @@ export const clusterRouter = {
             return {
                 ...cluster,
                 projectCount: 0,
+                distribution: check.distribution,
                 version: check.version,
                 gatewayApi: check.gatewayApi,
             };
@@ -507,7 +537,9 @@ export const clusterRouter = {
 
             try {
                 if (cluster.kind === "kubernetes")
-                    return await kubernetesHealth(db, input.clusterId, timeout);
+                    return (
+                        (await kubernetesHealth(db, input.clusterId, timeout))?.diagnostics ?? null
+                    );
 
                 return await unwrap(
                     uncloudClient(cluster).GET("/api/v1/cluster/diagnostics", { signal: timeout }),

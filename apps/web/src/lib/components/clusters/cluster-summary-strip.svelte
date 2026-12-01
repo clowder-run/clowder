@@ -1,4 +1,5 @@
 <script lang="ts">
+    import ClusterStatStrip from "./cluster-stat-strip.svelte";
     import CircleAlert from "phosphor-svelte/lib/WarningCircleIcon";
     import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
     import Network from "phosphor-svelte/lib/TreeStructureIcon";
@@ -59,21 +60,4 @@
     ]);
 </script>
 
-<div
-    class="grid overflow-hidden rounded-xl border border-border bg-border grid-cols-2 md:grid-cols-4"
->
-    {#each stats as stat (stat.label)}
-        <div class="bg-card p-4">
-            <div
-                class="flex items-center gap-2 text-muted-foreground"
-            >
-                <stat.icon class="size-4" aria-hidden="true" />
-                <span class="text-sm">{stat.label}</span>
-            </div>
-            <p class="mt-3 text-2xl font-semibold">{stat.value}</p>
-            <p class="mt-1 text-xs text-muted-foreground">
-                {stat.hint}
-            </p>
-        </div>
-    {/each}
-</div>
+<ClusterStatStrip {stats} />

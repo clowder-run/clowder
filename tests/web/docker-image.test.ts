@@ -36,6 +36,8 @@ describe("imageManifests", () => {
         });
 
         expect(kinds(text)).toEqual(["Deployment", "Service", "HTTPRoute"]);
+        // Plain labels, not YAML anchors and aliases.
+        expect(text).not.toMatch(/[&*]a1/u);
 
         const route = parseAllDocuments(text)[2]?.toJS();
 

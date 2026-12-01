@@ -189,6 +189,7 @@
             systemVariables: parseAsBoolean,
             formatted: parseAsBoolean,
             limitDialog: parseAsBoolean,
+            pods: parseAsBoolean,
             paused: parseAsBoolean,
             metricsLayout: parseAsString,
             rangeOpen: parseAsBoolean,

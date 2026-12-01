@@ -98,6 +98,10 @@ test("a Kubernetes cluster is connected in a dialog, runs an image and streams i
 
     const [cluster] = await sql<{ id: string }>("SELECT id FROM clusters WHERE name = $1", [name]);
 
+    // Its overview shows what the API server reports; this k3s has no Gateway API.
+    await page.goto(`/clusters/${cluster!.id}`);
+    await expect(page.getByText("Missing", { exact: true })).toBeVisible();
+
     const project = await rpc(page, "projects/createProject", {
         name: `Kubernetes project ${Date.now()}`,
         clusterId: cluster!.id,
@@ -125,7 +129,35 @@ test("a Kubernetes cluster is connected in a dialog, runs an image and streams i
 
     await page.goto(resourcePath(project.id!, resource!.id));
     await expect(page.getByRole("tab", { name: "Manifests" })).toBeVisible();
-    await expect(page.getByRole("tab", { name: "Variables" })).toHaveCount(0);
+
+    // Variables edit the container's env in the manifests.
+    await page.getByRole("tab", { name: "Variables" }).click();
+    await page.getByRole("button", { name: "New Variable" }).click();
+
+    const variable = dialog(page);
+    await variable.getByLabel("Name").fill("WHOAMI_NAME");
+    await variable.getByLabel("Value").fill("clowder");
+    await variable.getByRole("button", { name: "Add" }).click();
+    await expect(variable).toHaveCount(0);
+    await expect(page.getByText("WHOAMI_NAME")).toBeVisible();
+
+    const [edited] = await sql<{ draft_spec: string }>(
+        "SELECT draft_spec FROM resources WHERE id = $1",
+        [resource!.id],
+    );
+
+    expect(edited?.draft_spec).toMatch(/- name: WHOAMI_NAME\n\s+value: clowder/u);
+
+    // Settings add a PersistentVolumeClaim and mount it.
+    await page.getByRole("tab", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Volume", exact: true }).click();
+
+    const volume = dialog(page);
+    await volume.getByLabel("Name").fill("data");
+    await volume.getByLabel("Mount path").fill("/data");
+    await volume.getByRole("button", { name: "Add Volume" }).click();
+    await expect(volume).toHaveCount(0);
+    await expect(page.getByText("/data", { exact: true })).toBeVisible();
 
     await deployButton(page).click();
     await expect
@@ -144,6 +176,9 @@ test("a Kubernetes cluster is connected in a dialog, runs an image and streams i
     expect(
         await kubectl("-n", `clowder-${project.id}`, "get", "deployment,service", "-o", "name"),
     ).toBe("deployment.apps/whoami\nservice/whoami");
+    expect(await kubectl("-n", `clowder-${project.id}`, "get", "pvc", "data", "-o", "name")).toBe(
+        "persistentvolumeclaim/data",
+    );
 
     // The panel's logs follow the pod live.
     await page.goto(resourcePath(project.id!, resource!.id, "logs"));

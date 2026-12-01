@@ -8,6 +8,7 @@
     import ClusterDomainDialog from "$lib/components/clusters/cluster-domain-dialog.svelte";
     import ClusterMachinesTable from "$lib/components/clusters/cluster-machines-table.svelte";
     import ClusterMonitoringCard from "$lib/components/clusters/cluster-monitoring-card.svelte";
+    import ClusterStatStrip from "$lib/components/clusters/cluster-stat-strip.svelte";
     import ClusterSummaryStrip from "$lib/components/clusters/cluster-summary-strip.svelte";
     import InitializeClusterDialog from "$lib/components/clusters/initialize-cluster-dialog.svelte";
     import RemoveMachineDialog from "$lib/components/clusters/remove-machine-dialog.svelte";
@@ -39,6 +40,10 @@
     import Check from "phosphor-svelte/lib/CheckIcon";
     import CircleAlert from "phosphor-svelte/lib/WarningCircleIcon";
     import CircleCheck from "phosphor-svelte/lib/CheckCircleIcon";
+    import Folder from "phosphor-svelte/lib/FolderIcon";
+    import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
+    import Globe from "phosphor-svelte/lib/GlobeIcon";
+    import Signpost from "phosphor-svelte/lib/SignpostIcon";
     import Server from "phosphor-svelte/lib/HardDrivesIcon";
     import {
         createMutation,
@@ -89,6 +94,42 @@
 
     // Kubernetes clusters have no sidecar: no machines, Caddy, domain or monitoring to show.
     const kubernetes = $derived(cluster?.kind === "kubernetes");
+
+    const kubernetesStats = $derived(
+        cluster?.kubernetes
+            ? [
+                  {
+                      label: "API server",
+                      icon: Globe,
+                      value: new URL(cluster.kubernetes.server).host,
+                      hint: "Reached with the ServiceAccount token",
+                  },
+                  {
+                      label: "Version",
+                      icon: GitBranch,
+                      value: cluster.kubernetes.version,
+                      hint: "Reported by the API server",
+                  },
+                  {
+                      label: "Gateway API",
+                      icon: Signpost,
+                      value: cluster.kubernetes.gatewayApi
+                          ? "Installed"
+                          : "Missing",
+                      hint: cluster.kubernetes.gatewayApi
+                          ? "HTTPRoutes can be applied"
+                          : "HTTPRoutes won't apply until it's installed",
+                      warning: !cluster.kubernetes.gatewayApi,
+                  },
+                  {
+                      label: "Projects",
+                      icon: Folder,
+                      value: String(cluster.projectCount),
+                      hint: "Deployed to this cluster",
+                  },
+              ]
+            : [],
+    );
 
     const isHealthy = $derived(diagnostics?.status === "healthy");
 
@@ -391,6 +432,9 @@
         </Empty>
     {:else}
         {#if kubernetes}
+            {#if kubernetesStats.length > 0}
+                <ClusterStatStrip stats={kubernetesStats} />
+            {/if}
             {#if diagnostics && issues.length > 0}
                 <Alert variant="warning">
                     <CircleAlert aria-hidden="true" />

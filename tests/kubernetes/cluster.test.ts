@@ -156,6 +156,7 @@ describe("cluster check", () => {
         const check = await checkCluster(kubernetesClient(credentials));
 
         expect(check.version).toContain("k3s");
+        expect(check.distribution).toBe("k3s");
         expect(check.missing).toEqual([]);
         expect(check.gatewayApi).toBe(false);
     });
@@ -475,7 +476,11 @@ describe("Kubernetes clusters in the API", () => {
 
         const cluster = await call(clusterRouter.createKubernetesCluster, input, { context });
 
-        expect(cluster).toMatchObject({ kind: "kubernetes", gatewayApi: false });
+        expect(cluster).toMatchObject({
+            kind: "kubernetes",
+            distribution: "k3s",
+            gatewayApi: false,
+        });
 
         const { rows } = await db.$client.query<{ token: string }>(
             "SELECT token FROM kubernetes_clusters WHERE cluster_id = $1",
