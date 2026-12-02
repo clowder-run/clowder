@@ -170,12 +170,6 @@ export async function runtimeContainers(
 
             if (workloads.length === 0) return [];
 
-            const running = pods.flatMap((pod) =>
-                pod.metadata.labels?.[RESOURCE_LABEL] === id
-                    ? podContainers(pod, workloadOf(pod.metadata.name, workloads))
-                    : [],
-            );
-
             const placeholders = lists.flatMap(({ items }, index) => {
                 const { kind } = SCALABLE[index]!;
 
@@ -188,6 +182,22 @@ export async function runtimeContainers(
                         ? [workloadPlaceholder(kind, metadata.name, stopped)]
                         : [];
                 });
+            });
+
+            const stopped = new Set(
+                placeholders.flatMap(({ container }) =>
+                    container.State.Status === "exited" ? [container.Name] : [],
+                ),
+            );
+
+            // A stopped workload's pods are going away, but right after a Stop the controller may
+            // not have marked them yet; shown, they'd make the card read "Unhealthy".
+            const running = pods.flatMap((pod) => {
+                const service = workloadOf(pod.metadata.name, workloads);
+
+                return pod.metadata.labels?.[RESOURCE_LABEL] === id && !stopped.has(service)
+                    ? podContainers(pod, service)
+                    : [];
             });
 
             const stopBlocked = stopBlocker(objects);

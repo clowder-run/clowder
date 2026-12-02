@@ -206,14 +206,14 @@ describe("Kubernetes containers", () => {
         expect(
             containers.map(({ service, container }) => [service, containerInfo(container).status]),
         ).toEqual([
-            ["web", "restarting"],
+            // The crashing `web` pod is left out: its Deployment was just stopped.
             ["web", "exited"],
             ["db", "exited"],
             ["backup", "running"],
         ]);
-        expect(containerInfo(containers[3]!.container).health).toBe("scheduled");
+        expect(containerInfo(containers[2]!.container).health).toBe("scheduled");
         expect(allExited(containers)).toBe(false);
-        expect(allExited(containers.slice(1, 3))).toBe(true);
+        expect(allExited(containers.slice(0, 2))).toBe(true);
         expect(containers.every((item) => item.stopBlocked === undefined)).toBe(true);
 
         // Nothing of a resource without workloads can be offline, so it's left out.
