@@ -26,7 +26,11 @@ import { watchGitSources } from "../../packages/api/src/git/watch";
 import { gitWebhookSecret, receiveGitWebhook } from "../../packages/api/src/git/webhook";
 import { connectionsRouter } from "../../packages/api/src/routers/connections";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
-import { resolveComposePath } from "../../packages/api/src/routers/resources/git";
+import {
+    assertPushable,
+    resolveComposePath,
+    resolveManifestsPath,
+} from "../../packages/api/src/routers/resources/git";
 import * as runtime from "@clowder/workflows/runtime";
 import { insertUserWithOrganization } from "../users";
 
@@ -101,6 +105,45 @@ describe("Compose Git directory resolution", () => {
             );
         },
     );
+});
+
+describe("Kubernetes manifests Git resolution", () => {
+    const files = ["README.md", ".pre-commit-config.yaml", "app.yaml", "k8s/a.yml", "k8s/x/b.yaml"];
+
+    it("resolves a YAML file, or a directory holding some", () => {
+        expect(resolveManifestsPath("app.yaml", files)).toBe("app.yaml");
+        expect(resolveManifestsPath("k8s/", files)).toBe("k8s");
+        expect(resolveManifestsPath("k8s/x", files)).toBe("k8s/x");
+        expect(resolveManifestsPath(".", files)).toBe(".");
+    });
+
+    it("names the expected files when there are none", () => {
+        // Dotfiles and subdirectories don't count, and a file must be YAML.
+        for (const [path, list] of [
+            [".", [".pre-commit-config.yaml", "k8s/a.yml"]],
+            ["README.md", files],
+            ["missing", files],
+        ] as const)
+            expect(() => resolveManifestsPath(path, [...list])).toThrow(
+                expect.objectContaining({
+                    code: "NOT_FOUND",
+                    message: expect.stringContaining(".yaml or .yml"),
+                }),
+            );
+
+        expect(() => resolveManifestsPath("../k8s", files)).toThrow(
+            expect.objectContaining({ code: "BAD_REQUEST" }),
+        );
+    });
+
+    it("refuses to push edits to manifests read from a directory", () => {
+        expect(() => assertPushable("manifests", "k8s")).toThrow(
+            expect.objectContaining({ code: "BAD_REQUEST" }),
+        );
+        expect(() => assertPushable("manifests", ".")).toThrow();
+        expect(() => assertPushable("manifests", "k8s/app.yaml")).not.toThrow();
+        expect(() => assertPushable("compose", "compose")).not.toThrow();
+    });
 });
 
 // Each suite gets its own database inside the shared test container.

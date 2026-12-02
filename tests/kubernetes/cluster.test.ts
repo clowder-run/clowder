@@ -835,4 +835,107 @@ describe("Kubernetes clusters in the API", () => {
             ),
         ).toBe("");
     }, 300_000);
+
+    it("deploys the PostgreSQL template, which another resource reaches through references", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "data", clusterId: cluster!.id },
+            { context },
+        );
+
+        const projectId = project.id!;
+
+        const deploy = async (resourceId: string) => {
+            const { id } = await call(
+                resourcesRouter.deploy,
+                { projectId, resourceId },
+                { context },
+            );
+
+            // Pulling postgres:18-alpine can take a while on a cold node.
+            await deployResource(db, id, AbortSignal.timeout(240_000));
+
+            const { rows } = await db.$client.query<{ status: string; error: string | null }>(
+                "SELECT status, error FROM deployments WHERE id = $1",
+                [id],
+            );
+
+            expect(rows[0]).toMatchObject({ status: "ready" });
+        };
+
+        const database = await call(
+            resourcesRouter.createResource,
+            { projectId, name: "PostgreSQL", template: { appId: "postgresql", version: "18" } },
+            { context },
+        );
+
+        expect(database).toMatchObject({ type: "manifests", settings: { engine: "postgresql" } });
+
+        // Ready only once pg_isready answers.
+        await deploy(database!.id);
+
+        const reference = (key: string) => `{{ ${database!.id}.${key} }}`;
+
+        // Its readiness probe runs a query, so the rollout only finishes once it got in.
+        const client = await call(
+            resourcesRouter.createResource,
+            {
+                projectId,
+                name: "client",
+                type: "manifests",
+                manifests: `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: client
+spec:
+  selector:
+    matchLabels:
+      app: client
+  template:
+    metadata:
+      labels:
+        app: client
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: main
+          image: postgres:18-alpine
+          command: ["sleep", "3600"]
+          env:
+            - name: PGHOST
+              value: "${reference("POSTGRES_INTERNAL_HOST")}"
+            - name: PGUSER
+              value: "${reference("POSTGRES_USER")}"
+            - name: PGPASSWORD
+              value: "${reference("POSTGRES_PASSWORD")}"
+            - name: PGDATABASE
+              value: "${reference("POSTGRES_DB")}"
+          readinessProbe:
+            exec:
+              command: ["psql", "-c", "select 1"]
+            periodSeconds: 2
+`,
+            },
+            { context },
+        );
+
+        await deploy(client!.id);
+
+        expect(
+            await kubectl(
+                "-n",
+                projectNamespace(projectId),
+                "get",
+                "pvc",
+                "-o",
+                "jsonpath={.items[*].metadata.name}",
+            ),
+        ).toBe("data-postgres-0");
+    }, 600_000);
 });

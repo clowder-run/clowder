@@ -49,6 +49,7 @@
         pagePlaceholders,
         pageTitles,
         kubernetesRootEntries,
+        kubernetesTemplates,
         rootEntries,
         templateEntries,
         templateInput,
@@ -106,7 +107,14 @@
     );
 
     // Kubernetes projects run manifests, so the palette offers only what makes them.
-    const kubernetes = $derived(getCanvasCluster().kubernetes);
+    const cluster = getCanvasCluster();
+
+    const kubernetes = $derived(cluster.kubernetes);
+
+    // Database templates claim volumes, which need a default StorageClass on Kubernetes.
+    const noVolumes = $derived(
+        kubernetes && !cluster.capabilities?.volumes,
+    );
 
     // The image whose port and domain are being asked for, on a Kubernetes cluster.
     const workload = useQueryState(
@@ -221,8 +229,15 @@
         ),
     }));
 
+    // Only what the cluster can run, so every step reads the same versions.
+    const templates = $derived(
+        kubernetes
+            ? kubernetesTemplates(templatesQuery.data ?? [])
+            : (templatesQuery.data ?? []),
+    );
+
     const configuredTemplate = $derived(
-        templatesQuery.data?.find(
+        templates.find(
             (template) => template.appId === configuring.current,
         ),
     );
@@ -253,6 +268,7 @@
                 composeTarget,
                 composeTarget.branch,
                 filesQuery.data?.files ?? [],
+                kubernetes,
             );
 
         if (current === "git")
@@ -282,11 +298,10 @@
         if (current === "volume" || current === "config")
             return volumeTarget ? [] : volumeEntries(volumeTargets);
 
+        if (current === "database" && noVolumes) return [];
+
         if (current === "template" || current === "database")
-            return templateEntries(
-                templatesQuery.data ?? [],
-                current === "database",
-            );
+            return templateEntries(templates, current === "database");
 
         return kubernetes
             ? kubernetesRootEntries()
@@ -350,7 +365,10 @@
     const placeholder = $derived.by(() => {
         if (step === "branch") return "Branch, like main";
 
-        if (composeTarget) return "Choose a Compose file...";
+        if (composeTarget)
+            return kubernetes
+                ? "Choose manifests..."
+                : "Choose a Compose file...";
 
         if (step === "volume") return "Mount path of the volume";
 
@@ -544,11 +562,13 @@
 
             if (resource) await showCreated(resource.id);
         } catch (cause) {
-            // No Compose file at the repository root: list the repository's to pick one.
+            // No Compose file at the repository root: list the repository's to pick one. On
+            // Kubernetes the root's YAML is often not manifests (lockfiles, CI configs) either.
             if (
                 input.git?.path === "." &&
                 cause instanceof ORPCError &&
-                cause.code === "NOT_FOUND"
+                (cause.code === "NOT_FOUND" ||
+                    (kubernetes && cause.code === "BAD_REQUEST"))
             ) {
                 pickRepository(input.git, input.git.branch);
 
@@ -802,6 +822,22 @@
                     for you.
                 </p>
             {/if}
+            {#if current === "database" && noVolumes}
+                <Alert variant="info" class="mx-2.5 mb-1.5 w-auto">
+                    <AlertDescription>
+                        Databases keep their data on volumes, which
+                        need a default StorageClass this cluster
+                        doesn't offer.
+                        <a
+                            href={`/clusters/${cluster.id}`}
+                            class="underline"
+                        >
+                            The cluster's page
+                        </a>
+                        says how to add one.
+                    </AlertDescription>
+                </Alert>
+            {/if}
             {#if current === "docker"}
                 <p
                     class="mx-2.5 mb-1.5 flex items-center gap-2 rounded-lg bg-info/8 px-3 py-2 text-sm text-info-foreground dark:bg-info/16"
@@ -819,8 +855,8 @@
                     Adding...
                 </p>
             {/if}
-            <!-- A step has no list to be empty. -->
-            {#if !step}
+            <!-- A step has no list to be empty, and the volumes alert says why there are no databases. -->
+            {#if !step && !(current === "database" && noVolumes)}
                 <CommandEmpty>
                     {#if current === "docker"}
                         <div class="space-y-1.5 px-1 text-start">
@@ -843,7 +879,8 @@
                     {:else if composeTarget && filesQuery.isPending}
                         Loading files...
                     {:else if composeTarget && !query}
-                        No Compose file in {composeTarget.branch}.
+                        No {kubernetes ? "manifests" : "Compose file"} in
+                        {composeTarget.branch}.
                     {:else if current === "git" && repositoriesPending}
                         Loading repositories...
                     {:else if (current === "template" || current === "database") && templatesQuery.isPending}

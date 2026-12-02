@@ -1,21 +1,28 @@
 import { ORPCError } from "@orpc/server";
-import { clusters, projects, resourceGroups, resources } from "@clowder/db/schema/index";
+import {
+    clusters,
+    kubernetesClusters,
+    projects,
+    resourceGroups,
+    resources,
+} from "@clowder/db/schema/index";
 import { resourceSlug } from "@clowder/db/slug";
 import { unwrap } from "@clowder/uncloud";
 import { and, eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 
-import { organizationProcedure, uncloudClient } from "../..";
+import { capabilityMissing, organizationProcedure, uncloudClient } from "../..";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import {
     expandSecrets,
     fillVariables,
     linkCompanions,
+    seedManifestEnv,
     summarizeVersion,
     templates,
 } from "../../templates";
-import { gitSourceInput, loadGitCompose, validateCompose } from "./git";
+import { gitSourceInput, loadGitSource, validateCompose } from "./git";
 import { gitText } from "../connections";
 import { fetchDockerHubLogo, searchDockerHub } from "../../docker-hub";
 import { validateManifests } from "../../resources/deployment";
@@ -79,9 +86,13 @@ export const resourceCreateRouter = {
                 });
             }
 
-            if ([input.template, input.git, input.compose].filter(Boolean).length > 1) {
+            if (
+                [input.template, input.git, input.compose, input.manifests !== undefined].filter(
+                    Boolean,
+                ).length > 1
+            ) {
                 throw new ORPCError("BAD_REQUEST", {
-                    message: "Choose one of a template, a Git source or a Compose file.",
+                    message: "Choose one of a template, a Git source, a Compose file or manifests.",
                 });
             }
 
@@ -94,9 +105,11 @@ export const resourceCreateRouter = {
                     sidecarUrl: clusters.sidecarUrl,
                     sidecarToken: clusters.sidecarToken,
                     sidecarCertificate: clusters.sidecarCertificate,
+                    capabilities: kubernetesClusters.capabilities,
                 })
                 .from(projects)
                 .innerJoin(clusters, eq(projects.clusterId, clusters.id))
+                .leftJoin(kubernetesClusters, eq(kubernetesClusters.clusterId, clusters.id))
                 .where(
                     and(
                         eq(projects.id, input.projectId),
@@ -111,22 +124,33 @@ export const resourceCreateRouter = {
             }
 
             // Kubernetes clusters run manifests, and only they do.
-            if ((project.kind === "kubernetes") !== (input.type === "manifests"))
+            const kubernetes = project.kind === "kubernetes";
+            const type = kubernetes ? "manifests" : input.type;
+
+            if (!kubernetes && input.type === "manifests")
                 throw new ORPCError("BAD_REQUEST", {
-                    message:
-                        project.kind === "kubernetes"
-                            ? "Resources on Kubernetes clusters are manifests."
-                            : "Manifests resources need a Kubernetes cluster.",
+                    message: "Manifests resources need a Kubernetes cluster.",
                 });
 
-            if (input.type === "manifests" && (input.template || input.git || input.compose))
+            if (kubernetes && input.compose)
                 throw new ORPCError("BAD_REQUEST", {
-                    message:
-                        "Start a manifests resource from manifests, not a template, Git or Compose.",
+                    message: "Resources on Kubernetes clusters are manifests, not Compose.",
                 });
+
+            if (kubernetes && template && version) {
+                // Companions would need their own `k8s.yaml`; no template ships one yet.
+                if (!version.k8s || Object.keys(version.companions).length > 0)
+                    throw new ORPCError("BAD_REQUEST", {
+                        message: `${template.name} ${input.template?.version} doesn't run on Kubernetes.`,
+                    });
+
+                // Databases keep their data on volumes their StatefulSet claims.
+                if (template.type === "database")
+                    capabilityMissing(project.capabilities, "volumes");
+            }
 
             if (input.manifests !== undefined) {
-                if (input.type !== "manifests")
+                if (type !== "manifests")
                     throw new ORPCError("BAD_REQUEST", {
                         message: "Only manifests resources take manifests.",
                     });
@@ -134,8 +158,10 @@ export const resourceCreateRouter = {
                 validateManifests(input.manifests);
             }
 
+            // Kubernetes clusters have no reserved domain; their templates never ask for one.
             const domain =
                 version &&
+                !kubernetes &&
                 /\{\{\s*DNS\s*\}\}/iu.test(
                     [version, ...Object.values(version.companions)]
                         .map(({ compose, env }) => compose + env)
@@ -153,7 +179,11 @@ export const resourceCreateRouter = {
                     : undefined;
 
             const description = input.description?.trim() ? input.description.trim() : null;
-            const source = input.git ? await loadGitCompose(db, organizationId, input.git) : {};
+
+            const source = input.git
+                ? await loadGitSource(db, organizationId, input.git, kubernetes)
+                : {};
+
             const pasted = input.compose ? moveComposeEnvironment(input.compose, "") : undefined;
 
             const icon =
@@ -231,10 +261,25 @@ export const resourceCreateRouter = {
                             slug: resourceSlug(input.name),
                             description,
                             icon,
-                            type: template?.type ?? input.type,
+                            type: template && !kubernetes ? template.type : type,
                             projectId: project.id,
                             ...(template &&
-                                version && {
+                                version?.k8s &&
+                                kubernetes && {
+                                    icon: template.logo,
+                                    // `.env` values fill the container env entries left empty.
+                                    draftSpec: seedManifestEnv(
+                                        expandSecrets(version.k8s),
+                                        expandSecrets(version.env),
+                                        input.template?.variables ?? {},
+                                    ),
+                                    ...(template.type === "database" && {
+                                        settings: { engine: template.engine },
+                                    }),
+                                }),
+                            ...(template &&
+                                version &&
+                                !kubernetes && {
                                     icon: template.logo,
                                     draftSpec: expandSecrets(version.compose, domain),
                                     settings: {
@@ -269,7 +314,12 @@ export const resourceCreateRouter = {
         templates.map(({ versions, ...template }) => ({
             ...template,
             versions: Object.entries(versions)
-                .map(([version, files]) => ({ version, ...summarizeVersion(files) }))
+                .map(([version, files]) => ({
+                    version,
+                    ...summarizeVersion(files),
+                    // Kubernetes clusters run only versions with a `k8s.yaml` and no companions.
+                    kubernetes: Boolean(files.k8s) && Object.keys(files.companions).length === 0,
+                }))
                 // Integer-like keys ("18") lose insertion order, so sort newest first here.
                 .toSorted((a, b) =>
                     b.version.localeCompare(a.version, undefined, { numeric: true }),

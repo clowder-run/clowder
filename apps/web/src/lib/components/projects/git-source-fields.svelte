@@ -29,6 +29,7 @@
         branch = $bindable(""),
         path = $bindable("."),
         disabled = false,
+        manifests = false,
     }: {
         provider?: GitProvider;
         connectionId?: string;
@@ -36,6 +37,8 @@
         branch?: string;
         path?: string;
         disabled?: boolean;
+        /** A Kubernetes resource's manifests instead of a Compose file. */
+        manifests?: boolean;
     } = $props();
 
     const id = $props.id();
@@ -212,7 +215,7 @@
     </Field>
     <Field>
         <Label for="{id}-path" required>
-            Compose file or directory
+            {manifests ? "Manifests" : "Compose"} file or directory
         </Label>
         <Input
             id="{id}-path"
@@ -259,9 +262,17 @@
     Use a file path, <code>.</code>
     , or a directory such as
     <code>deploy/</code>
-    . Directories resolve compose.yaml, compose.yml, docker-compose.yml,
-    or docker-compose.yaml. Only the Compose file is imported; relative
-    build contexts and other repository files are not deployed.
+    .
+    {#if manifests}
+        A directory deploys every .yaml and .yml file directly in it,
+        in name order. Kustomize and Helm aren't run; commit their
+        output instead.
+    {:else}
+        Directories resolve compose.yaml, compose.yml,
+        docker-compose.yml, or docker-compose.yaml. Only the Compose
+        file is imported; relative build contexts and other repository
+        files are not deployed.
+    {/if}
 </p>
 {#if !connectionsQuery.isPending && !connectionsQuery.isError && connections.length === 0}
     <p class="text-sm text-muted-foreground">

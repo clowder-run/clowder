@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { parseEnv } from "node:util";
 import * as v from "valibot";
 import YAML from "yaml";
 import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
@@ -9,7 +10,8 @@ import { databaseEngines } from "./databases";
 const files = import.meta.glob<string>(
     [
         "../../../templates/*/manifest.json",
-        "../../../templates/*/versions/*/{compose.yaml,compose.yml,.env}",
+        // `k8s.yaml` is the version's Kubernetes manifests, next to its Compose file.
+        "../../../templates/*/versions/*/{compose.yaml,compose.yml,k8s.yaml,.env}",
         // Companion resources, e.g. `versions/18/db/compose.yaml`.
         "../../../templates/*/versions/*/*/{compose.yaml,compose.yml,.env}",
     ],
@@ -62,6 +64,8 @@ export interface TemplateFiles {
 }
 
 export interface TemplateVersion extends TemplateFiles {
+    /** Kubernetes manifests for this version, if it runs on Kubernetes clusters too. */
+    k8s?: string;
     /** Companion resources by manifest key; the app reads their Variables as `{{ key.NAME }}`. */
     companions: Record<string, TemplateFiles>;
 }
@@ -80,7 +84,10 @@ function loadTemplates() {
             logo?: string;
             versions: Record<
                 string,
-                Partial<TemplateFiles> & { companions: Record<string, Partial<TemplateFiles>> }
+                Partial<TemplateFiles> & {
+                    k8s?: string;
+                    companions: Record<string, Partial<TemplateFiles>>;
+                }
             >;
         }
     >();
@@ -101,6 +108,7 @@ function loadTemplates() {
         const entry = companion ? (versionEntry.companions[companion] ??= {}) : versionEntry;
 
         if (file === ".env") entry.env = content;
+        else if (file === "k8s.yaml") versionEntry.k8s = content;
         else entry.compose ??= content;
     }
 
@@ -121,7 +129,7 @@ function loadTemplates() {
         const keys = Object.keys(parsed.output.resources);
 
         const valid = Object.entries(versions).flatMap(
-            ([version, { compose, env, companions }]) => {
+            ([version, { compose, env, k8s, companions }]) => {
                 // A version only ships the companions it needs; the manifest names every one.
                 const found = keys.flatMap((key) => {
                     const entry = companions[key];
@@ -135,7 +143,12 @@ function loadTemplates() {
                     ? [
                           [
                               version,
-                              { compose, env: env ?? "", companions: Object.fromEntries(found) },
+                              {
+                                  compose,
+                                  env: env ?? "",
+                                  ...(k8s && { k8s }),
+                                  companions: Object.fromEntries(found),
+                              },
                           ] as const,
                       ]
                     : [];
@@ -227,6 +240,38 @@ export function linkCompanions(env: string, ids: Record<string, string>) {
 
         return id ? `{{ ${id}.${name} }}` : reference;
     });
+}
+
+/**
+ * Writes each `.env` value, or the user's for a required `KEY=`, into the container env entries of
+ * that name that have neither `value` nor `valueFrom`, so one `.env` serves a version's Compose
+ * file and its `k8s.yaml`. Values are taken as written: Kubernetes doesn't interpolate `${…}`.
+ */
+export function seedManifestEnv(manifests: string, env: string, variables: Record<string, string>) {
+    const values = parseEnv(env);
+    const documents = YAML.parseAllDocuments(manifests);
+
+    for (const document of documents)
+        YAML.visit(document, {
+            Pair(_, pair) {
+                if (!YAML.isScalar(pair.key) || pair.key.value !== "env" || !YAML.isSeq(pair.value))
+                    return;
+
+                for (const entry of pair.value.items) {
+                    if (!YAML.isMap(entry) || entry.has("value") || entry.has("valueFrom"))
+                        continue;
+
+                    const name = String(entry.get("name"));
+                    // A required `KEY=` parses as empty.
+                    const value = values[name] || variables[name];
+
+                    if (value !== undefined) entry.set("value", value);
+                }
+            },
+        });
+
+    // Each document after the first prints its own `---`.
+    return documents.map((document) => document.toString()).join("");
 }
 
 // `KEY=` with no value marks a variable the user must fill in before deploying.

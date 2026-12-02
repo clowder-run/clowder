@@ -7,7 +7,15 @@ import * as v from "valibot";
 
 import { organizationProcedure, requireAuth, resourceMiddleware } from "../..";
 import { formatComposeFile } from "@clowder/uncloud/compose";
-import { gitBlobId, listGitFiles, pushGitFile, readGitFile, validateGitPath } from "../../git";
+import {
+    gitBlobId,
+    listGitFiles,
+    manifestFiles,
+    pushGitFile,
+    readGitFile,
+    validateGitPath,
+} from "../../git";
+import { validateManifests } from "../../resources/deployment";
 import {
     getGitConnection,
     gitFilePath,
@@ -54,6 +62,39 @@ export function resolveComposePath(path: string, files: string[]): string {
     });
 }
 
+/** A manifests file, or a directory ("." is the root) holding `*.yaml` or `*.yml` files. */
+export function resolveManifestsPath(path: string, files: string[]): string {
+    const trimmed = path.replace(/\/$/u, "");
+    const target = trimmed === "" || trimmed === "." ? "." : validateGitPath(trimmed);
+
+    if (/\.ya?ml$/iu.test(target) && files.includes(target)) return target;
+
+    if (manifestFiles(target, files).length > 0) return target;
+
+    throw new ORPCError("NOT_FOUND", {
+        message:
+            "No manifests found. Choose a .yaml or .yml file, or a directory containing .yaml or .yml files.",
+    });
+}
+
+/**
+ * Manifests read from a directory join several files, so there is no one file to commit edits to.
+ * `resolveManifestsPath` only resolves files named `.yaml` or `.yml`.
+ */
+export function assertPushable(type: string | null, path: string) {
+    if (type === "manifests" && !/\.ya?ml$/iu.test(path))
+        throw new ORPCError("BAD_REQUEST", {
+            message:
+                "These manifests come from a Git directory, so Clowder can't commit edits to them. Commit them in Git and pull, or detach the Git source.",
+        });
+}
+
+/** Checks a Compose file, or Kubernetes manifests. */
+export function validateSpec(spec: string, manifests: boolean) {
+    if (manifests) validateManifests(spec);
+    else validateCompose(spec);
+}
+
 export function validateCompose(spec: string) {
     try {
         formatComposeFile(spec, "");
@@ -64,10 +105,12 @@ export function validateCompose(spec: string) {
     }
 }
 
-export async function loadGitCompose(
+/** Reads a Compose file, or for a `manifests` resource its manifests, as a new Git source. */
+export async function loadGitSource(
     db: Database,
     organizationId: string,
     source: v.InferOutput<typeof gitSourceInput>,
+    manifests: boolean,
 ) {
     const repo = await getGitConnection(
         db,
@@ -78,10 +121,15 @@ export async function loadGitCompose(
     );
 
     const tree = await listGitFiles(repo);
-    const path = resolveComposePath(source.path, tree.files);
-    const watchPath = posix.dirname(path);
+
+    const path = manifests
+        ? resolveManifestsPath(source.path, tree.files)
+        : resolveComposePath(source.path, tree.files);
+
+    // A directory of manifests watches itself.
+    const watchPath = tree.files.includes(path) ? posix.dirname(path) : path;
     const file = await readGitFile(repo, path, watchPath);
-    validateCompose(file.content);
+    validateSpec(file.content, manifests);
 
     return {
         draftSpec: file.content,
@@ -166,7 +214,13 @@ export const resourceGitRouter = {
         .use(resourceMiddleware)
         .handler(async ({ context: { db, organizationId, resource }, input }) => {
             assertComposeSnapshot(resource, input);
-            const source = await loadGitCompose(db, organizationId, input);
+
+            const source = await loadGitSource(
+                db,
+                organizationId,
+                input,
+                resource.type === "manifests",
+            );
 
             return db.transaction(async (tx) => {
                 await lockedComposeResource(tx, input);
@@ -199,7 +253,7 @@ export const resourceGitRouter = {
             );
 
             const file = await readGitFile(repo, source.path, resource.gitSource?.watchPath);
-            validateCompose(file.content);
+            validateSpec(file.content, resource.type === "manifests");
 
             return db.transaction(async (tx) => {
                 const resource = await lockedComposeResource(tx, input);
@@ -334,8 +388,10 @@ export const resourceGitRouter = {
 
             if (!input.expectedSource)
                 throw new ORPCError("BAD_REQUEST", { message: "This resource has no Git source." });
-            validateCompose(input.spec);
+
             const source = input.expectedSource;
+            assertPushable(resource.type, source.path);
+            validateSpec(input.spec, resource.type === "manifests");
 
             if (source.revision !== input.expectedRevision)
                 throw new ORPCError("CONFLICT", {

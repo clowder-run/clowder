@@ -11,11 +11,14 @@ import {
     fillVariables,
     linkCompanions,
     requiredVariables,
+    seedManifestEnv,
     summarizeVersion,
     templates,
 } from "../../packages/api/src/templates";
 import { formatComposeFile, interpolateCompose } from "../../packages/uncloud/src/compose";
 import { VARIABLE_REFERENCE } from "../../packages/config/src/variable-reference";
+import { parseManifests } from "../../packages/kubernetes/src/manifests";
+import { containerEnv } from "../../packages/kubernetes/src/references";
 
 const renderedSchema = v.object({
     services: v.record(
@@ -370,5 +373,80 @@ describe("templates", () => {
             "HOST=files.abc.uncld.dev\nURL=https://abc.uncld.dev",
         );
         expect(() => expandSecrets("HOST={{ DNS }}")).toThrow();
+    });
+});
+
+describe("Kubernetes templates", () => {
+    const kubernetes = templates.flatMap(({ appId, type, resources, versions }) =>
+        Object.entries(versions).flatMap(([version, files]) =>
+            files.k8s ? [{ appId, type, version, files, companions: Object.keys(resources) }] : [],
+        ),
+    );
+
+    it("ships the databases", () => {
+        expect(kubernetes.map(({ appId }) => appId)).toEqual(
+            expect.arrayContaining(["clickhouse", "dragonfly", "postgresql"]),
+        );
+    });
+
+    it.each(kubernetes)("$appId@$version seeds every env entry and parses", (template) => {
+        const { files } = template;
+
+        // Neither works on Kubernetes, so no version with a k8s.yaml may need them.
+        expect(template.companions).toEqual([]);
+        expect(`${files.k8s}${files.env}`).not.toMatch(/\{\{\s*DNS\s*\}\}/iu);
+
+        const variables = Object.fromEntries(
+            requiredVariables(files.env).map((key) => [key, "required-value"]),
+        );
+
+        const objects = parseManifests(
+            seedManifestEnv(expandSecrets(files.k8s ?? ""), expandSecrets(files.env), variables),
+        );
+
+        const unset = containerEnv(objects).flatMap(({ entry }) =>
+            entry.value || entry.valueFrom ? [] : [entry.name],
+        );
+
+        expect(unset).toEqual([]);
+
+        // A database keeps its data on the volumes its StatefulSet claims.
+        if (template.type === "database")
+            expect(objects.map(({ kind }) => kind)).toEqual(["Service", "StatefulSet"]);
+    });
+
+    it("fills only env entries without a value, from .env or the user's required values", () => {
+        const manifests = `apiVersion: v1
+kind: Pod
+metadata:
+    name: app
+spec:
+    containers:
+        - name: app
+          image: app
+          env:
+              - name: PASSWORD # generated
+              - name: FIXED
+                value: kept
+              - name: FROM
+                valueFrom: { secretKeyRef: { name: s, key: k } }
+              - name: ADMIN
+              - name: OTHER
+`;
+
+        const seeded = seedManifestEnv(
+            manifests,
+            `PASSWORD='a#b "c"'\nFIXED=lost\nFROM=lost\nADMIN=\n`,
+            { ADMIN: "$admin" },
+        );
+
+        expect(containerEnv(parseManifests(seeded)).map(({ entry }) => entry)).toEqual([
+            { name: "PASSWORD", value: 'a#b "c"' },
+            { name: "FIXED", value: "kept" },
+            { name: "FROM", valueFrom: { secretKeyRef: { name: "s", key: "k" } } },
+            { name: "ADMIN", value: "$admin" },
+            { name: "OTHER" },
+        ]);
+        expect(seeded).toContain("# generated");
     });
 });

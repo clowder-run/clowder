@@ -14,7 +14,7 @@ import * as v from "valibot";
 import { organizationProcedure } from "../..";
 import { composeConfigFiles } from "@clowder/uncloud/compose";
 import { editableResource } from "./access";
-import { unpushedGitSource } from "./git";
+import { assertPushable, unpushedGitSource } from "./git";
 import { getBoundGitRepository, getGitConnection, gitMessage } from "../connections";
 import { removeResources } from "../../resources/removal";
 import {
@@ -62,6 +62,8 @@ export const resourceDeployRouter = {
         .handler(async ({ context: { db, organizationId, session }, input }) => {
             const [preview] = await deployTarget(db, organizationId, input);
             const expected = preview ? unpushedGitSource(preview.resource) : null;
+
+            if (preview && expected) assertPushable(preview.resource.type, expected.source.path);
 
             if (expected && !session?.user)
                 throw new ORPCError("BAD_REQUEST", {

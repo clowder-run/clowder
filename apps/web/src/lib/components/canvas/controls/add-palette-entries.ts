@@ -146,9 +146,14 @@ export function rootEntries(hasVolumeTargets: boolean): Entry[] {
     ];
 }
 
-/** The first page on a Kubernetes cluster: manifests from an image or written by hand, and buckets. */
+/**
+ * The first page on a Kubernetes cluster: manifests from Git, a database template, an image or
+ * written by hand, and buckets. No other template has a `k8s.yaml` yet, so there is no Template page.
+ */
 export function kubernetesRootEntries(): Entry[] {
     return [
+        pageEntry("git", "Git Repository", GitBranch),
+        pageEntry("database", "Database", Database),
         pageEntry("docker", "Docker Image", Container),
         pageEntry("bucket", "Bucket", HardDrive),
         {
@@ -161,6 +166,15 @@ export function kubernetesRootEntries(): Entry[] {
             target: { create: { name: "Manifests", type: "manifests", manifests: "" } },
         },
     ];
+}
+
+/** The templates a Kubernetes cluster can create, with only the versions it can run. */
+export function kubernetesTemplates(templates: Template[]): Template[] {
+    return templates.flatMap((template) => {
+        const versions = template.versions.filter((version) => version.kubernetes);
+
+        return versions.length ? [{ ...template, versions }] : [];
+    });
 }
 
 /** Databases on the database page, every other template on the template page. */
@@ -245,27 +259,37 @@ export function gitInput(repository: GitRepository, branch: string, path: string
     };
 }
 
-/** The repository's Compose files, to pick one when its root has none. */
+/** YAML files, dotfiles left out, and the directories holding them, which deploy all of theirs. */
+function manifestPaths(files: string[]) {
+    const yaml = files.filter((path) => /^[^.].*\.ya?ml$/iu.test(path.split("/").at(-1) ?? ""));
+
+    const directories = yaml.flatMap((path) =>
+        path.includes("/") ? [`${path.slice(0, path.lastIndexOf("/"))}/`] : [],
+    );
+
+    return [...new Set(directories), ...yaml];
+}
+
+/** The repository's Compose files, or on Kubernetes its manifests, to pick when its root has none. */
 export function composeEntries(
     repository: GitRepository,
     branch: string,
     files: string[],
+    kubernetes = false,
 ): Entry[] {
-    return files.flatMap((path): Entry[] =>
-        composeFileNames.has(path.split("/").at(-1) ?? "")
-            ? [
-                  {
-                      id: path,
-                      label: path,
-                      description: undefined,
-                      logo: null,
-                      icon: Layers,
-                      provider: undefined,
-                      target: { create: gitInput(repository, branch, path) },
-                  },
-              ]
-            : [],
-    );
+    const paths = kubernetes
+        ? manifestPaths(files)
+        : files.filter((path) => composeFileNames.has(path.split("/").at(-1) ?? ""));
+
+    return paths.map((path) => ({
+        id: path,
+        label: path,
+        description: undefined,
+        logo: null,
+        icon: Layers,
+        provider: undefined,
+        target: { create: gitInput(repository, branch, path) },
+    }));
 }
 
 export function bucketEntries(connections: S3Connection[]): Entry[] {
