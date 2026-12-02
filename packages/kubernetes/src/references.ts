@@ -134,6 +134,7 @@ export function applyReferences(
         `clowder/kubernetes-references/v1/${resourceId}`,
         32,
     );
+
     const digest = createHmac("sha256", Buffer.from(digestKey))
         .update(JSON.stringify(data))
         .digest("hex");
