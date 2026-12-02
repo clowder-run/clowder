@@ -157,7 +157,7 @@
         </Alert>
     {:else}
         <div class="mt-3 space-y-2">
-            {#each parsed.volumes as volume (`${volume.template}/${volume.name}`)}
+            {#each parsed.volumes as volume (volume.key)}
                 <div class="rounded-md border px-4 py-3">
                     <div class="flex items-center gap-4">
                         <HardDrive

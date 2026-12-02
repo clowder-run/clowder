@@ -129,6 +129,7 @@ describe("manifest volumes", () => {
         expect(manifestVolumes(added)).toEqual([
             {
                 name: "data",
+                key: "data",
                 size: "1Gi",
                 template: false,
                 mounts: [{ kind: "Deployment", workload: "web", container: "web", path: "/data" }],
@@ -172,7 +173,7 @@ describe("manifest volumes", () => {
         const removed = removeManifestMount(added, "Deployment", "web", "web", "/data");
 
         expect(manifestVolumes(removed)).toEqual([
-            { name: "data", size: "1Gi", template: false, mounts: [] },
+            { name: "data", key: "data", size: "1Gi", template: false, mounts: [] },
         ]);
         expect(removed).not.toContain("volumes:");
         expect(removed).not.toContain("volumeMounts:");
@@ -197,6 +198,7 @@ spec:
         expect(manifestVolumes(statefulSet)).toEqual([
             {
                 name: "data",
+                key: "StatefulSet/db/data",
                 size: "10Gi",
                 template: true,
                 mounts: [
@@ -208,6 +210,15 @@ spec:
                     },
                 ],
             },
+        ]);
+
+        // Another StatefulSet's `data` template is a separate volume with its own key.
+        const twins = `${statefulSet}---
+${statefulSet.replace("name: db}", "name: cache}")}`;
+
+        expect(manifestVolumes(twins).map((volume) => volume.key)).toEqual([
+            "StatefulSet/db/data",
+            "StatefulSet/cache/data",
         ]);
     });
 });

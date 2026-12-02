@@ -299,9 +299,12 @@ export function manifestVolumes(spec: string) {
         }));
     });
 
-    return claims.map(({ key, ...claim }) => ({
+    // `key` stays: claim templates of different StatefulSets may share a name.
+    return claims.map((claim) => ({
         ...claim,
-        mounts: mounts.flatMap(({ claim: mounted, ...mount }) => (mounted === key ? [mount] : [])),
+        mounts: mounts.flatMap(({ claim: mounted, ...mount }) =>
+            mounted === claim.key ? [mount] : [],
+        ),
     }));
 }
 
