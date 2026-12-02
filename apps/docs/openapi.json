@@ -2860,6 +2860,41 @@
                 }
             }
         },
+        "/resources/describePods": {
+            "post": {
+                "operationId": "resources.describePods",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "projectId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "resourceId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    }
+                                },
+                                "required": [
+                                    "projectId",
+                                    "resourceId"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
         "/resources/streamLogs": {
             "post": {
                 "operationId": "resources.streamLogs",
