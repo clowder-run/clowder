@@ -201,9 +201,12 @@ export function manifestVolumes(spec: string) {
         owned: false,
     }));
 
-    return [...declared, ...elsewhere].map(({ key, ...claim }) => ({
+    // `key` stays: it tells apart claims that share a name, as Settings' rows need.
+    return [...declared, ...elsewhere].map((claim) => ({
         ...claim,
-        mounts: mounts.flatMap(({ claim: mounted, ...mount }) => (mounted === key ? [mount] : [])),
+        mounts: mounts.flatMap(({ claim: mounted, ...mount }) =>
+            mounted === claim.key ? [mount] : [],
+        ),
     }));
 }
 

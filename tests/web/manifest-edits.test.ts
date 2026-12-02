@@ -134,6 +134,7 @@ describe("manifest volumes", () => {
         expect(manifestVolumes(added)).toEqual([
             {
                 name: "data",
+                key: "data",
                 size: "1Gi",
                 storageClass: undefined,
                 template: false,
@@ -181,6 +182,7 @@ describe("manifest volumes", () => {
         expect(manifestVolumes(removed)).toEqual([
             {
                 name: "data",
+                key: "data",
                 size: "1Gi",
                 storageClass: undefined,
                 template: false,
@@ -211,6 +213,7 @@ spec:
         expect(manifestVolumes(statefulSet)).toEqual([
             {
                 name: "data-db",
+                key: "StatefulSet/db/data",
                 size: "10Gi",
                 storageClass: undefined,
                 template: true,
@@ -224,6 +227,15 @@ spec:
                     },
                 ],
             },
+        ]);
+
+        // Another StatefulSet's `data` template is a separate volume with its own key.
+        const twins = `${statefulSet}---
+${statefulSet.replace("name: db}", "name: cache}")}`;
+
+        expect(manifestVolumes(twins).map((volume) => volume.key)).toEqual([
+            "StatefulSet/db/data",
+            "StatefulSet/cache/data",
         ]);
     });
 });
