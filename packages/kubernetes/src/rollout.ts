@@ -89,6 +89,30 @@ export function rolloutState(kind: string, workload: Workload): RolloutState {
 }
 
 /**
+ * `kubectl rollout restart`: stamps the pod template so every pod is replaced. Its own field
+ * manager owns the annotation, so the next deploy's apply leaves it instead of rolling out again.
+ */
+export async function restartWorkload(
+    client: KubernetesClient,
+    type: ResourceType,
+    namespace: string,
+    name: string,
+    signal?: AbortSignal,
+) {
+    const annotations = { "kubectl.kubernetes.io/restartedAt": new Date().toISOString() };
+
+    await client.send(
+        "PATCH",
+        `${resourcePath(type, namespace, name)}?fieldManager=clowder-restart`,
+        {
+            contentType: "application/merge-patch+json",
+            body: JSON.stringify({ spec: { template: { metadata: { annotations } } } }),
+            signal,
+        },
+    );
+}
+
+/**
  * Polls a workload until it is ready, its Deployment deadline passes, or `timeoutMs` runs out.
  * shortcut: polls every 2s instead of watching; switch to `?watch=1` if clusters get many deploys.
  */

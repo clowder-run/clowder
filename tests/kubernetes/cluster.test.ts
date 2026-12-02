@@ -23,8 +23,17 @@ import {
     type KubernetesCredentials,
 } from "../../packages/kubernetes/src/client";
 import { deployToKubernetes, removeFromKubernetes } from "../../packages/kubernetes/src/deploy";
-import { projectNamespace } from "../../packages/kubernetes/src/manifests";
+import { applyObject, ensureNamespace } from "../../packages/kubernetes/src/apply";
+import {
+    parseManifests,
+    prepareObjects,
+    projectNamespace,
+    type KubernetesObject,
+} from "../../packages/kubernetes/src/manifests";
 import { podLogLines, resourcePods } from "../../packages/kubernetes/src/pods";
+import { waitForRollout } from "../../packages/kubernetes/src/rollout";
+import { runtimeContainers, setWorkloadsRunning } from "../../packages/kubernetes/src/runtime";
+import * as v from "valibot";
 
 // A real k3s cluster (Traefik disabled, so no Gateway API), reached with the shipped ServiceAccount.
 let k3s: StartedK3sContainer;
@@ -304,7 +313,7 @@ describe("deploying manifests", () => {
             "service/web",
         );
 
-        const [pod] = await resourcePods(client(), namespace, resourceId);
+        const [pod] = await resourcePods(client(), namespace, [resourceId]);
         const lines = [];
 
         for await (const line of podLogLines(client(), namespace, pod!.metadata.name))
@@ -467,6 +476,101 @@ describe("deploying manifests", () => {
             /Deployment\/broken didn't roll out: broken-.*(ErrImagePull|ImagePullBackOff)/u,
         );
     }, 120_000);
+
+    it("takes over replicas left out of a deployed workload without restarting its pods", async () => {
+        const ownNamespace = projectNamespace(randomUUID());
+        const owner = randomUUID();
+
+        const deployments = {
+            apiVersion: "apps/v1",
+            kind: "Deployment",
+            plural: "deployments",
+            namespaced: true,
+        };
+
+        // Applied as before Clowder wrote `replicas`, so its apply doesn't own the field.
+        const [prepared] = prepareObjects(parseManifests(busybox("old")), ownNamespace, owner);
+
+        const old: KubernetesObject = JSON.parse(JSON.stringify(prepared), (key, value) =>
+            key === "replicas" ? undefined : value,
+        );
+
+        await ensureNamespace(client(), ownNamespace);
+        await applyObject(client(), deployments, old);
+        expect(await waitForRollout(client(), deployments, ownNamespace, "old", 120_000)).toBe(
+            "ready",
+        );
+
+        const state = () =>
+            kubectl(
+                "-n",
+                ownNamespace,
+                "get",
+                "deployment",
+                "old",
+                "-o",
+                "jsonpath={.metadata.generation} {.spec.replicas}",
+            );
+
+        const pods = async () =>
+            (await resourcePods(client(), ownNamespace, [owner])).map((pod) => pod.metadata.name);
+
+        const before = await pods();
+
+        expect(await state()).toBe("1 1");
+
+        await deployToKubernetes(attempt(busybox("old"), owner).attempt, client(), ownNamespace);
+
+        // `replicas: 1` is the default, so the spec, and so the pods, didn't change.
+        expect(await state()).toBe("1 1");
+        expect(await pods()).toEqual(before);
+
+        // The apply owns `replicas` now, so the next deploy undoes a Stop.
+        await setWorkloadsRunning(client(), ownNamespace, parseManifests(busybox("old")), false);
+        expect(await state()).toBe("2 0");
+        await deployToKubernetes(attempt(busybox("old"), owner).attempt, client(), ownNamespace);
+        expect(await state()).toBe("3 1");
+    }, 180_000);
+
+    it("reports a crash-looping pod as unhealthy, with its reason", async () => {
+        const ownNamespace = projectNamespace(randomUUID());
+        const owner = randomUUID();
+
+        const crashing = busybox("crashing")
+            .replace("echo hello from clowder; sleep 3600", "exit 1")
+            .replace("spec:\n  selector", "spec:\n  progressDeadlineSeconds: 10\n  selector");
+
+        await expect(
+            deployToKubernetes(attempt(crashing, owner).attempt, client(), ownNamespace),
+        ).rejects.toThrow("Deployment/crashing didn't roll out");
+
+        const objects = parseManifests(crashing);
+
+        let container:
+            | { State: { Status: string; Health: { Status: string }; Error?: string } }
+            | undefined;
+
+        // The kubelet backs off after the second crash.
+        for (
+            let tries = 0;
+            tries < 90 && !container?.State.Error?.includes("CrashLoopBackOff");
+            tries++
+        ) {
+            [{ container } = { container: undefined }] =
+                (await runtimeContainers(client(), ownNamespace, [{ id: owner, objects }])).get(
+                    owner,
+                ) ?? [];
+            await new Promise((done) => setTimeout(done, 1_000));
+        }
+
+        expect(container).toMatchObject({
+            State: {
+                Status: "restarting",
+                Health: { Status: "unhealthy" },
+                Error: expect.stringMatching(/^crashing-.*: CrashLoopBackOff/u),
+            },
+        });
+    }, 180_000);
 });
 
 describe("removing a resource", () => {
@@ -1092,5 +1196,135 @@ spec:
 
         expect(await claims()).toBe("");
         expect(await cards()).toEqual([]);
+    }, 600_000);
+
+    it("stops, starts and redeploys a resource's workloads in place", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const clusterId = cluster!.id;
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "runtime", clusterId },
+            { context },
+        );
+
+        const projectId = project.id!;
+        const namespace = projectNamespace(projectId);
+
+        const manifests = busybox("web").replace(
+            "spec:\n  selector",
+            "spec:\n  replicas: 2\n  selector",
+        );
+
+        const resource = await call(
+            resourcesRouter.createResource,
+            { projectId, name: "web", type: "manifests", manifests },
+            { context },
+        );
+
+        const resourceId = resource!.id;
+
+        const deploy = async (recreate = false) => {
+            const { id } = await call(
+                resourcesRouter.deploy,
+                { projectId, resourceId, recreate },
+                { context },
+            );
+
+            await deployResource(db, id, AbortSignal.timeout(150_000));
+        };
+
+        const containerSchema = v.object({
+            Id: v.string(),
+            State: v.object({ Status: v.string() }),
+        });
+
+        // What the card reads: `[Id, status]` of each container.
+        const containers = async () =>
+            (
+                (
+                    await call(
+                        resourcesRouter.getProjectContainers,
+                        { clusterId, projectId },
+                        { context },
+                    )
+                )[resourceId] ?? []
+            ).map((item) => {
+                const { Id, State } = v.parse(containerSchema, item.container);
+
+                return [Id, State.Status];
+            });
+
+        const running = async () =>
+            (await containers()).flatMap(([id, status]) => (status === "running" ? [id] : []));
+
+        const replicas = () =>
+            kubectl("-n", namespace, "get", "deployment", "web", "-o", "jsonpath={.spec.replicas}");
+
+        const setRunning = (value: boolean) =>
+            call(
+                resourcesRouter.setRunning,
+                { clusterId, projectId, resourceId, running: value },
+                { context },
+            );
+
+        const until = async (done: () => Promise<boolean>) => {
+            for (let tries = 0; !(await done()) && tries < 90; tries++)
+                await new Promise((resolve) => setTimeout(resolve, 1_000));
+        };
+
+        await deploy();
+        await until(async () => (await running()).length === 2);
+        expect(await running()).toHaveLength(2);
+
+        // Stopped: no replicas, and the card reads one exited container for the workload.
+        await setRunning(false);
+        expect(await replicas()).toBe("0");
+        expect(await containers()).toEqual([["Deployment/web", "exited"]]);
+
+        // Started: the deployed spec's replicas.
+        await setRunning(true);
+        expect(await replicas()).toBe("2");
+
+        // A deploy starts a stopped resource again, as on Uncloud.
+        await setRunning(false);
+        await deploy();
+        expect(await replicas()).toBe("2");
+        await until(async () => (await running()).length === 2);
+
+        const restartedAt = () =>
+            kubectl(
+                "-n",
+                namespace,
+                "get",
+                "deployment",
+                "web",
+                "-o",
+                "jsonpath={.spec.template.metadata.annotations.kubectl\\.kubernetes\\.io/restartedAt}",
+            );
+
+        // Redeploy replaces every pod even though nothing changed.
+        const before = await running();
+
+        await deploy(true);
+        await until(async () => (await running()).length === 2);
+
+        const after = await running();
+
+        expect(after).toHaveLength(2);
+        expect(after.filter((id) => before.includes(id))).toEqual([]);
+        expect(await restartedAt()).not.toBe("");
+
+        // The next plain deploy keeps the stamp, so it rolls nothing out.
+        const stamp = await restartedAt();
+
+        await deploy();
+        expect(await restartedAt()).toBe(stamp);
+        expect(await running()).toEqual(after);
     }, 600_000);
 });

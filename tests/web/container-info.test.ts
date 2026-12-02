@@ -1,5 +1,10 @@
+import * as v from "valibot";
 import { describe, expect, it } from "vite-plus/test";
-import { containerInfo } from "../../apps/web/src/lib/resources/container-info";
+import type { KubernetesClient } from "../../packages/kubernetes/src/client";
+import { parseManifests } from "../../packages/kubernetes/src/manifests";
+import type { Pod } from "../../packages/kubernetes/src/pods";
+import { podContainers, runtimeContainers } from "../../packages/kubernetes/src/runtime";
+import { allExited, containerInfo } from "../../apps/web/src/lib/resources/container-info";
 
 describe("containerInfo", () => {
     it("preserves full names and separates health from runtime status", () => {
@@ -70,5 +75,173 @@ describe("containerInfo", () => {
             health,
             healthVariant: variant,
         });
+    });
+});
+
+describe("Kubernetes containers", () => {
+    const resourceId = "resource-1";
+    const labels = { "clowder.run/resource": resourceId };
+
+    const pod = (name: string, status: Pod["status"]): Pod => ({
+        metadata: { name, labels },
+        spec: { nodeName: "node-1", containers: [{ name: "main", image: "nginx:1.27" }] },
+        status,
+    });
+
+    const crashing = pod("web-7d9f-abc12", {
+        phase: "Running",
+        conditions: [],
+        containerStatuses: [
+            {
+                name: "main",
+                ready: false,
+                restartCount: 3,
+                state: { waiting: { reason: "CrashLoopBackOff", message: "back-off 10s" } },
+            },
+        ],
+    });
+
+    it("reads a pod's containers like Uncloud's, with the reason one is unhealthy", () => {
+        const [container] = podContainers(crashing, "web");
+
+        expect(container).toMatchObject({ machineName: "node-1", service: "web" });
+        expect(containerInfo(container!.container)).toMatchObject({
+            name: "web-7d9f-abc12",
+            image: "nginx:1.27",
+            status: "restarting",
+            health: "unhealthy",
+            error: "web-7d9f-abc12: CrashLoopBackOff (back-off 10s)",
+        });
+
+        const [healthy] = podContainers(
+            pod("web-7d9f-def34", {
+                phase: "Running",
+                conditions: [],
+                containerStatuses: [{ name: "main", ready: true, state: { running: {} } }],
+            }),
+            "web",
+        );
+
+        expect(containerInfo(healthy!.container)).toMatchObject({
+            status: "running",
+            health: "healthy",
+            error: undefined,
+        });
+
+        // A container still being created isn't unhealthy yet.
+        const [starting] = podContainers(
+            pod("web-7d9f-ghi56", {
+                phase: "Pending",
+                conditions: [],
+                containerStatuses: [
+                    { name: "main", state: { waiting: { reason: "ContainerCreating" } } },
+                ],
+            }),
+            "web",
+        );
+
+        expect(containerInfo(starting!.container)).toMatchObject({
+            status: "created",
+            health: "starting",
+        });
+    });
+
+    it("leaves out finished and terminating pods", () => {
+        expect(
+            podContainers(
+                pod("backup-1-x", { phase: "Succeeded", conditions: [], containerStatuses: [] }),
+                "backup",
+            ),
+        ).toEqual([]);
+        expect(
+            podContainers(
+                {
+                    ...crashing,
+                    metadata: { ...crashing.metadata, deletionTimestamp: "2026-12-02T00:00:00Z" },
+                },
+                "web",
+            ),
+        ).toEqual([]);
+    });
+
+    it("shows stopped workloads as exited and an idle CronJob as scheduled", async () => {
+        const workload = (name: string, spec: { replicas?: number; suspend?: boolean }) => ({
+            metadata: { name, labels },
+            spec,
+        });
+
+        const lists = new Map(
+            Object.entries({
+                pods: [crashing],
+                deployments: [workload("web", { replicas: 0 }), workload("api", { replicas: 2 })],
+                statefulsets: [workload("db", { replicas: 0 })],
+                cronjobs: [workload("backup", {})],
+            }),
+        );
+
+        // Answers each list call from `lists`, by the kind its path names.
+        const client: KubernetesClient = {
+            request: () => Promise.reject(new Error("not used")),
+            send: () => Promise.reject(new Error("not used")),
+            json: async (schema, _method, path) => {
+                const plural = /\/(\w+)\?/u.exec(path)?.[1] ?? "";
+
+                return v.parse(schema, { items: lists.get(plural) ?? [] });
+            },
+        };
+
+        const objects = parseManifests(
+            ["web", "api"]
+                .map(
+                    (name) => `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: ${name}\n`,
+                )
+                .join("---\n"),
+        );
+
+        const containers =
+            (await runtimeContainers(client, "clowder-p", [{ id: resourceId, objects }])).get(
+                resourceId,
+            ) ?? [];
+
+        expect(
+            containers.map(({ service, container }) => [service, containerInfo(container).status]),
+        ).toEqual([
+            ["web", "restarting"],
+            ["web", "exited"],
+            ["db", "exited"],
+            ["backup", "running"],
+        ]);
+        expect(containerInfo(containers[3]!.container).health).toBe("scheduled");
+        expect(allExited(containers)).toBe(false);
+        expect(allExited(containers.slice(1, 3))).toBe(true);
+        expect(containers.every((item) => item.stopBlocked === undefined)).toBe(true);
+
+        // Nothing of a resource without workloads can be offline, so it's left out.
+        const config = parseManifests(
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n",
+        );
+
+        expect(
+            (
+                await runtimeContainers(client, "clowder-p", [{ id: resourceId, objects: config }])
+            ).has(resourceId),
+        ).toBe(false);
+
+        // A DaemonSet can't be stopped, so every container of its resource says why.
+        const [blocked] =
+            (
+                await runtimeContainers(client, "clowder-p", [
+                    {
+                        id: resourceId,
+                        objects: parseManifests(
+                            "apiVersion: apps/v1\nkind: DaemonSet\nmetadata:\n  name: agent\n",
+                        ),
+                    },
+                ])
+            ).get(resourceId) ?? [];
+
+        expect(blocked?.stopBlocked).toBe(
+            "DaemonSet/agent runs on every node and can't be stopped.",
+        );
     });
 });

@@ -43,7 +43,6 @@
             },
             enabled:
                 cluster.id.length > 0 &&
-                !cluster.kubernetes &&
                 status === "ready" &&
                 !jobStatus,
             refetchInterval: 30_000,
@@ -66,8 +65,7 @@
         ) {
             readyAt = Date.now();
 
-            // refetch() ignores `enabled`, and Kubernetes clusters have no containers endpoint.
-            if (!cluster.kubernetes) void containersQuery.refetch();
+            void containersQuery.refetch();
         }
 
         previousStatus = status;

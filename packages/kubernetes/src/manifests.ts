@@ -36,6 +36,48 @@ const podSpecSchema = v.looseObject({
 
 const workloadSchema = v.looseObject({ spec: podSpecSchema });
 
+// Kinds Stop scales to zero; CronJobs are suspended instead, DaemonSets can't be stopped.
+const REPLICATED_KINDS = new Set(["Deployment", "StatefulSet"]);
+
+const autoscalerSchema = v.looseObject({
+    spec: v.looseObject({
+        scaleTargetRef: v.looseObject({ kind: v.string(), name: v.string() }),
+    }),
+});
+
+/** `Kind/name` of each workload a HorizontalPodAutoscaler in `objects` scales. */
+export function autoscaledWorkloads(objects: KubernetesObject[]) {
+    return new Set(
+        objects.flatMap((object) => {
+            const parsed =
+                object.kind === "HorizontalPodAutoscaler"
+                    ? v.safeParse(autoscalerSchema, object)
+                    : null;
+
+            if (!parsed?.success) return [];
+
+            const { kind, name } = parsed.output.spec.scaleTargetRef;
+
+            return [`${kind}/${name}`];
+        }),
+    );
+}
+
+/** Why Stop can't take a resource's workloads to zero, or undefined when it can. */
+export function stopBlocker(objects: KubernetesObject[]) {
+    const autoscaled = autoscaledWorkloads(objects);
+
+    for (const object of objects) {
+        if (object.kind === "DaemonSet")
+            return `${objectName(object)} runs on every node and can't be stopped.`;
+
+        if (REPLICATED_KINDS.has(object.kind) && autoscaled.has(objectName(object)))
+            return `${objectName(object)} is scaled by a HorizontalPodAutoscaler.`;
+    }
+
+    return undefined;
+}
+
 const cronJobSchema = v.looseObject({
     spec: v.looseObject({ jobTemplate: v.looseObject({ spec: podSpecSchema }) }),
 });
@@ -167,6 +209,10 @@ export function parseManifests(text: string): KubernetesObject[] {
 /**
  * The objects as Clowder applies them: in `namespace`, labelled with the resource (pod and claim
  * templates too). An object naming another namespace is rejected rather than moved.
+ *
+ * Deployments and StatefulSets that leave out `replicas` get `replicas: 1`, and CronJobs that leave
+ * out `suspend` get `suspend: false`: the defaults, so nothing rolls out, but the forced apply now
+ * owns them and the next deploy undoes a Stop. Workloads an autoscaler scales are left alone.
  */
 export function prepareObjects(
     objects: KubernetesObject[],
@@ -174,6 +220,7 @@ export function prepareObjects(
     resourceId: string,
 ): KubernetesObject[] {
     const labels = { [MANAGED_BY_LABEL]: "clowder", [RESOURCE_LABEL]: resourceId };
+    const autoscaled = autoscaledWorkloads(objects);
 
     return objects.map((object) => {
         const { namespace: written } = object.metadata;
@@ -195,7 +242,12 @@ export function prepareObjects(
         const workload = v.safeParse(workloadSchema, prepared);
 
         if (workload.success) {
-            const spec = labelPods(workload.output.spec, labels);
+            const labelled = labelPods(workload.output.spec, labels);
+
+            const spec =
+                REPLICATED_KINDS.has(object.kind) && !autoscaled.has(objectName(object))
+                    ? { replicas: 1, ...labelled }
+                    : labelled;
 
             return {
                 ...prepared,
@@ -212,6 +264,7 @@ export function prepareObjects(
         return {
             ...prepared,
             spec: {
+                suspend: false,
                 ...spec,
                 jobTemplate: {
                     ...spec.jobTemplate,

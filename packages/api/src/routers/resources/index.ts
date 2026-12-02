@@ -25,12 +25,20 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import {
+    clusterMiddleware,
     organizationProcedure,
     resourceMiddleware,
     resourceReadMiddleware,
     uncloudClient,
     uncloudMiddleware,
 } from "../..";
+import {
+    parseManifests,
+    projectNamespace,
+    stopBlocker,
+    type KubernetesObject,
+} from "@clowder/kubernetes/manifests";
+import { runtimeContainers, setWorkloadsRunning } from "@clowder/kubernetes/runtime";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import { formatComposeFile, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { composeResourceTypes } from "../../databases";
@@ -101,6 +109,17 @@ async function deployedSnapshots(db: Database, resourceIds: string[]) {
     return new Map<string, DeployedSnapshot>(
         rows.map(({ resourceId, ...row }) => [resourceId!, row]),
     );
+}
+
+/** The manifests a Kubernetes resource's last ready deploy applied. Throws when they don't parse. */
+function deployedObjects(resource: Resource, snapshot: DeployedSnapshot | undefined) {
+    return parseManifests(snapshot?.spec ?? resource.spec ?? "");
+}
+
+function unreachableCluster(error: Error): never {
+    throw new ORPCError("BAD_GATEWAY", {
+        message: `Could not reach the Kubernetes cluster: ${error.message}`,
+    });
 }
 
 /** The Uncloud service names a resource runs as. Throws for a deployed spec that no longer parses. */
@@ -452,9 +471,29 @@ export const resourcesRouter = {
                 resourceId: v.pipe(v.string(), v.uuid()),
             }),
         )
-        .use(uncloudMiddleware)
+        .use(clusterMiddleware)
         .use(resourceReadMiddleware)
-        .handler(async ({ context: { db, resource, uc } }) => {
+        .handler(async ({ context: { db, resource, target } }) => {
+            if ("kubernetes" in target) {
+                const snapshot = (await deployedSnapshots(db, [resource.id])).get(resource.id);
+                let objects: KubernetesObject[] = [];
+
+                try {
+                    objects = deployedObjects(resource, snapshot);
+                } catch {
+                    // Manifests that no longer parse name no workloads to show.
+                }
+
+                const containers = await runtimeContainers(
+                    target.kubernetes,
+                    projectNamespace(resource.projectId),
+                    [{ id: resource.id, objects }],
+                ).catch(unreachableCluster);
+
+                return containers.get(resource.id) ?? [];
+            }
+
+            const { uc } = target;
             const serviceNames = await resourceServiceNames(db, resource);
 
             const containers = await Promise.all(
@@ -528,12 +567,50 @@ export const resourcesRouter = {
                 projectId: v.pipe(v.string(), v.uuid()),
             }),
         )
-        .use(uncloudMiddleware)
-        .handler(async ({ context: { db, organizationId, uc }, input }) => {
+        .use(clusterMiddleware)
+        .handler(async ({ context: { db, organizationId, target }, input }) => {
             const project = await assertProjectVisible(db, organizationId, input.projectId);
 
             if (project.clusterId !== input.clusterId)
                 throw new ORPCError("NOT_FOUND", { message: "Project not found." });
+
+            if ("kubernetes" in target) {
+                const list = await db
+                    .select()
+                    .from(resources)
+                    .where(
+                        and(
+                            eq(resources.projectId, input.projectId),
+                            eq(resources.type, "manifests"),
+                        ),
+                    );
+
+                if (list.length === 0) return {};
+
+                const snapshots = await deployedSnapshots(
+                    db,
+                    list.map((resource) => resource.id),
+                );
+
+                const containers = await runtimeContainers(
+                    target.kubernetes,
+                    projectNamespace(input.projectId),
+                    list.map((resource) => {
+                        try {
+                            return {
+                                id: resource.id,
+                                objects: deployedObjects(resource, snapshots.get(resource.id)),
+                            };
+                        } catch {
+                            return { id: resource.id, objects: [] };
+                        }
+                    }),
+                ).catch(unreachableCluster);
+
+                return Object.fromEntries(containers);
+            }
+
+            const { uc } = target;
 
             const list = await db
                 .select()
@@ -595,7 +672,9 @@ export const resourcesRouter = {
             );
         }),
 
-    // Stops or starts the resource's containers in place. Nothing records it, so the next deploy starts them again.
+    // Stops or starts the resource's containers in place. Nothing records it, so the next deploy
+    // starts them again. On Kubernetes, Stop scales its workloads to zero (CronJobs are
+    // suspended) and Start restores the deployed replicas; deploys own `replicas`, so they undo it.
     setRunning: organizationProcedure
         .input(
             v.object({
@@ -605,9 +684,36 @@ export const resourcesRouter = {
                 running: v.boolean(),
             }),
         )
-        .use(uncloudMiddleware)
+        .use(clusterMiddleware)
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, resource, uc }, input }) => {
+        .handler(async ({ context: { db, resource, target }, input }) => {
+            if ("kubernetes" in target) {
+                const snapshot = (await deployedSnapshots(db, [resource.id])).get(resource.id);
+                let objects: KubernetesObject[];
+
+                try {
+                    objects = deployedObjects(resource, snapshot);
+                } catch (error) {
+                    throw new ORPCError("BAD_REQUEST", {
+                        message: error instanceof Error ? error.message : "Invalid manifests.",
+                    });
+                }
+
+                const blocked = input.running ? undefined : stopBlocker(objects);
+
+                if (blocked) throw new ORPCError("PRECONDITION_FAILED", { message: blocked });
+
+                await setWorkloadsRunning(
+                    target.kubernetes,
+                    projectNamespace(resource.projectId),
+                    objects,
+                    input.running,
+                ).catch(unreachableCluster);
+
+                return;
+            }
+
+            const { uc } = target;
             const serviceNames = await resourceServiceNames(db, resource);
 
             if (serviceNames.length === 0) {

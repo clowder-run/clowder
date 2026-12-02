@@ -28,6 +28,7 @@ const podListSchema = v.object({
                 name: v.string(),
                 namespace: v.optional(v.string()),
                 labels: v.optional(v.record(v.string(), v.string())),
+                deletionTimestamp: v.optional(v.string()),
             }),
             spec: v.optional(
                 v.object({
@@ -95,14 +96,14 @@ const podListSchema = v.object({
 
 export type Pod = v.InferOutput<typeof podListSchema>["items"][number];
 
-/** The pods a resource runs. */
+/** The pods the resources run, from one list call. */
 export async function resourcePods(
     client: KubernetesClient,
     namespace: string,
-    resourceId: string,
+    resourceIds: string[],
     signal?: AbortSignal,
 ) {
-    const selector = encodeURIComponent(`${RESOURCE_LABEL}=${resourceId}`);
+    const selector = encodeURIComponent(`${RESOURCE_LABEL} in (${resourceIds.join(",")})`);
 
     const { items } = await client.json(
         podListSchema,
@@ -112,6 +113,16 @@ export async function resourcePods(
     );
 
     return items;
+}
+
+/** The workload whose pod this is, by the `<workload>-` prefix controllers name pods with. */
+export function workloadOf(pod: string, workloads: string[]) {
+    // shortcut: matched by name, not ownerReferences; read owners if names ever mislead.
+    const owner = workloads
+        .filter((name) => pod.startsWith(`${name}-`))
+        .toSorted((a, b) => b.length - a.length)[0];
+
+    return owner ?? pod;
 }
 
 /**

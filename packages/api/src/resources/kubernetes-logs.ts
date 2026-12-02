@@ -3,7 +3,7 @@ import { kubernetesCredentials } from "@clowder/db/clusters";
 import type { resources } from "@clowder/db/schema/index";
 import { kubernetesClient, type KubernetesClient } from "@clowder/kubernetes/client";
 import { projectNamespace } from "@clowder/kubernetes/manifests";
-import { podLogLines, resourcePods } from "@clowder/kubernetes/pods";
+import { podLogLines, resourcePods, workloadOf } from "@clowder/kubernetes/pods";
 import { ORPCError } from "@orpc/server";
 
 import { manifestServices } from "@clowder/kubernetes/services";
@@ -36,19 +36,9 @@ export async function kubernetesLogTarget(
     };
 }
 
-/** The workload whose pod this is, by the `<workload>-` prefix controllers name pods with. */
-function workloadOf(pod: string, workloads: string[]) {
-    // shortcut: matched by name, not ownerReferences; read owners if names ever mislead.
-    const owner = workloads
-        .filter((name) => pod.startsWith(`${name}-`))
-        .toSorted((a, b) => b.length - a.length)[0];
-
-    return owner ?? pod;
-}
-
 /** The resource's pods as log services: the pod is the id, its workload the name the canvas selects. */
 export async function kubernetesLogServices(target: Target, signal?: AbortSignal) {
-    const pods = await resourcePods(target.client, target.namespace, target.resource.id, signal);
+    const pods = await resourcePods(target.client, target.namespace, [target.resource.id], signal);
 
     let workloads: string[] = [];
 

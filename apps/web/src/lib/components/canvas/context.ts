@@ -41,6 +41,8 @@ export const [getCanvasActions, setCanvasActions] = createContext<{
     setRunning: (resourceId: string, running: boolean) => void;
     /** Undefined when there is nothing deployed to stop or start, like a bucket or a draft. */
     runState: (resourceId: string) => "running" | "stopped" | undefined;
+    /** Why Stop can't take a Kubernetes resource to zero, such as a DaemonSet it runs. */
+    stopBlocked: (resourceId: string) => string | undefined;
     /** Railway's "Group ›": puts a resource's card into a group's frame, or out of any (null). */
     setGroup: (resourceId: string, groupId: string | null) => void;
     /** Opens the panel on one service of a resource with several. */

@@ -23,7 +23,7 @@ import {
 } from "./manifests";
 import { podProblems, resourcePods } from "./pods";
 import { applyReferences } from "./references";
-import { waitForRollout } from "./rollout";
+import { restartWorkload, waitForRollout } from "./rollout";
 
 // StatefulSets and DaemonSets have no deadline of their own; Deployments usually fail sooner.
 const ROLLOUT_TIMEOUT_MS = 10 * 60_000;
@@ -97,6 +97,7 @@ export async function removeFromKubernetes(
  * Deploys a resource's manifests into `namespace`: removes the objects it no longer has, applies
  * the rest with server-side apply, then waits for its workloads to roll out. `references` holds
  * the resolved `{{ id.KEY }}` values its container env reads, keyed by `<resourceId>.<KEY>`.
+ * `recreate` restarts every workload's pods even when nothing changed, as Redeploy does on Uncloud.
  * Returns the resource's PersistentVolumeClaims: `kept` ones the manifests no longer define (never
  * pruned, so their data stays) and `defined` ones they do.
  */
@@ -105,6 +106,7 @@ export async function deployToKubernetes(
     client: KubernetesClient,
     namespace: string,
     references: Record<string, string> = {},
+    recreate = false,
 ) {
     const { resourceId, signal, log } = attempt;
 
@@ -211,6 +213,22 @@ export async function deployToKubernetes(
         WORKLOAD_KINDS.has(object.kind) ? [{ object, type: types[index]! }] : [],
     );
 
+    if (recreate) {
+        attempt.setStep("Restarting the pods.");
+
+        for (const { object, type } of workloads) {
+            try {
+                await restartWorkload(client, type, namespace, object.metadata.name, signal);
+            } catch (error) {
+                if (!(error instanceof KubernetesApiError)) throw error;
+
+                return fail(`Couldn't restart ${objectName(object)}: ${error.message}`);
+            }
+
+            await log(`Restarting ${objectName(object)}.`);
+        }
+    }
+
     for (const [index, { object, type }] of workloads.entries()) {
         attempt.setStep(`Waiting for ${objectName(object)} to roll out.`);
         await log(`Waiting for ${objectName(object)} to roll out.`);
@@ -225,7 +243,9 @@ export async function deployToKubernetes(
         );
 
         if (state === "failed") {
-            const problems = podProblems(await resourcePods(client, namespace, resourceId, signal));
+            const problems = podProblems(
+                await resourcePods(client, namespace, [resourceId], signal),
+            );
 
             return fail(
                 `${objectName(object)} didn't roll out${problems.length ? `: ${problems.join("; ")}` : "."}`,

@@ -93,11 +93,7 @@
                 projectId: resource.projectId,
                 resourceId: resource.id,
             },
-            // Kubernetes resources have no sidecar containers to report.
-            enabled:
-                clusterId.length > 0 &&
-                services.length > 0 &&
-                resource.type !== "manifests",
+            enabled: clusterId.length > 0 && services.length > 0,
         }),
     );
 
@@ -503,10 +499,15 @@
                                 title={info.image}
                             >
                                 {info.name}
-                                <span class="text-muted-foreground">
-                                    · {item.machineName ||
-                                        item.machineId}
-                                </span>
+                                <!-- A pending Kubernetes pod has no node yet. -->
+                                {#if item.machineName || item.machineId}
+                                    <span
+                                        class="text-muted-foreground"
+                                    >
+                                        · {item.machineName ||
+                                            item.machineId}
+                                    </span>
+                                {/if}
                             </span>
                             <span
                                 class="text-muted-foreground capitalize"
@@ -515,6 +516,13 @@
                                     ? info.status
                                     : info.health}
                             </span>
+                            {#if info.error && !stopped}
+                                <span
+                                    class="col-start-2 col-end-4 text-xs break-words text-destructive-foreground"
+                                >
+                                    {info.error}
+                                </span>
+                            {/if}
                         </li>
                     {:else}
                         <li

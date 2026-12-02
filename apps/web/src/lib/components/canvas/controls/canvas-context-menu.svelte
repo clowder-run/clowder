@@ -349,11 +349,22 @@
                     Start
                 </ContextMenuItem>
             {:else if runState === "running"}
+                {@const blocked = actions.stopBlocked(id)}
+                <!-- A disabled item gets no hover, so the reason is written under it. -->
                 <ContextMenuItem
+                    disabled={blocked !== undefined}
+                    class="flex-wrap"
                     onclick={() => actions.setRunning(id, false)}
                 >
                     <Square aria-hidden="true" />
                     Stop
+                    {#if blocked}
+                        <span
+                            class="max-w-60 basis-full ps-6 text-xs text-muted-foreground"
+                        >
+                            {blocked}
+                        </span>
+                    {/if}
                 </ContextMenuItem>
             {/if}
 

@@ -197,6 +197,7 @@ export async function deployResource(db: Database, deploymentId: string, signal:
                         kubernetesClient(credentials),
                         namespace,
                         references,
+                        input.recreate,
                     );
 
                     step = "Keeping the volumes the manifests dropped.";

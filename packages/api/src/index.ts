@@ -1,8 +1,10 @@
 import { ORPCError, os } from "@orpc/server";
 
+import { kubernetesCredentials } from "@clowder/db/clusters";
 import { getOrganizationMembership } from "@clowder/db/organizations";
 import { clusters, projects, resources, type KubernetesCapability } from "@clowder/db/schema/index";
 import { missingCapabilityMessage } from "@clowder/kubernetes/check";
+import { kubernetesClient, type KubernetesClient } from "@clowder/kubernetes/client";
 import { hasSidecar, ucClient, type SidecarColumns } from "@clowder/uncloud";
 import { and, eq } from "drizzle-orm";
 
@@ -90,30 +92,56 @@ export function uncloudClient(cluster: SidecarColumns) {
     return uc;
 }
 
+/** An organization's cluster that has finished setting up. */
+async function readyCluster(db: Context["db"], organizationId: string, clusterId: string) {
+    const [cluster] = await db
+        .select({
+            kind: clusters.kind,
+            sidecarUrl: clusters.sidecarUrl,
+            sidecarToken: clusters.sidecarToken,
+            sidecarCertificate: clusters.sidecarCertificate,
+            provisioning: clusters.provisioning,
+        })
+        .from(clusters)
+        .where(and(eq(clusters.id, clusterId), eq(clusters.organizationId, organizationId)))
+        .limit(1);
+
+    if (!cluster) {
+        throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+    }
+
+    // Its sidecar doesn't exist until setup finishes.
+    if (cluster.provisioning)
+        throw new ORPCError("PRECONDITION_FAILED", {
+            message: "This cluster is still being set up.",
+        });
+
+    return cluster;
+}
+
+type ClusterTarget = { uc: ReturnType<typeof uncloudClient> } | { kubernetes: KubernetesClient };
+
+/** The cluster's API for features both kinds have: its sidecar, or its Kubernetes API server. */
+export const clusterMiddleware = organizationProcedure.middleware(
+    async ({ context: { db, organizationId }, next }, input: { clusterId: string }) => {
+        const cluster = await readyCluster(db, organizationId, input.clusterId);
+        let target: ClusterTarget;
+
+        if (cluster.kind === "kubernetes") {
+            const credentials = await kubernetesCredentials(db, input.clusterId);
+
+            if (!credentials) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+
+            target = { kubernetes: kubernetesClient(credentials) };
+        } else target = { uc: uncloudClient(cluster) };
+
+        return next({ context: { target } });
+    },
+);
+
 export const uncloudMiddleware = organizationProcedure.middleware(
     async ({ context: { db, organizationId }, next }, input: { clusterId: string }) => {
-        const [cluster] = await db
-            .select({
-                sidecarUrl: clusters.sidecarUrl,
-                sidecarToken: clusters.sidecarToken,
-                sidecarCertificate: clusters.sidecarCertificate,
-                provisioning: clusters.provisioning,
-            })
-            .from(clusters)
-            .where(
-                and(eq(clusters.id, input.clusterId), eq(clusters.organizationId, organizationId)),
-            )
-            .limit(1);
-
-        if (!cluster) {
-            throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
-        }
-
-        // Its sidecar doesn't exist until setup finishes.
-        if (cluster.provisioning)
-            throw new ORPCError("PRECONDITION_FAILED", {
-                message: "This cluster is still being set up.",
-            });
+        const cluster = await readyCluster(db, organizationId, input.clusterId);
 
         return next({ context: { uc: uncloudClient(cluster) } });
     },

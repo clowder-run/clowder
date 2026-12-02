@@ -5,6 +5,7 @@ import {
     parseManifests,
     prepareObjects,
     projectNamespace,
+    stopBlocker,
     type KubernetesObject,
 } from "../../packages/kubernetes/src/manifests";
 import { resolveTypes, resourceKey } from "../../packages/kubernetes/src/apply";
@@ -244,6 +245,53 @@ ${policy}  template:
         ).toThrow("StatefulSet/db deletes its PersistentVolumeClaims");
     });
 
+    it("owns replicas and suspend, so a deploy undoes a Stop, but not an autoscaler's replicas", () => {
+        const autoscaler = `apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: web }
+  maxReplicas: 3
+`;
+
+        const cronJob = `apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate: { spec: { template: { spec: { containers: [] } } } }
+`;
+
+        const [web, backup] = prepareObjects(
+            parseManifests([deployment, cronJob].join("---\n")),
+            namespace,
+            "resource-1",
+        );
+
+        expect(web).toMatchObject({ spec: { replicas: 1 } });
+        expect(backup).toMatchObject({ spec: { suspend: false } });
+
+        const [kept] = prepareObjects(
+            parseManifests(
+                deployment.replace("spec:\n  selector", "spec:\n  replicas: 3\n  selector"),
+            ),
+            namespace,
+            "resource-1",
+        );
+
+        expect(kept).toMatchObject({ spec: { replicas: 3 } });
+
+        const [scaled] = prepareObjects(
+            parseManifests([deployment, autoscaler].join("---\n")),
+            namespace,
+            "resource-1",
+        );
+
+        expect(scaled).not.toHaveProperty("spec.replicas");
+    });
+
     it("rejects an object that names another namespace", () => {
         const text =
             "apiVersion: v1\nkind: Service\nmetadata:\n  name: web\n  namespace: kube-system\n";
@@ -359,6 +407,26 @@ describe("rolloutState", () => {
         expect(rolloutState("DaemonSet", status({ ...scheduled, numberAvailable: 3 }))).toBe(
             "ready",
         );
+    });
+});
+
+describe("stopBlocker", () => {
+    it("names a DaemonSet or an autoscaled workload, which Stop can't take to zero", () => {
+        const autoscaler = `apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: web }
+`;
+
+        expect(stopBlocker(parseManifests(deployment))).toBeUndefined();
+        expect(stopBlocker(parseManifests([deployment, autoscaler].join("---\n")))).toBe(
+            "Deployment/web is scaled by a HorizontalPodAutoscaler.",
+        );
+        expect(
+            stopBlocker(parseManifests(deployment.replace("kind: Deployment", "kind: DaemonSet"))),
+        ).toBe("DaemonSet/web runs on every node and can't be stopped.");
     });
 });
 
