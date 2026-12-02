@@ -13,6 +13,7 @@ import {
     type VariableReferences,
 } from "@clowder/uncloud/compose";
 import { deployToUncloud } from "@clowder/uncloud/deploy";
+import { dropClaimCards, keepClaims } from "@clowder/db/volumes";
 import { kubernetesClient } from "@clowder/kubernetes/client";
 import { deployToKubernetes } from "@clowder/kubernetes/deploy";
 import { projectNamespace } from "@clowder/kubernetes/manifests";
@@ -189,12 +190,41 @@ export async function deployResource(db: Database, deploymentId: string, signal:
                         throw new DeploymentError(error.message);
                     }
 
-                    await deployToKubernetes(
+                    const namespace = projectNamespace(identity.projectId);
+
+                    const claims = await deployToKubernetes(
                         attempt,
                         kubernetesClient(credentials),
-                        projectNamespace(identity.projectId),
+                        namespace,
                         references,
                     );
+
+                    step = "Keeping the volumes the manifests dropped.";
+
+                    // Claims the manifests dropped become volume cards; ones they define again
+                    // leave theirs.
+                    await db.transaction(async (tx) => {
+                        const owner = await tx.query.resources.findFirst({
+                            columns: { groupId: true },
+                            where: { id: resourceId },
+                        });
+
+                        await keepClaims(
+                            tx,
+                            deployment.clusterId,
+                            identity.projectId,
+                            owner?.groupId ?? null,
+                            namespace,
+                            claims.kept,
+                        );
+                        await dropClaimCards(
+                            tx,
+                            deployment.clusterId,
+                            identity.projectId,
+                            namespace,
+                            claims.defined,
+                        );
+                    });
                     break;
                 }
 

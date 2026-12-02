@@ -11,6 +11,7 @@ import {
     resourceKey,
     type ResourceType,
 } from "./apply";
+import { definesClaim, namespaceClaims } from "./claims";
 import { KubernetesApiError, type KubernetesClient } from "./client";
 import {
     ManifestError,
@@ -59,7 +60,7 @@ function appliedObjects(
 
 /**
  * Deletes removed resources' objects without waiting for them to go. Their PersistentVolumeClaims
- * are kept, like Uncloud volumes.
+ * are kept, like Uncloud volumes; returns their names by resource id.
  */
 export async function removeFromKubernetes(
     client: KubernetesClient,
@@ -67,8 +68,17 @@ export async function removeFromKubernetes(
     signal?: AbortSignal,
 ) {
     const types = await removableTypes(client, signal);
+    const kept = new Map<string, string[]>();
 
-    for (const { namespace, resourceId } of removed)
+    for (const { namespace, resourceId } of removed) {
+        // Listed first, so a claim is never left without anyone knowing it was this resource's.
+        kept.set(
+            resourceId,
+            (await namespaceClaims(client, namespace, signal)).flatMap((claim) =>
+                claim.resourceId === resourceId ? [claim.name] : [],
+            ),
+        );
+
         for (const { type, names } of await appliedObjects(
             client,
             types,
@@ -78,12 +88,17 @@ export async function removeFromKubernetes(
         ))
             // A zero timeout sends the deletion without waiting for it.
             for (const name of names) await deleteObject(client, type, namespace, name, 0, signal);
+    }
+
+    return kept;
 }
 
 /**
  * Deploys a resource's manifests into `namespace`: removes the objects it no longer has, applies
  * the rest with server-side apply, then waits for its workloads to roll out. `references` holds
  * the resolved `{{ id.KEY }}` values its container env reads, keyed by `<resourceId>.<KEY>`.
+ * Returns the resource's PersistentVolumeClaims: `kept` ones the manifests no longer define (never
+ * pruned, so their data stays) and `defined` ones they do.
  */
 export async function deployToKubernetes(
     attempt: DeploymentAttempt,
@@ -220,4 +235,13 @@ export async function deployToKubernetes(
         await log(`${objectName(object)} is ready.`);
         await attempt.setProgress(40 + Math.round((55 * (index + 1)) / workloads.length));
     }
+
+    const claims = (await namespaceClaims(client, namespace, signal)).flatMap((claim) =>
+        claim.resourceId === resourceId ? [claim.name] : [],
+    );
+
+    return {
+        kept: claims.filter((name) => !definesClaim(objects, name)),
+        defined: claims.filter((name) => definesClaim(objects, name)),
+    };
 }

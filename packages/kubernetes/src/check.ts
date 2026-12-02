@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import type { KubernetesCapability, KubernetesDistribution } from "@clowder/db/schema/index";
+import { storageClasses } from "./claims";
 import { KubernetesApiError, type KubernetesClient } from "./client";
 
 // The kinds `service-account.yaml` lets Clowder deploy, by API group.
@@ -66,16 +67,6 @@ const ALLOY_DAEMONSET = "/apis/apps/v1/namespaces/clowder-system/daemonsets/allo
 const versionSchema = v.object({ gitVersion: v.string() });
 
 const reviewSchema = v.object({ status: v.object({ allowed: v.boolean() }) });
-
-const storageClassesSchema = v.object({
-    items: v.array(
-        v.object({
-            metadata: v.object({
-                annotations: v.optional(v.record(v.string(), v.string())),
-            }),
-        }),
-    ),
-});
 
 /** `patch apps/deployments`, `create pods/exec`. */
 function accessName(access: Access) {
@@ -156,22 +147,6 @@ async function probe(
     }
 }
 
-async function hasDefaultStorageClass(client: KubernetesClient, signal?: AbortSignal) {
-    const { items } = await client.json(
-        storageClassesSchema,
-        "GET",
-        "/apis/storage.k8s.io/v1/storageclasses",
-        { signal },
-    );
-
-    // The admission plugin still honours the beta annotation older clusters carry.
-    return items.some(
-        ({ metadata }) =>
-            metadata.annotations?.["storageclass.kubernetes.io/is-default-class"] === "true" ||
-            metadata.annotations?.["storageclass.beta.kubernetes.io/is-default-class"] === "true",
-    );
-}
-
 /** Checks that the API server answers and that the token can do what Clowder needs. */
 export async function checkCluster(
     client: KubernetesClient,
@@ -211,7 +186,12 @@ export async function checkCluster(
         // Listing StorageClasses is itself optional, so an older token isn't asked to.
         volumes:
             volumes.length === 0 &&
-            (await probe("volumes", () => hasDefaultStorageClass(client, signal), signal)),
+            (await probe(
+                "volumes",
+                async () =>
+                    (await storageClasses(client, signal)).some((storage) => storage.isDefault),
+                signal,
+            )),
         gateways:
             gateways.length === 0 &&
             (await probe(

@@ -8,6 +8,7 @@ import {
     type KubernetesObject,
 } from "../../packages/kubernetes/src/manifests";
 import { resolveTypes, resourceKey } from "../../packages/kubernetes/src/apply";
+import { definesClaim } from "../../packages/kubernetes/src/claims";
 import { kubernetesDistribution } from "../../packages/kubernetes/src/check";
 import { describePod, podProblems } from "../../packages/kubernetes/src/pods";
 import { rolloutState } from "../../packages/kubernetes/src/rollout";
@@ -181,6 +182,66 @@ spec:
                 },
             },
         });
+    });
+
+    it("labels a StatefulSet's claim templates and refuses a policy that deletes their claims", () => {
+        const statefulSet = (policy: string) => `apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+spec:
+${policy}  template:
+    spec:
+      containers:
+        - name: main
+          image: postgres:18
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: { tier: storage }
+      spec: { resources: { requests: { storage: 1Gi } } }
+`;
+
+        const [prepared] = prepareObjects(parseManifests(statefulSet("")), namespace, "resource-1");
+
+        expect(prepared).toMatchObject({
+            spec: {
+                volumeClaimTemplates: [
+                    {
+                        metadata: {
+                            name: "data",
+                            labels: { tier: "storage", "clowder.run/resource": "resource-1" },
+                        },
+                    },
+                ],
+            },
+        });
+        expect(definesClaim([prepared!], "data-db-0")).toBe(true);
+        expect(definesClaim([prepared!], "data-db-12")).toBe(true);
+        expect(definesClaim([prepared!], "data-db")).toBe(false);
+        expect(definesClaim([prepared!], "data-other-0")).toBe(false);
+
+        // Retain is the default, and keeps them.
+        expect(() =>
+            prepareObjects(
+                parseManifests(
+                    statefulSet("  persistentVolumeClaimRetentionPolicy: { whenScaled: Retain }\n"),
+                ),
+                namespace,
+                "resource-1",
+            ),
+        ).not.toThrow();
+        expect(() =>
+            prepareObjects(
+                parseManifests(
+                    statefulSet(
+                        "  persistentVolumeClaimRetentionPolicy: { whenDeleted: Delete }\n",
+                    ),
+                ),
+                namespace,
+                "resource-1",
+            ),
+        ).toThrow("StatefulSet/db deletes its PersistentVolumeClaims");
     });
 
     it("rejects an object that names another namespace", () => {

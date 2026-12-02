@@ -7,6 +7,7 @@ import type { Context } from "../../packages/api/src/context";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
 import { projectsRouter } from "../../packages/api/src/routers/projects";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
+import { volumesRouter } from "../../packages/api/src/routers/volumes";
 import { deployResource } from "../../packages/workflows/src/deploy-resource";
 import { insertUserWithOrganization } from "../users";
 import { readFile } from "node:fs/promises";
@@ -318,7 +319,11 @@ describe("deploying manifests", () => {
         const renamed = busybox("app");
         const { attempt: deploy, logs } = attempt(renamed, resourceId);
 
-        await deployToKubernetes(deploy, client(), namespace);
+        // The dropped claim is reported, so the worker can keep it as a volume card.
+        expect(await deployToKubernetes(deploy, client(), namespace)).toEqual({
+            kept: ["data"],
+            defined: [],
+        });
 
         expect(logs).toContain("Removing Deployment/web: it is no longer in the manifests.");
         expect(logs).toContain("Removing Service/web: it is no longer in the manifests.");
@@ -443,12 +448,10 @@ describe("deploying manifests", () => {
     ])("rejects %s before applying anything", async (_, spec, message) => {
         const { attempt: deploy } = attempt(spec, randomUUID());
 
-        const error = await deployToKubernetes(deploy, client(), namespace).catch(
-            (caught: Error) => caught,
-        );
+        const deployed = deployToKubernetes(deploy, client(), namespace);
 
-        expect(error).toBeInstanceOf(DeploymentError);
-        expect(error?.message).toContain(message);
+        await expect(deployed).rejects.toBeInstanceOf(DeploymentError);
+        await expect(deployed).rejects.toThrow(message);
     });
 
     it("fails a Deployment that can't roll out and says why", async () => {
@@ -480,7 +483,9 @@ describe("removing a resource", () => {
         );
         await deployToKubernetes(attempt(busybox("other"), kept).attempt, client, namespace);
 
-        await removeFromKubernetes(client, [{ namespace, resourceId: removed }]);
+        expect(await removeFromKubernetes(client, [{ namespace, resourceId: removed }])).toEqual(
+            new Map([[removed, ["data"]]]),
+        );
 
         const remaining = () =>
             kubectl(
@@ -937,5 +942,155 @@ spec:
                 "jsonpath={.items[*].metadata.name}",
             ),
         ).toBe("data-postgres-0");
+
+        // Its claim template's label is how a deleted database's data is found and kept.
+        expect(
+            await kubectl(
+                "-n",
+                projectNamespace(projectId),
+                "get",
+                "pvc",
+                "data-postgres-0",
+                "-o",
+                "jsonpath={.metadata.labels.clowder\\.run/resource}",
+            ),
+        ).toBe(database!.id);
+    }, 600_000);
+
+    it("keeps claims as volume cards, and only deleting a card deletes one", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "volumes", clusterId: cluster!.id },
+            { context },
+        );
+
+        const projectId = project.id!;
+        const namespace = projectNamespace(projectId);
+
+        // A Deployment `name` mounting the claim `data` at /data.
+        const mounting = (name: string) =>
+            `${busybox(name)}          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: data } }]
+`;
+
+        const files = (size: string) => [mounting("web"), claim.replace("1Mi", size)].join("---\n");
+
+        const deploy = async (resourceId: string, spec?: string) => {
+            if (spec)
+                await db.$client.query("UPDATE resources SET draft_spec = $2 WHERE id = $1", [
+                    resourceId,
+                    spec,
+                ]);
+
+            const { id } = await call(
+                resourcesRouter.deploy,
+                { projectId, resourceId },
+                { context },
+            );
+
+            // A failed attempt throws once it has recorded why; the job's failure hook ends it.
+            await deployResource(db, id, AbortSignal.timeout(150_000)).catch(() =>
+                db.$client.query(
+                    "UPDATE deployments SET status = 'failed', finished_at = now() WHERE id = $1",
+                    [id],
+                ),
+            );
+
+            const { rows } = await db.$client.query<{ status: string; error: string | null }>(
+                "SELECT status, error FROM deployments WHERE id = $1",
+                [id],
+            );
+
+            return rows[0];
+        };
+
+        const cards = async () =>
+            (
+                await db.$client.query<{ id: string; name: string; volume: string }>(
+                    `SELECT r.id, r.name, v.name AS volume FROM volumes v
+                     JOIN resources r ON r.id = v.resource_id
+                     WHERE r.project_id = $1 AND r.type = 'volume'`,
+                    [projectId],
+                )
+            ).rows;
+
+        const claims = () => kubectl("-n", namespace, "get", "pvc", "-o", "name");
+
+        const until = async (done: () => Promise<boolean>) => {
+            for (let tries = 0; !(await done()) && tries < 90; tries++)
+                await new Promise((resolve) => setTimeout(resolve, 1_000));
+        };
+
+        const resource = await call(
+            resourcesRouter.createResource,
+            { projectId, name: "files", type: "manifests", manifests: files("1Mi") },
+            { context },
+        );
+
+        expect(await deploy(resource!.id)).toMatchObject({ status: "ready" });
+
+        // local-path can't grow a bound claim; the API server's reason reaches the deployment.
+        expect((await deploy(resource!.id, files("2Mi")))?.error).toContain("must support resize");
+
+        // Dropped from the manifests, the claim stays and becomes a card.
+        expect(await deploy(resource!.id, busybox("web"))).toMatchObject({ status: "ready" });
+        expect(await claims()).toBe("persistentvolumeclaim/data");
+        expect(await cards()).toEqual([
+            expect.objectContaining({ name: "data", volume: `${namespace}/data` }),
+        ]);
+
+        // Drawn by its claim's name, since volume names are part of canvas node ids.
+        const [kept] = await cards();
+        const graph = await call(resourcesRouter.getProjectGraph, { projectId }, { context });
+
+        expect(graph.resources.find((entry) => entry.id === kept!.id)?.volumes).toEqual([
+            { name: "data", services: [], mounts: [] },
+        ]);
+
+        // Defined again, the claim is the resource's once more and its card goes.
+        expect(await deploy(resource!.id, files("1Mi"))).toMatchObject({ status: "ready" });
+        expect(await cards()).toEqual([]);
+
+        await call(
+            resourcesRouter.deleteResource,
+            { projectId, resourceIds: [resource!.id] },
+            { context },
+        );
+
+        const [card] = await cards();
+
+        expect(card).toMatchObject({ name: "data" });
+        expect(await claims()).toBe("persistentvolumeclaim/data");
+
+        // Another resource mounting the kept claim keeps it from being deleted.
+        const reader = await call(
+            resourcesRouter.createResource,
+            { projectId, name: "reader", type: "manifests", manifests: mounting("reader") },
+            { context },
+        );
+
+        expect(await deploy(reader!.id)).toMatchObject({ status: "ready" });
+        await expect(
+            call(volumesRouter.remove, { projectId, resourceId: card!.id }, { context }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+
+        await call(
+            resourcesRouter.deleteResource,
+            { projectId, resourceIds: [reader!.id] },
+            { context },
+        );
+        await until(async () => !(await kubectl("-n", namespace, "get", "pods", "-o", "name")));
+
+        await call(volumesRouter.remove, { projectId, resourceId: card!.id }, { context });
+        await until(async () => !(await claims()));
+
+        expect(await claims()).toBe("");
+        expect(await cards()).toEqual([]);
     }, 600_000);
 });

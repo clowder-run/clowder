@@ -40,6 +40,52 @@ const cronJobSchema = v.looseObject({
     spec: v.looseObject({ jobTemplate: v.looseObject({ spec: podSpecSchema }) }),
 });
 
+// A StatefulSet's claim templates, and whether its controller may delete the claims they make.
+const statefulSetSchema = v.looseObject({
+    persistentVolumeClaimRetentionPolicy: v.optional(
+        v.looseObject({ whenDeleted: v.optional(v.string()), whenScaled: v.optional(v.string()) }),
+    ),
+    volumeClaimTemplates: v.optional(
+        v.array(
+            v.looseObject({
+                metadata: v.optional(v.looseObject({ labels: v.optional(labelsSchema) }), {}),
+            }),
+        ),
+    ),
+});
+
+/**
+ * Labels a StatefulSet's claim templates, so the claims its controller makes can be found and kept
+ * as volume cards. Refuses a retention policy that deletes them: only a volume card's delete may.
+ */
+function labelClaims(
+    object: KubernetesObject,
+    spec: v.InferOutput<typeof podSpecSchema>,
+    labels: Record<string, string>,
+) {
+    const parsed = v.safeParse(statefulSetSchema, spec);
+
+    // The API server reports a malformed StatefulSet better than Clowder could.
+    if (!parsed.success) return spec;
+
+    const { persistentVolumeClaimRetentionPolicy: policy, volumeClaimTemplates } = parsed.output;
+
+    if (policy?.whenDeleted === "Delete" || policy?.whenScaled === "Delete")
+        throw new ManifestError(
+            `${objectName(object)} deletes its PersistentVolumeClaims through persistentVolumeClaimRetentionPolicy. Remove the policy: Clowder keeps volumes until their card is deleted.`,
+        );
+
+    if (!volumeClaimTemplates) return spec;
+
+    return {
+        ...spec,
+        volumeClaimTemplates: volumeClaimTemplates.map((template) => ({
+            ...template,
+            metadata: { ...template.metadata, labels: { ...template.metadata.labels, ...labels } },
+        })),
+    };
+}
+
 function labelPods(spec: v.InferOutput<typeof podSpecSchema>, labels: Record<string, string>) {
     const { template } = spec;
 
@@ -119,8 +165,8 @@ export function parseManifests(text: string): KubernetesObject[] {
 }
 
 /**
- * The objects as Clowder applies them: in `namespace`, labelled with the resource (pod templates
- * too). An object naming another namespace is rejected rather than moved.
+ * The objects as Clowder applies them: in `namespace`, labelled with the resource (pod and claim
+ * templates too). An object naming another namespace is rejected rather than moved.
  */
 export function prepareObjects(
     objects: KubernetesObject[],
@@ -148,7 +194,14 @@ export function prepareObjects(
 
         const workload = v.safeParse(workloadSchema, prepared);
 
-        if (workload.success) return { ...prepared, spec: labelPods(workload.output.spec, labels) };
+        if (workload.success) {
+            const spec = labelPods(workload.output.spec, labels);
+
+            return {
+                ...prepared,
+                spec: object.kind === "StatefulSet" ? labelClaims(object, spec, labels) : spec,
+            };
+        }
 
         const cronJob = v.safeParse(cronJobSchema, prepared);
 
