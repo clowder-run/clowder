@@ -61,9 +61,12 @@
         }),
     );
 
-    // A sandbox's volume and a volume card have no Compose to edit, and metrics read Compose names.
+    // A sandbox's volume, a volume card and a PersistentVolumeClaim have no Compose to edit, and
+    // metrics read Compose names. Claims are resized and removed in their resource's Settings.
     const composed = $derived(
-        resource.type !== "sandbox" && resource.type !== "volume",
+        resource.type !== "sandbox" &&
+            resource.type !== "volume" &&
+            resource.type !== "manifests",
     );
 
     const visibleTabs = $derived(
@@ -86,7 +89,7 @@
 
     const targets = $derived<VolumeTarget[]>(
         services.flatMap((service) =>
-            volume.services.includes(service.name)
+            !composed || volume.services.includes(service.name)
                 ? []
                 : [
                       {
@@ -348,7 +351,7 @@
                     </section>
                 {/if}
                 <!-- A sandbox's volume goes when the sandbox is destroyed, then as a card of its own. -->
-                {#if resource.type !== "sandbox"}
+                {#if resource.type !== "sandbox" && resource.type !== "manifests"}
                     <section class="space-y-4">
                         <h3
                             class="text-xl text-destructive-foreground"

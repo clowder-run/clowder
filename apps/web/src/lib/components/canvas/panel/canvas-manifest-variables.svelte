@@ -33,12 +33,12 @@
     import X from "phosphor-svelte/lib/XIcon";
     import { createQuery } from "@tanstack/svelte-query";
     import { parseAsString, useQueryState } from "nuqs-svelte";
+    import { manifestWorkloads } from "@clowder/kubernetes/documents";
     import type { CanvasResource } from "../graph";
     import ManifestVariableDialog from "./manifest-variable-dialog.svelte";
     import {
         manifestContainers,
         manifestEnvironment,
-        manifestWorkloads,
         setManifestEnvironment,
     } from "./manifest-edits";
 

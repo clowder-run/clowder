@@ -1,124 +1,21 @@
 import * as v from "valibot";
-import { isMap, isSeq, parseAllDocuments, stringify, type Document } from "yaml";
-import { parseManifests } from "@clowder/kubernetes/manifests";
+import { isMap, isSeq, stringify, type Document } from "yaml";
+import {
+    manifestDocuments,
+    podSpecPath,
+    storageBytes,
+    type ManifestWorkload,
+} from "@clowder/kubernetes/documents";
 
-// Guided edits of Kubernetes manifests: container env, HTTPRoute hostnames, and PVC mounts. Each
-// edit rewrites only the document it touches, so other documents keep their text and comments.
-
-/**
- * Where each workload kind Clowder can edit keeps its pod spec. Pods and Jobs are left out (their
- * pod spec is immutable once applied), as are ReplicaSets (they don't replace running pods), CRDs
- * and anything else: those are edited as YAML.
- */
-const POD_SPEC_PATHS = new Map([
-    ["Deployment", ["spec", "template", "spec"]],
-    ["StatefulSet", ["spec", "template", "spec"]],
-    ["DaemonSet", ["spec", "template", "spec"]],
-    ["CronJob", ["spec", "jobTemplate", "spec", "template", "spec"]],
-]);
-
-const scalar = v.pipe(v.union([v.string(), v.number(), v.boolean()]), v.transform(String));
-
-const containerSchema = v.looseObject({
-    name: v.string(),
-    env: v.fallback(
-        v.array(
-            v.looseObject({
-                name: v.string(),
-                value: v.optional(scalar),
-                valueFrom: v.optional(v.looseObject({})),
-            }),
-        ),
-        [],
-    ),
-    volumeMounts: v.fallback(
-        v.array(v.looseObject({ name: v.string(), mountPath: v.string() })),
-        [],
-    ),
-});
-
-const podSpecSchema = v.looseObject({
-    containers: v.array(containerSchema),
-    volumes: v.fallback(
-        v.array(
-            v.looseObject({
-                name: v.string(),
-                persistentVolumeClaim: v.optional(v.looseObject({ claimName: v.string() })),
-            }),
-        ),
-        [],
-    ),
-});
-
-const identitySchema = v.looseObject({
-    kind: v.string(),
-    metadata: v.looseObject({ name: v.string() }),
-});
+// Guided edits of Kubernetes manifests: container env, HTTPRoute hostnames, and PVC mounts and
+// sizes. Each edit rewrites only the document it touches, so other documents keep their text and
+// comments.
 
 const routeSchema = v.looseObject({
     spec: v.fallback(v.looseObject({ hostnames: v.fallback(v.array(v.string()), []) }), {
         hostnames: [],
     }),
 });
-
-const claimTemplatesSchema = v.looseObject({
-    spec: v.looseObject({
-        volumeClaimTemplates: v.fallback(
-            v.array(
-                v.looseObject({
-                    metadata: v.looseObject({ name: v.string() }),
-                    spec: v.fallback(
-                        v.looseObject({
-                            resources: v.fallback(
-                                v.looseObject({
-                                    requests: v.fallback(
-                                        v.looseObject({ storage: v.optional(scalar) }),
-                                        {},
-                                    ),
-                                }),
-                                { requests: {} },
-                            ),
-                        }),
-                        { resources: { requests: {} } },
-                    ),
-                }),
-            ),
-            [],
-        ),
-    }),
-});
-
-/** The documents with their kind and name; throws a ManifestError on manifests Clowder can't deploy. */
-function manifestDocuments(spec: string) {
-    parseManifests(spec);
-
-    return parseAllDocuments(spec).flatMap((document) => {
-        const parsed = v.safeParse(identitySchema, document.toJS());
-
-        return parsed.success
-            ? [{ kind: parsed.output.kind, name: parsed.output.metadata.name, document }]
-            : [];
-    });
-}
-
-type ManifestDocument = ReturnType<typeof manifestDocuments>[number];
-
-function workloadsOf(documents: ManifestDocument[]) {
-    return documents.flatMap(({ kind, name, document }) => {
-        const path = POD_SPEC_PATHS.get(kind);
-        const node = path ? document.getIn(path, true) : undefined;
-        const pod = isMap(node) ? v.safeParse(podSpecSchema, node.toJS(document)) : null;
-
-        return pod?.success ? [{ kind, name, pod: pod.output }] : [];
-    });
-}
-
-/** The workloads Clowder can edit, with their pod spec. Throws a ManifestError on manifests it can't deploy. */
-export function manifestWorkloads(spec: string) {
-    return workloadsOf(manifestDocuments(spec));
-}
-
-export type ManifestWorkload = ReturnType<typeof manifestWorkloads>[number];
 
 /** A container, by its workload's kind and name and its own name. */
 export type ManifestContainer = { kind: string; workload: string; container: string };
@@ -166,10 +63,6 @@ function editDocument(
     const [start, , end] = found.document.range;
 
     return `${spec.slice(0, start)}${found.document.toString()}${spec.slice(end)}`;
-}
-
-function podSpecPath(kind: string) {
-    return POD_SPEC_PATHS.get(kind) ?? [];
 }
 
 function containerNode(document: Document.Parsed, kind: string, container: string) {
@@ -242,67 +135,6 @@ export function setRouteHostnames(spec: string, route: string, hostnames: string
     return editDocument(spec, "HTTPRoute", route, (document) =>
         document.setIn(["spec", "hostnames"], document.createNode(hostnames)),
     );
-}
-
-export type ManifestMount = { kind: string; workload: string; container: string; path: string };
-
-/**
- * The PersistentVolumeClaims in the manifests and StatefulSet claim templates, with where each is
- * mounted. Claim templates are `template` volumes, edited in the manifests.
- */
-export function manifestVolumes(spec: string) {
-    const documents = manifestDocuments(spec);
-
-    const mounts = workloadsOf(documents).flatMap(({ kind, name, pod }) => {
-        // A StatefulSet mounts its claim templates by their own name.
-        const claims = new Map(
-            pod.volumes.flatMap((volume) =>
-                volume.persistentVolumeClaim
-                    ? [[volume.name, volume.persistentVolumeClaim.claimName] as const]
-                    : [],
-            ),
-        );
-
-        return pod.containers.flatMap((container) =>
-            container.volumeMounts.map((mount) => ({
-                claim: claims.get(mount.name) ?? `${kind}/${name}/${mount.name}`,
-                kind,
-                workload: name,
-                container: container.name,
-                path: mount.mountPath,
-            })),
-        );
-    });
-
-    const claims = documents.flatMap(({ kind, name, document }) => {
-        if (kind === "PersistentVolumeClaim")
-            return [
-                {
-                    name,
-                    key: name,
-                    size: String(
-                        document.getIn(["spec", "resources", "requests", "storage"]) ?? "",
-                    ),
-                    template: false,
-                },
-            ];
-
-        if (kind !== "StatefulSet") return [];
-
-        const parsed = v.safeParse(claimTemplatesSchema, document.toJS());
-
-        return (parsed.success ? parsed.output.spec.volumeClaimTemplates : []).map((template) => ({
-            name: template.metadata.name,
-            key: `${kind}/${name}/${template.metadata.name}`,
-            size: template.spec.resources.requests.storage ?? "",
-            template: true,
-        }));
-    });
-
-    return claims.map(({ key, ...claim }) => ({
-        ...claim,
-        mounts: mounts.flatMap(({ claim: mounted, ...mount }) => (mounted === key ? [mount] : [])),
-    }));
 }
 
 /**
@@ -437,4 +269,90 @@ export function removeManifestMount(
 
         if (volumes.items.length === 0) document.deleteIn([...pod, "volumes"]);
     });
+}
+
+/** Sets a PersistentVolumeClaim's storage request. Refuses a smaller one: volumes never shrink. */
+export function setClaimSize(spec: string, claim: string, size: string) {
+    const next = storageBytes(size);
+
+    if (next === null) throw new Error(`${size} isn't a size Kubernetes reads, such as 10Gi.`);
+
+    return editDocument(spec, "PersistentVolumeClaim", claim, (document) => {
+        const path = ["spec", "resources", "requests", "storage"];
+        const current = storageBytes(String(document.getIn(path) ?? ""));
+
+        if (current !== null && next < current)
+            throw new Error(`${claim} can only grow: Kubernetes can't shrink a volume.`);
+
+        document.setIn(path, size);
+    });
+}
+
+/** Removes every pod volume naming `claim`, and the mounts of those volumes in every container. */
+function unmountClaim(document: Document.Parsed, pod: string[], claim: string) {
+    const volumes = document.getIn([...pod, "volumes"], true);
+
+    if (!isSeq(volumes)) return;
+
+    const names = new Set(
+        volumes.items.flatMap((item) =>
+            isMap(item) && item.getIn(["persistentVolumeClaim", "claimName"]) === claim
+                ? [item.get("name")]
+                : [],
+        ),
+    );
+
+    volumes.items = volumes.items.filter((item) => !(isMap(item) && names.has(item.get("name"))));
+
+    if (volumes.items.length === 0) document.deleteIn([...pod, "volumes"]);
+
+    for (const field of ["containers", "initContainers"]) {
+        const containers = document.getIn([...pod, field], true);
+
+        for (const container of isSeq(containers) ? containers.items : []) {
+            const mounts = isMap(container) ? container.get("volumeMounts", true) : undefined;
+
+            if (!isMap(container) || !isSeq(mounts)) continue;
+
+            mounts.items = mounts.items.filter(
+                (mount) => !(isMap(mount) && names.has(mount.get("name"))),
+            );
+
+            if (mounts.items.length === 0) container.delete("volumeMounts");
+        }
+    }
+}
+
+/**
+ * Drops the PersistentVolumeClaim `claim` from the manifests, along with every pod volume that
+ * names it, even unmounted ones, which would still hold it. The claim and its data stay on the
+ * cluster, where the next deploy keeps it as a volume card.
+ */
+export function removeManifestClaim(spec: string, claim: string) {
+    let edited = spec;
+
+    for (const { kind, name, document } of manifestDocuments(spec)) {
+        const pod = podSpecPath(kind);
+        const volumes = pod.length ? document.getIn([...pod, "volumes"], true) : undefined;
+
+        const uses =
+            isSeq(volumes) &&
+            volumes.items.some(
+                (item) =>
+                    isMap(item) && item.getIn(["persistentVolumeClaim", "claimName"]) === claim,
+            );
+
+        if (uses)
+            edited = editDocument(edited, kind, name, (node) => unmountClaim(node, pod, claim));
+    }
+
+    const found = manifestDocuments(edited).find(
+        (entry) => entry.kind === "PersistentVolumeClaim" && entry.name === claim,
+    );
+
+    if (!found) throw new Error(`PersistentVolumeClaim/${claim} is no longer in the manifests.`);
+
+    const [start, , end] = found.document.range;
+
+    return `${edited.slice(0, start)}${edited.slice(end)}`;
 }

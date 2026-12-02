@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { manifestVolumes } from "../../packages/kubernetes/src/documents";
 
 import {
     buildProjectGraph,
@@ -528,6 +529,97 @@ spec:
             `web-svc.clowder-${project}.svc.cluster.local`,
         );
         expect(deployed?.services[0]?.isNew).toBe(false);
+    });
+
+    it("draws claims, a claim template once, and a claim another resource defines", () => {
+        const spec = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  template:
+    spec:
+      containers:
+        - name: main
+          image: nginx
+          volumeMounts:
+            - { name: uploads, mountPath: /uploads }
+            - { name: shared, mountPath: /shared }
+            - { name: cache, mountPath: /cache }
+      volumes:
+        - { name: uploads, persistentVolumeClaim: { claimName: uploads } }
+        - { name: shared, persistentVolumeClaim: { claimName: db-backups } }
+        - { name: cache, emptyDir: {} }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: uploads
+spec:
+  resources: { requests: { storage: 5Gi } }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+spec:
+  replicas: 3
+  template:
+    spec:
+      containers:
+        - name: main
+          image: postgres:18
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: { resources: { requests: { storage: 10Gi } } }
+`;
+
+        const [graph] = buildProjectGraph(
+            [
+                {
+                    id: api,
+                    slug: "web-k3f9x2",
+                    projectId: project,
+                    type: "manifests",
+                    deployed: null,
+                    attempted: null,
+                    spec: null,
+                    draftSpec: spec,
+                    settings: null,
+                },
+            ],
+            [],
+        ).resources;
+
+        expect(graph?.volumes).toEqual([
+            {
+                name: "uploads",
+                services: ["web"],
+                mounts: [{ service: "web", target: "/uploads" }],
+            },
+            {
+                name: "data-db",
+                services: ["db"],
+                mounts: [{ service: "db", target: "/var/lib/postgresql" }],
+            },
+            {
+                name: "db-backups",
+                services: ["web"],
+                mounts: [{ service: "web", target: "/shared" }],
+            },
+        ]);
+        expect(graph?.services.map((service) => service.volumes)).toEqual([
+            ["uploads", "db-backups"],
+            ["data-db"],
+        ]);
+        expect(
+            manifestVolumes(spec).map(({ name, size, owned }) => ({ name, size, owned })),
+        ).toEqual([
+            { name: "uploads", size: "5Gi", owned: true },
+            { name: "data-db", size: "10Gi", owned: true },
+            { name: "db-backups", size: "", owned: false },
+        ]);
     });
 
     it("flags manifests it can't read instead of failing the graph", () => {

@@ -1,5 +1,6 @@
 <!-- Volumes of a manifests resource: PersistentVolumeClaims and where containers mount them. -->
 <script lang="ts">
+    import { orpc } from "$lib/api/orpc";
     import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
     import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
     import {
@@ -21,17 +22,27 @@
     } from "$lib/components/ui/field";
     import { Input } from "$lib/components/ui/input";
     import { Label } from "$lib/components/ui/label";
+    import {
+        manifestVolumes,
+        manifestWorkloads,
+        storageBytes,
+        type ManifestMount,
+        type ManifestVolume,
+    } from "@clowder/kubernetes/documents";
+    import { createQuery } from "@tanstack/svelte-query";
+    import ArrowsOut from "phosphor-svelte/lib/ArrowsOutSimpleIcon";
     import Plus from "phosphor-svelte/lib/PlusIcon";
+    import Trash2 from "phosphor-svelte/lib/TrashIcon";
     import X from "phosphor-svelte/lib/XIcon";
+    import { getCanvasCluster } from "../../context";
     import ManifestContainerField from "../manifest-container-field.svelte";
     import {
         addManifestVolume,
         containerKey,
         manifestContainers,
-        manifestVolumes,
-        manifestWorkloads,
+        removeManifestClaim,
         removeManifestMount,
-        type ManifestMount,
+        setClaimSize,
     } from "../manifest-edits";
     import SettingsTitle from "./settings-title.svelte";
 
@@ -69,7 +80,53 @@
         }
     });
 
+    const cluster = getCanvasCluster();
+
+    // Claims need a default StorageClass to be provisioned; unknown before the cluster's first check.
+    const volumesOff = $derived(!cluster.capabilities?.volumes);
+
+    const classes = createQuery(() =>
+        orpc.volumes.storageClasses.queryOptions({
+            input: { clusterId: cluster.id },
+            enabled: !volumesOff && !readOnly,
+        }),
+    );
+
+    // A claim without a class gets the default one; an empty class means none, so it can't grow.
+    function expandable(volume: ManifestVolume) {
+        return (
+            classes.data?.some(
+                (storage) =>
+                    storage.expandable &&
+                    (volume.storageClass === undefined
+                        ? storage.isDefault
+                        : storage.name === volume.storageClass),
+            ) ?? false
+        );
+    }
+
     let error = $state("");
+
+    let resizing = $state<ManifestVolume | null>(null);
+
+    let newSize = $state("");
+
+    let dropping = $state<ManifestVolume | null>(null);
+
+    const nextBytes = $derived(storageBytes(newSize));
+
+    const shrinks = $derived(
+        nextBytes !== null &&
+            nextBytes < (storageBytes(resizing?.size ?? "") ?? 0),
+    );
+
+    const resizeReady = $derived(
+        resizing !== null &&
+            nextBytes !== null &&
+            !shrinks &&
+            newSize.trim() !== resizing.size &&
+            !savingDraft,
+    );
 
     let removing = $state<
         (ManifestMount & { volume: string }) | null
@@ -169,12 +226,52 @@
                             <p
                                 class="mt-0.5 truncate text-xs text-muted-foreground"
                             >
-                                {volume.size || "No size"}
+                                {#if volume.owned}
+                                    {volume.size || "No size"}
+                                {:else}
+                                    Defined outside these manifests
+                                {/if}
                                 {#if volume.template}
                                     · StatefulSet claim template
                                 {/if}
                             </p>
                         </div>
+                        <!-- Claim templates can't change once applied, and another resource's claim is edited there. -->
+                        {#if !readOnly && volume.owned && !volume.template}
+                            {#if expandable(volume)}
+                                <Button
+                                    size="icon-xs"
+                                    variant="ghost"
+                                    aria-label="Resize {volume.name}"
+                                    disabled={savingDraft}
+                                    onclick={() => {
+                                        error = "";
+                                        newSize = volume.size;
+                                        resizing = volume;
+                                    }}
+                                >
+                                    <ArrowsOut
+                                        class="size-4"
+                                        aria-hidden="true"
+                                    />
+                                </Button>
+                            {/if}
+                            <Button
+                                size="icon-xs"
+                                variant="ghost"
+                                aria-label="Remove {volume.name} from the manifests"
+                                disabled={savingDraft}
+                                onclick={() => {
+                                    error = "";
+                                    dropping = volume;
+                                }}
+                            >
+                                <Trash2
+                                    class="size-4"
+                                    aria-hidden="true"
+                                />
+                            </Button>
+                        {/if}
                     </div>
                     {#each volume.mounts as mount (`${mount.kind}/${mount.workload}/${mount.container}/${mount.path}`)}
                         <div
@@ -222,12 +319,26 @@
                 </p>
             {/each}
         </div>
-        {#if error && !removing && !adding}
+        {#if error && !removing && !adding && !resizing && !dropping}
             <Alert variant="error" class="mt-3">
                 <AlertDescription>{error}</AlertDescription>
             </Alert>
         {/if}
-        {#if !readOnly && parsed.containers.length}
+        {#if !readOnly && volumesOff}
+            <Alert variant="info" class="mt-3">
+                <AlertDescription>
+                    New volumes need a default StorageClass this
+                    cluster doesn't offer.
+                    <a
+                        href={`/clusters/${cluster.id}`}
+                        class="underline"
+                    >
+                        The cluster's page
+                    </a>
+                    says how to add one.
+                </AlertDescription>
+            </Alert>
+        {:else if !readOnly && parsed.containers.length}
             <div class="mt-3">
                 <Button
                     variant="outline"
@@ -272,6 +383,116 @@
         }}
     />
 {/if}
+
+{#if dropping}
+    {@const volume = dropping}
+    <ConfirmDialog
+        bind:open={
+            () => dropping !== null,
+            (open) => {
+                if (!open) dropping = null;
+            }
+        }
+        title="Remove {volume.name} from the manifests?"
+        description="It is unmounted and leaves the manifests on the next deploy. The PersistentVolumeClaim and its data stay on the cluster as a volume card; deleting the card deletes them."
+        confirmLabel="Remove"
+        pending={savingDraft}
+        {error}
+        onconfirm={async () => {
+            if (
+                await save(() =>
+                    removeManifestClaim(draft, volume.name),
+                )
+            )
+                dropping = null;
+        }}
+    />
+{/if}
+
+<Dialog
+    bind:open={
+        () => resizing !== null,
+        (open) => {
+            if (!open && !savingDraft) resizing = null;
+        }
+    }
+>
+    <DialogContent class="sm:max-w-md">
+        <DialogHeader>
+            <DialogTitle>Resize {resizing?.name}</DialogTitle>
+        </DialogHeader>
+        <DialogPanel>
+            <form
+                id="manifest-volume-resize-form"
+                class="space-y-4"
+                onsubmit={async (event) => {
+                    event.preventDefault();
+
+                    const volume = resizing;
+
+                    if (
+                        resizeReady &&
+                        volume &&
+                        (await save(() =>
+                            setClaimSize(
+                                draft,
+                                volume.name,
+                                newSize.trim(),
+                            ),
+                        ))
+                    )
+                        resizing = null;
+                }}
+            >
+                {#if error}
+                    <Alert variant="error">
+                        <AlertDescription>{error}</AlertDescription>
+                    </Alert>
+                {/if}
+                <Field>
+                    <Label for="manifest-volume-new-size" required>
+                        Size
+                    </Label>
+                    <Input
+                        id="manifest-volume-new-size"
+                        bind:value={newSize}
+                        placeholder="10Gi"
+                        class="font-mono"
+                        autocomplete="off"
+                        spellcheck={false}
+                        aria-invalid={shrinks}
+                        aria-describedby="manifest-volume-new-size-hint"
+                        disabled={savingDraft}
+                    />
+                    <FieldDescription
+                        id="manifest-volume-new-size-hint"
+                    >
+                        {shrinks
+                            ? "Volumes can only grow."
+                            : "Grows on the next deploy. Volumes can't shrink."}
+                    </FieldDescription>
+                </Field>
+            </form>
+        </DialogPanel>
+        <DialogFooter>
+            <Button
+                variant="outline"
+                onclick={() => (resizing = null)}
+                disabled={savingDraft}
+            >
+                Cancel
+            </Button>
+            <Button
+                type="submit"
+                form="manifest-volume-resize-form"
+                loading={savingDraft}
+                disabled={!resizeReady}
+            >
+                Resize
+            </Button>
+        </DialogFooter>
+    </DialogContent>
+</Dialog>
 
 <Dialog
     bind:open={

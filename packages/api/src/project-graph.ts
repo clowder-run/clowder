@@ -8,7 +8,8 @@ import YAML from "yaml";
 import { internalHostname, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { composeConfigs, type GraphConfig } from "@clowder/uncloud/compose-configs";
 import { NAMED_VOLUME, volumeMounts } from "@clowder/uncloud/compose-volumes";
-import { projectNamespace } from "@clowder/kubernetes/manifests";
+import { projectNamespace, WORKLOAD_KINDS } from "@clowder/kubernetes/manifests";
+import { manifestVolumes } from "@clowder/kubernetes/documents";
 import { manifestServices } from "@clowder/kubernetes/services";
 import type { Template } from "./templates";
 
@@ -147,6 +148,25 @@ export function composeServices(compose: string) {
         volumes: mountSources(service?.volumes, "volume"),
         binds: mountSources(service?.volumes, "bind"),
     }));
+}
+
+/**
+ * The PersistentVolumeClaims of Kubernetes manifests, a StatefulSet's claim template drawn once,
+ * plus claims they only mount, such as another resource's. Mounts by CronJobs, which aren't drawn
+ * as services, are left out.
+ */
+export function manifestGraphVolumes(spec: string): GraphVolume[] {
+    return manifestVolumes(spec).map((volume) => {
+        const mounts = volume.mounts.flatMap((mount) =>
+            WORKLOAD_KINDS.has(mount.kind) ? [{ service: mount.workload, target: mount.path }] : [],
+        );
+
+        return {
+            name: volume.name,
+            services: [...new Set(mounts.map((mount) => mount.service))],
+            mounts,
+        };
+    });
 }
 
 /** Declared volumes of a Compose file, plus any a service mounts without declaring. */
@@ -331,6 +351,7 @@ export function buildProjectGraph(
 
         if (compose && row.type === "manifests") {
             try {
+                volumes = manifestGraphVolumes(compose);
                 services = manifestServices(compose, projectNamespace(row.projectId)).map(
                     (service) => ({
                         ...service,
@@ -342,8 +363,9 @@ export function buildProjectGraph(
                                 ? service.internalHostname
                                 : null,
                         dependsOn: [],
-                        // shortcut: PersistentVolumeClaims aren't drawn yet; add them with volume editing.
-                        volumes: [],
+                        volumes: volumes.flatMap((volume) =>
+                            volume.services.includes(service.name) ? [volume.name] : [],
+                        ),
                         binds: [],
                         configs: [],
                     }),

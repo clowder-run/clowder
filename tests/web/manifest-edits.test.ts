@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+    manifestVolumes,
+    manifestWorkloads,
+    storageBytes,
+} from "../../packages/kubernetes/src/documents";
+import {
     addManifestVolume,
     manifestEnvironment,
     manifestRoutes,
-    manifestVolumes,
-    manifestWorkloads,
+    removeManifestClaim,
     removeManifestMount,
+    setClaimSize,
     setManifestEnvironment,
     setRouteHostnames,
 } from "../../apps/web/src/lib/components/canvas/panel/manifest-edits";
@@ -130,7 +135,9 @@ describe("manifest volumes", () => {
             {
                 name: "data",
                 size: "1Gi",
+                storageClass: undefined,
                 template: false,
+                owned: true,
                 mounts: [{ kind: "Deployment", workload: "web", container: "web", path: "/data" }],
             },
         ]);
@@ -172,7 +179,14 @@ describe("manifest volumes", () => {
         const removed = removeManifestMount(added, "Deployment", "web", "web", "/data");
 
         expect(manifestVolumes(removed)).toEqual([
-            { name: "data", size: "1Gi", template: false, mounts: [] },
+            {
+                name: "data",
+                size: "1Gi",
+                storageClass: undefined,
+                template: false,
+                owned: true,
+                mounts: [],
+            },
         ]);
         expect(removed).not.toContain("volumes:");
         expect(removed).not.toContain("volumeMounts:");
@@ -196,9 +210,11 @@ spec:
 
         expect(manifestVolumes(statefulSet)).toEqual([
             {
-                name: "data",
+                name: "data-db",
                 size: "10Gi",
+                storageClass: undefined,
                 template: true,
+                owned: true,
                 mounts: [
                     {
                         kind: "StatefulSet",
@@ -209,5 +225,86 @@ spec:
                 ],
             },
         ]);
+    });
+});
+
+describe("manifest claims", () => {
+    const claim = (name: string, size: string) => `apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: ${name}}
+spec:
+  storageClassName: fast
+  resources: {requests: {storage: ${size}}}
+`;
+
+    it("lists a claim it only mounts as not owned", () => {
+        // Mounted here, defined by another resource: the added claim's document is dropped.
+        const mounted = addManifestVolume(
+            deployment,
+            "Deployment",
+            "web",
+            "web",
+            "shared",
+            "/shared",
+            "1Gi",
+        ).replace(/---\n[\s\S]*$/u, "");
+
+        expect(manifestVolumes(mounted)).toEqual([
+            expect.objectContaining({
+                name: "shared",
+                owned: false,
+                mounts: [
+                    { kind: "Deployment", workload: "web", container: "web", path: "/shared" },
+                ],
+            }),
+        ]);
+    });
+
+    it("grows a claim but never shrinks it", () => {
+        const manifests = `${deployment}---\n${claim("data", "1Gi")}`;
+
+        expect(manifestVolumes(manifests)[0]).toMatchObject({ size: "1Gi", storageClass: "fast" });
+        expect(manifestVolumes(setClaimSize(manifests, "data", "2Gi"))[0]?.size).toBe("2Gi");
+        expect(() => setClaimSize(manifests, "data", "512Mi")).toThrow("can only grow");
+        expect(() => setClaimSize(manifests, "data", "lots")).toThrow("isn't a size");
+        expect(storageBytes("1.5Gi")).toBe(1.5 * 2 ** 30);
+        expect(storageBytes("2G")).toBe(2e9);
+        expect(storageBytes("1Gb")).toBeNull();
+    });
+
+    it("drops a claim with every pod volume naming it, wherever its document is", () => {
+        const user = addManifestVolume(
+            deployment,
+            "Deployment",
+            "web",
+            "web",
+            "data",
+            "/data",
+            "1Gi",
+        )
+            .replace(/---\n[\s\S]*$/u, "")
+            // A second pod volume for the same claim, mounted nowhere, still holds it.
+            .replace(
+                "persistentVolumeClaim:\n            claimName: data",
+                "persistentVolumeClaim:\n            claimName: data\n        - name: idle\n          persistentVolumeClaim:\n            claimName: data",
+            );
+
+        const other = claim("other", "1Gi");
+
+        for (const manifests of [
+            `# leading\n${claim("data", "1Gi")}---\n${user}---\n${other}`,
+            `${user}---\n${claim("data", "1Gi")}---\n${other}`,
+            `${user}---\n${other}---\n# last\n${claim("data", "1Gi")}`,
+        ]) {
+            const removed = removeManifestClaim(manifests, "data");
+
+            expect(manifestVolumes(removed).map((volume) => volume.name)).toEqual(["other"]);
+            expect(removed).not.toContain("volumes:");
+            expect(removed).not.toContain("volumeMounts:");
+            expect(removed).toContain("# Source: chart/templates/web.yaml");
+            expect(manifestWorkloads(removed)).toHaveLength(1);
+        }
+
+        expect(manifestVolumes(removeManifestClaim(claim("data", "1Gi"), "data"))).toEqual([]);
     });
 });
