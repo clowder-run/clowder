@@ -190,6 +190,7 @@ describe("Git validation", () => {
             "inspectGitRemote",
             "isBlockedAddress",
             "listGitFiles",
+            "manifestFiles",
             "pushGitFile",
             "readGitFile",
             "readGitFiles",
@@ -696,8 +697,38 @@ describe("Git plumbing and transport isolation", () => {
         expect((await readGitFile(repo, "dir/--file [one] $(id).txt")).content).toBe("literal\n");
         await expect(readGitFile(repo, "missing")).rejects.toMatchObject({ code: "NOT_FOUND" });
 
-        for (const path of ["link", "module", "bin", "binary", "nul"])
+        for (const path of ["link", "module", "binary", "nul"])
             await expect(readGitFile(repo, path)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+        // A directory is read as manifests, so one without YAML has none to find.
+        await expect(readGitFile(repo, "bin")).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+
+    it("reads a directory's YAML files as one manifest, dotfiles and subdirectories left out", async () => {
+        addFixture("k8s/b.yml", "kind: B\n");
+        addFixture("k8s/a.yaml", "kind: A");
+        addFixture("k8s/.lint.yaml", "kind: Hidden\n");
+        addFixture("k8s/notes.txt", "notes\n");
+        addFixture("k8s/nested/c.yaml", "kind: C\n");
+        const revision = commitFixture(initial);
+        const content = "kind: A\n---\nkind: B\n";
+
+        const read = await readGitFile(repo, "k8s", "k8s");
+
+        expect(read).toMatchObject({
+            revision,
+            path: "k8s",
+            content,
+            // The id the joined text would have as a file, so a draft compares with it.
+            blob: gitBlobId(content, revision),
+            tree: fixtureGit(["rev-parse", `${revision}:k8s`]),
+        });
+        expect(await readGitSources(repo, [{ path: "k8s", watchPath: "k8s" }])).toEqual([read]);
+
+        // The root has compose.yaml; ".gitattributes" and the like are dotfiles.
+        expect((await readGitFile(repo, ".", ".")).content).toBe(
+            "services:\n  web:\n    image: nginx\n",
+        );
     });
 
     it("preserves UTF-8 BOM and accepts exactly 1 MiB, but rejects larger blobs", async () => {
