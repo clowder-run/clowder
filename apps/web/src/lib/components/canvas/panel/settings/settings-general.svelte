@@ -56,8 +56,8 @@
         </Button>
     </div>
 </div>
-<!-- Buckets and sandboxes are tied to where they were created, so they never move. -->
-{#if !isBucket && resource.type !== "sandbox" && !isInternal && shows("project", "move", "copy", "duplicate")}
+<!-- Buckets, sandboxes and Kubernetes resources are tied to where they were created, so they never move. -->
+{#if !isBucket && resource.type !== "sandbox" && resource.type !== "manifests" && !isInternal && shows("project", "move", "copy", "duplicate")}
     <div>
         <SettingsTitle
             text={"Project"}

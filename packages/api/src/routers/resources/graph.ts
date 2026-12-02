@@ -100,6 +100,7 @@ export const resourceGraphRouter = {
                     id: resources.id,
                     slug: resources.slug,
                     projectId: resources.projectId,
+                    type: resources.type,
                     spec: resources.spec,
                     draftSpec: resources.draftSpec,
                     draftConfigFiles: resources.draftConfigFiles,

@@ -48,6 +48,7 @@
         gitInput,
         pagePlaceholders,
         pageTitles,
+        kubernetesRootEntries,
         rootEntries,
         templateEntries,
         templateInput,
@@ -59,7 +60,9 @@
         type GitRepository,
     } from "./add-palette-entries";
     import AddPaletteItem from "./add-palette-item.svelte";
+    import KubernetesImageDialog from "./kubernetes-image-dialog.svelte";
     import SandboxDialog from "./sandbox-dialog.svelte";
+    import { getCanvasCluster } from "../context";
     import {
         configNodeId,
         volumeNodeId,
@@ -99,6 +102,15 @@
     // The S3 connection a bucket is being named for, by connection id.
     const configuringBucket = useQueryState(
         "addBucket",
+        parseAsString.withOptions({ shallow: true, scroll: false }),
+    );
+
+    // Kubernetes projects run manifests, so the palette offers only what makes them.
+    const kubernetes = $derived(getCanvasCluster().kubernetes);
+
+    // The image whose port and domain are being asked for, on a Kubernetes cluster.
+    const workload = useQueryState(
+        "addWorkload",
         parseAsString.withOptions({ shallow: true, scroll: false }),
     );
 
@@ -257,6 +269,7 @@
             return dockerEntries(
                 image,
                 hubRepository ? (hubQuery.data ?? []) : [],
+                kubernetes,
             );
 
         // Nothing is listed until the connections load, so the highlight starts on the first one
@@ -275,7 +288,9 @@
                 current === "database",
             );
 
-        return rootEntries(volumeTargets.length > 0);
+        return kubernetes
+            ? kubernetesRootEntries()
+            : rootEntries(volumeTargets.length > 0);
     });
 
     const s3Connections = $derived(s3ConnectionsQuery.data ?? []);
@@ -627,6 +642,9 @@
         else if ("dialog" in target) {
             open(null);
             void sandbox.set(true);
+        } else if ("workload" in target) {
+            open(null);
+            void workload.set(target.workload);
         } else if ("create" in target)
             void createResource(target.create);
         else if ("repository" in target)
@@ -881,6 +899,18 @@
             {@render palette()}
         </CommandDialogPopup>
     </CommandDialog>
+{/if}
+
+{#if workload.current}
+    <KubernetesImageDialog
+        {projectId}
+        image={workload.current}
+        oncreated={(resourceId) => {
+            void workload.set(null);
+            void showCreated(resourceId);
+        }}
+        onclose={() => void workload.set(null)}
+    />
 {/if}
 
 {#if sandbox.current}

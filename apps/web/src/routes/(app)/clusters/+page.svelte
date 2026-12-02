@@ -3,6 +3,7 @@
     import { page } from "$app/state";
     import { orpc, queryClient } from "$lib/api/orpc";
     import ClusterHealthBadge from "$lib/components/clusters/cluster-health-badge.svelte";
+    import ClusterIcon from "$lib/components/clusters/cluster-icon.svelte";
     import CreateClusterDialog from "$lib/components/clusters/create-cluster-dialog.svelte";
     import ProvisionClusterDialog from "$lib/components/clusters/provision-cluster-dialog.svelte";
     import ProvisionStatusBadge from "$lib/components/clusters/provision-status-badge.svelte";
@@ -76,6 +77,7 @@
             source: parseAsStringLiteral([
                 "connect",
                 "server",
+                "kubernetes",
             ]).withDefault("connect"),
         },
         { shallow: true, scroll: false },
@@ -256,7 +258,7 @@
                             source: "connect",
                         })}
                 >
-                    Connect existing cluster
+                    Connect existing Uncloud cluster
                 </MenuItem>
                 <MenuItem
                     onclick={() =>
@@ -265,7 +267,20 @@
                             source: "server",
                         })}
                 >
-                    New cluster
+                    New Uncloud cluster
+                </MenuItem>
+                <MenuItem
+                    onclick={() =>
+                        void list.set({
+                            dialog: "create-cluster",
+                            source: "kubernetes",
+                        })}
+                >
+                    Connect Kubernetes cluster <span
+                        class="text-destructive text-xs"
+                    >
+                        Experimental
+                    </span>
                 </MenuItem>
             </MenuPopup>
         </Menu>
@@ -329,53 +344,61 @@
                             {/if}
                         </TableCell>
                         <TableCell>
-                            {#if cluster.setup?.deploymentId}
-                                <a
-                                    href={`/deployments/${cluster.setup.deploymentId}`}
-                                    onclick={(event) =>
-                                        event.stopPropagation()}
-                                    class="block font-semibold hover:underline"
-                                >
-                                    {cluster.name}
-                                </a>
-                                <span
-                                    class="mt-0.5 block text-xs text-muted-foreground"
-                                >
-                                    {cluster.setup.host}
-                                </span>
-                            {:else if cluster.setup}
-                                <button
-                                    type="button"
-                                    class="block font-semibold hover:underline"
-                                    onclick={(event) => {
-                                        event.stopPropagation();
-                                        openCluster(cluster);
-                                    }}
-                                >
-                                    {cluster.name}
-                                </button>
-                                <span
-                                    class="mt-0.5 block text-xs text-muted-foreground"
-                                >
-                                    {cluster.setup.host}
-                                </span>
-                            {:else}
-                                <a
-                                    href={`/clusters/${cluster.id}`}
-                                    onclick={(event) =>
-                                        event.stopPropagation()}
-                                    class="block font-semibold hover:underline"
-                                >
-                                    {cluster.name}
-                                </a>
-                                <span
-                                    class="mt-0.5 block text-xs text-muted-foreground"
-                                >
-                                    Created {formatDate(
-                                        cluster.createdAt,
-                                    )}
-                                </span>
-                            {/if}
+                            <div class="flex items-center gap-3">
+                                <ClusterIcon
+                                    kind={cluster.kind}
+                                    distribution={cluster.distribution}
+                                />
+                                <div class="min-w-0">
+                                    {#if cluster.setup?.deploymentId}
+                                        <a
+                                            href={`/deployments/${cluster.setup.deploymentId}`}
+                                            onclick={(event) =>
+                                                event.stopPropagation()}
+                                            class="block font-semibold hover:underline"
+                                        >
+                                            {cluster.name}
+                                        </a>
+                                        <span
+                                            class="mt-0.5 block text-xs text-muted-foreground"
+                                        >
+                                            {cluster.setup.host}
+                                        </span>
+                                    {:else if cluster.setup}
+                                        <button
+                                            type="button"
+                                            class="block font-semibold hover:underline"
+                                            onclick={(event) => {
+                                                event.stopPropagation();
+                                                openCluster(cluster);
+                                            }}
+                                        >
+                                            {cluster.name}
+                                        </button>
+                                        <span
+                                            class="mt-0.5 block text-xs text-muted-foreground"
+                                        >
+                                            {cluster.setup.host}
+                                        </span>
+                                    {:else}
+                                        <a
+                                            href={`/clusters/${cluster.id}`}
+                                            onclick={(event) =>
+                                                event.stopPropagation()}
+                                            class="block font-semibold hover:underline"
+                                        >
+                                            {cluster.name}
+                                        </a>
+                                        <span
+                                            class="mt-0.5 block text-xs text-muted-foreground"
+                                        >
+                                            Created {formatDate(
+                                                cluster.createdAt,
+                                            )}
+                                        </span>
+                                    {/if}
+                                </div>
+                            </div>
                         </TableCell>
                         <TableCell class="text-right tabular-nums">
                             {cluster.projectCount}

@@ -1,0 +1,171 @@
+import type { Database } from "@clowder/db";
+import { kubernetesCredentials } from "@clowder/db/clusters";
+import type { resources } from "@clowder/db/schema/index";
+import { kubernetesClient, type KubernetesClient } from "@clowder/kubernetes/client";
+import { projectNamespace } from "@clowder/kubernetes/manifests";
+import { podLogLines, resourcePods } from "@clowder/kubernetes/pods";
+import { ORPCError } from "@orpc/server";
+
+import { manifestServices } from "../project-graph";
+import type { ResourceLog, ResourceLogEvent } from "../routers/resources/logs";
+
+type Resource = typeof resources.$inferSelect;
+
+// Like the Uncloud stream's replay: enough to see why a pod just failed.
+const TAIL_LINES = 200;
+
+// Container reads pause past this many buffered lines, until the viewer catches up.
+const MAX_QUEUED = 1_000;
+
+/** Where a Kubernetes resource's pods run, and the client that reads their logs. */
+type Target = { client: KubernetesClient; namespace: string; resource: Resource };
+
+export async function kubernetesLogTarget(
+    db: Database,
+    clusterId: string,
+    resource: Resource,
+): Promise<Target> {
+    const credentials = await kubernetesCredentials(db, clusterId);
+
+    if (!credentials) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+
+    return {
+        client: kubernetesClient(credentials),
+        namespace: projectNamespace(resource.projectId),
+        resource,
+    };
+}
+
+/** The workload whose pod this is, by the `<workload>-` prefix controllers name pods with. */
+function workloadOf(pod: string, workloads: string[]) {
+    // shortcut: matched by name, not ownerReferences; read owners if names ever mislead.
+    const owner = workloads
+        .filter((name) => pod.startsWith(`${name}-`))
+        .toSorted((a, b) => b.length - a.length)[0];
+
+    return owner ?? pod;
+}
+
+/** The resource's pods as log services: the pod is the id, its workload the name the canvas selects. */
+export async function kubernetesLogServices(target: Target, signal?: AbortSignal) {
+    const pods = await resourcePods(target.client, target.namespace, target.resource.id, signal);
+
+    let workloads: string[] = [];
+
+    try {
+        workloads = manifestServices(target.resource.spec ?? "", target.namespace).map(
+            (service) => service.name,
+        );
+    } catch {
+        // Pods of manifests that no longer parse keep their own names.
+    }
+
+    return pods.map((pod) => ({
+        id: pod.metadata.name,
+        name: workloadOf(pod.metadata.name, workloads),
+        containers: pod.spec.containers.map((container) => container.name),
+    }));
+}
+
+/** Follows each container's `pods/log`, yielding lines as they arrive until every stream ends. */
+async function* followContainers(
+    client: KubernetesClient,
+    namespace: string,
+    pods: { id: string; name: string; containers: string[] }[],
+    signal: AbortSignal,
+): AsyncGenerator<ResourceLogEvent> {
+    const queue: ResourceLogEvent[] = [];
+
+    let wake = () => {};
+
+    let open = 0;
+
+    // Resolved whenever the queue is emptied, or the stream ends, to resume paused readers.
+    let drained = Promise.withResolvers<void>();
+    signal.addEventListener("abort", () => drained.resolve(), { once: true });
+
+    for (const pod of pods)
+        for (const container of pod.containers) {
+            open++;
+
+            void (async () => {
+                try {
+                    for await (const line of podLogLines(client, namespace, pod.id, {
+                        container,
+                        follow: true,
+                        tailLines: TAIL_LINES,
+                        timestamps: true,
+                        signal,
+                    })) {
+                        const space = line.indexOf(" ");
+
+                        const log: ResourceLog = {
+                            timestamp: line.slice(0, space),
+                            serviceId: pod.id,
+                            serviceName: pod.name,
+                            message: line.slice(space + 1),
+                            machine: null,
+                            container,
+                            stream: null,
+                        };
+
+                        queue.push({ type: "logs", logs: [log] });
+                        wake();
+
+                        if (queue.length >= MAX_QUEUED && !signal.aborted) await drained.promise;
+                    }
+                } catch (error) {
+                    if (!signal.aborted)
+                        queue.push({
+                            type: "status",
+                            serviceId: pod.id,
+                            state: "error",
+                            message: error instanceof Error ? error.message : undefined,
+                        });
+                } finally {
+                    open--;
+                    wake();
+                }
+            })();
+        }
+
+    while (open > 0 || queue.length > 0) {
+        // Single-threaded: nothing can push between this check and `wake` being replaced.
+        if (queue.length === 0) await new Promise<void>((resolve) => (wake = resolve));
+
+        const logs = queue.flatMap((event) => (event.type === "logs" ? event.logs : []));
+        const others = queue.filter((event) => event.type !== "logs");
+
+        queue.length = 0;
+        drained.resolve();
+        drained = Promise.withResolvers();
+
+        if (logs.length) yield { type: "logs", logs };
+
+        yield* others;
+    }
+}
+
+/** The live log stream for a Kubernetes resource, in the Uncloud stream's events. */
+export async function* kubernetesLogEvents(
+    target: Target,
+    names: string[] | undefined,
+    signal: AbortSignal,
+): AsyncGenerator<ResourceLogEvent> {
+    const services = await kubernetesLogServices(target, signal);
+
+    // There's no log history without monitoring, so only the live tail exists.
+    yield {
+        type: "services",
+        services: services.map(({ id, name }) => ({ id, name })),
+        historyAvailable: false,
+        retentionDays: null,
+    };
+
+    const selected = names ? services.filter((pod) => names.includes(pod.name)) : services;
+
+    for (const pod of selected) yield { type: "status", serviceId: pod.id, state: "connected" };
+
+    // shortcut: pods that start after this (a rollout) need a reconnect to be followed.
+    yield* followContainers(target.client, target.namespace, selected, signal);
+}

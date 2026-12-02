@@ -8,6 +8,7 @@ import YAML from "yaml";
 import { internalHostname, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { composeConfigs, type GraphConfig } from "@clowder/uncloud/compose-configs";
 import { NAMED_VOLUME, volumeMounts } from "@clowder/uncloud/compose-volumes";
+import { parseManifests, projectNamespace, WORKLOAD_KINDS } from "@clowder/kubernetes/manifests";
 import type { Template } from "./templates";
 
 const volumeSchema = v.union([
@@ -86,6 +87,8 @@ export type GraphResourceInput = {
     id: string;
     slug: string;
     projectId: string;
+    /** "manifests" for Kubernetes resources; anything else is Compose. */
+    type?: string | null;
     spec: string | null;
     draftSpec: string | null;
     /** Edited Git config files by `configs.*.file`, not committed yet. */
@@ -143,6 +146,99 @@ export function composeServices(compose: string) {
         volumes: mountSources(service?.volumes, "volume"),
         binds: mountSources(service?.volumes, "bind"),
     }));
+}
+
+const labelsSchema = v.record(v.string(), v.string());
+
+const workloadSchema = v.object({
+    spec: v.object({
+        template: v.object({
+            metadata: v.optional(v.object({ labels: v.optional(labelsSchema) })),
+            spec: v.object({ containers: v.array(v.object({ image: v.optional(v.string()) })) }),
+        }),
+    }),
+});
+
+const kubernetesServiceSchema = v.object({
+    spec: v.optional(v.object({ selector: v.optional(labelsSchema) })),
+});
+
+const routeSchema = v.object({
+    spec: v.optional(
+        v.object({
+            hostnames: v.optional(v.array(v.string())),
+            rules: v.optional(
+                v.array(
+                    v.object({
+                        backendRefs: v.optional(
+                            v.array(v.object({ name: v.string(), kind: v.optional(v.string()) })),
+                        ),
+                    }),
+                ),
+            ),
+        }),
+    ),
+});
+
+/**
+ * The workloads of Kubernetes manifests as canvas services: the first container's image, the
+ * hostnames of HTTPRoutes whose backends are Services selecting it, and the first such Service's
+ * DNS name in `namespace`. Throws on manifests Clowder can't deploy.
+ */
+export function manifestServices(spec: string, namespace: string) {
+    const objects = parseManifests(spec);
+
+    const services = objects.flatMap((object) => {
+        const parsed =
+            object.kind === "Service" ? v.safeParse(kubernetesServiceSchema, object) : null;
+
+        const selector = parsed?.success ? Object.entries(parsed.output.spec?.selector ?? {}) : [];
+
+        // A Service without a selector routes to nothing Clowder can draw.
+        return selector.length ? [{ name: object.metadata.name, selector }] : [];
+    });
+
+    const routes = objects.flatMap((object) => {
+        const parsed = object.kind === "HTTPRoute" ? v.safeParse(routeSchema, object) : null;
+
+        if (!parsed?.success) return [];
+
+        const backends = (parsed.output.spec?.rules ?? []).flatMap((rule) =>
+            (rule.backendRefs ?? []).flatMap((ref) =>
+                (ref.kind ?? "Service") === "Service" ? [ref.name] : [],
+            ),
+        );
+
+        return [{ hostnames: parsed.output.spec?.hostnames ?? [], backends }];
+    });
+
+    return objects.flatMap((object) => {
+        const parsed = WORKLOAD_KINDS.has(object.kind) ? v.safeParse(workloadSchema, object) : null;
+
+        if (!parsed?.success) return [];
+
+        const { template } = parsed.output.spec;
+        const labels = template.metadata?.labels ?? {};
+
+        const selecting = services.flatMap((service) =>
+            service.selector.every(([key, value]) => labels[key] === value) ? [service.name] : [],
+        );
+
+        const domains = routes.flatMap((route) =>
+            route.backends.some((name) => selecting.includes(name)) ? route.hostnames : [],
+        );
+
+        return [
+            {
+                name: object.metadata.name,
+                image: template.spec.containers[0]?.image,
+                domains: [...new Set(domains)],
+                internalHostname: selecting[0]
+                    ? `${selecting[0]}.${namespace}.svc.cluster.local`
+                    : null,
+            },
+        ];
+    });
 }
 
 /** Declared volumes of a Compose file, plus any a service mounts without declaring. */
@@ -225,11 +321,13 @@ function safeConfigs(compose: string) {
     }
 }
 
-function deployedServiceNames(spec: string | null) {
+function deployedServiceNames(spec: string | null, type?: string | null) {
     if (!spec?.trim()) return undefined;
 
     try {
-        return new Set(composeServices(spec).map((service) => service.name));
+        const services = type === "manifests" ? manifestServices(spec, "") : composeServices(spec);
+
+        return new Set(services.map((service) => service.name));
     } catch {
         return undefined;
     }
@@ -317,13 +415,35 @@ export function buildProjectGraph(
     const resources = rows.map((row) => {
         // The canvas shows staged edits, like Railway: the draft wins, and what changed is flagged.
         const compose = row.draftSpec?.trim() ? row.draftSpec : row.spec?.trim() ? row.spec : null;
-        const deployed = deployedServiceNames(row.spec);
+        const deployed = deployedServiceNames(row.spec, row.type);
         let services: GraphService[] = [];
         let volumes: GraphVolume[] = [];
         let configs: GraphConfig[] = [];
         let parseError = false;
 
-        if (compose) {
+        if (compose && row.type === "manifests") {
+            try {
+                services = manifestServices(compose, projectNamespace(row.projectId)).map(
+                    (service) => ({
+                        ...service,
+                        isNew: deployed !== undefined && !deployed.has(service.name),
+                        template: images.get(imageRepository(service.image) ?? ""),
+                        // Only a deployed workload's Service answers at that name.
+                        internalHostname:
+                            row.deployed && deployed?.has(service.name)
+                                ? service.internalHostname
+                                : null,
+                        dependsOn: [],
+                        // shortcut: PersistentVolumeClaims aren't drawn yet; add them with volume editing.
+                        volumes: [],
+                        binds: [],
+                        configs: [],
+                    }),
+                );
+            } catch {
+                parseError = true;
+            }
+        } else if (compose) {
             try {
                 const domains = serviceDomains(compose, row, clusterDomain);
                 const resolved = resolveCompose(compose, row);
@@ -377,7 +497,7 @@ export function buildProjectGraph(
         const ownedElsewhere = new Set(
             rows.flatMap((other) =>
                 other.id !== row.id && other.deployed?.prefix === row.deployed?.prefix
-                    ? [...(deployedServiceNames(other.spec) ?? [])]
+                    ? [...(deployedServiceNames(other.spec, other.type) ?? [])]
                     : [],
             ),
         );

@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import type { KubernetesDistribution } from "@clowder/db/schema/index";
 import { KubernetesApiError, type KubernetesClient } from "./client";
 
 // The kinds `service-account.yaml` lets Clowder deploy, by API group.
@@ -36,9 +37,26 @@ const versionSchema = v.object({ gitVersion: v.string() });
 
 const reviewSchema = v.object({ status: v.object({ allowed: v.boolean() }) });
 
+/**
+ * The distribution, from the version the API server reports: `v1.31.2+k3s1`, `v1.31.4+rke2r1`,
+ * `v1.30.5-gke.1014001`, `v1.30.4-eks-a737599`. AKS and most others report a plain version.
+ */
+export function kubernetesDistribution(gitVersion: string): KubernetesDistribution {
+    if (/\+k3s\d/u.test(gitVersion)) return "k3s";
+
+    if (/\+rke2r\d/u.test(gitVersion)) return "rke2";
+
+    if (/-gke\./u.test(gitVersion)) return "gke";
+
+    if (/-eks-/u.test(gitVersion)) return "eks";
+
+    return "kubernetes";
+}
+
 export type ClusterCheck = {
     /** Kubernetes version, e.g. `v1.33.1+k3s1`. */
     version: string;
+    distribution: KubernetesDistribution;
     /** Permissions the token lacks, e.g. `patch apps/deployments`; empty when it can deploy. */
     missing: string[];
     /** Whether the Gateway API is installed, which `HTTPRoute`s need. */
@@ -90,5 +108,10 @@ export async function checkCluster(
         gatewayApi = false;
     }
 
-    return { version: gitVersion, missing, gatewayApi };
+    return {
+        version: gitVersion,
+        distribution: kubernetesDistribution(gitVersion),
+        missing,
+        gatewayApi,
+    };
 }

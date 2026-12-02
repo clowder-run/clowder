@@ -2,12 +2,65 @@ import * as v from "valibot";
 import type { KubernetesClient } from "./client";
 import { RESOURCE_LABEL } from "./manifests";
 
+const containerStateSchema = v.object({
+    waiting: v.optional(
+        v.object({ reason: v.optional(v.string()), message: v.optional(v.string()) }),
+    ),
+    running: v.optional(v.object({ startedAt: v.optional(v.string()) })),
+    terminated: v.optional(
+        v.object({
+            reason: v.optional(v.string()),
+            message: v.optional(v.string()),
+            exitCode: v.optional(v.number()),
+            startedAt: v.optional(v.string()),
+            finishedAt: v.optional(v.string()),
+        }),
+    ),
+});
+
+const quantitiesSchema = v.optional(v.record(v.string(), v.string()));
+
+// Env and volume details are left out: they can hold values `describePod` must not show.
 const podListSchema = v.object({
     items: v.array(
         v.object({
-            metadata: v.object({ name: v.string() }),
+            metadata: v.object({
+                name: v.string(),
+                namespace: v.optional(v.string()),
+                labels: v.optional(v.record(v.string(), v.string())),
+            }),
+            spec: v.optional(
+                v.object({
+                    nodeName: v.optional(v.string()),
+                    containers: v.array(
+                        v.object({
+                            name: v.string(),
+                            image: v.optional(v.string()),
+                            ports: v.optional(
+                                v.array(
+                                    v.object({
+                                        containerPort: v.number(),
+                                        protocol: v.optional(v.string()),
+                                    }),
+                                ),
+                            ),
+                            resources: v.optional(
+                                v.object({ requests: quantitiesSchema, limits: quantitiesSchema }),
+                            ),
+                        }),
+                    ),
+                }),
+                { containers: [] },
+            ),
             status: v.optional(
                 v.object({
+                    phase: v.optional(v.string()),
+                    reason: v.optional(v.string()),
+                    message: v.optional(v.string()),
+                    podIP: v.optional(v.string()),
+                    hostIP: v.optional(v.string()),
+                    startTime: v.optional(v.string()),
+                    qosClass: v.optional(v.string()),
                     conditions: v.optional(
                         v.array(
                             v.object({
@@ -22,17 +75,13 @@ const podListSchema = v.object({
                     containerStatuses: v.optional(
                         v.array(
                             v.object({
-                                state: v.optional(
-                                    v.object({
-                                        waiting: v.optional(
-                                            v.object({
-                                                reason: v.optional(v.string()),
-                                                message: v.optional(v.string()),
-                                            }),
-                                        ),
-                                    }),
-                                    {},
-                                ),
+                                name: v.optional(v.string()),
+                                image: v.optional(v.string()),
+                                imageID: v.optional(v.string()),
+                                ready: v.optional(v.boolean()),
+                                restartCount: v.optional(v.number()),
+                                state: v.optional(containerStateSchema, {}),
+                                lastState: v.optional(containerStateSchema),
                             }),
                         ),
                         [],
@@ -87,11 +136,109 @@ export function podProblems(pods: Pod[]) {
     ]);
 }
 
+type ContainerState = v.InferOutput<typeof containerStateSchema>;
+
+/**
+ * A pod as `kubectl describe pod` prints it, minus events (the ServiceAccount can't read them) and
+ * container env and mounts (they can hold secrets).
+ */
+export function describePod(pod: Pod) {
+    const lines: string[] = [];
+
+    const field = (label: string, value: string | number | undefined, indent = 0) => {
+        if (value === undefined || value === "") return;
+        lines.push(`${" ".repeat(indent)}${`${label}:`.padEnd(20 - indent)}${value}`);
+    };
+
+    const state = (label: string, value: ContainerState | undefined, indent: number) => {
+        if (value?.running) {
+            field(label, "Running", indent);
+            field("Started", value.running.startedAt, indent + 2);
+        } else if (value?.terminated) {
+            field(label, "Terminated", indent);
+            field("Reason", value.terminated.reason, indent + 2);
+            field("Message", value.terminated.message, indent + 2);
+            field("Exit Code", value.terminated.exitCode, indent + 2);
+            field("Started", value.terminated.startedAt, indent + 2);
+            field("Finished", value.terminated.finishedAt, indent + 2);
+        } else if (value?.waiting) {
+            field(label, "Waiting", indent);
+            field("Reason", value.waiting.reason, indent + 2);
+            field("Message", value.waiting.message, indent + 2);
+        }
+    };
+
+    const { metadata, spec, status } = pod;
+
+    field("Name", metadata.name);
+    field("Namespace", metadata.namespace);
+    field("Node", spec.nodeName && `${spec.nodeName}${status.hostIP ? `/${status.hostIP}` : ""}`);
+    field("Start Time", status.startTime);
+    // One label per line, aligned under the first, like kubectl.
+    field(
+        "Labels",
+        Object.entries(metadata.labels ?? {})
+            .map(([key, value]) => `${key}=${value}`)
+            .join(`\n${" ".repeat(20)}`),
+    );
+    field("Status", status.phase);
+    field("Reason", status.reason);
+    field("Message", status.message);
+    field("IP", status.podIP);
+    lines.push("Containers:");
+
+    for (const container of spec.containers) {
+        const containerStatus = status.containerStatuses.find(
+            (item) => item.name === container.name,
+        );
+
+        lines.push(`  ${container.name}:`);
+        field("Image", container.image, 4);
+        field("Image ID", containerStatus?.imageID, 4);
+        field(
+            "Ports",
+            container.ports
+                ?.map((port) => `${port.containerPort}/${port.protocol ?? "TCP"}`)
+                .join(", "),
+            4,
+        );
+        state("State", containerStatus?.state, 4);
+        state("Last State", containerStatus?.lastState, 4);
+        field("Ready", containerStatus && (containerStatus.ready ? "True" : "False"), 4);
+        field("Restart Count", containerStatus?.restartCount, 4);
+
+        for (const kind of ["limits", "requests"] as const) {
+            const quantities = Object.entries(container.resources?.[kind] ?? {});
+
+            if (quantities.length === 0) continue;
+
+            lines.push(`    ${kind[0]!.toUpperCase()}${kind.slice(1)}:`);
+
+            for (const [name, quantity] of quantities) field(name, quantity, 6);
+        }
+    }
+
+    if (status.conditions.length > 0) {
+        const width = Math.max(4, ...status.conditions.map((condition) => condition.type.length));
+
+        lines.push("Conditions:", `  ${"Type".padEnd(width)}  Status`);
+
+        for (const condition of status.conditions)
+            lines.push(`  ${condition.type.padEnd(width)}  ${condition.status}`);
+    }
+
+    field("QoS Class", status.qosClass);
+
+    return lines.join("\n");
+}
+
 export type PodLogOptions = {
     container?: string;
     /** Keep the stream open for new lines; pass a `signal` to stop it. */
     follow?: boolean;
     tailLines?: number;
+    /** Prefix each line with its RFC 3339 time and a space. */
+    timestamps?: boolean;
     signal?: AbortSignal;
 };
 
@@ -109,6 +256,8 @@ export async function* podLogLines(
     if (options.follow) query.set("follow", "true");
 
     if (options.tailLines !== undefined) query.set("tailLines", String(options.tailLines));
+
+    if (options.timestamps) query.set("timestamps", "true");
 
     const response = await client.request(
         "GET",

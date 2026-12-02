@@ -3,6 +3,7 @@
     "private": true,
     "type": "module",
     "exports": {
+        "./service-account.yaml": "./src/service-account.yaml",
         "./*": {
             "types": "./src/*.ts",
             "default": "./src/*.ts"

@@ -24,6 +24,8 @@
     import SettingsDanger from "./settings/settings-danger.svelte";
     import SettingsDeploy from "./settings/settings-deploy.svelte";
     import SettingsGeneral from "./settings/settings-general.svelte";
+    import SettingsManifestNetworking from "./settings/settings-manifest-networking.svelte";
+    import SettingsManifestVolumes from "./settings/settings-manifest-volumes.svelte";
     import SettingsNetworking from "./settings/settings-networking.svelte";
     import SettingsSandbox from "./settings/settings-sandbox.svelte";
     import SettingsSource from "./settings/settings-source.svelte";
@@ -58,8 +60,12 @@
 
     const isSandbox = $derived(resource.type === "sandbox");
 
-    // Source, networking and deploy settings only apply to Compose resources.
-    const isCompose = $derived(!isBucket && !isSandbox);
+    // Source and deploy settings only apply to Compose resources; manifests get their own networking and volumes.
+    const isManifests = $derived(resource.type === "manifests");
+
+    const isCompose = $derived(
+        !isBucket && !isSandbox && !isManifests,
+    );
 
     // System-managed resources keep their source and cannot be deleted.
     // Treated as internal until the project loads, so Source and Delete never flash for one.
@@ -120,7 +126,7 @@
         } catch (cause) {
             return cause instanceof Error
                 ? cause.message
-                : "Unable to update the Compose file.";
+                : "Unable to save the draft.";
         } finally {
             savingDraft = false;
         }
@@ -190,7 +196,7 @@
             title: "Networking",
             icon: Network,
             visible:
-                isCompose &&
+                (isCompose || isManifests) &&
                 shows(
                     "networking",
                     "public",
@@ -200,6 +206,14 @@
                     "internal",
                     "dns",
                 ),
+        },
+        {
+            id: "volumes",
+            title: "Volumes",
+            icon: HardDrive,
+            visible:
+                isManifests &&
+                shows("volumes", "storage", "mount", "persistent"),
         },
         {
             id: "deploy",
@@ -279,6 +293,21 @@
         <SettingsSandbox {resource} />
     {:else if id === "source"}
         <SettingsSource {git} {shows} />
+    {:else if id === "networking" && isManifests}
+        <SettingsManifestNetworking
+            {resource}
+            draft={draftCompose}
+            {readOnly}
+            {savingDraft}
+            {saveDraft}
+        />
+    {:else if id === "volumes"}
+        <SettingsManifestVolumes
+            draft={draftCompose}
+            {readOnly}
+            {savingDraft}
+            {saveDraft}
+        />
     {:else if id === "networking"}
         <SettingsNetworking
             {resource}

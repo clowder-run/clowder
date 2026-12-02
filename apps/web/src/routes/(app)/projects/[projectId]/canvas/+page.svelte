@@ -157,6 +157,8 @@
                 <ProjectCanvas
                     {projectId}
                     clusterId={loaded.project.clusterId}
+                    kubernetes={loaded.project.clusterKind ===
+                        "kubernetes"}
                     isInternal={loaded.project.isInternal === true}
                     resources={loaded.resources}
                     graph={loaded.graph.resources}

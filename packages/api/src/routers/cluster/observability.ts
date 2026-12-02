@@ -570,9 +570,13 @@ export const observabilityRouter = {
                     configuration: clusters.initializationConfiguration,
                 })
                 .from(clusters)
-                // A cluster still being set up can't be monitored yet.
+                // A cluster still being set up can't be monitored yet, and Kubernetes clusters have no monitoring.
                 .where(
-                    and(eq(clusters.organizationId, organizationId), isNull(clusters.provisioning)),
+                    and(
+                        eq(clusters.organizationId, organizationId),
+                        isNull(clusters.provisioning),
+                        eq(clusters.kind, "uncloud"),
+                    ),
                 )
                 .orderBy(asc(clusters.name));
 

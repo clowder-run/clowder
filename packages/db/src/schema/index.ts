@@ -71,6 +71,9 @@ export type ClusterInitializationConfiguration = {
 /** What runs the cluster, and so how Clowder deploys to it. */
 export type ClusterKind = "uncloud" | "kubernetes";
 
+/** The Kubernetes distributions Clowder tells apart; anything else is plain `kubernetes`. */
+export type KubernetesDistribution = "k3s" | "rke2" | "gke" | "eks" | "kubernetes";
+
 export const clusters = t.pgTable(
     "clusters",
     {
@@ -131,6 +134,8 @@ export const kubernetesClusters = t.pgTable("kubernetes_clusters", {
     // PEM CA bundle for the API server; null trusts public CAs.
     certificate: t.text("certificate"),
     token: encryptedText("token", "kubernetes-token", "clowder").notNull(),
+    // k3s, gke, ... as `/version` reported it on the last check; null until the first one.
+    distribution: t.text("distribution").$type<KubernetesDistribution>(),
 });
 
 // Card and frame positions on the project canvas, keyed by node id.

@@ -78,8 +78,11 @@ export const resourceDiscardRouter = {
                             ),
                         );
 
-                const compose = rows.filter((row) =>
-                    composeResourceTypes.some((type) => type === row.type),
+                // Manifests revert the same way: their spec and env are restored as text.
+                const compose = rows.filter(
+                    (row) =>
+                        row.type === "manifests" ||
+                        composeResourceTypes.some((type) => type === row.type),
                 );
 
                 const drafts = compose.filter((row) => !row.spec?.trim());

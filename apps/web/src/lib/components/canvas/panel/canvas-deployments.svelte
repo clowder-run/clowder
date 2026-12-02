@@ -93,7 +93,11 @@
                 projectId: resource.projectId,
                 resourceId: resource.id,
             },
-            enabled: clusterId.length > 0 && services.length > 0,
+            // Kubernetes resources have no sidecar containers to report.
+            enabled:
+                clusterId.length > 0 &&
+                services.length > 0 &&
+                resource.type !== "manifests",
         }),
     );
 

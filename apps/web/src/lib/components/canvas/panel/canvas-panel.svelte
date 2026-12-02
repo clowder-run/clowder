@@ -7,6 +7,13 @@
     import BucketIcon from "$lib/components/shared/bucket-icon.svelte";
     import { Button } from "$lib/components/ui/button";
     import { Frame, FramePanel } from "$lib/components/ui/frame";
+    import {
+        Menu,
+        MenuItem,
+        MenuPopup,
+        MenuTrigger,
+    } from "$lib/components/ui/menu";
+    import EllipsisVertical from "phosphor-svelte/lib/DotsThreeVerticalIcon";
     import Box from "phosphor-svelte/lib/CubeIcon";
     import X from "phosphor-svelte/lib/XIcon";
     import {
@@ -27,9 +34,11 @@
     import DatabaseData from "./database/database-data.svelte";
     import DatabaseStats from "./database/database-stats.svelte";
     import CanvasDeployments from "./canvas-deployments.svelte";
+    import CanvasPodsDialog from "./canvas-pods-dialog.svelte";
     import CanvasSettings from "./canvas-settings.svelte";
     import CanvasTerminal from "./canvas-terminal.svelte";
     import CanvasBucketVariables from "./canvas-bucket-variables.svelte";
+    import CanvasManifestVariables from "./canvas-manifest-variables.svelte";
     import CanvasVariables from "./canvas-variables.svelte";
 
     let {
@@ -88,6 +97,9 @@
 
     const isBucket = $derived(resource.type === "bucket");
 
+    // Kubernetes resources: their manifests in the Compose tab's editor, container env as Variables, no sidecar-backed tabs.
+    const isManifests = $derived(resource.type === "manifests");
+
     const isPostgres = $derived(
         resource.type === "database" &&
             resource.engine === "postgresql",
@@ -105,7 +117,7 @@
     // Listing the cluster's images takes seconds, so it starts when the panel opens, not with Compose.
     $effect(() => {
         // prefetchQuery ignores `enabled`, so an unknown cluster is skipped here.
-        if (!isBucket && clusterId)
+        if (!isBucket && !isManifests && clusterId)
             void queryClient.prefetchQuery(
                 clusterImageSizes(clusterId, projectId),
             );
@@ -122,21 +134,33 @@
     const visibleTabs = $derived(
         isBucket
             ? (["files", "variables", "settings"] as const)
-            : resource.type === "sandbox"
-              ? showCompose.current
-                  ? ([
-                        "deployments",
-                        "terminal",
-                        "compose",
-                        "settings",
-                    ] as const)
-                  : (["deployments", "terminal", "settings"] as const)
-              : tabs.filter(
-                    (name) =>
-                        name !== "files" &&
-                        ((name !== "tables" && name !== "config") ||
-                            isPostgres),
-                ),
+            : isManifests
+              ? ([
+                    "deployments",
+                    "variables",
+                    "compose",
+                    "logs",
+                    "settings",
+                ] as const)
+              : resource.type === "sandbox"
+                ? showCompose.current
+                    ? ([
+                          "deployments",
+                          "terminal",
+                          "compose",
+                          "settings",
+                      ] as const)
+                    : ([
+                          "deployments",
+                          "terminal",
+                          "settings",
+                      ] as const)
+                : tabs.filter(
+                      (name) =>
+                          name !== "files" &&
+                          ((name !== "tables" && name !== "config") ||
+                              isPostgres),
+                  ),
     );
 
     // Matches project-canvas, so Back steps through tabs and stacked logs.
@@ -155,6 +179,11 @@
     const deployment = useQueryState(
         "deployment",
         parseAsString.withOptions(urlOptions),
+    );
+
+    const describePods = useQueryState(
+        "pods",
+        parseAsBoolean.withDefault(false).withOptions(urlOptions),
     );
 
     const active = $derived(
@@ -254,6 +283,27 @@
                     </span>
                 {/if}
             </h2>
+            {#if isManifests}
+                <Menu>
+                    <MenuTrigger
+                        class="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                        aria-label="{resource.name} actions"
+                    >
+                        <EllipsisVertical
+                            class="size-4"
+                            aria-hidden="true"
+                        />
+                    </MenuTrigger>
+                    <MenuPopup align="end" class="min-w-40">
+                        <MenuItem
+                            onclick={() =>
+                                void describePods.set(true)}
+                        >
+                            Describe pods
+                        </MenuItem>
+                    </MenuPopup>
+                </Menu>
+            {/if}
             <Button
                 size="icon-sm"
                 variant="ghost"
@@ -263,6 +313,16 @@
                 <X class="size-4" aria-hidden="true" />
             </Button>
         </header>
+        {#if isManifests}
+            <CanvasPodsDialog
+                bind:open={
+                    () => describePods.current,
+                    (open) => void describePods.set(open || null)
+                }
+                projectId={resource.projectId}
+                resourceId={resource.id}
+            />
+        {/if}
 
         <!-- Railway's tabs: 16px labels 32px apart, a 1px underline on the active one. -->
         <div
@@ -283,7 +343,9 @@
                     ]}
                     onclick={() => void tab.set(name)}
                 >
-                    {labels[name]}
+                    {name === "compose" && isManifests
+                        ? "Manifests"
+                        : labels[name]}
                 </button>
             {/each}
         </div>
@@ -328,6 +390,11 @@
                 <DatabaseConfig input={databaseInput} />
             {:else if active === "variables" && isBucket}
                 <CanvasBucketVariables {resource} />
+            {:else if active === "variables" && isManifests}
+                <CanvasManifestVariables
+                    {resource}
+                    onraw={() => void tab.set("compose")}
+                />
             {:else if active === "variables"}
                 <CanvasVariables {resource} />
             {:else if active === "compose" && resource.type === "sandbox"}

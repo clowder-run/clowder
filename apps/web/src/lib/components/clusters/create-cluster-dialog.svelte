@@ -10,6 +10,7 @@
         DialogTitle,
     } from "$lib/components/ui/dialog";
     import CreateClusterForm from "./create-cluster-form.svelte";
+    import CreateKubernetesClusterForm from "./create-kubernetes-cluster-form.svelte";
     import ProvisionClusterForm from "./provision-cluster-form.svelte";
 
     let {
@@ -19,7 +20,7 @@
         onconnect,
     }: {
         open?: boolean;
-        source?: "connect" | "server";
+        source?: "connect" | "server" | "kubernetes";
         onprovision: (clusterId: string) => void;
         onconnect?: () => void;
     } = $props();
@@ -27,16 +28,29 @@
     let pending = $state(false);
 
     let canSubmit = $state(false);
+
+    const titles = {
+        server: "Create Cluster on a New Server",
+        connect: "Connect Existing Cluster",
+        kubernetes: "Connect Kubernetes Cluster",
+    };
+
+    const formIds = {
+        server: "provision-cluster-form",
+        connect: "create-cluster-form",
+        kubernetes: "create-kubernetes-cluster-form",
+    };
+
+    function connected() {
+        if (onconnect) onconnect();
+        else open = false;
+    }
 </script>
 
 <Dialog bind:open>
     <DialogContent>
         <DialogHeader>
-            <DialogTitle>
-                {source === "server"
-                    ? "Create Cluster on a New Server"
-                    : "Connect Existing Cluster"}
-            </DialogTitle>
+            <DialogTitle>{titles[source]}</DialogTitle>
             <DialogDescription>
                 Clusters run your projects' resources.
             </DialogDescription>
@@ -44,20 +58,24 @@
         <DialogPanel>
             {#if source === "server"}
                 <ProvisionClusterForm
-                    formId="provision-cluster-form"
+                    formId={formIds.server}
                     bind:pending
                     bind:canSubmit
                     oncreated={onprovision}
                 />
-            {:else}
-                <CreateClusterForm
-                    formId="create-cluster-form"
+            {:else if source === "kubernetes"}
+                <CreateKubernetesClusterForm
+                    formId={formIds.kubernetes}
                     bind:pending
                     bind:canSubmit
-                    oncreated={() => {
-                        if (onconnect) onconnect();
-                        else open = false;
-                    }}
+                    oncreated={connected}
+                />
+            {:else}
+                <CreateClusterForm
+                    formId={formIds.connect}
+                    bind:pending
+                    bind:canSubmit
+                    oncreated={connected}
                 />
             {/if}
         </DialogPanel>
@@ -73,13 +91,15 @@
             </Button>
             <Button
                 type="submit"
-                form={source === "server"
-                    ? "provision-cluster-form"
-                    : "create-cluster-form"}
+                form={formIds[source]}
                 loading={pending}
                 disabled={!canSubmit}
             >
-                {source === "server" ? "Continue" : "Create Cluster"}
+                {source === "server"
+                    ? "Continue"
+                    : source === "kubernetes"
+                      ? "Connect Cluster"
+                      : "Create Cluster"}
             </Button>
         </DialogFooter>
     </DialogContent>

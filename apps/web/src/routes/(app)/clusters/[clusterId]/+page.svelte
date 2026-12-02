@@ -8,6 +8,7 @@
     import ClusterDomainDialog from "$lib/components/clusters/cluster-domain-dialog.svelte";
     import ClusterMachinesTable from "$lib/components/clusters/cluster-machines-table.svelte";
     import ClusterMonitoringCard from "$lib/components/clusters/cluster-monitoring-card.svelte";
+    import ClusterStatStrip from "$lib/components/clusters/cluster-stat-strip.svelte";
     import ClusterSummaryStrip from "$lib/components/clusters/cluster-summary-strip.svelte";
     import InitializeClusterDialog from "$lib/components/clusters/initialize-cluster-dialog.svelte";
     import RemoveMachineDialog from "$lib/components/clusters/remove-machine-dialog.svelte";
@@ -39,6 +40,10 @@
     import Check from "phosphor-svelte/lib/CheckIcon";
     import CircleAlert from "phosphor-svelte/lib/WarningCircleIcon";
     import CircleCheck from "phosphor-svelte/lib/CheckCircleIcon";
+    import Folder from "phosphor-svelte/lib/FolderIcon";
+    import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
+    import Globe from "phosphor-svelte/lib/GlobeIcon";
+    import Signpost from "phosphor-svelte/lib/SignpostIcon";
     import Server from "phosphor-svelte/lib/HardDrivesIcon";
     import {
         createMutation,
@@ -87,6 +92,45 @@
 
     const issues = $derived(diagnostics?.issues ?? []);
 
+    // Kubernetes clusters have no sidecar: no machines, Caddy, domain or monitoring to show.
+    const kubernetes = $derived(cluster?.kind === "kubernetes");
+
+    const kubernetesStats = $derived(
+        cluster?.kubernetes
+            ? [
+                  {
+                      label: "API server",
+                      icon: Globe,
+                      value: new URL(cluster.kubernetes.server).host,
+                      hint: "Reached with the ServiceAccount token",
+                  },
+                  {
+                      label: "Version",
+                      icon: GitBranch,
+                      value: cluster.kubernetes.version,
+                      hint: "Reported by the API server",
+                  },
+                  {
+                      label: "Gateway API",
+                      icon: Signpost,
+                      value: cluster.kubernetes.gatewayApi
+                          ? "Installed"
+                          : "Missing",
+                      hint: cluster.kubernetes.gatewayApi
+                          ? "HTTPRoutes can be applied"
+                          : "HTTPRoutes won't apply until it's installed",
+                      warning: !cluster.kubernetes.gatewayApi,
+                  },
+                  {
+                      label: "Projects",
+                      icon: Folder,
+                      value: String(cluster.projectCount),
+                      hint: "Deployed to this cluster",
+                  },
+              ]
+            : [],
+    );
+
     const isHealthy = $derived(diagnostics?.status === "healthy");
 
     const statusLabel = $derived(
@@ -117,14 +161,17 @@
         { shallow: true, scroll: false },
     );
 
+    // Monitoring runs on Uncloud clusters only, so the URL can't open its dialog for Kubernetes.
     const canInitialize = $derived(
         clusterQuery.isSuccess &&
+            !kubernetes &&
             cluster?.canInitialize === true &&
             initializationStatus === "uninitialized",
     );
 
     const canReinitialize = $derived(
         clusterQuery.isSuccess &&
+            !kubernetes &&
             cluster?.canInitialize === true &&
             (initializationStatus === "failed" ||
                 initializationStatus === "ready"),
@@ -214,7 +261,7 @@
                         "Unable to queue the health check."}
                 </span>
             {/if}
-            {#if cluster.canInitialize}
+            {#if cluster.canInitialize && !kubernetes}
                 <Button
                     variant="outline"
                     size="sm"
@@ -242,16 +289,20 @@
                     {/if}
                 </Button>
             {/if}
-            <Button
-                variant="outline"
-                size="sm"
-                href={`/observability?clusters=${cluster.id}`}
-                aria-label="Observability"
-            >
-                <ChartLine aria-hidden="true" />
-                <span class="max-sm:hidden">Observability</span>
-            </Button>
-            {#if canInitialize}
+            {#if !kubernetes}
+                <Button
+                    variant="outline"
+                    size="sm"
+                    href={`/observability?clusters=${cluster.id}`}
+                    aria-label="Observability"
+                >
+                    <ChartLine aria-hidden="true" />
+                    <span class="max-sm:hidden">Observability</span>
+                </Button>
+            {/if}
+            {#if kubernetes}
+                <!-- Monitoring runs on Uncloud clusters only. -->
+            {:else if canInitialize}
                 <Button
                     size="sm"
                     onclick={() => openDialog("initialize")}
@@ -380,7 +431,37 @@
             </EmptyContent>
         </Empty>
     {:else}
-        {#if diagnostics}
+        {#if kubernetes}
+            {#if kubernetesStats.length > 0}
+                <ClusterStatStrip stats={kubernetesStats} />
+            {/if}
+            {#if diagnostics && issues.length > 0}
+                <Alert variant="warning">
+                    <CircleAlert aria-hidden="true" />
+                    <AlertTitle>
+                        The token is missing access
+                    </AlertTitle>
+                    <AlertDescription>
+                        <ul
+                            class="mt-2 space-y-1 text-sm text-muted-foreground"
+                        >
+                            {#each issues as issue (issue)}
+                                <li>{issue}</li>
+                            {/each}
+                        </ul>
+                    </AlertDescription>
+                </Alert>
+            {:else if !diagnostics}
+                <Alert variant="error">
+                    <CircleAlert aria-hidden="true" />
+                    <AlertTitle>API server unreachable</AlertTitle>
+                    <AlertDescription>
+                        Clowder couldn't reach the cluster's API
+                        server with its token.
+                    </AlertDescription>
+                </Alert>
+            {/if}
+        {:else if diagnostics}
             <ClusterSummaryStrip
                 machineCount={machines.length}
                 linkCount={links.length}
@@ -485,7 +566,7 @@
         : "initialize"}
     onInitialized={openDeployment}
 />
-{#if cluster?.canInitialize}
+{#if cluster?.canInitialize && !kubernetes}
     <ClusterDomainDialog {clusterId} />
     <AddMachineDialog {clusterId} />
     <RemoveMachineDialog {clusterId} {machines} />

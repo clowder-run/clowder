@@ -64,7 +64,7 @@
     import type { Snippet } from "svelte";
     import { parseAsBoolean, useQueryState } from "nuqs-svelte";
     import type { AddPage } from "./add-palette.svelte";
-    import { getCanvasActions } from "../context";
+    import { getCanvasActions, getCanvasCluster } from "../context";
     import { parseNodeId } from "../graph";
     import Trash2 from "phosphor-svelte/lib/TrashIcon";
     import Undo2 from "phosphor-svelte/lib/ArrowUUpLeftIcon";
@@ -108,6 +108,9 @@
     );
 
     const actions = getCanvasActions();
+
+    // Kubernetes projects hold manifests: no Compose services to move, and no metrics.
+    const kubernetes = $derived(getCanvasCluster().kubernetes);
 
     const configNodeId = $derived(
         target?.kind === "node" && target.nodeId.includes("#")
@@ -230,21 +233,28 @@
                     ? "Show contents"
                     : "Hide contents"}
             </ContextMenuItem>
-            <ContextMenuSeparator />
-            <ContextMenuItem
-                onclick={() => actions.edit("duplicate", id)}
-            >
-                <CopyPlus aria-hidden="true" />
-                Duplicate…
-            </ContextMenuItem>
-            <ContextMenuItem onclick={() => actions.edit("move", id)}>
-                <FolderInput aria-hidden="true" />
-                Move to Project…
-            </ContextMenuItem>
-            <ContextMenuItem onclick={() => actions.edit("copy", id)}>
-                <Copy aria-hidden="true" />
-                Copy to Project…
-            </ContextMenuItem>
+            <!-- Resources only move or copy between Uncloud projects. -->
+            {#if !kubernetes}
+                <ContextMenuSeparator />
+                <ContextMenuItem
+                    onclick={() => actions.edit("duplicate", id)}
+                >
+                    <CopyPlus aria-hidden="true" />
+                    Duplicate…
+                </ContextMenuItem>
+                <ContextMenuItem
+                    onclick={() => actions.edit("move", id)}
+                >
+                    <FolderInput aria-hidden="true" />
+                    Move to Project…
+                </ContextMenuItem>
+                <ContextMenuItem
+                    onclick={() => actions.edit("copy", id)}
+                >
+                    <Copy aria-hidden="true" />
+                    Copy to Project…
+                </ContextMenuItem>
+            {/if}
             <ContextMenuSeparator />
             <ContextMenuItem
                 variant="destructive"
@@ -298,7 +308,7 @@
                     {/each}
                 </ContextMenuSubPopup>
             </ContextMenuSub>
-            {#if card.services > 0}
+            {#if card.services > 0 && !kubernetes}
                 <ContextMenuItem
                     onclick={() => actions.edit("move-service", id)}
                 >
@@ -307,7 +317,7 @@
                 </ContextMenuItem>
             {/if}
             <ContextMenuSeparator />
-            {#each views as view (view.tab)}
+            {#each kubernetes ? views.filter((view) => view.tab !== "metrics") : views as view (view.tab)}
                 <ContextMenuItem
                     onclick={() => {
                         if (target?.kind === "node")
@@ -345,21 +355,28 @@
                 </ContextMenuItem>
             {/if}
 
-            <ContextMenuSeparator />
-            <ContextMenuItem
-                onclick={() => actions.edit("duplicate", id)}
-            >
-                <CopyPlus aria-hidden="true" />
-                Duplicate…
-            </ContextMenuItem>
-            <ContextMenuItem onclick={() => actions.edit("move", id)}>
-                <FolderInput aria-hidden="true" />
-                Move to Project…
-            </ContextMenuItem>
-            <ContextMenuItem onclick={() => actions.edit("copy", id)}>
-                <Copy aria-hidden="true" />
-                Copy to Project…
-            </ContextMenuItem>
+            <!-- Resources only move or copy between Uncloud projects. -->
+            {#if !kubernetes}
+                <ContextMenuSeparator />
+                <ContextMenuItem
+                    onclick={() => actions.edit("duplicate", id)}
+                >
+                    <CopyPlus aria-hidden="true" />
+                    Duplicate…
+                </ContextMenuItem>
+                <ContextMenuItem
+                    onclick={() => actions.edit("move", id)}
+                >
+                    <FolderInput aria-hidden="true" />
+                    Move to Project…
+                </ContextMenuItem>
+                <ContextMenuItem
+                    onclick={() => actions.edit("copy", id)}
+                >
+                    <Copy aria-hidden="true" />
+                    Copy to Project…
+                </ContextMenuItem>
+            {/if}
             <ContextMenuSeparator />
             <ContextMenuLinkItem
                 href="/projects/{projectId}/{resourceId}"

@@ -30,7 +30,13 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import * as v from "valibot";
 import { organizationProcedure, requireAuth, resourceReadMiddleware, uncloudOnly } from "../..";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
+import { describePod, resourcePods } from "@clowder/kubernetes/pods";
 import { cancellableStream } from "../../stream";
+import {
+    kubernetesLogEvents,
+    kubernetesLogServices,
+    kubernetesLogTarget,
+} from "../../resources/kubernetes-logs";
 
 export type ResourceLog = {
     timestamp: string;
@@ -394,7 +400,7 @@ async function requireLiveAccess(
             JOIN member m ON m.user_id = u.id AND m.organization_id = ${organizationId}
             JOIN clusters c ON c.organization_id = m.organization_id AND c.id = ${clusterId}
             JOIN projects p ON p.cluster_id = c.id AND p.id = ${projectId} AND p.is_internal IS NOT TRUE
-            JOIN resources r ON r.project_id = p.id AND r.id = ${resourceId} AND r.type IN ('compose', 'database')
+            JOIN resources r ON r.project_id = p.id AND r.id = ${resourceId} AND r.type IN ('compose', 'database', 'manifests')
             WHERE s.id = ${sessionId} AND s.user_id = ${userId} AND s.active_organization_id = ${organizationId}
             AND s.token = ${sessionToken}
             AND s.expires_at > now()
@@ -818,15 +824,26 @@ const logProcedure = organizationProcedure
 
         if (!cluster) throw new ORPCError("NOT_FOUND");
 
-        // shortcut: logs come from the sidecar and Greptime; read pods/log once Kubernetes has a logs tab.
-        if (!hasSidecar(cluster)) throw uncloudOnly();
-
-        return next({ context: { logCluster: cluster } });
+        // Kubernetes clusters have no sidecar: their live logs come from pods/log instead.
+        return next({
+            context: { logCluster: hasSidecar(cluster) ? cluster : null, clusterId: cluster.id },
+        });
     });
 
 export const resourceLogsRouter = {
     listLogServices: logProcedure.handler(
-        async ({ context: { db, logCluster, resource }, signal }) => {
+        async ({ context: { db, logCluster, clusterId, resource }, signal }) => {
+            if (!logCluster) {
+                const target = await kubernetesLogTarget(db, clusterId, resource);
+                const pods = await kubernetesLogServices(target, bounded(signal));
+
+                return {
+                    services: pods.map(({ id, name }) => ({ id, name })),
+                    historyAvailable: false,
+                    retentionDays: null,
+                };
+            }
+
             try {
                 const { services } = await deployedServices(
                     db,
@@ -851,6 +868,21 @@ export const resourceLogsRouter = {
         },
     ),
 
+    /** The resource's pods as `kubectl describe pod` prints them. */
+    describePods: logProcedure.handler(
+        async ({ context: { db, logCluster, clusterId, resource }, signal }) => {
+            if (logCluster)
+                throw new ORPCError("PRECONDITION_FAILED", {
+                    message: "Only resources on Kubernetes clusters have pods.",
+                });
+
+            const { client, namespace } = await kubernetesLogTarget(db, clusterId, resource);
+            const pods = await resourcePods(client, namespace, resource.id, bounded(signal));
+
+            return pods.map((pod) => ({ name: pod.metadata.name, description: describePod(pod) }));
+        },
+    ),
+
     streamLogs: logProcedure
         .use(requireAuth)
         .input(
@@ -866,9 +898,9 @@ export const resourceLogsRouter = {
                 ),
             ),
         )
-        .handler(({ context, input, signal }) =>
-            cancellableStream(async function* (signal): AsyncGenerator<ResourceLogEvent> {
-                const { db, logCluster, session, organizationId } = context;
+        .handler(async ({ context, input, signal }) => {
+            return cancellableStream(async function* (signal): AsyncGenerator<ResourceLogEvent> {
+                const { db, session, organizationId, clusterId } = context;
                 const controller = new AbortController();
                 const combined = AbortSignal.any([signal, controller.signal]);
                 let failure: ORPCError<string, unknown> | undefined;
@@ -876,7 +908,7 @@ export const resourceLogsRouter = {
                 const refreshers = new Map<string, () => Promise<void>>();
                 let rediscovering: ReturnType<typeof deployedServices> | undefined;
 
-                const rediscover = () => {
+                const rediscover = (logCluster: NonNullable<typeof context.logCluster>) => {
                     // Share a refresh when several services are recreated in the same deployment.
                     rediscovering ??= (async () => {
                         const [resource] = await db
@@ -914,7 +946,7 @@ export const resourceLogsRouter = {
                             organizationId,
                             input.projectId,
                             input.resourceId,
-                            logCluster.id,
+                            clusterId,
                             combined,
                         );
 
@@ -951,6 +983,26 @@ export const resourceLogsRouter = {
                     interval = setInterval(() => {
                         void check();
                     }, 15_000);
+
+                    if (!context.logCluster) {
+                        const target = await kubernetesLogTarget(db, clusterId, context.resource);
+
+                        for await (const event of kubernetesLogEvents(
+                            target,
+                            input.serviceNames,
+                            combined,
+                        )) {
+                            // Lines buffered before access was revoked must not reach the viewer.
+                            if (combined.aborted) break;
+                            yield event;
+                        }
+
+                        if (failure) throw failure;
+
+                        return;
+                    }
+
+                    const logCluster = context.logCluster;
                     let services: LogService[];
 
                     try {
@@ -1007,12 +1059,8 @@ export const resourceLogsRouter = {
 
                     for (const service of selected)
                         iterators.push(
-                            followServiceEvents(
-                                logCluster,
-                                service,
-                                combined,
-                                refreshers,
-                                rediscover,
+                            followServiceEvents(logCluster, service, combined, refreshers, () =>
+                                rediscover(logCluster),
                             ),
                         );
 
@@ -1059,8 +1107,8 @@ export const resourceLogsRouter = {
                     combined.removeEventListener("abort", abort);
                     await Promise.all(iterators.map((iterator) => iterator.return(undefined)));
                 }
-            }, signal),
-        ),
+            }, signal);
+        }),
 
     searchLogs: logProcedure
         .input(
@@ -1077,6 +1125,9 @@ export const resourceLogsRouter = {
             }),
         )
         .handler(async ({ context: { db, logCluster, resource }, input, signal }) => {
+            // Kubernetes logs have no history without monitoring.
+            if (!logCluster) throw uncloudOnly();
+
             const start = canonicalTime(input.start);
             const end = canonicalTime(input.end);
 

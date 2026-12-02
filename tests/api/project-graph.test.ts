@@ -442,3 +442,112 @@ describe("buildProjectGraph staged edits", () => {
         });
     });
 });
+
+describe("Kubernetes manifests on the canvas", () => {
+    const manifests = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  selector:
+    matchLabels: { app: web }
+  template:
+    metadata:
+      labels: { app: web, tier: front }
+    spec:
+      containers:
+        - name: main
+          image: traefik/whoami:v1.10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-svc
+spec:
+  selector: { app: web }
+  ports: [{ port: 80 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: web
+spec:
+  hostnames: [web.example.com]
+  rules:
+    - backendRefs: [{ name: web-svc, port: 80 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+spec:
+  selector:
+    matchLabels: { app: db }
+  serviceName: db
+  template:
+    metadata:
+      labels: { app: db }
+    spec:
+      containers:
+        - name: main
+          image: postgres:18
+`;
+
+    it("draws workloads with their image, routed hostnames and Service DNS once deployed", () => {
+        const input: GraphResourceInput = {
+            id: api,
+            slug: "web-k3f9x2",
+            projectId: project,
+            type: "manifests",
+            deployed: null,
+            attempted: null,
+            spec: null,
+            draftSpec: manifests,
+            settings: null,
+        };
+
+        const [draft] = buildProjectGraph([input], []).resources;
+
+        expect(draft?.parseError).toBe(false);
+        expect(draft?.services).toEqual([
+            expect.objectContaining({
+                name: "web",
+                image: "traefik/whoami:v1.10",
+                domains: ["web.example.com"],
+                internalHostname: null,
+            }),
+            expect.objectContaining({ name: "db", image: "postgres:18", domains: [] }),
+        ]);
+
+        const [deployed] = buildProjectGraph(
+            [{ ...input, spec: manifests, deployed: { env: "", prefix: "web-k3f9x2" } }],
+            [],
+        ).resources;
+
+        expect(deployed?.services[0]?.internalHostname).toBe(
+            `web-svc.clowder-${project}.svc.cluster.local`,
+        );
+        expect(deployed?.services[0]?.isNew).toBe(false);
+    });
+
+    it("flags manifests it can't read instead of failing the graph", () => {
+        const [graph] = buildProjectGraph(
+            [
+                {
+                    id: api,
+                    slug: "web-k3f9x2",
+                    projectId: project,
+                    type: "manifests",
+                    deployed: null,
+                    attempted: null,
+                    spec: null,
+                    draftSpec: "kind: [",
+                    settings: null,
+                },
+            ],
+            [],
+        ).resources;
+
+        expect(graph?.parseError).toBe(true);
+    });
+});

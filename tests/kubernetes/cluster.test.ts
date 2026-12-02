@@ -156,6 +156,7 @@ describe("cluster check", () => {
         const check = await checkCluster(kubernetesClient(credentials));
 
         expect(check.version).toContain("k3s");
+        expect(check.distribution).toBe("k3s");
         expect(check.missing).toEqual([]);
         expect(check.gatewayApi).toBe(false);
     });
@@ -448,10 +449,24 @@ describe("Kubernetes clusters in the API", () => {
             "kube@example.test",
         );
 
-        // SAFETY: router authorization reads only the identity and active organization.
+        // Live log streams re-check this session while they're open.
+        await db.$client.query(
+            `INSERT INTO session (id, token, user_id, active_organization_id, expires_at, updated_at)
+            VALUES ('kube-session', 'kube-token', 'kube', $1, now() + interval '1 hour', now())`,
+            [organizationId],
+        );
+
+        // SAFETY: router authorization reads only the identity, session and active organization.
         context = {
             db,
-            session: { user: { id: "kube" }, session: { activeOrganizationId: organizationId } },
+            session: {
+                user: { id: "kube" },
+                session: {
+                    id: "kube-session",
+                    token: "kube-token",
+                    activeOrganizationId: organizationId,
+                },
+            },
         } as Context;
     });
 
@@ -475,7 +490,11 @@ describe("Kubernetes clusters in the API", () => {
 
         const cluster = await call(clusterRouter.createKubernetesCluster, input, { context });
 
-        expect(cluster).toMatchObject({ kind: "kubernetes", gatewayApi: false });
+        expect(cluster).toMatchObject({
+            kind: "kubernetes",
+            distribution: "k3s",
+            gatewayApi: false,
+        });
 
         const { rows } = await db.$client.query<{ token: string }>(
             "SELECT token FROM kubernetes_clusters WHERE cluster_id = $1",
@@ -555,6 +574,39 @@ describe("Kubernetes clusters in the API", () => {
 
         // Deployed manifests become the resource's spec, which the canvas reads too.
         await call(resourcesRouter.getProjectGraph, { projectId }, { context });
+
+        // Live logs come from pods/log, with the pod as the service and its workload as the name.
+        const scope = { projectId, resourceId: resource!.id };
+        const { services } = await call(resourcesRouter.listLogServices, scope, { context });
+
+        expect(services).toEqual([expect.objectContaining({ name: "web" })]);
+
+        const events = await call(
+            resourcesRouter.streamLogs,
+            { ...scope, serviceNames: ["web"] },
+            { context },
+        );
+
+        const lines: string[] = [];
+
+        for await (const event of events) {
+            if (event.type === "logs") lines.push(...event.logs.map((log) => log.message));
+
+            if (lines.includes("hello from clowder")) break;
+        }
+
+        expect(lines).toContain("hello from clowder");
+
+        // An expired session can't open a stream that reads with the cluster's token.
+        await db.$client.query(
+            "UPDATE session SET expires_at = now() - interval '1 second' WHERE id = 'kube-session'",
+        );
+        await expect(
+            (await call(resourcesRouter.streamLogs, scope, { context })).next(),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await db.$client.query(
+            "UPDATE session SET expires_at = now() + interval '1 hour' WHERE id = 'kube-session'",
+        );
 
         // Deleting the deploy's history doesn't leave its workloads behind when the resource goes.
         await db.$client.query("DELETE FROM deployments WHERE resource_id = $1", [resource!.id]);
