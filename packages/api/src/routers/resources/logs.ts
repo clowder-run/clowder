@@ -464,9 +464,11 @@ async function kubernetesLogSource(
         ),
     ];
 
-    const pods = workloads
-        .map((name) => `pod = ${literal(name)} OR starts_with(pod, ${literal(`${name}-`)})`)
-        .join(" OR ");
+    const pods =
+        workloads
+            .map((name) => `pod = ${literal(name)} OR starts_with(pod, ${literal(`${name}-`)})`)
+            // No pods left to select, so no rows either.
+            .join(" OR ") || "false";
 
     return {
         greptime: greptimeProxy(target.client),
