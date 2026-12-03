@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { orpc, queryClient } from "$lib/api/orpc";
+    import { client, orpc, queryClient } from "$lib/api/orpc";
     import ConnectionField from "$lib/components/clusters/connection-field.svelte";
     import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
     import {
@@ -29,6 +29,7 @@
         createQuery,
     } from "@tanstack/svelte-query";
     import type { Component, Snippet } from "svelte";
+    import { getCanvasCluster } from "../../context";
     import {
         quoteIdent,
         sqlQuery,
@@ -36,6 +37,9 @@
     } from "./query";
 
     let { input }: { input: DatabaseInput } = $props();
+
+    // A Kubernetes database's password and pooler live in its manifests, which these don't edit.
+    const kubernetes = getCanvasCluster().kubernetes;
 
     const connection = createQuery(() =>
         orpc.resources.getConnection.queryOptions({ input }),
@@ -169,6 +173,70 @@
             },
         }),
     );
+
+    let confirmNodePort = $state(false);
+
+    // Edits the draft, so it is checked against the freshest one; the server refuses a stale one.
+    const external = createMutation(() => ({
+        mutationFn: async (nodePort: boolean) => {
+            const resource = {
+                projectId: input.projectId,
+                resourceId: input.resourceId,
+            };
+
+            const current = await queryClient.fetchQuery(
+                orpc.resources.getResource.queryOptions({
+                    input: resource,
+                    staleTime: 0,
+                }),
+            );
+
+            return client.resources.enableExternalConnection({
+                ...resource,
+                clusterId: input.clusterId,
+                nodePort,
+                expectedSpec: current.draftSpec,
+                expectedSource:
+                    current.gitConnectionId && current.gitSource
+                        ? {
+                              connectionId: current.gitConnectionId,
+                              ...current.gitSource,
+                          }
+                        : null,
+            });
+        },
+        onSuccess: async () => {
+            confirmNodePort = false;
+            // The draft changed: the canvas shows the database as changed.
+            await queryClient.invalidateQueries({
+                queryKey: orpc.resources.key(),
+            });
+        },
+    }));
+
+    function enableExternal() {
+        external.reset();
+
+        // A NodePort opens the database on every node, so it is never added without asking.
+        if (connection.data?.nodePort) confirmNodePort = true;
+        else external.mutate(false);
+    }
+
+    const externalStatus = $derived.by(() => {
+        const data = connection.data;
+
+        if (!data?.enabled)
+            return "Lets clients outside the cluster connect.";
+
+        if (data.pendingDeployment)
+            return "Deploy the database to open it.";
+
+        if (!data.external) return "Waiting for its address.";
+
+        return data.nodePort
+            ? "Any node's IP works on this port. This is the internal IP of the database's node."
+            : "Open to clients outside the cluster.";
+    });
 </script>
 
 {#snippet section(title: string, icon: Component, body: Snippet)}
@@ -190,7 +258,7 @@
 {/snippet}
 
 {#snippet connectionBody()}
-    {#if staleRole && credentials}
+    {#if staleRole && credentials && !kubernetes}
         <Alert variant="warning">
             <AlertDescription>
                 The database's user is still called {staleRole}, from
@@ -235,23 +303,60 @@
         class="flex items-center justify-between gap-4 border-t pt-4"
     >
         <div>
-            <h4 class="text-sm font-semibold">Regenerate Password</h4>
+            <h4 class="text-sm font-semibold">External Connection</h4>
             <p class="mt-1 text-sm text-muted-foreground">
-                Breaks existing connections until they use the new
-                password.
+                {externalStatus}
             </p>
         </div>
-        <Button
-            variant="outline"
-            onclick={() => {
-                regenerate.reset();
-                regenerating = true;
-            }}
-        >
-            <RefreshCw class="size-4" aria-hidden="true" />
-            Regenerate
-        </Button>
+        {#if connection.data && !connection.data.enabled}
+            <Button
+                variant="outline"
+                loading={external.isPending && !confirmNodePort}
+                onclick={enableExternal}
+            >
+                Enable
+            </Button>
+        {/if}
     </div>
+    {#if external.error && !confirmNodePort}
+        <Alert variant="error">
+            <AlertDescription>
+                {external.error.message}
+            </AlertDescription>
+        </Alert>
+    {/if}
+    {#if connection.data?.external}
+        <ConnectionField
+            label="External URL"
+            value={connection.data.external}
+            secret
+        />
+    {/if}
+    {#if !kubernetes}
+        <div
+            class="flex items-center justify-between gap-4 border-t pt-4"
+        >
+            <div>
+                <h4 class="text-sm font-semibold">
+                    Regenerate Password
+                </h4>
+                <p class="mt-1 text-sm text-muted-foreground">
+                    Breaks existing connections until they use the new
+                    password.
+                </p>
+            </div>
+            <Button
+                variant="outline"
+                onclick={() => {
+                    regenerate.reset();
+                    regenerating = true;
+                }}
+            >
+                <RefreshCw class="size-4" aria-hidden="true" />
+                Regenerate
+            </Button>
+        </div>
+    {/if}
 {/snippet}
 
 {#snippet poolingBody()}
@@ -391,7 +496,13 @@
             aria-hidden="true"
         ></div>
         {@render section("Connection", Plug, connectionBody)}
-        {@render section("Connection Pooling", Layers, poolingBody)}
+        {#if !kubernetes}
+            {@render section(
+                "Connection Pooling",
+                Layers,
+                poolingBody,
+            )}
+        {/if}
         {@render section("Extensions", Package, extensionsBody)}
     </div>
 </div>
@@ -414,6 +525,16 @@
     pending={regenerate.isPending}
     error={regenerate.error?.message}
     onconfirm={() => regenerate.mutate(input)}
+/>
+
+<ConfirmDialog
+    bind:open={confirmNodePort}
+    title="Open the database on every node?"
+    description="Load balancers get no address on this cluster, so the database gets a NodePort: every node's IP accepts connections on that port, and anyone who can reach a node can try to log in. Deploy the database afterwards to open it."
+    confirmLabel="Open on every node"
+    pending={external.isPending}
+    error={external.error?.message}
+    onconfirm={() => external.mutate(true)}
 />
 
 <ConfirmDialog
