@@ -38,7 +38,8 @@
 
     let { input }: { input: DatabaseInput } = $props();
 
-    // A Kubernetes database's password and pooler live in its manifests, which these don't edit.
+    // Kubernetes databases get an External Connection row; Uncloud keeps the password rotation
+    // and pooler, which edit Variables and Compose.
     const kubernetes = getCanvasCluster().kubernetes;
 
     const connection = createQuery(() =>
@@ -299,40 +300,43 @@
             />
         </div>
     {/if}
-    <div
-        class="flex items-center justify-between gap-4 border-t pt-4"
-    >
-        <div>
-            <h4 class="text-sm font-semibold">External Connection</h4>
-            <p class="mt-1 text-sm text-muted-foreground">
-                {externalStatus}
-            </p>
+    {#if kubernetes}
+        <div
+            class="flex items-center justify-between gap-4 border-t pt-4"
+        >
+            <div>
+                <h4 class="text-sm font-semibold">
+                    External Connection
+                </h4>
+                <p class="mt-1 text-sm text-muted-foreground">
+                    {externalStatus}
+                </p>
+            </div>
+            {#if connection.data && !connection.data.enabled}
+                <Button
+                    variant="outline"
+                    loading={external.isPending && !confirmNodePort}
+                    onclick={enableExternal}
+                >
+                    Enable
+                </Button>
+            {/if}
         </div>
-        {#if connection.data && !connection.data.enabled}
-            <Button
-                variant="outline"
-                loading={external.isPending && !confirmNodePort}
-                onclick={enableExternal}
-            >
-                Enable
-            </Button>
+        {#if external.error && !confirmNodePort}
+            <Alert variant="error">
+                <AlertDescription>
+                    {external.error.message}
+                </AlertDescription>
+            </Alert>
         {/if}
-    </div>
-    {#if external.error && !confirmNodePort}
-        <Alert variant="error">
-            <AlertDescription>
-                {external.error.message}
-            </AlertDescription>
-        </Alert>
-    {/if}
-    {#if connection.data?.external}
-        <ConnectionField
-            label="External URL"
-            value={connection.data.external}
-            secret
-        />
-    {/if}
-    {#if !kubernetes}
+        {#if connection.data?.external}
+            <ConnectionField
+                label="External URL"
+                value={connection.data.external}
+                secret
+            />
+        {/if}
+    {:else}
         <div
             class="flex items-center justify-between gap-4 border-t pt-4"
         >
