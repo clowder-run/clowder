@@ -170,17 +170,29 @@ export async function runtimeContainers(
 
             if (workloads.length === 0) return [];
 
+            const live = pods.flatMap((pod) =>
+                pod.metadata.labels?.[RESOURCE_LABEL] === id
+                    ? podContainers(pod, workloadOf(pod.metadata.name, workloads))
+                    : [],
+            );
+
             const placeholders = lists.flatMap(({ items }, index) => {
                 const { kind } = SCALABLE[index]!;
 
                 return items.flatMap(({ metadata, spec }) => {
                     if (metadata.labels[RESOURCE_LABEL] !== id) return [];
 
-                    const stopped = kind === "CronJob" ? spec.suspend : spec.replicas === 0;
+                    if (kind !== "CronJob")
+                        return spec.replicas === 0
+                            ? [workloadPlaceholder(kind, metadata.name, true)]
+                            : [];
 
-                    return stopped || kind === "CronJob"
-                        ? [workloadPlaceholder(kind, metadata.name, stopped)]
-                        : [];
+                    // Suspending doesn't stop the Jobs already running: until they finish, their
+                    // pods stand for the CronJob, so the card reads running.
+                    if (spec.suspend && live.some((item) => item.service === metadata.name))
+                        return [];
+
+                    return [workloadPlaceholder(kind, metadata.name, spec.suspend)];
                 });
             });
 
@@ -190,15 +202,9 @@ export async function runtimeContainers(
                 ),
             );
 
-            // A stopped workload's pods are going away, but right after a Stop the controller may
-            // not have marked them yet; shown, they'd make the card read "Unhealthy".
-            const running = pods.flatMap((pod) => {
-                const service = workloadOf(pod.metadata.name, workloads);
-
-                return pod.metadata.labels?.[RESOURCE_LABEL] === id && !stopped.has(service)
-                    ? podContainers(pod, service)
-                    : [];
-            });
+            // A scaled-down workload's pods are going away, but right after a Stop the controller
+            // may not have marked them yet; shown, they'd make the card read "Unhealthy".
+            const running = live.filter((item) => !stopped.has(item.service));
 
             const stopBlocked = stopBlocker(objects);
 

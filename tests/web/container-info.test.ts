@@ -244,4 +244,45 @@ describe("Kubernetes containers", () => {
             "DaemonSet/agent runs on every node and can't be stopped.",
         );
     });
+
+    it("shows a suspended CronJob's running Job until it finishes", async () => {
+        const running = pod("backup-29000000-x1", {
+            phase: "Running",
+            conditions: [],
+            containerStatuses: [{ name: "main", ready: true, state: { running: {} } }],
+        });
+
+        const containers = async (pods: Pod[]) => {
+            const lists = new Map(
+                Object.entries({
+                    pods,
+                    cronjobs: [{ metadata: { name: "backup", labels }, spec: { suspend: true } }],
+                }),
+            );
+
+            const client: KubernetesClient = {
+                request: () => Promise.reject(new Error("not used")),
+                send: () => Promise.reject(new Error("not used")),
+                json: async (schema, _method, path) => {
+                    const plural = /\/(\w+)\?/u.exec(path)?.[1] ?? "";
+
+                    return v.parse(schema, { items: lists.get(plural) ?? [] });
+                },
+            };
+
+            const objects = parseManifests(
+                "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: backup\n",
+            );
+
+            return (
+                (await runtimeContainers(client, "clowder-p", [{ id: resourceId, objects }])).get(
+                    resourceId,
+                ) ?? []
+            ).map(({ service, container }) => [service, containerInfo(container).status]);
+        };
+
+        // Suspending doesn't stop a Job already running, so the resource reads running.
+        expect(await containers([running])).toEqual([["backup", "running"]]);
+        expect(await containers([])).toEqual([["backup", "exited"]]);
+    });
 });
