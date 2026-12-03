@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import type { KubernetesClient } from "./client";
-import { RESOURCE_LABEL } from "./manifests";
+import { parseManifests, RESOURCE_LABEL, WORKLOAD_KINDS } from "./manifests";
 
 const containerStateSchema = v.object({
     waiting: v.optional(
@@ -123,6 +123,35 @@ export function workloadOf(pod: string, workloads: string[]) {
         .toSorted((a, b) => b.length - a.length)[0];
 
     return owner ?? pod;
+}
+
+/** The workloads and CronJobs in `spec`, whose names prefix the names of their pods. */
+export function workloadNames(spec: string) {
+    return parseManifests(spec).flatMap((object) =>
+        WORKLOAD_KINDS.has(object.kind) || object.kind === "CronJob" ? [object.metadata.name] : [],
+    );
+}
+
+/**
+ * A running pod of `workload` that isn't shutting down, among the resource's own pods (by its
+ * label), so a name in someone else's manifests can't reach another resource's containers.
+ */
+export async function runningPod(
+    client: KubernetesClient,
+    namespace: string,
+    resourceId: string,
+    workloads: string[],
+    workload: string,
+    signal?: AbortSignal,
+) {
+    const pods = await resourcePods(client, namespace, [resourceId], signal);
+
+    return pods.find(
+        (pod) =>
+            pod.status.phase === "Running" &&
+            !pod.metadata.deletionTimestamp &&
+            workloadOf(pod.metadata.name, workloads) === workload,
+    );
 }
 
 /**

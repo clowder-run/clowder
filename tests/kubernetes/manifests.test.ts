@@ -11,6 +11,10 @@ import {
 import { resolveTypes, resourceKey } from "../../packages/kubernetes/src/apply";
 import { definesClaim } from "../../packages/kubernetes/src/claims";
 import { kubernetesDistribution } from "../../packages/kubernetes/src/check";
+import { manifestDatabase, withExternalService } from "../../packages/kubernetes/src/databases";
+import { execExitCode, execFrame, resizeFrame } from "../../packages/kubernetes/src/exec";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describePod, podProblems } from "../../packages/kubernetes/src/pods";
 import { rolloutState } from "../../packages/kubernetes/src/rollout";
 import {
@@ -593,7 +597,7 @@ describe("capabilityMissing", () => {
             expect.objectContaining({
                 code: "PRECONDITION_FAILED",
                 message:
-                    "This needs permission to create pods/exec. Re-apply clowder.yaml to grant it, then reload the cluster's page.",
+                    "This needs permission to get pods/exec, create pods/exec. Re-apply clowder.yaml to grant it, then reload the cluster's page.",
             }),
         );
     });
@@ -811,5 +815,72 @@ data:
                 RESOURCE,
             ),
         ).toThrow(`{{ ${DB}.URL }} only works as the value of a container env entry`);
+    });
+});
+
+describe("websocket exec frames", () => {
+    it("puts the channel byte before the payload", () => {
+        expect([...execFrame(0, "ls\n")]).toEqual([0, 108, 115, 10]);
+        expect(new TextDecoder().decode(resizeFrame(120, 40).subarray(1))).toBe(
+            '{"Width":120,"Height":40}',
+        );
+        expect(resizeFrame(120, 40)[0]).toBe(4);
+    });
+
+    it("reads the exit code from the channel 3 Status", () => {
+        expect(execExitCode('{"metadata":{},"status":"Success"}')).toBe(0);
+        expect(
+            execExitCode(
+                JSON.stringify({
+                    status: "Failure",
+                    reason: "NonZeroExitCode",
+                    message: "command terminated with non-zero exit code",
+                    details: { causes: [{ reason: "ExitCode", message: "3" }] },
+                }),
+            ),
+        ).toBe(3);
+        // The command never ran, so there's no exit code to report.
+        expect(() =>
+            execExitCode(
+                JSON.stringify({
+                    status: "Failure",
+                    message: 'exec: "sh": executable file not found in $PATH',
+                }),
+            ),
+        ).toThrow('exec: "sh": executable file not found');
+    });
+});
+
+describe("database manifests", () => {
+    const template = readFileSync(
+        resolve(import.meta.dirname, "../../templates/postgresql/versions/18/k8s.yaml"),
+        "utf8",
+    );
+
+    it("finds the PostgreSQL template's StatefulSet", () => {
+        expect(manifestDatabase(template)).toEqual({
+            name: "postgres",
+            selector: { "app.kubernetes.io/name": "postgres" },
+            external: null,
+        });
+    });
+
+    it("adds an external Service that selects the database's pods", () => {
+        const database = manifestDatabase(template)!;
+        const spec = withExternalService(template, database, "NodePort", 5432);
+
+        // The template's text and comments stay as they were.
+        expect(spec.startsWith(template.trimEnd())).toBe(true);
+        expect(manifestDatabase(spec)?.external).toBe("NodePort");
+        expect(parseManifests(spec).at(-1)).toEqual({
+            apiVersion: "v1",
+            kind: "Service",
+            metadata: { name: "postgres-external" },
+            spec: {
+                type: "NodePort",
+                selector: { "app.kubernetes.io/name": "postgres" },
+                ports: [{ name: "external", port: 5432, targetPort: 5432 }],
+            },
+        });
     });
 });
