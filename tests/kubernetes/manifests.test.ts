@@ -978,9 +978,9 @@ describe("database manifests", () => {
         });
     });
 
-    it("adds an external Service that selects the database's pods", () => {
+    it("adds an external Service that selects only this resource's database pods", () => {
         const database = manifestDatabase(template)!;
-        const spec = withExternalService(template, database, "NodePort", 5432);
+        const spec = withExternalService(template, database, "resource-1", "NodePort", 5432);
 
         // The template's text and comments stay as they were.
         expect(spec.startsWith(template.trimEnd())).toBe(true);
@@ -991,9 +991,40 @@ describe("database manifests", () => {
             metadata: { name: "postgres-external" },
             spec: {
                 type: "NodePort",
-                selector: { "app.kubernetes.io/name": "postgres" },
+                selector: {
+                    "app.kubernetes.io/name": "postgres",
+                    "clowder.run/resource": "resource-1",
+                },
                 ports: [{ name: "external", port: 5432, targetPort: 5432 }],
             },
         });
+
+        // Another resource's database in the project carries the same app label, but not this id.
+        const podLabels = (resourceId: string) =>
+            v.parse(
+                v.object({
+                    spec: v.object({
+                        template: v.object({
+                            metadata: v.object({ labels: v.record(v.string(), v.string()) }),
+                        }),
+                    }),
+                }),
+                prepareObjects(parseManifests(template), "ns", resourceId).find(
+                    (object) => object.kind === "StatefulSet",
+                ),
+            ).spec.template.metadata.labels;
+
+        const selector = Object.entries(
+            v.parse(
+                v.object({ spec: v.object({ selector: v.record(v.string(), v.string()) }) }),
+                parseManifests(spec).at(-1),
+            ).spec.selector,
+        );
+
+        const selects = (labels: Record<string, string>) =>
+            selector.every(([key, value]) => labels[key] === value);
+
+        expect(selects(podLabels("resource-1"))).toBe(true);
+        expect(selects(podLabels("resource-2"))).toBe(false);
     });
 });

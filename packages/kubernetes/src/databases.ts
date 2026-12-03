@@ -2,7 +2,7 @@ import * as v from "valibot";
 import YAML from "yaml";
 import type { KubernetesDistribution } from "@clowder/db/schema/index";
 import { KubernetesApiError, type KubernetesClient } from "./client";
-import { parseManifests } from "./manifests";
+import { parseManifests, RESOURCE_LABEL } from "./manifests";
 import { resourcePods, workloadNames, workloadOf } from "./pods";
 
 // A database template's StatefulSet, and the extra Service that opens it to clients outside the
@@ -84,10 +84,14 @@ export function manifestDatabase(spec: string) {
 
 type ManifestDatabase = NonNullable<ReturnType<typeof manifestDatabase>>;
 
-/** `spec` plus a `<name>-external` Service of `type` that sends `port` to the database's pods. */
+/**
+ * `spec` plus a `<name>-external` Service of `type` that sends `port` to the database's pods. It
+ * also selects the resource's label, so another resource's pods with the same labels stay closed.
+ */
 export function withExternalService(
     spec: string,
     database: ManifestDatabase,
+    resourceId: string,
     type: ExternalServiceType,
     port: number,
 ) {
@@ -97,7 +101,7 @@ export function withExternalService(
         metadata: { name: `${database.name}-external` },
         spec: {
             type,
-            selector: database.selector,
+            selector: { ...database.selector, [RESOURCE_LABEL]: resourceId },
             ports: [{ name: "external", port, targetPort: port }],
         },
     };

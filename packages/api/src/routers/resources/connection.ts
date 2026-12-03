@@ -102,6 +102,7 @@ function enableKubernetesConnection(
         const draftSpec = withExternalService(
             resource.draftSpec,
             database,
+            resource.id,
             nodePort ? "NodePort" : "LoadBalancer",
             POSTGRES_PORT,
         );
