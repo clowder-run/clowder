@@ -15,7 +15,7 @@ import { manifestDatabase, withExternalService } from "../../packages/kubernetes
 import { execExitCode, execFrame, resizeFrame } from "../../packages/kubernetes/src/exec";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describePod, podProblems } from "../../packages/kubernetes/src/pods";
+import { describePod, execPod, podProblems, type Pod } from "../../packages/kubernetes/src/pods";
 import { rolloutState } from "../../packages/kubernetes/src/rollout";
 import {
     applyReferences,
@@ -537,6 +537,39 @@ describe("podProblems", () => {
                 },
             ]),
         ).toEqual(["web-1: Exit code 2", "web-1: PodInitializing"]);
+    });
+});
+
+describe("execPod", () => {
+    const pod = (name: string, state: "running" | "waiting", ready: boolean): Pod => ({
+        metadata: { name },
+        spec: { containers: [{ name: "db" }, { name: "sidecar" }] },
+        status: {
+            phase: "Running",
+            conditions: [],
+            containerStatuses: [
+                { name: "sidecar", ready: true, state: { running: {} } },
+                {
+                    name: "db",
+                    ready,
+                    state:
+                        state === "running"
+                            ? { running: {} }
+                            : { waiting: { reason: "CrashLoopBackOff" } },
+                },
+            ],
+        },
+    });
+
+    it("skips a Running pod whose first container crash-loops and prefers a ready one", () => {
+        const crashing = pod("postgres-0", "waiting", false);
+        const starting = pod("postgres-1", "running", false);
+        const ready = pod("postgres-2", "running", true);
+
+        expect(execPod([crashing, starting, ready], ["postgres"], "postgres")).toBe(ready);
+        expect(execPod([crashing, starting], ["postgres"], "postgres")).toBe(starting);
+        expect(execPod([crashing], ["postgres"], "postgres")).toBeUndefined();
+        expect(execPod([ready], ["postgres", "web"], "web")).toBeUndefined();
     });
 });
 
