@@ -1,7 +1,6 @@
 import * as v from "valibot";
 import { deleteObject, resourcePath, type ResourceType } from "./apply";
 import { KubernetesApiError, type KubernetesClient } from "./client";
-import { manifestVolumes } from "./documents";
 import {
     MANAGED_BY_LABEL,
     ManifestError,
@@ -32,20 +31,20 @@ const claimListSchema = v.object({
     ),
 });
 
+const podVolumesSchema = v.object({
+    volumes: v.optional(
+        v.array(
+            v.object({ persistentVolumeClaim: v.optional(v.object({ claimName: v.string() })) }),
+        ),
+        [],
+    ),
+});
+
 const podListSchema = v.object({
     items: v.array(
         v.object({
             metadata: v.object({ name: v.string(), deletionTimestamp: v.optional(v.string()) }),
-            spec: v.object({
-                volumes: v.optional(
-                    v.array(
-                        v.object({
-                            persistentVolumeClaim: v.optional(v.object({ claimName: v.string() })),
-                        }),
-                    ),
-                    [],
-                ),
-            }),
+            spec: podVolumesSchema,
             status: v.optional(v.object({ phase: v.optional(v.string()) }), {}),
         }),
     ),
@@ -71,6 +70,28 @@ const claimTemplatesSchema = v.object({
         ),
     }),
 });
+
+// The pod spec of any object with a pod template (any kind, a CronJob's too) or of a bare Pod.
+const podSpecSchema = v.union([
+    v.pipe(
+        v.object({ spec: v.object({ template: v.object({ spec: podVolumesSchema }) }) }),
+        v.transform((object) => object.spec.template.spec),
+    ),
+    v.pipe(
+        v.object({
+            spec: v.object({
+                jobTemplate: v.object({
+                    spec: v.object({ template: v.object({ spec: podVolumesSchema }) }),
+                }),
+            }),
+        }),
+        v.transform((object) => object.spec.jobTemplate.spec.template.spec),
+    ),
+    v.pipe(
+        v.object({ kind: v.literal("Pod"), spec: podVolumesSchema }),
+        v.transform((object) => object.spec),
+    ),
+]);
 
 // A StatefulSet's claim templates with their labels, the rest of it kept as it is.
 const labelledTemplatesSchema = v.looseObject({
@@ -210,12 +231,26 @@ export function definesClaim(objects: KubernetesObject[], name: string) {
     });
 }
 
-/** Whether the manifests `spec` define the claim `name` or mount it by name; false for ones that don't parse. */
+/**
+ * Whether the manifests `spec` define the claim `name` or name it in a pod's volumes, mounted by any
+ * container or none; false for ones that don't parse.
+ */
 export function manifestsUseClaim(spec: string, name: string) {
     try {
+        const objects = parseManifests(spec);
+
         return (
-            definesClaim(parseManifests(spec), name) ||
-            manifestVolumes(spec).some((volume) => !volume.owned && volume.name === name)
+            definesClaim(objects, name) ||
+            objects.some((object) => {
+                const pod = v.safeParse(podSpecSchema, object);
+
+                return (
+                    pod.success &&
+                    pod.output.volumes.some(
+                        (volume) => volume.persistentVolumeClaim?.claimName === name,
+                    )
+                );
+            })
         );
     } catch (error) {
         if (error instanceof ManifestError) return false;

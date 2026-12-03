@@ -9,7 +9,7 @@ import {
     type KubernetesObject,
 } from "../../packages/kubernetes/src/manifests";
 import { resolveTypes, resourceKey } from "../../packages/kubernetes/src/apply";
-import { definesClaim } from "../../packages/kubernetes/src/claims";
+import { definesClaim, manifestsUseClaim } from "../../packages/kubernetes/src/claims";
 import { kubernetesDistribution } from "../../packages/kubernetes/src/check";
 import { describePod, podProblems } from "../../packages/kubernetes/src/pods";
 import { rolloutState } from "../../packages/kubernetes/src/rollout";
@@ -243,6 +243,56 @@ ${policy}  template:
                 "resource-1",
             ),
         ).toThrow("StatefulSet/db deletes its PersistentVolumeClaims");
+    });
+
+    it("counts a claim any pod names in its volumes, whichever containers mount it", () => {
+        const volume = `      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: kept
+`;
+
+        // A suspended CronJob mounting it only from an init container still needs it.
+        const cronJob = `apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+spec:
+  suspend: true
+  schedule: "@daily"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          initContainers:
+            - name: copy
+              image: busybox
+              volumeMounts:
+                - { name: data, mountPath: /data }
+          containers:
+            - name: main
+              image: busybox
+${volume.replaceAll(/^/gmu, "    ")}`;
+
+        const pod = `apiVersion: v1
+kind: Pod
+metadata:
+  name: shell
+spec:
+  containers:
+    - name: main
+      image: busybox
+${volume.replaceAll(/^ {4}/gmu, "")}`;
+
+        // Named in the pod's volumes but mounted by no container.
+        const unmounted = `${deployment}${volume}`;
+
+        for (const manifests of [cronJob, pod, unmounted])
+            expect(manifestsUseClaim(manifests, "kept")).toBe(true);
+
+        expect(manifestsUseClaim(unmounted, "other")).toBe(false);
+        expect(manifestsUseClaim(deployment, "kept")).toBe(false);
     });
 
     it("owns replicas and suspend, so a deploy undoes a Stop, but not an autoscaler's replicas", () => {
