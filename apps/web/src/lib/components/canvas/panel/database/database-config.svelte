@@ -299,6 +299,12 @@
                 secret
             />
         </div>
+    {:else if connection.error}
+        <Alert variant="error">
+            <AlertDescription>
+                {connection.error.message}
+            </AlertDescription>
+        </Alert>
     {/if}
     {#if kubernetes}
         <div

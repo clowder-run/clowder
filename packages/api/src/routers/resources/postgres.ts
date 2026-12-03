@@ -17,6 +17,7 @@ import {
     serviceVariable,
 } from "@clowder/uncloud/compose";
 import { parseEnvLines, setEnvVariable } from "@clowder/config/env-lines";
+import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import {
     referencedResourceIds,
     referenceEnv,
@@ -362,14 +363,24 @@ function postgresExec(db: Database, target: ClusterTarget, clusterId: string) {
     return kubernetesPostgresExec(db, target.kubernetes, clusterId);
 }
 
-/** A manifests database's container env with its references filled in: what apps get from it. */
+/**
+ * A manifests database's container env with its references filled in: what apps get from it.
+ * Credentials whose references don't resolve throw rather than pass their `{{ }}` text along.
+ */
 export async function manifestPostgresEnv(
     db: Database,
     clusterId: string,
     resource: Resource,
     spec: string,
 ): Promise<Record<string, string | undefined>> {
-    const targets = await referenceTargets(db, clusterId, [resource.id]);
+    const envText = referenceEnv(resource, spec);
+
+    // What `spec` references, since a draft can reference resources the deployed spec doesn't.
+    const targets = await referenceTargets(db, clusterId, [
+        resource.id,
+        ...referencedResourceIds(envText),
+    ]);
+
     const found = targets.find((target) => target.id === resource.id);
 
     if (!found) return {};
@@ -380,14 +391,27 @@ export async function manifestPostgresEnv(
         return referenceVariables(
             target,
             undefined,
-            resolveReferences(referenceEnv(target, spec), targets, undefined, resource.id),
+            resolveReferences(envText, targets, undefined, resource.id),
         );
-    } catch {
+    } catch (error) {
+        let env: Record<string, string>;
+
         try {
-            return referenceVariables(target);
+            env = referenceVariables(target);
         } catch {
             return {};
         }
+
+        const unresolved = ["POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"].some(
+            (key) => (env[key] ?? "").search(VARIABLE_REFERENCE) !== -1,
+        );
+
+        if (unresolved)
+            throw new ORPCError("PRECONDITION_FAILED", {
+                message: `The database's credentials can't be resolved: ${error instanceof Error ? error.message : "a reference is broken."}`,
+            });
+
+        return env;
     }
 }
 

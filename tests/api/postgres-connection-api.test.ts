@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus
 import { postgresService } from "../../packages/uncloud/src/compose-ports";
 import type { Context } from "../../packages/api/src/context";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
+import { manifestPostgresEnv } from "../../packages/api/src/routers/resources/postgres";
 import { insertUserWithOrganization } from "../users";
 
 const draft = "# Database\nservices:\n  db:\n    image: postgres:18\n";
@@ -225,6 +226,73 @@ describe("external connection API", () => {
 
         expect(external).toBe("postgresql://postgres:@[2001:db8::10]:15432/postgres");
         expect(new URL(external!).port).toBe("15432");
+    });
+
+    it("resolves a manifests database's credentials from the spec it is given", async () => {
+        const secretsId = randomUUID();
+
+        await db.insert(resources).values({
+            id: secretsId,
+            projectId,
+            name: "Secrets",
+            type: "database",
+            settings: { engine: "postgresql", env: "PASSWORD=s3cret\n" },
+            draftSpec: draft,
+        });
+
+        const statefulSet = (password: string) => `apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:18
+          env:
+            - name: POSTGRES_PASSWORD
+              value: "${password}"
+`;
+
+        // Only the draft references Secrets; the deployed spec has a literal password.
+        const draftSpec = statefulSet(`{{ ${secretsId}.PASSWORD }}`);
+
+        const [database] = await db
+            .insert(resources)
+            .values({
+                id: randomUUID(),
+                projectId,
+                name: "Postgres",
+                type: "manifests",
+                settings: { engine: "postgresql" },
+                draftSpec,
+                spec: statefulSet("old"),
+            })
+            .returning();
+
+        expect(await manifestPostgresEnv(db, clusterId, database!, draftSpec)).toMatchObject({
+            POSTGRES_PASSWORD: "s3cret",
+        });
+
+        // A reference that can't resolve never comes back as the password.
+        await expect(
+            manifestPostgresEnv(
+                db,
+                clusterId,
+                database!,
+                statefulSet(`{{ ${randomUUID()}.PASSWORD }}`),
+            ),
+        ).rejects.toMatchObject({
+            code: "PRECONDITION_FAILED",
+            message: expect.stringContaining("does not exist on this cluster"),
+        });
     });
 
     it("only warns about an external port that has not been deployed", async () => {
