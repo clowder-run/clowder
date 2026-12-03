@@ -1,5 +1,6 @@
 import * as v from "valibot";
-import type { KubernetesDistribution } from "@clowder/db/schema/index";
+import type { KubernetesCapability, KubernetesDistribution } from "@clowder/db/schema/index";
+import { storageClasses } from "./claims";
 import { KubernetesApiError, type KubernetesClient } from "./client";
 
 // The kinds `service-account.yaml` lets Clowder deploy, by API group.
@@ -24,8 +25,18 @@ const MANAGED_KINDS = [
 // A deploy reads (ownership, rollouts, deletes), lists (pruning), applies and deletes each kind.
 const DEPLOY_VERBS = ["get", "list", "patch", "delete"];
 
-// What Clowder needs to deploy, as checked when a cluster is added.
-const REQUIRED_ACCESS: { verb: string; group: string; resource: string; subresource?: string }[] = [
+type Access = {
+    verb: string;
+    group: string;
+    resource: string;
+    subresource?: string;
+    /** For a grant that only a Role in that namespace gives. */
+    namespace?: string;
+};
+
+// What Clowder needs to deploy, as checked when a cluster is added. Never add to it: tokens from
+// an older `service-account.yaml` would stop passing. New permissions go in `OPTIONAL_ACCESS`.
+const REQUIRED_ACCESS: Access[] = [
     { verb: "create", group: "", resource: "namespaces" },
     { verb: "patch", group: "", resource: "namespaces" },
     { verb: "list", group: "", resource: "pods" },
@@ -33,9 +44,50 @@ const REQUIRED_ACCESS: { verb: string; group: string; resource: string; subresou
     ...MANAGED_KINDS.flatMap((kind) => DEPLOY_VERBS.map((verb) => ({ verb, ...kind }))),
 ];
 
+// What each optional feature needs on top of `REQUIRED_ACCESS`; a token without it only loses that feature.
+const OPTIONAL_ACCESS: Record<KubernetesCapability, Access[]> = {
+    exec: [{ verb: "create", group: "", resource: "pods", subresource: "exec" }],
+    volumes: [{ verb: "list", group: "storage.k8s.io", resource: "storageclasses" }],
+    // Detected only for now; the features that use them add their permissions here.
+    gateways: [],
+    observability: [],
+};
+
+// What each optional feature needs installed on the cluster, besides permissions.
+const PREREQUISITES: Record<KubernetesCapability, string | null> = {
+    exec: null,
+    volumes: "a default StorageClass",
+    gateways: "the Gateway API",
+    observability: "Clowder's components in clowder-system",
+};
+
+// The components stack's log and metrics collector.
+const ALLOY_DAEMONSET = "/apis/apps/v1/namespaces/clowder-system/daemonsets/alloy";
+
 const versionSchema = v.object({ gitVersion: v.string() });
 
 const reviewSchema = v.object({ status: v.object({ allowed: v.boolean() }) });
+
+/** `patch apps/deployments`, `create pods/exec`. */
+function accessName(access: Access) {
+    return `${access.verb} ${access.group ? `${access.group}/` : ""}${access.resource}${access.subresource ? `/${access.subresource}` : ""}`;
+}
+
+/** Why a feature that needs `capability` is off, for errors and the cluster page. */
+export function missingCapabilityMessage(capability: KubernetesCapability) {
+    const prerequisite = PREREQUISITES[capability];
+    const permissions = OPTIONAL_ACCESS[capability].map(accessName);
+
+    const needs = [
+        ...(prerequisite ? [prerequisite] : []),
+        ...(permissions.length ? [`permission to ${permissions.join(", ")}`] : []),
+    ].join(" and ");
+
+    // Capabilities are checked again whenever the cluster's page loads.
+    return permissions.length
+        ? `This needs ${needs}. Re-apply clowder.yaml to grant it, then reload the cluster's page.`
+        : `This needs ${needs}.`;
+}
 
 /**
  * The distribution, from the version the API server reports: `v1.31.2+k3s1`, `v1.31.4+rke2r1`,
@@ -59,9 +111,41 @@ export type ClusterCheck = {
     distribution: KubernetesDistribution;
     /** Permissions the token lacks, e.g. `patch apps/deployments`; empty when it can deploy. */
     missing: string[];
-    /** Whether the Gateway API is installed, which `HTTPRoute`s need. */
-    gatewayApi: boolean;
+    /** Optional features the cluster supports; `gateways` is whether the Gateway API is installed. */
+    capabilities: Record<KubernetesCapability, boolean>;
+    /** Optional permissions the token lacks, which re-applying `service-account.yaml` grants. */
+    missingOptional: string[];
 };
+
+/** False when the API server answers 404: it isn't installed. */
+async function exists(client: KubernetesClient, path: string, signal?: AbortSignal) {
+    try {
+        await client.send("GET", path, { signal });
+
+        return true;
+    } catch (error) {
+        if (error instanceof KubernetesApiError && error.status === 404) return false;
+
+        throw error;
+    }
+}
+
+/** An optional feature's probe; a failure turns off that feature, never the whole check. */
+async function probe(
+    capability: KubernetesCapability,
+    run: () => Promise<boolean>,
+    signal?: AbortSignal,
+) {
+    try {
+        return await run();
+    } catch (error) {
+        if (signal?.aborted) throw error;
+
+        console.warn(`Checking the Kubernetes ${capability} capability failed:`, error);
+
+        return false;
+    }
+}
 
 /** Checks that the API server answers and that the token can do what Clowder needs. */
 export async function checkCluster(
@@ -70,48 +154,61 @@ export async function checkCluster(
 ): Promise<ClusterCheck> {
     const { gitVersion } = await client.json(versionSchema, "GET", "/version", { signal });
 
-    const allowed = await Promise.all(
-        REQUIRED_ACCESS.map(async (access) => {
-            const { status } = await client.json(
-                reviewSchema,
-                "POST",
-                "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
-                {
-                    contentType: "application/json",
-                    body: JSON.stringify({
-                        apiVersion: "authorization.k8s.io/v1",
-                        kind: "SelfSubjectAccessReview",
-                        spec: { resourceAttributes: access },
-                    }),
-                    signal,
-                },
-            );
+    const allowed = (access: Access) =>
+        client
+            .json(reviewSchema, "POST", "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews", {
+                contentType: "application/json",
+                body: JSON.stringify({
+                    apiVersion: "authorization.k8s.io/v1",
+                    kind: "SelfSubjectAccessReview",
+                    spec: { resourceAttributes: access },
+                }),
+                signal,
+            })
+            .then(({ status }) => status.allowed);
 
-            return status.allowed;
-        }),
-    );
+    const lacking = async (accesses: Access[]) => {
+        const results = await Promise.all(accesses.map(allowed));
 
-    const missing = REQUIRED_ACCESS.flatMap((access, index) =>
-        allowed[index]
-            ? []
-            : [
-                  `${access.verb} ${access.group ? `${access.group}/` : ""}${access.resource}${access.subresource ? `/${access.subresource}` : ""}`,
-              ],
-    );
+        return accesses.flatMap((access, index) => (results[index] ? [] : [accessName(access)]));
+    };
 
-    let gatewayApi = true;
+    const [missing, exec, volumes, gateways, observability] = await Promise.all([
+        lacking(REQUIRED_ACCESS),
+        lacking(OPTIONAL_ACCESS.exec),
+        lacking(OPTIONAL_ACCESS.volumes),
+        lacking(OPTIONAL_ACCESS.gateways),
+        lacking(OPTIONAL_ACCESS.observability),
+    ]);
 
-    try {
-        await client.send("GET", "/apis/gateway.networking.k8s.io/v1", { signal });
-    } catch (error) {
-        if (!(error instanceof KubernetesApiError && error.status === 404)) throw error;
-        gatewayApi = false;
-    }
+    const capabilities = {
+        exec: exec.length === 0,
+        // Listing StorageClasses is itself optional, so an older token isn't asked to.
+        volumes:
+            volumes.length === 0 &&
+            (await probe(
+                "volumes",
+                async () =>
+                    (await storageClasses(client, signal)).some((storage) => storage.isDefault),
+                signal,
+            )),
+        gateways:
+            gateways.length === 0 &&
+            (await probe(
+                "gateways",
+                () => exists(client, "/apis/gateway.networking.k8s.io/v1", signal),
+                signal,
+            )),
+        observability:
+            observability.length === 0 &&
+            (await probe("observability", () => exists(client, ALLOY_DAEMONSET, signal), signal)),
+    };
 
     return {
         version: gitVersion,
         distribution: kubernetesDistribution(gitVersion),
         missing,
-        gatewayApi,
+        capabilities,
+        missingOptional: [...exec, ...volumes, ...gateways, ...observability],
     };
 }

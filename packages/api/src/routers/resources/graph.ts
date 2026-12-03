@@ -172,7 +172,14 @@ export const resourceGraphRouter = {
                 resources: graph.resources.map((entry) => {
                     const disk = disks.find((row) => row.resourceId === entry.id);
 
-                    return disk ? { ...entry, ...volumeGraph(disk.volume, disk.sandbox) } : entry;
+                    // A kept PersistentVolumeClaim's card is `<namespace>/<claim>`; the canvas
+                    // names it by its claim, since volume names are part of node ids.
+                    return disk
+                        ? {
+                              ...entry,
+                              ...volumeGraph(disk.volume.split("/").at(-1) ?? "", disk.sandbox),
+                          }
+                        : entry;
                 }),
             };
         }),

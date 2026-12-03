@@ -20,6 +20,8 @@ const inspectionSchema = v.object({
         v.object({
             Status: text,
             Health: lenient(v.object({ Status: text })),
+            // Docker's last start error; Kubernetes puts why a pod isn't running here.
+            Error: text,
         }),
     ),
 });
@@ -39,6 +41,7 @@ export function containerInfo(
         image: inspection.Config?.Image ?? inspection.Image ?? "Unknown image",
         status: inspection.State?.Status ?? "unknown",
         health: health ?? "Unknown",
+        error: inspection.State?.Error,
         healthVariant: Match.value(health).pipe(
             Match.when("healthy", () => "success" as const),
             Match.when("unhealthy", () => "error" as const),

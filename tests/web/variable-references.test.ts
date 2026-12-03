@@ -4,6 +4,8 @@ import {
     typedTrigger,
 } from "../../apps/web/src/lib/components/variables/env-references";
 import {
+    displayReferences,
+    hasReference,
     referenceGroups,
     type ReferenceTarget,
 } from "../../apps/web/src/lib/components/variables/reference-options";
@@ -176,5 +178,18 @@ describe("typedTrigger", () => {
         ["closing braces", "A=}}"],
     ])("stays quiet after %s", (_, before) => {
         expect(typedTrigger(before, before.length)).toBeUndefined();
+    });
+});
+
+describe("displayReferences", () => {
+    it("names known resources and leaves the rest as written", () => {
+        const names = new Map([[POSTGRES, "postgres"]]);
+        const value = `postgres://{{ ${POSTGRES}.USER }}@{{ 99999999-2222-4333-8444-555555555555.HOST }}`;
+
+        expect(hasReference(value)).toBe(true);
+        expect(hasReference("{{ UUID }}")).toBe(false);
+        expect(displayReferences(value, names)).toBe(
+            "postgres://{{ postgres.USER }}@{{ 99999999-2222-4333-8444-555555555555.HOST }}",
+        );
     });
 });

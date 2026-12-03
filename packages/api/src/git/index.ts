@@ -671,27 +671,100 @@ export type GitFileSnapshot = {
     tree: string;
 };
 
+/**
+ * The `*.yaml` and `*.yml` files directly in `directory` ("." is the root), in name order.
+ * Dotfiles such as `.pre-commit-config.yaml` are left out.
+ */
+export function manifestFiles(directory: string, files: string[]) {
+    const prefix = directory === "." ? "" : `${directory}/`;
+
+    return files
+        .filter((file) => {
+            const name = file.slice(prefix.length);
+
+            return (
+                file.startsWith(prefix) &&
+                !name.includes("/") &&
+                !name.startsWith(".") &&
+                /\.ya?ml$/iu.test(name)
+            );
+        })
+        .toSorted();
+}
+
+/**
+ * A file's text, or for a directory its `manifestFiles` joined as one multi-document YAML. A
+ * directory's blob is the id its joined text would have as a file, so a draft compares with it
+ * like with a file's.
+ */
+async function readSource(run: Run, tree: Entry[], revision: string, path: string) {
+    const entry = path === "." ? undefined : tree.find((item) => item.path === path);
+
+    // readText refuses anything but a regular file, such as a symlink or submodule.
+    if (entry && entry.mode !== "040000")
+        return { content: await readText(run, entry), blob: entry.oid };
+
+    if (path !== "." && !entry) throw new ORPCError("NOT_FOUND", { message: "Git file not found" });
+
+    const parts = manifestFiles(
+        path,
+        tree.flatMap((item) =>
+            item.mode === "100644" || item.mode === "100755" ? [item.path] : [],
+        ),
+    );
+
+    if (parts.length === 0)
+        throw new ORPCError("NOT_FOUND", {
+            message: "No .yaml or .yml files in the Git directory",
+        });
+
+    const texts: string[] = [];
+    let size = 0;
+
+    for (const part of parts) {
+        const text = await readText(
+            run,
+            tree.find((item) => item.path === part)!,
+        );
+
+        size += Buffer.byteLength(text);
+
+        // A deploy takes at most 4 MiB, so a larger directory could never deploy.
+        if (size > 4 * maxTextBytes) invalid("Git manifests must be at most 4 MiB");
+
+        texts.push(text.endsWith("\n") ? text : `${text}\n`);
+    }
+
+    const content = texts.join("---\n");
+
+    return { content, blob: gitBlobId(content, revision) };
+}
+
+/** A file, or a directory of manifests ("." is the root), and its watched directory's tree. */
 export async function readGitFile(
     repo: GitRepository,
     path: string,
     watchPath = posix.dirname(path),
 ): Promise<GitFileSnapshot> {
-    validateGitPath(path);
+    if (path !== ".") validateGitPath(path);
 
     return withRepository(repo, async (run, revision) => {
-        const entry = (await entries(run, revision)).find((item) => item.path === path);
+        const { content, blob } = await readSource(
+            run,
+            await entries(run, revision),
+            revision,
+            path,
+        );
 
-        if (!entry) throw new ORPCError("NOT_FOUND", { message: "Git file not found" });
-        const content = await readText(run, entry);
         const tree = await directoryTree(run, revision, watchPath);
         const message = await commitMessage(run, revision);
 
-        return { revision, message, path, content, blob: entry.oid, tree };
+        return { revision, message, path, content, blob, tree };
     });
 }
 
 /**
- * Several Compose files and their watched directories from one fetch of the branch head.
+ * Several Compose files or manifests and their watched directories from one fetch of the branch head.
  * Results are in input order; a file that cannot be read is an Error, so the others still sync.
  */
 export async function readGitSources(
@@ -705,20 +778,11 @@ export async function readGitSources(
 
         for (const { path, watchPath } of sources) {
             try {
-                const entry = tree.find((item) => item.path === validateGitPath(path));
-
-                if (!entry) throw new ORPCError("NOT_FOUND", { message: "Git file not found" });
-                const content = await readText(run, entry);
+                if (path !== ".") validateGitPath(path);
+                const { content, blob } = await readSource(run, tree, revision, path);
                 const watchTree = await directoryTree(run, revision, watchPath);
 
-                results.push({
-                    revision,
-                    message,
-                    path,
-                    content,
-                    blob: entry.oid,
-                    tree: watchTree,
-                });
+                results.push({ revision, message, path, content, blob, tree: watchTree });
             } catch (error) {
                 results.push(error instanceof Error ? error : new Error("Git file not readable"));
             }

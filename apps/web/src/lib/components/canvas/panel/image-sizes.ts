@@ -11,7 +11,8 @@ import { createSkeletonBox } from "skullet";
 export type ImageSize = { bytes: number; download: boolean } | "loading";
 
 // A regex instead of the YAML tree, so sizes stay while the file is half typed.
-const IMAGE_LINE = /^\s*image:\s*(["']?)([^\s"'#]+)\1\s*(?:#.*)?$/u;
+// `- image:` too, where it opens a Kubernetes container.
+const IMAGE_LINE = /^\s*(?:-\s+)?image:\s*(["']?)([^\s"'#]+)\1\s*(?:#.*)?$/u;
 
 /** The image an `image:` line names and its `imageKey`, or `undefined` for any other line. */
 export function lineImage(line: string) {
@@ -21,7 +22,7 @@ export function lineImage(line: string) {
     return key ? { image, key } : undefined;
 }
 
-/** Every image a Compose file names, once each. */
+/** Every image a Compose file or Kubernetes manifests name, once each. */
 export function composeImages(text: string) {
     const images = new Map<string, string>();
 

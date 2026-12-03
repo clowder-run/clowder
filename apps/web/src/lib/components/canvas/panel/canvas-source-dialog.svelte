@@ -16,12 +16,15 @@
         open = $bindable(false),
         source,
         busy,
+        manifests,
         onsubmit,
     }: {
         open?: boolean;
         /** The bound source to start from; null connects a new one. */
         source: GitSourceInput | null;
         busy: boolean;
+        /** A Kubernetes resource's manifests instead of a Compose file. */
+        manifests: boolean;
         onsubmit: (source: GitSourceInput) => Promise<boolean>;
     } = $props();
 
@@ -75,9 +78,9 @@
                     {source ? "Change source" : "Connect repo"}
                 </DialogTitle>
                 <DialogDescription>
-                    Clowder reads the Compose file and the files its
-                    configs point to from this branch. Nothing is
-                    built.
+                    {manifests
+                        ? "Clowder reads the manifests from this branch. Nothing is built."
+                        : "Clowder reads the Compose file and the files its configs point to from this branch. Nothing is built."}
                 </DialogDescription>
             </DialogHeader>
             <DialogPanel>
@@ -87,6 +90,7 @@
                     bind:branch
                     bind:path
                     disabled={busy}
+                    {manifests}
                 />
             </DialogPanel>
             <DialogFooter>

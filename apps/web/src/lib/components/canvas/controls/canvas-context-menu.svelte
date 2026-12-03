@@ -171,9 +171,11 @@
         {:else if volumeNodeId}
             {@const nodeId = volumeNodeId}
             {@const owner = actions.resourceType(resourceId ?? "")}
-            <!-- A sandbox's volume and a volume card have no Compose: only their settings, and a card's delete. -->
+            <!-- A sandbox's volume, a volume card and a PersistentVolumeClaim have no Compose: only their settings, and a card's delete. -->
             {@const composed =
-                owner !== "sandbox" && owner !== "volume"}
+                owner !== "sandbox" &&
+                owner !== "volume" &&
+                owner !== "manifests"}
             <!-- Railway's volume menu: disconnect, its two tabs, then delete. -->
             {#if composed && actions.isVolumeMounted(nodeId)}
                 <ContextMenuItem
@@ -198,7 +200,7 @@
                 <Settings aria-hidden="true" />
                 View Settings
             </ContextMenuItem>
-            {#if owner !== "sandbox"}
+            {#if owner !== "sandbox" && owner !== "manifests"}
                 <ContextMenuSeparator />
                 <ContextMenuItem
                     variant="destructive"
@@ -347,11 +349,22 @@
                     Start
                 </ContextMenuItem>
             {:else if runState === "running"}
+                {@const blocked = actions.stopBlocked(id)}
+                <!-- A disabled item gets no hover, so the reason is written under it. -->
                 <ContextMenuItem
+                    disabled={blocked !== undefined}
+                    class="flex-wrap"
                     onclick={() => actions.setRunning(id, false)}
                 >
                     <Square aria-hidden="true" />
                     Stop
+                    {#if blocked}
+                        <span
+                            class="max-w-60 basis-full ps-6 text-xs text-muted-foreground"
+                        >
+                            {blocked}
+                        </span>
+                    {/if}
                 </ContextMenuItem>
             {/if}
 

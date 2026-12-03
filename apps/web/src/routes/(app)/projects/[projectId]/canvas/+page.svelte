@@ -159,6 +159,7 @@
                     clusterId={loaded.project.clusterId}
                     kubernetes={loaded.project.clusterKind ===
                         "kubernetes"}
+                    capabilities={loaded.project.clusterCapabilities}
                     isInternal={loaded.project.isInternal === true}
                     resources={loaded.resources}
                     graph={loaded.graph.resources}

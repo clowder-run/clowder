@@ -6,7 +6,6 @@
         AlertDescription,
     } from "$lib/components/ui/alert";
     import { Button } from "$lib/components/ui/button";
-    import { Input } from "$lib/components/ui/input";
     import {
         Menu,
         MenuItem,
@@ -19,6 +18,11 @@
         VariableRow,
         VariableValue,
     } from "$lib/components/ui/variable";
+    import ReferenceInput from "$lib/components/variables/reference-input.svelte";
+    import {
+        displayReferences,
+        hasReference,
+    } from "$lib/components/variables/reference-options";
     import { client, orpc, queryClient } from "$lib/api/orpc";
     import Braces from "phosphor-svelte/lib/BracketsCurlyIcon";
     import Check from "phosphor-svelte/lib/CheckIcon";
@@ -29,12 +33,12 @@
     import X from "phosphor-svelte/lib/XIcon";
     import { createQuery } from "@tanstack/svelte-query";
     import { parseAsString, useQueryState } from "nuqs-svelte";
+    import { manifestWorkloads } from "@clowder/kubernetes/documents";
     import type { CanvasResource } from "../graph";
     import ManifestVariableDialog from "./manifest-variable-dialog.svelte";
     import {
         manifestContainers,
         manifestEnvironment,
-        manifestWorkloads,
         setManifestEnvironment,
     } from "./manifest-edits";
 
@@ -65,6 +69,19 @@
     const readOnly = $derived(
         !projectQuery.isSuccess ||
             projectQuery.data.managedResourceId === resource.id,
+    );
+
+    const referencesQuery = createQuery(() =>
+        orpc.resources.listVariableReferences.queryOptions({
+            input,
+            enabled: projectQuery.isSuccess && !readOnly,
+        }),
+    );
+
+    const references = $derived(referencesQuery.data ?? []);
+
+    const names = $derived(
+        new Map(references.map((target) => [target.id, target.name])),
     );
 
     // Manifests that don't parse can only be fixed as YAML; nothing here writes over them.
@@ -282,6 +299,11 @@
                                     aria-label="Set from a reference"
                                 />
                             </span>
+                        {:else if hasReference(variable.value)}
+                            <Link2
+                                class="size-4 text-muted-foreground"
+                                aria-label="References another resource"
+                            />
                         {:else}
                             <Braces
                                 class="size-4 text-muted-foreground"
@@ -301,19 +323,15 @@
                                 void update();
                             }}
                         >
-                            <Input
+                            <ReferenceInput
                                 bind:value={editValue}
-                                aria-label="{variable.key} value"
-                                class="min-w-0 flex-1 font-mono"
-                                autocomplete="off"
-                                spellcheck={false}
+                                label="{variable.key} value"
+                                targets={references}
+                                projectId={resource.projectId}
+                                loading={referencesQuery.isPending}
                                 autofocus
-                                onkeydown={(event) => {
-                                    if (event.key === "Escape") {
-                                        event.stopPropagation();
-                                        editing = undefined;
-                                    }
-                                }}
+                                onsubmit={() => void update()}
+                                onescape={() => (editing = undefined)}
                             />
                             <Button
                                 size="icon-sm"
@@ -345,7 +363,7 @@
                         {@const value = variable.value}
                         <VariableValue
                             name={variable.key}
-                            {value}
+                            value={displayReferences(value, names)}
                             visible={revealed.has(variable.id)}
                             ontoggle={() => toggle(variable.id)}
                             oncopy={() =>
@@ -413,6 +431,9 @@
 {#if adding}
     <ManifestVariableDialog
         {containers}
+        targets={references}
+        projectId={resource.projectId}
+        loading={referencesQuery.isPending}
         taken={(target, key) =>
             rows.some(
                 (row) =>

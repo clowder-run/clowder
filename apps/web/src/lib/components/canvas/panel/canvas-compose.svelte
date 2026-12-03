@@ -182,14 +182,13 @@
                     : undefined}
                 readOnly={readOnly || saving}
             />
-            {#if !manifests}
-                <EditorImageSizes
-                    {view}
-                    text={details?.draftSpec ?? ""}
-                    {clusterId}
-                    projectId={resource.projectId}
-                />
-            {/if}
+            <!-- Nodes' pulled images need `list nodes` on Kubernetes, so manifests get registry sizes. -->
+            <EditorImageSizes
+                {view}
+                text={details?.draftSpec ?? ""}
+                clusterId={manifests ? "" : clusterId}
+                projectId={resource.projectId}
+            />
         </div>
     {:else if formattedQuery.isPending}
         {@render loading("Loading formatted Compose")}

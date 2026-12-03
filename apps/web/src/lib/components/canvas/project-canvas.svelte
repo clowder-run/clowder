@@ -28,6 +28,7 @@
         useQueryStates,
     } from "nuqs-svelte";
     import { onMount, untrack } from "svelte";
+    import type { KubernetesCapability } from "@clowder/db/schema/index";
     import CanvasApi from "./canvas-api.svelte";
     import CanvasDots from "./canvas-dots.svelte";
     import { CanvasLayout } from "./canvas-layout.svelte";
@@ -95,6 +96,7 @@
         projectId,
         clusterId,
         kubernetes,
+        capabilities,
         isInternal,
         resources,
         graph,
@@ -106,6 +108,7 @@
         clusterId: string;
         /** Kubernetes clusters have no sidecar to report containers. */
         kubernetes: boolean;
+        capabilities: Record<KubernetesCapability, boolean> | null;
         /** Internal projects are managed by Clowder and take no new resources. */
         isInternal: boolean;
         resources: CanvasResource[];
@@ -249,6 +252,9 @@
         get kubernetes() {
             return kubernetes;
         },
+        get capabilities() {
+            return capabilities;
+        },
     });
 
     onMount(() => {
@@ -305,6 +311,15 @@
         ),
     );
 
+    // What the cards' status query last saw a resource run.
+    function cachedContainers(resourceId: string) {
+        return queryClient.getQueryData(
+            orpc.resources.getProjectContainers.queryKey({
+                input: { clusterId, projectId },
+            }),
+        )?.[resourceId];
+    }
+
     setCanvasActions({
         edit: (action, resourceId) =>
             void edit.set(`${action}:${resourceId}`),
@@ -341,20 +356,14 @@
                 (item) => item.id === resourceId,
             );
 
-            // Kubernetes workloads aren't started or stopped through the sidecar.
             if (
-                kubernetes ||
                 resource?.deploymentStatus !== "ready" ||
                 resource.bucketStatus ||
                 resource.sandboxStatus
             )
                 return undefined;
 
-            const containers = queryClient.getQueryData(
-                orpc.resources.getProjectContainers.queryKey({
-                    input: { clusterId, projectId },
-                }),
-            )?.[resourceId];
+            const containers = cachedContainers(resourceId);
 
             // No containers means no service to start or stop; the sidecar would 404 on either.
             if (containers?.length === 0) return undefined;
@@ -362,6 +371,13 @@
             return containers && allExited(containers)
                 ? "stopped"
                 : "running";
+        },
+        stopBlocked: (resourceId) => {
+            // Only Kubernetes containers carry it, the same on each of a resource's.
+            for (const item of cachedContainers(resourceId) ?? [])
+                if ("stopBlocked" in item) return item.stopBlocked;
+
+            return undefined;
         },
         setGroup: (resourceId, groupId) =>
             void setGroup(resourceId, groupId),

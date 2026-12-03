@@ -24,12 +24,14 @@ const templates = [
                 services: [{ name: "cache-v2", image: "redis:7", volumes: [] }],
                 required: ["PASSWORD"],
                 secrets: [],
+                kubernetes: false,
             },
             {
                 version: "1",
                 services: [{ name: "cache-v1", image: "redis:6", volumes: [] }],
                 required: [],
                 secrets: [],
+                kubernetes: false,
             },
         ],
     },
@@ -41,7 +43,7 @@ const templates = [
         logo: null,
         tags: ["jobs"],
         resources: {},
-        versions: [{ version: "1", services: [], required: [], secrets: [] }],
+        versions: [{ version: "1", services: [], required: [], secrets: [], kubernetes: false }],
     },
 ];
 
@@ -52,6 +54,7 @@ function renderPage(component: typeof CreatePage, source: string, search = "") {
         name: "Project",
         clusterName: "Cluster",
         clusterKind: "uncloud",
+        clusterCapabilities: null,
         isInternal: false,
         managedResourceId: null,
         description: null,

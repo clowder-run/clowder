@@ -1,14 +1,16 @@
 import { SANDBOX_DATA, sandboxServiceName } from "@clowder/db/sandboxes";
 import { interpolateCompose } from "@clowder/uncloud/compose";
 import { parseIngressCompose } from "@clowder/uncloud/ingress";
-import { referencedResourceIds } from "@clowder/workflows/references";
+import { referencedResourceIds, referenceEnv } from "@clowder/workflows/references";
 import * as v from "valibot";
 import YAML from "yaml";
 
 import { internalHostname, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { composeConfigs, type GraphConfig } from "@clowder/uncloud/compose-configs";
 import { NAMED_VOLUME, volumeMounts } from "@clowder/uncloud/compose-volumes";
-import { parseManifests, projectNamespace, WORKLOAD_KINDS } from "@clowder/kubernetes/manifests";
+import { projectNamespace, WORKLOAD_KINDS } from "@clowder/kubernetes/manifests";
+import { manifestVolumes } from "@clowder/kubernetes/documents";
+import { manifestServices } from "@clowder/kubernetes/services";
 import type { Template } from "./templates";
 
 const volumeSchema = v.union([
@@ -148,96 +150,22 @@ export function composeServices(compose: string) {
     }));
 }
 
-const labelsSchema = v.record(v.string(), v.string());
-
-const workloadSchema = v.object({
-    spec: v.object({
-        template: v.object({
-            metadata: v.optional(v.object({ labels: v.optional(labelsSchema) })),
-            spec: v.object({ containers: v.array(v.object({ image: v.optional(v.string()) })) }),
-        }),
-    }),
-});
-
-const kubernetesServiceSchema = v.object({
-    spec: v.optional(v.object({ selector: v.optional(labelsSchema) })),
-});
-
-const routeSchema = v.object({
-    spec: v.optional(
-        v.object({
-            hostnames: v.optional(v.array(v.string())),
-            rules: v.optional(
-                v.array(
-                    v.object({
-                        backendRefs: v.optional(
-                            v.array(v.object({ name: v.string(), kind: v.optional(v.string()) })),
-                        ),
-                    }),
-                ),
-            ),
-        }),
-    ),
-});
-
 /**
- * The workloads of Kubernetes manifests as canvas services: the first container's image, the
- * hostnames of HTTPRoutes whose backends are Services selecting it, and the first such Service's
- * DNS name in `namespace`. Throws on manifests Clowder can't deploy.
+ * The PersistentVolumeClaims of Kubernetes manifests, a StatefulSet's claim template drawn once,
+ * plus claims they only mount, such as another resource's. Mounts by CronJobs, which aren't drawn
+ * as services, are left out.
  */
-export function manifestServices(spec: string, namespace: string) {
-    const objects = parseManifests(spec);
-
-    const services = objects.flatMap((object) => {
-        const parsed =
-            object.kind === "Service" ? v.safeParse(kubernetesServiceSchema, object) : null;
-
-        const selector = parsed?.success ? Object.entries(parsed.output.spec?.selector ?? {}) : [];
-
-        // A Service without a selector routes to nothing Clowder can draw.
-        return selector.length ? [{ name: object.metadata.name, selector }] : [];
-    });
-
-    const routes = objects.flatMap((object) => {
-        const parsed = object.kind === "HTTPRoute" ? v.safeParse(routeSchema, object) : null;
-
-        if (!parsed?.success) return [];
-
-        const backends = (parsed.output.spec?.rules ?? []).flatMap((rule) =>
-            (rule.backendRefs ?? []).flatMap((ref) =>
-                (ref.kind ?? "Service") === "Service" ? [ref.name] : [],
-            ),
+export function manifestGraphVolumes(spec: string): GraphVolume[] {
+    return manifestVolumes(spec).map((volume) => {
+        const mounts = volume.mounts.flatMap((mount) =>
+            WORKLOAD_KINDS.has(mount.kind) ? [{ service: mount.workload, target: mount.path }] : [],
         );
 
-        return [{ hostnames: parsed.output.spec?.hostnames ?? [], backends }];
-    });
-
-    return objects.flatMap((object) => {
-        const parsed = WORKLOAD_KINDS.has(object.kind) ? v.safeParse(workloadSchema, object) : null;
-
-        if (!parsed?.success) return [];
-
-        const { template } = parsed.output.spec;
-        const labels = template.metadata?.labels ?? {};
-
-        const selecting = services.flatMap((service) =>
-            service.selector.every(([key, value]) => labels[key] === value) ? [service.name] : [],
-        );
-
-        const domains = routes.flatMap((route) =>
-            route.backends.some((name) => selecting.includes(name)) ? route.hostnames : [],
-        );
-
-        return [
-            {
-                name: object.metadata.name,
-                image: template.spec.containers[0]?.image,
-                domains: [...new Set(domains)],
-                internalHostname: selecting[0]
-                    ? `${selecting[0]}.${namespace}.svc.cluster.local`
-                    : null,
-            },
-        ];
+        return {
+            name: volume.name,
+            services: [...new Set(mounts.map((mount) => mount.service))],
+            mounts,
+        };
     });
 }
 
@@ -423,6 +351,7 @@ export function buildProjectGraph(
 
         if (compose && row.type === "manifests") {
             try {
+                volumes = manifestGraphVolumes(compose);
                 services = manifestServices(compose, projectNamespace(row.projectId)).map(
                     (service) => ({
                         ...service,
@@ -434,8 +363,9 @@ export function buildProjectGraph(
                                 ? service.internalHostname
                                 : null,
                         dependsOn: [],
-                        // shortcut: PersistentVolumeClaims aren't drawn yet; add them with volume editing.
-                        volumes: [],
+                        volumes: volumes.flatMap((volume) =>
+                            volume.services.includes(service.name) ? [volume.name] : [],
+                        ),
                         binds: [],
                         configs: [],
                     }),
@@ -478,7 +408,7 @@ export function buildProjectGraph(
         let references: string[] = [];
 
         try {
-            references = referencedResourceIds(resourceEnv(row)).filter(
+            references = referencedResourceIds(referenceEnv(row, compose)).filter(
                 (id) => id !== row.id && ids.has(id),
             );
         } catch {

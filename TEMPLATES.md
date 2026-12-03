@@ -10,6 +10,7 @@ templates/
     versions/
       18/
         compose.yaml
+        k8s.yaml
         .env
 ```
 
@@ -22,11 +23,12 @@ Clowder lists every valid app under this directory on the **New resource** page 
 | `templates/<appid>/manifest.json`                   | yes      | Display name, description, and resource type                            |
 | `templates/<appid>/logo.svg` or `logo.png`          | no       | Icon on the template card. See [Logo](#logo), or set `icon` in manifest |
 | `templates/<appid>/versions/<version>/compose.yaml` | yes      | Compose file deployed for this version (`compose.yml` is also accepted) |
+| `templates/<appid>/versions/<version>/k8s.yaml`     | no       | Kubernetes manifests, so the version also runs on Kubernetes clusters   |
 | `templates/<appid>/versions/<version>/.env`         | no       | Environment variables seeded onto the resource                          |
 
 `<appid>` and `<version>` must match `^[A-Za-z0-9][A-Za-z0-9._-]*$`; other folders are ignored. Versions are sorted newest-first using numeric comparison (`18` > `16`, `1.10` > `1.9`).
 
-Apps with a missing manifest, a manifest that fails the schema below, or no version folder containing a compose file are skipped silently. Malformed JSON is not skipped: it throws when the templates load and breaks the whole list.
+Apps with a missing manifest, a manifest that fails the schema below, or no version folder containing a compose file are skipped silently. A `k8s.yaml` without a compose file is ignored. Malformed JSON is not skipped: it throws when the templates load and breaks the whole list.
 
 ## `manifest.json`
 
@@ -116,9 +118,20 @@ For a `postgresql` database, include `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `
 - an **internal** URL at `<prefix>-<compose-service>.internal:5432`
 - an **external** URL only when that service publishes container port 5432 over TCP (`ports` or Uncloud `x-ports`)
 
+## Kubernetes
+
+A version with `k8s.yaml` next to its `compose.yaml` also runs on Kubernetes clusters, under the same app id, logo and versions. Clowder never translates one into the other. On a Kubernetes cluster the palette lists only those versions, and the resource is `manifests`; a database keeps its `engine` in its settings.
+
+- Write plain multi-document YAML. Clowder applies it into the project's namespace, so leave `metadata.namespace` out.
+- `.env` is shared with Compose. Each value fills the container `env` entries of the same name that have neither `value` nor `valueFrom` (`- name: POSTGRES_PASSWORD`), so one generated secret can feed several containers. Values go in as written: Kubernetes doesn't interpolate `${…}`, but `$(NAME)` reads another env entry of the same container.
+- Keep credentials as plain `value` entries. References (`{{ id.KEY }}`) read a manifests resource's env values and `<WORKLOAD>_INTERNAL_HOST`, not `valueFrom`. Name the workload like the Compose service (`postgres`), so both kinds hand out `POSTGRES_INTERNAL_HOST`.
+- Object names are fixed, so a second copy of the template in the same project fails to deploy until it is renamed.
+- A database is a StatefulSet with `volumeClaimTemplates` and a headless Service selecting it. It needs a default StorageClass: without one, the palette explains why it offers no databases.
+- `{{ DNS }}` and companion resources don't work on Kubernetes; a version with either doesn't ship `k8s.yaml`.
+
 ## Secret placeholders
 
-Placeholders in `.env` values and in `compose.yaml` (the app's and every companion's) are expanded **once**, when the resource is created. Each placeholder generates a new value.
+Placeholders in `.env` values, `compose.yaml` and `k8s.yaml` (the app's and every companion's) are expanded **once**, when the resource is created. Each placeholder generates a new value.
 
 | Placeholder  | Result                                                                        |
 | ------------ | ----------------------------------------------------------------------------- |

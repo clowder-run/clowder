@@ -36,7 +36,7 @@
                 clusterId: cluster.id,
                 projectId: data.projectId,
             },
-            enabled: cluster.id.length > 0 && !cluster.kubernetes,
+            enabled: cluster.id.length > 0,
             refetchInterval: 30_000,
         }),
     );

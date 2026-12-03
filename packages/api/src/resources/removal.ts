@@ -15,12 +15,12 @@ import { uncloudClient } from "../index";
 import { kubernetesClient } from "@clowder/kubernetes/client";
 import { removeFromKubernetes } from "@clowder/kubernetes/deploy";
 import { projectNamespace } from "@clowder/kubernetes/manifests";
-import { addVolumeCard } from "@clowder/db/volumes";
+import { addVolumeCard, keepClaims } from "@clowder/db/volumes";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import YAML from "yaml";
-import { prefixName, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
-import { referencedResourceIds } from "@clowder/workflows/references";
+import { prefixName, resourceComposePrefix } from "@clowder/uncloud/compose";
+import { referencedResourceIds, referenceEnv } from "@clowder/workflows/references";
 import { snapshotServices } from "@clowder/uncloud/stale-services";
 import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 
@@ -113,7 +113,10 @@ async function existingVolumes(uc: UcClient, names: string[]) {
     return machines;
 }
 
-/** Deletes the objects each resource put on a Kubernetes cluster, before its row goes. */
+/**
+ * Deletes the objects each resource put on a Kubernetes cluster, before its row goes. Returns the
+ * PersistentVolumeClaims each kept, by resource id.
+ */
 async function removeKubernetesObjects(tx: Transaction, clusterId: string, removed: Resource[]) {
     // Every resource is cleaned up, since deployment history can be deleted. Only when none has a
     // published spec or a recorded attempt may an unreachable cluster be skipped, so drafts still go.
@@ -139,10 +142,10 @@ async function removeKubernetesObjects(tx: Transaction, clusterId: string, remov
     if (!credentials) {
         if (required) throw new Error("The Kubernetes cluster has no credentials.");
 
-        return;
+        return new Map<string, string[]>();
     }
 
-    await removeFromKubernetes(
+    return await removeFromKubernetes(
         kubernetesClient(credentials),
         removed.map((resource) => ({
             namespace: projectNamespace(resource.projectId),
@@ -150,7 +153,7 @@ async function removeKubernetesObjects(tx: Transaction, clusterId: string, remov
         })),
         AbortSignal.timeout(60_000),
     ).catch((error) => {
-        if (!required) return;
+        if (!required) return new Map<string, string[]>();
 
         const reason = error instanceof Error ? error.message : "the API server did not respond";
 
@@ -163,9 +166,10 @@ async function removeKubernetesObjects(tx: Transaction, clusterId: string, remov
 /**
  * Deletes compose resources of one cluster, after removing their services from it. Refuses
  * while a resource is still deploying, is a bucket or sandbox (those clean up through their
- * own jobs), is a volume card, or is referenced by a resource that stays. Volumes are left on the
- * machines, so data is never destroyed as a side effect; with `keepVolumes`, the ones each resource
- * owned take its place on the canvas as cards, to be deleted from there. Callers lock the rows and
+ * own jobs), is a volume card, or is referenced by a resource that stays. Volumes (and
+ * PersistentVolumeClaims) are left on the cluster, so data is never destroyed as a side effect;
+ * with `keepVolumes`, the ones each resource owned take its place on the canvas as cards, to be
+ * deleted from there. Callers lock the rows and
  * run this in a transaction; a failed removal leaves the rows, and a retry skips services that are
  * already gone.
  */
@@ -220,6 +224,7 @@ export async function removeResources(
     const others = await tx
         .select({
             name: resources.name,
+            type: resources.type,
             settings: resources.settings,
             spec: resources.spec,
             draftSpec: resources.draftSpec,
@@ -235,7 +240,9 @@ export async function removeResources(
         );
 
     for (const other of others) {
-        const target = referencedResourceIds(resourceEnv(other)).find((id) => names.has(id));
+        const target = referencedResourceIds(
+            referenceEnv(other, other.draftSpec ?? other.spec),
+        ).find((id) => names.has(id));
 
         if (target)
             throw new ORPCError("CONFLICT", {
@@ -257,8 +264,21 @@ export async function removeResources(
     if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
 
     if (cluster.kind === "kubernetes") {
-        await removeKubernetesObjects(tx, clusterId, removed);
+        const claims = await removeKubernetesObjects(tx, clusterId, removed);
+
         await tx.delete(resources).where(inArray(resources.id, ids));
+
+        if (keepVolumes)
+            for (const resource of removed)
+                await keepClaims(
+                    tx,
+                    clusterId,
+                    resource.projectId,
+                    resource.groupId,
+                    projectNamespace(resource.projectId),
+                    claims.get(resource.id) ?? [],
+                );
+
         await deleteEmptyGroups(tx, [...new Set(removed.map((resource) => resource.projectId))]);
 
         return;

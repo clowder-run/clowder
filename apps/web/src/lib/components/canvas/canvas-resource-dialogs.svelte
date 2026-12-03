@@ -1,6 +1,7 @@
 <script lang="ts">
     import { client, orpc, queryClient } from "$lib/api/orpc";
     import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
+    import { getCanvasCluster } from "./context";
     import type { PanelTab } from "./controls/canvas-context-menu.svelte";
     import {
         configNodeId,
@@ -31,6 +32,8 @@
         /** Failures of actions that have no dialog of their own. */
         onerror: (message: string) => void;
     } = $props();
+
+    const cluster = getCanvasCluster();
 
     async function refreshGraph() {
         await Promise.all([
@@ -333,9 +336,11 @@
             }
         }
         title={`Delete ${pendingVolumeDelete.volume}?`}
-        description={pendingVolumeDelete.resource.type === "volume"
-            ? "Its data is deleted from every machine it's on. This can't be undone."
-            : "It is unmounted from its services and leaves the Compose file on the next deploy. The data stays on the machines."}
+        description={pendingVolumeDelete.resource.type !== "volume"
+            ? "It is unmounted from its services and leaves the Compose file on the next deploy. The data stays on the machines."
+            : cluster.kubernetes
+              ? "Its PersistentVolumeClaim and data are deleted from the cluster. This can't be undone."
+              : "Its data is deleted from every machine it's on. This can't be undone."}
         confirmLabel="Delete volume"
         pending={deletingVolume}
         error={volumeDeleteError}

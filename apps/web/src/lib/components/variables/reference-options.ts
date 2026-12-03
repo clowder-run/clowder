@@ -1,4 +1,5 @@
 import type { AppRouterClient } from "@clowder/api/routers/index";
+import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 
 export type ReferenceTarget = Awaited<
     ReturnType<AppRouterClient["resources"]["listVariableReferences"]>
@@ -105,5 +106,19 @@ export function referenceGroups(
         );
 
         return items.length > 0 ? [{ label, items }] : [];
+    });
+}
+
+/** Whether `value` holds a `{{ x.KEY }}` reference. */
+export function hasReference(value: string) {
+    return value.search(VARIABLE_REFERENCE) !== -1;
+}
+
+/** `{{ <id>.KEY }}` reads better as `{{ Name.KEY }}`. */
+export function displayReferences(value: string, names: Map<string, string>) {
+    return value.replace(VARIABLE_REFERENCE, (reference, id: string, key: string) => {
+        const name = names.get(id);
+
+        return name === undefined ? reference : `{{ ${name}.${key} }}`;
     });
 }

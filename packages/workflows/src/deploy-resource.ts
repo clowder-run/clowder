@@ -6,13 +6,24 @@ import {
     getDeploymentByJobId,
     type DeploymentAttempt,
 } from "@clowder/db/deployments";
-import { resourceEnv, type ResourceIdentity } from "@clowder/uncloud/compose";
+import {
+    ComposeVariableError,
+    resourceEnv,
+    type ResourceIdentity,
+    type VariableReferences,
+} from "@clowder/uncloud/compose";
 import { deployToUncloud } from "@clowder/uncloud/deploy";
+import { dropClaimCards, keepClaims } from "@clowder/db/volumes";
 import { kubernetesClient } from "@clowder/kubernetes/client";
 import { deployToKubernetes } from "@clowder/kubernetes/deploy";
 import { projectNamespace } from "@clowder/kubernetes/manifests";
 import { YAMLParseError } from "yaml";
-import { referencedResourceIds, referenceTargets, resolveReferences } from "./references";
+import {
+    referencedResourceIds,
+    referenceTargets,
+    resolveManifestReferences,
+    resolveReferences,
+} from "./references";
 
 export const RESOURCE_FAILURE_MESSAGE =
     "Resource deployment failed. Check its configuration and that Clowder can reach the cluster, then retry.";
@@ -159,15 +170,79 @@ export async function deployResource(db: Database, deploymentId: string, signal:
                     }));
                     break;
                 case "kubernetes": {
-                    // shortcut: Variables and references aren't applied to manifests yet; users set env in them.
                     const credentials = await kubernetesCredentials(db, deployment.clusterId);
 
                     if (!credentials || !identity) throw new Error(RESOURCE_FAILURE_MESSAGE);
 
-                    await deployToKubernetes(
+                    step = "Resolving variable references.";
+                    let references: VariableReferences;
+
+                    try {
+                        references = await resolveManifestReferences(
+                            db,
+                            deployment.clusterId,
+                            resourceId,
+                            deployedSpec,
+                        );
+                    } catch (error) {
+                        if (!(error instanceof ComposeVariableError)) throw error;
+                        await log(error.message, "error", "attempt-failed");
+                        throw new DeploymentError(error.message);
+                    }
+
+                    const namespace = projectNamespace(identity.projectId);
+
+                    const defined = await deployToKubernetes(
                         attempt,
                         kubernetesClient(credentials),
-                        projectNamespace(identity.projectId),
+                        namespace,
+                        references,
+                        input.recreate,
+                        {
+                            // Claims the manifests dropped become volume cards.
+                            keep: async (claims) => {
+                                if (!claims.length) return;
+
+                                step = "Keeping the volumes the manifests dropped.";
+                                await db.transaction(async (tx) => {
+                                    const owner = await tx.query.resources.findFirst({
+                                        columns: { groupId: true },
+                                        where: { id: resourceId },
+                                    });
+
+                                    await keepClaims(
+                                        tx,
+                                        deployment.clusterId,
+                                        identity.projectId,
+                                        owner?.groupId ?? null,
+                                        namespace,
+                                        claims,
+                                    );
+                                });
+                            },
+                            existing: async (resourceIds) =>
+                                new Set(
+                                    (
+                                        await db.$client.query<{ id: string }>(
+                                            // Labels are text: a hand-written one that isn't a UUID matches nothing.
+                                            "SELECT id FROM resources WHERE id::text = ANY($1::text[])",
+                                            [resourceIds],
+                                        )
+                                    ).rows.map((row) => row.id),
+                                ),
+                        },
+                    );
+
+                    // Claims the manifests define again, or now use, leave their cards.
+                    step = "Updating the volume cards.";
+                    await db.transaction((tx) =>
+                        dropClaimCards(
+                            tx,
+                            deployment.clusterId,
+                            identity.projectId,
+                            namespace,
+                            defined,
+                        ),
                     );
                     break;
                 }

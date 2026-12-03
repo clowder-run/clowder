@@ -22,10 +22,15 @@
     let {
         git,
         shows,
+        manifests,
     }: {
         git: GitSourceActions;
         shows: (...words: string[]) => boolean;
+        /** A Kubernetes resource's manifests instead of a Compose file. */
+        manifests: boolean;
     } = $props();
+
+    const what = $derived(manifests ? "manifests" : "Compose file");
 
     const connectionsQuery = createQuery(() =>
         orpc.connections.list.queryOptions(),
@@ -166,8 +171,10 @@
     {#if shows("compose file", "config", "source")}
         <div>
             <SettingsTitle
-                text={"Compose File"}
-                description={"The Compose file deployed from the repository. Relative config files it references are read from Git too; build contexts are not."}
+                text={manifests ? "Manifests" : "Compose File"}
+                description={manifests
+                    ? "The YAML file, or the directory of them, deployed from the repository."
+                    : "The Compose file deployed from the repository. Relative config files it references are read from Git too; build contexts are not."}
             />
             <div
                 class="mt-3 flex items-center gap-3 rounded-md bg-muted/60 px-4 py-3"
@@ -191,7 +198,7 @@
                 <Button
                     size="icon-sm"
                     variant="ghost"
-                    aria-label="Change Compose file"
+                    aria-label="Change {what}"
                     disabled={git.pending}
                     onclick={() => (sourceDialogOpen = true)}
                 >
@@ -285,7 +292,9 @@
             >
                 <Input
                     bind:value={commitMessage}
-                    placeholder="Update Compose configuration"
+                    placeholder={manifests
+                        ? "Update manifests"
+                        : "Update Compose configuration"}
                     aria-label="Commit message"
                     disabled={git.pending}
                 />
@@ -302,7 +311,9 @@
     <div>
         <SettingsTitle
             text={"Source Repo"}
-            description={"Compose is edited in Clowder. Connect a repository to deploy its Compose file and configs from Git instead."}
+            description={manifests
+                ? "Manifests are edited in Clowder. Connect a repository to deploy them from Git instead."
+                : "Compose is edited in Clowder. Connect a repository to deploy its Compose file and configs from Git instead."}
         />
         <div class="mt-3 flex flex-wrap gap-2">
             <Button
@@ -337,6 +348,7 @@
     bind:open={sourceDialogOpen}
     {source}
     busy={git.pending}
+    {manifests}
     onsubmit={(next) => git.run("source", next)}
 />
 

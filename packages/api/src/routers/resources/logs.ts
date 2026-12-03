@@ -877,7 +877,7 @@ export const resourceLogsRouter = {
                 });
 
             const { client, namespace } = await kubernetesLogTarget(db, clusterId, resource);
-            const pods = await resourcePods(client, namespace, resource.id, bounded(signal));
+            const pods = await resourcePods(client, namespace, [resource.id], bounded(signal));
 
             return pods.map((pod) => ({ name: pod.metadata.name, description: describePod(pod) }));
         },

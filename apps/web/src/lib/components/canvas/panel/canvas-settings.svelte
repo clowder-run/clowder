@@ -60,7 +60,7 @@
 
     const isSandbox = $derived(resource.type === "sandbox");
 
-    // Source and deploy settings only apply to Compose resources; manifests get their own networking and volumes.
+    // Deploy settings only apply to Compose resources; manifests get their own networking and volumes.
     const isManifests = $derived(resource.type === "manifests");
 
     const isCompose = $derived(
@@ -176,7 +176,7 @@
             title: "Source",
             icon: Code,
             visible:
-                isCompose &&
+                (isCompose || isManifests) &&
                 !isInternal &&
                 shows(
                     "source",
@@ -292,7 +292,7 @@
     {#if id === "connection"}
         <SettingsSandbox {resource} />
     {:else if id === "source"}
-        <SettingsSource {git} {shows} />
+        <SettingsSource {git} {shows} manifests={isManifests} />
     {:else if id === "networking" && isManifests}
         <SettingsManifestNetworking
             {resource}

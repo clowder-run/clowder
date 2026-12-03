@@ -16,6 +16,7 @@ describe("lineImage", () => {
         ],
         ['    image: "postgres:18" # pinned later', "registry-1.docker.io/library/postgres:18"],
         ["    image: pkg.bar/sandbox:latest", "pkg.bar/sandbox:latest"],
+        ["        - image: redis:8", "registry-1.docker.io/library/redis:8"],
         [`    image: pkg.bar/sandbox:latest@${DIGEST}`, `pkg.bar/sandbox@${DIGEST}`],
         ["    image: ${IMAGE}", undefined],
         ["    image:", undefined],

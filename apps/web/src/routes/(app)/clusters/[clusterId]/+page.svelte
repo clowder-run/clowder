@@ -11,6 +11,9 @@
     import ClusterStatStrip from "$lib/components/clusters/cluster-stat-strip.svelte";
     import ClusterSummaryStrip from "$lib/components/clusters/cluster-summary-strip.svelte";
     import InitializeClusterDialog from "$lib/components/clusters/initialize-cluster-dialog.svelte";
+    import KubernetesCapabilitiesAlert, {
+        kubernetesFeatures,
+    } from "$lib/components/clusters/kubernetes-capabilities-alert.svelte";
     import RemoveMachineDialog from "$lib/components/clusters/remove-machine-dialog.svelte";
     import RetentionDialog from "$lib/components/clusters/retention-dialog.svelte";
     import ScrapeIntervalDialog from "$lib/components/clusters/scrape-interval-dialog.svelte";
@@ -43,7 +46,7 @@
     import Folder from "phosphor-svelte/lib/FolderIcon";
     import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
     import Globe from "phosphor-svelte/lib/GlobeIcon";
-    import Signpost from "phosphor-svelte/lib/SignpostIcon";
+    import PuzzlePiece from "phosphor-svelte/lib/PuzzlePieceIcon";
     import Server from "phosphor-svelte/lib/HardDrivesIcon";
     import {
         createMutation,
@@ -95,6 +98,13 @@
     // Kubernetes clusters have no sidecar: no machines, Caddy, domain or monitoring to show.
     const kubernetes = $derived(cluster?.kind === "kubernetes");
 
+    const availableFeatures = $derived(
+        kubernetesFeatures.filter(
+            (feature) =>
+                cluster?.kubernetes?.capabilities[feature.capability],
+        ).length,
+    );
+
     const kubernetesStats = $derived(
         cluster?.kubernetes
             ? [
@@ -111,15 +121,10 @@
                       hint: "Reported by the API server",
                   },
                   {
-                      label: "Gateway API",
-                      icon: Signpost,
-                      value: cluster.kubernetes.gatewayApi
-                          ? "Installed"
-                          : "Missing",
-                      hint: cluster.kubernetes.gatewayApi
-                          ? "HTTPRoutes can be applied"
-                          : "HTTPRoutes won't apply until it's installed",
-                      warning: !cluster.kubernetes.gatewayApi,
+                      label: "Features",
+                      icon: PuzzlePiece,
+                      value: `${availableFeatures} of ${kubernetesFeatures.length}`,
+                      hint: "Optional features this cluster supports",
                   },
                   {
                       label: "Projects",
@@ -460,6 +465,14 @@
                         server with its token.
                     </AlertDescription>
                 </Alert>
+            {/if}
+            {#if cluster.kubernetes}
+                <KubernetesCapabilitiesAlert
+                    capabilities={cluster.kubernetes.capabilities}
+                    missingOptional={cluster.kubernetes
+                        .missingOptional}
+                    distribution={cluster.kubernetes.distribution}
+                />
             {/if}
         {:else if diagnostics}
             <ClusterSummaryStrip

@@ -7,6 +7,7 @@ import type { Context } from "../../packages/api/src/context";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
 import { projectsRouter } from "../../packages/api/src/routers/projects";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
+import { volumesRouter } from "../../packages/api/src/routers/volumes";
 import { deployResource } from "../../packages/workflows/src/deploy-resource";
 import { insertUserWithOrganization } from "../users";
 import { readFile } from "node:fs/promises";
@@ -22,8 +23,17 @@ import {
     type KubernetesCredentials,
 } from "../../packages/kubernetes/src/client";
 import { deployToKubernetes, removeFromKubernetes } from "../../packages/kubernetes/src/deploy";
-import { projectNamespace } from "../../packages/kubernetes/src/manifests";
+import { applyObject, ensureNamespace } from "../../packages/kubernetes/src/apply";
+import {
+    parseManifests,
+    prepareObjects,
+    projectNamespace,
+    type KubernetesObject,
+} from "../../packages/kubernetes/src/manifests";
 import { podLogLines, resourcePods } from "../../packages/kubernetes/src/pods";
+import { waitForRollout } from "../../packages/kubernetes/src/rollout";
+import { runtimeContainers, setWorkloadsRunning } from "../../packages/kubernetes/src/runtime";
+import * as v from "valibot";
 
 // A real k3s cluster (Traefik disabled, so no Gateway API), reached with the shipped ServiceAccount.
 let k3s: StartedK3sContainer;
@@ -129,6 +139,15 @@ spec:
           command: ["sh", "-c", "echo hello from clowder; sleep 3600"]
 `;
 
+// Adds env to the container of `busybox`.
+const withEnv = (manifest: string, env: Record<string, string>) =>
+    `${manifest}          env:\n${Object.entries(env)
+        .map(
+            ([key, value]) =>
+                `            - name: ${key}\n              value: ${JSON.stringify(value)}`,
+        )
+        .join("\n")}\n`;
+
 const service = `apiVersion: v1
 kind: Service
 metadata:
@@ -152,13 +171,60 @@ spec:
 `;
 
 describe("cluster check", () => {
-    it("accepts the shipped ServiceAccount and reports the missing Gateway API", async () => {
+    it("accepts the shipped ServiceAccount and reports what the cluster lacks", async () => {
         const check = await checkCluster(kubernetesClient(credentials));
 
         expect(check.version).toContain("k3s");
         expect(check.distribution).toBe("k3s");
         expect(check.missing).toEqual([]);
-        expect(check.gatewayApi).toBe(false);
+        expect(check.missingOptional).toEqual([]);
+        // local-path is the default StorageClass; no Traefik, so no Gateway API, and no components.
+        expect(check.capabilities).toEqual({
+            exec: true,
+            volumes: true,
+            gateways: false,
+            observability: false,
+        });
+    });
+
+    it("still accepts a role from before the optional permissions, without their features", async () => {
+        const documents = YAML.parseAllDocuments(
+            await readFile(
+                resolve(import.meta.dirname, "../../packages/kubernetes/src/service-account.yaml"),
+                "utf8",
+            ),
+        ).map((document) => document.toJSON());
+
+        const role = documents.find((document) => document.kind === "ClusterRole");
+
+        role.metadata.name = "clowder-before-capabilities";
+        role.rules = role.rules.filter(
+            (rule: { resources: string[] }) =>
+                !rule.resources.includes("pods/exec") && !rule.resources.includes("storageclasses"),
+        );
+
+        await k3s.copyContentToContainer([
+            { content: YAML.stringify(role), target: "/tmp/older-role.yaml" },
+        ]);
+        await kubectl("apply", "-f", "/tmp/older-role.yaml");
+        await kubectl("-n", "clowder-system", "create", "serviceaccount", "older");
+        await kubectl(
+            "create",
+            "clusterrolebinding",
+            "older",
+            "--clusterrole=clowder-before-capabilities",
+            "--serviceaccount=clowder-system:older",
+        );
+        const token = await kubectl("-n", "clowder-system", "create", "token", "older");
+
+        const check = await checkCluster(kubernetesClient({ ...credentials, token }));
+
+        expect(check.missing).toEqual([]);
+        expect(check.missingOptional).toEqual([
+            "create pods/exec",
+            "list storage.k8s.io/storageclasses",
+        ]);
+        expect(check.capabilities).toMatchObject({ exec: false, volumes: false });
     });
 
     it("lists what a token without the role can't do", async () => {
@@ -196,6 +262,31 @@ describe("cluster check", () => {
         expect(missing).not.toContain("patch apps/deployments");
     });
 
+    it("turns off a feature, not the whole check, when its probe fails", async () => {
+        const client = kubernetesClient(credentials);
+        const probes = ["/apis/storage.k8s.io/", "/apis/gateway.networking.k8s.io/", "/alloy"];
+
+        const broken = (path: string) =>
+            probes.some((probe) => path.includes(probe))
+                ? Promise.reject(new KubernetesApiError(500, "the probe broke"))
+                : null;
+
+        const check = await checkCluster({
+            ...client,
+            json: (schema, method, path, options) =>
+                broken(path) ?? client.json(schema, method, path, options),
+            send: (method, path, options) => broken(path) ?? client.send(method, path, options),
+        });
+
+        expect(check.missing).toEqual([]);
+        expect(check.capabilities).toEqual({
+            exec: true,
+            volumes: false,
+            gateways: false,
+            observability: false,
+        });
+    });
+
     it("rejects a wrong token and an API server it can't verify", async () => {
         await expect(
             checkCluster(kubernetesClient({ ...credentials, token: "wrong" })),
@@ -222,7 +313,7 @@ describe("deploying manifests", () => {
             "service/web",
         );
 
-        const [pod] = await resourcePods(client(), namespace, resourceId);
+        const [pod] = await resourcePods(client(), namespace, [resourceId]);
         const lines = [];
 
         for await (const line of podLogLines(client(), namespace, pod!.metadata.name))
@@ -237,7 +328,18 @@ describe("deploying manifests", () => {
         const renamed = busybox("app");
         const { attempt: deploy, logs } = attempt(renamed, resourceId);
 
-        await deployToKubernetes(deploy, client(), namespace);
+        const kept: string[][] = [];
+
+        // The dropped claim is reported, so the worker can keep it as a volume card.
+        expect(
+            await deployToKubernetes(deploy, client(), namespace, {}, false, {
+                keep: async (claims) => {
+                    kept.push(claims);
+                },
+                existing: async (ids) => new Set(ids),
+            }),
+        ).toEqual([]);
+        expect(kept).toEqual([["data"]]);
 
         expect(logs).toContain("Removing Deployment/web: it is no longer in the manifests.");
         expect(logs).toContain("Removing Service/web: it is no longer in the manifests.");
@@ -362,12 +464,10 @@ describe("deploying manifests", () => {
     ])("rejects %s before applying anything", async (_, spec, message) => {
         const { attempt: deploy } = attempt(spec, randomUUID());
 
-        const error = await deployToKubernetes(deploy, client(), namespace).catch(
-            (caught: Error) => caught,
-        );
+        const deployed = deployToKubernetes(deploy, client(), namespace);
 
-        expect(error).toBeInstanceOf(DeploymentError);
-        expect(error?.message).toContain(message);
+        await expect(deployed).rejects.toBeInstanceOf(DeploymentError);
+        await expect(deployed).rejects.toThrow(message);
     });
 
     it("fails a Deployment that can't roll out and says why", async () => {
@@ -383,6 +483,203 @@ describe("deploying manifests", () => {
             /Deployment\/broken didn't roll out: broken-.*(ErrImagePull|ImagePullBackOff)/u,
         );
     }, 120_000);
+
+    it("takes over replicas left out of a deployed workload without restarting its pods", async () => {
+        const ownNamespace = projectNamespace(randomUUID());
+        const owner = randomUUID();
+
+        const deployments = {
+            apiVersion: "apps/v1",
+            kind: "Deployment",
+            plural: "deployments",
+            namespaced: true,
+        };
+
+        // Applied as before Clowder wrote `replicas`, so its apply doesn't own the field.
+        const [prepared] = prepareObjects(parseManifests(busybox("old")), ownNamespace, owner);
+
+        const old: KubernetesObject = JSON.parse(JSON.stringify(prepared), (key, value) =>
+            key === "replicas" ? undefined : value,
+        );
+
+        await ensureNamespace(client(), ownNamespace);
+        await applyObject(client(), deployments, old);
+        expect(await waitForRollout(client(), deployments, ownNamespace, "old", 120_000)).toBe(
+            "ready",
+        );
+
+        const state = () =>
+            kubectl(
+                "-n",
+                ownNamespace,
+                "get",
+                "deployment",
+                "old",
+                "-o",
+                "jsonpath={.metadata.generation} {.spec.replicas}",
+            );
+
+        const pods = async () =>
+            (await resourcePods(client(), ownNamespace, [owner])).map((pod) => pod.metadata.name);
+
+        const before = await pods();
+
+        expect(await state()).toBe("1 1");
+
+        await deployToKubernetes(attempt(busybox("old"), owner).attempt, client(), ownNamespace);
+
+        // `replicas: 1` is the default, so the spec, and so the pods, didn't change.
+        expect(await state()).toBe("1 1");
+        expect(await pods()).toEqual(before);
+
+        // The apply owns `replicas` now, so the next deploy undoes a Stop.
+        await setWorkloadsRunning(client(), ownNamespace, parseManifests(busybox("old")), false);
+        expect(await state()).toBe("2 0");
+        await deployToKubernetes(attempt(busybox("old"), owner).attempt, client(), ownNamespace);
+        expect(await state()).toBe("3 1");
+    }, 180_000);
+
+    it("redeploys a StatefulSet applied with unlabelled claim templates, and labels its claims", async () => {
+        const ownNamespace = projectNamespace(randomUUID());
+        const owner = randomUUID();
+
+        const statefulSets = {
+            apiVersion: "apps/v1",
+            kind: "StatefulSet",
+            plural: "statefulsets",
+            namespaced: true,
+        };
+
+        const manifest = `apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+spec:
+  serviceName: db
+  selector:
+    matchLabels:
+      app: db
+  template:
+    metadata:
+      labels:
+        app: db
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: ["sh", "-c", "sleep 3600"]
+          volumeMounts: [{ name: data, mountPath: /data }]
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Mi
+`;
+
+        // Applied as before Clowder labelled claim templates; they can't change once applied.
+        const [prepared] = prepareObjects(parseManifests(manifest), ownNamespace, owner);
+
+        const old: KubernetesObject = JSON.parse(JSON.stringify(prepared), (key, value) =>
+            key === "volumeClaimTemplates" ? YAML.parse(manifest).spec.volumeClaimTemplates : value,
+        );
+
+        await ensureNamespace(client(), ownNamespace);
+        await applyObject(client(), statefulSets, old);
+        expect(await waitForRollout(client(), statefulSets, ownNamespace, "db", 120_000)).toBe(
+            "ready",
+        );
+
+        const labels = async (kind: string, path: string) =>
+            JSON.parse(
+                (await kubectl("-n", ownNamespace, "get", kind, "-o", `jsonpath=${path}`)) || "{}",
+            );
+
+        // The controller labels a claim with its template's labels and the selector's: matched by
+        // name, since the selector may not be unique to the StatefulSet.
+        expect(await labels("pvc/data-db-0", "{.metadata.labels}")).toEqual({ app: "db" });
+
+        expect(
+            await deployToKubernetes(attempt(manifest, owner).attempt, client(), ownNamespace),
+        ).toEqual(["data-db-0"]);
+        expect(await labels("pvc/data-db-0", "{.metadata.labels}")).toEqual({
+            app: "db",
+            "app.kubernetes.io/managed-by": "clowder",
+            "clowder.run/resource": owner,
+        });
+        expect(
+            await labels("statefulset/db", "{.spec.volumeClaimTemplates[0].metadata.labels}"),
+        ).toEqual({});
+
+        // Labelled now, the claim isn't taken over again.
+        const { attempt: again, logs } = attempt(manifest, owner);
+
+        expect(await deployToKubernetes(again, client(), ownNamespace)).toEqual(["data-db-0"]);
+        expect(logs.some((line) => line.includes("now this resource's"))).toBe(false);
+    }, 180_000);
+
+    // A crashing init container leaves the main one waiting in PodInitializing, never restarted.
+    it.each([
+        [
+            "pod",
+            busybox("crashing").replace("echo hello from clowder; sleep 3600", "exit 1"),
+            "restarting",
+        ],
+        [
+            "init container",
+            busybox("crashing").replace(
+                "      containers:\n",
+                '      initContainers:\n        - name: init\n          image: busybox:1.37\n          command: ["sh", "-c", "exit 1"]\n      containers:\n',
+            ),
+            "created",
+        ],
+    ])(
+        "reports a crash-looping %s as unhealthy, with its reason",
+        async (_, manifest, status) => {
+            const ownNamespace = projectNamespace(randomUUID());
+            const owner = randomUUID();
+
+            const crashing = manifest.replace(
+                "spec:\n  selector",
+                "spec:\n  progressDeadlineSeconds: 10\n  selector",
+            );
+
+            await expect(
+                deployToKubernetes(attempt(crashing, owner).attempt, client(), ownNamespace),
+            ).rejects.toThrow("Deployment/crashing didn't roll out");
+
+            const objects = parseManifests(crashing);
+
+            let container:
+                | { State: { Status: string; Health: { Status: string }; Error?: string } }
+                | undefined;
+
+            // The kubelet backs off after the second crash.
+            for (
+                let tries = 0;
+                tries < 90 && !container?.State.Error?.includes("CrashLoopBackOff");
+                tries++
+            ) {
+                [{ container } = { container: undefined }] =
+                    (await runtimeContainers(client(), ownNamespace, [{ id: owner, objects }])).get(
+                        owner,
+                    ) ?? [];
+                await new Promise((done) => setTimeout(done, 1_000));
+            }
+
+            expect(container).toMatchObject({
+                State: {
+                    Status: status,
+                    Health: { Status: "unhealthy" },
+                    Error: expect.stringMatching(/^crashing-.*: CrashLoopBackOff/u),
+                },
+            });
+        },
+        180_000,
+    );
 });
 
 describe("removing a resource", () => {
@@ -399,7 +696,9 @@ describe("removing a resource", () => {
         );
         await deployToKubernetes(attempt(busybox("other"), kept).attempt, client, namespace);
 
-        await removeFromKubernetes(client, [{ namespace, resourceId: removed }]);
+        expect(await removeFromKubernetes(client, [{ namespace, resourceId: removed }])).toEqual(
+            new Map([[removed, ["data"]]]),
+        );
 
         const remaining = () =>
             kubectl(
@@ -493,8 +792,22 @@ describe("Kubernetes clusters in the API", () => {
         expect(cluster).toMatchObject({
             kind: "kubernetes",
             distribution: "k3s",
-            gatewayApi: false,
+            capabilities: { exec: true, volumes: true, gateways: false, observability: false },
         });
+
+        // Clusters added before capabilities were checked fill them in on their next health check.
+        await db.$client.query(
+            "UPDATE kubernetes_clusters SET capabilities = NULL WHERE cluster_id = $1",
+            [cluster.id],
+        );
+
+        const overview = await call(
+            clusterRouter.getCluster,
+            { clusterId: cluster.id },
+            { context },
+        );
+
+        expect(overview.kubernetes?.capabilities).toEqual(cluster.capabilities);
 
         const { rows } = await db.$client.query<{ token: string }>(
             "SELECT token FROM kubernetes_clusters WHERE cluster_id = $1",
@@ -510,7 +823,12 @@ describe("Kubernetes clusters in the API", () => {
         const { items } = await call(clusterRouter.listClusters, undefined, { context });
 
         expect(items).toEqual([
-            expect.objectContaining({ id: cluster.id, kind: "kubernetes", diagnostics: null }),
+            expect.objectContaining({
+                id: cluster.id,
+                kind: "kubernetes",
+                capabilities: cluster.capabilities,
+                diagnostics: null,
+            }),
         ]);
 
         // Uncloud-only procedures say why instead of calling a sidecar that isn't there.
@@ -620,4 +938,634 @@ describe("Kubernetes clusters in the API", () => {
             await kubectl("-n", projectNamespace(projectId), "get", "services", "-o", "name"),
         ).toBe("");
     }, 180_000);
+
+    it("hands referenced values to pods through a Secret, never the workload", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "refs", clusterId: cluster!.id },
+            { context },
+        );
+
+        const projectId = project.id!;
+        const namespace = projectNamespace(projectId);
+
+        const create = async (name: string, manifests: string) =>
+            (await call(
+                resourcesRouter.createResource,
+                { projectId, name, type: "manifests", manifests },
+                { context },
+            ))!.id;
+
+        const deploy = async (resourceId: string) => {
+            const { id } = await call(
+                resourcesRouter.deploy,
+                { projectId, resourceId },
+                { context },
+            );
+
+            await deployResource(db, id, AbortSignal.timeout(150_000));
+
+            const { rows } = await db.$client.query<{ status: string }>(
+                "SELECT status FROM deployments WHERE id = $1",
+                [id],
+            );
+
+            expect(rows[0]?.status).toBe("ready");
+        };
+
+        const database = (password: string) =>
+            [withEnv(busybox("web"), { PASSWORD: password }), service].join("---\n");
+
+        const dbId = await create("db", database("s3cret"));
+
+        await deploy(dbId);
+
+        const appId = await create(
+            "app",
+            withEnv(busybox("app"), {
+                DB_PASS: `{{ ${dbId}.PASSWORD }}`,
+                DB_URL: `http://{{ ${dbId}.WEB_INTERNAL_HOST }}:80`,
+                DB_USER: "app",
+                // Kubernetes expands the container's own $(NAME) next to a reference.
+                DB_DSN: `postgres://$(DB_USER):{{ ${dbId}.PASSWORD }}@db`,
+            }),
+        );
+
+        await deploy(appId);
+
+        // A pod still shutting down after a rollout may refuse exec.
+        const env = (key: string) =>
+            kubectl("-n", namespace, "exec", "deploy/app", "--", "printenv", key).catch(() => "");
+
+        expect(await env("DB_PASS")).toBe("s3cret");
+        expect(await env("DB_URL")).toBe(`http://web.${namespace}.svc.cluster.local:80`);
+        expect(await env("DB_DSN")).toBe("postgres://app:s3cret@db");
+
+        const workload = await kubectl("-n", namespace, "get", "deployment", "app", "-o", "json");
+
+        expect(workload).not.toContain("s3cret");
+        expect(workload).toContain(`clowder-refs-${appId}`);
+
+        // The app's manifests are unchanged, but its next deploy restarts pods with the new value.
+        await db.$client.query("UPDATE resources SET draft_spec = $2 WHERE id = $1", [
+            dbId,
+            database("rotated"),
+        ]);
+        await deploy(dbId);
+        await deploy(appId);
+
+        for (let tries = 0; (await env("DB_PASS")) !== "rotated" && tries < 30; tries++)
+            await new Promise((done) => setTimeout(done, 1_000));
+
+        expect(await env("DB_PASS")).toBe("rotated");
+
+        // A broken reference fails before anything is queued.
+        await db.$client.query("UPDATE resources SET draft_spec = $2 WHERE id = $1", [
+            appId,
+            withEnv(busybox("app"), { X: `{{ ${dbId}.NOPE }}` }),
+        ]);
+        await expect(
+            call(resourcesRouter.deploy, { projectId, resourceId: appId }, { context }),
+        ).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message: 'Resource "db" has no variable NOPE.',
+        });
+
+        // Without references, the next deploy prunes the Secret.
+        await db.$client.query("UPDATE resources SET draft_spec = $2 WHERE id = $1", [
+            appId,
+            busybox("app"),
+        ]);
+        await deploy(appId);
+
+        expect(
+            await kubectl(
+                "-n",
+                namespace,
+                "get",
+                "secret",
+                `clowder-refs-${appId}`,
+                "--ignore-not-found",
+                "-o",
+                "name",
+            ),
+        ).toBe("");
+    }, 300_000);
+
+    it("deploys the PostgreSQL template, which another resource reaches through references", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "data", clusterId: cluster!.id },
+            { context },
+        );
+
+        const projectId = project.id!;
+
+        const deploy = async (resourceId: string) => {
+            const { id } = await call(
+                resourcesRouter.deploy,
+                { projectId, resourceId },
+                { context },
+            );
+
+            // Pulling postgres:18-alpine can take a while on a cold node.
+            await deployResource(db, id, AbortSignal.timeout(240_000));
+
+            const { rows } = await db.$client.query<{ status: string; error: string | null }>(
+                "SELECT status, error FROM deployments WHERE id = $1",
+                [id],
+            );
+
+            expect(rows[0]).toMatchObject({ status: "ready" });
+        };
+
+        const database = await call(
+            resourcesRouter.createResource,
+            { projectId, name: "PostgreSQL", template: { appId: "postgresql", version: "18" } },
+            { context },
+        );
+
+        expect(database).toMatchObject({ type: "manifests", settings: { engine: "postgresql" } });
+
+        // Ready only once pg_isready answers.
+        await deploy(database!.id);
+
+        const reference = (key: string) => `{{ ${database!.id}.${key} }}`;
+
+        // Its readiness probe runs a query, so the rollout only finishes once it got in.
+        const client = await call(
+            resourcesRouter.createResource,
+            {
+                projectId,
+                name: "client",
+                type: "manifests",
+                manifests: `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: client
+spec:
+  selector:
+    matchLabels:
+      app: client
+  template:
+    metadata:
+      labels:
+        app: client
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: main
+          image: postgres:18-alpine
+          command: ["sleep", "3600"]
+          env:
+            - name: PGHOST
+              value: "${reference("POSTGRES_INTERNAL_HOST")}"
+            - name: PGUSER
+              value: "${reference("POSTGRES_USER")}"
+            - name: PGPASSWORD
+              value: "${reference("POSTGRES_PASSWORD")}"
+            - name: PGDATABASE
+              value: "${reference("POSTGRES_DB")}"
+          readinessProbe:
+            exec:
+              command: ["psql", "-c", "select 1"]
+            periodSeconds: 2
+`,
+            },
+            { context },
+        );
+
+        await deploy(client!.id);
+
+        expect(
+            await kubectl(
+                "-n",
+                projectNamespace(projectId),
+                "get",
+                "pvc",
+                "-o",
+                "jsonpath={.items[*].metadata.name}",
+            ),
+        ).toBe("data-postgres-0");
+
+        // Its claim template's label is how a deleted database's data is found and kept.
+        expect(
+            await kubectl(
+                "-n",
+                projectNamespace(projectId),
+                "get",
+                "pvc",
+                "data-postgres-0",
+                "-o",
+                "jsonpath={.metadata.labels.clowder\\.run/resource}",
+            ),
+        ).toBe(database!.id);
+    }, 600_000);
+
+    it("keeps claims as volume cards, and only deleting a card deletes one", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "volumes", clusterId: cluster!.id },
+            { context },
+        );
+
+        const projectId = project.id!;
+        const namespace = projectNamespace(projectId);
+
+        // A Deployment `name` mounting the claim `data` at /data.
+        const mounting = (name: string) =>
+            `${busybox(name)}          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: data } }]
+`;
+
+        const files = (size: string) => [mounting("web"), claim.replace("1Mi", size)].join("---\n");
+
+        const deploy = async (resourceId: string, spec?: string) => {
+            if (spec)
+                await db.$client.query("UPDATE resources SET draft_spec = $2 WHERE id = $1", [
+                    resourceId,
+                    spec,
+                ]);
+
+            const { id } = await call(
+                resourcesRouter.deploy,
+                { projectId, resourceId },
+                { context },
+            );
+
+            // A failed attempt throws once it has recorded why; the job's failure hook ends it.
+            await deployResource(db, id, AbortSignal.timeout(150_000)).catch(() =>
+                db.$client.query(
+                    "UPDATE deployments SET status = 'failed', finished_at = now() WHERE id = $1",
+                    [id],
+                ),
+            );
+
+            const { rows } = await db.$client.query<{ status: string; error: string | null }>(
+                "SELECT status, error FROM deployments WHERE id = $1",
+                [id],
+            );
+
+            return rows[0];
+        };
+
+        const cards = async () =>
+            (
+                await db.$client.query<{ id: string; name: string; volume: string }>(
+                    `SELECT r.id, r.name, v.name AS volume FROM volumes v
+                     JOIN resources r ON r.id = v.resource_id
+                     WHERE r.project_id = $1 AND r.type = 'volume'`,
+                    [projectId],
+                )
+            ).rows;
+
+        const claims = () => kubectl("-n", namespace, "get", "pvc", "-o", "name");
+
+        const until = async (done: () => Promise<boolean>) => {
+            for (let tries = 0; !(await done()) && tries < 90; tries++)
+                await new Promise((resolve) => setTimeout(resolve, 1_000));
+        };
+
+        const resource = await call(
+            resourcesRouter.createResource,
+            { projectId, name: "files", type: "manifests", manifests: files("1Mi") },
+            { context },
+        );
+
+        expect(await deploy(resource!.id)).toMatchObject({ status: "ready" });
+
+        // local-path can't grow a bound claim; the API server's reason reaches the deployment.
+        expect((await deploy(resource!.id, files("2Mi")))?.error).toContain("must support resize");
+
+        // Dropped from the manifests, the claim stays and becomes a card.
+        expect(await deploy(resource!.id, busybox("web"))).toMatchObject({ status: "ready" });
+        expect(await claims()).toBe("persistentvolumeclaim/data");
+        expect(await cards()).toEqual([
+            expect.objectContaining({ name: "data", volume: `${namespace}/data` }),
+        ]);
+
+        // Drawn by its claim's name, since volume names are part of canvas node ids.
+        const [kept] = await cards();
+        const graph = await call(resourcesRouter.getProjectGraph, { projectId }, { context });
+
+        expect(graph.resources.find((entry) => entry.id === kept!.id)?.volumes).toEqual([
+            { name: "data", services: [], mounts: [] },
+        ]);
+
+        // Defined again, the claim is the resource's once more and its card goes.
+        expect(await deploy(resource!.id, files("1Mi"))).toMatchObject({ status: "ready" });
+        expect(await cards()).toEqual([]);
+
+        // A deploy that drops the claim and then fails to roll out still keeps it as a card.
+        const broken = busybox("web")
+            .replace("busybox:1.37", "clowder.invalid/missing:1")
+            .replace("spec:\n  selector", "spec:\n  progressDeadlineSeconds: 10\n  selector");
+
+        expect(await deploy(resource!.id, broken)).toMatchObject({ status: "failed" });
+        expect(await cards()).toEqual([
+            expect.objectContaining({ name: "data", volume: `${namespace}/data` }),
+        ]);
+        expect(await deploy(resource!.id, files("1Mi"))).toMatchObject({ status: "ready" });
+        expect(await cards()).toEqual([]);
+
+        await call(
+            resourcesRouter.deleteResource,
+            { projectId, resourceIds: [resource!.id] },
+            { context },
+        );
+
+        const [card] = await cards();
+
+        expect(card).toMatchObject({ name: "data" });
+        expect(await claims()).toBe("persistentvolumeclaim/data");
+
+        // Another resource mounting the kept claim keeps it from being deleted.
+        const reader = await call(
+            resourcesRouter.createResource,
+            { projectId, name: "reader", type: "manifests", manifests: mounting("reader") },
+            { context },
+        );
+
+        expect(await deploy(reader!.id)).toMatchObject({ status: "ready" });
+        await expect(
+            call(volumesRouter.remove, { projectId, resourceId: card!.id }, { context }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+
+        await call(
+            resourcesRouter.deleteResource,
+            { projectId, resourceIds: [reader!.id] },
+            { context },
+        );
+        await until(async () => !(await kubectl("-n", namespace, "get", "pods", "-o", "name")));
+
+        await call(volumesRouter.remove, { projectId, resourceId: card!.id }, { context });
+        await until(async () => !(await claims()));
+
+        expect(await claims()).toBe("");
+        expect(await cards()).toEqual([]);
+    }, 600_000);
+
+    it("hands a deleted resource's claims to the StatefulSet that uses them again", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "reuse", clusterId: cluster!.id },
+            { context },
+        );
+
+        const projectId = project.id!;
+        const namespace = projectNamespace(projectId);
+
+        const manifests = `apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+spec:
+  serviceName: db
+  selector:
+    matchLabels:
+      app: db
+  template:
+    metadata:
+      labels:
+        app: db
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: ["sh", "-c", "sleep 3600"]
+          volumeMounts: [{ name: data, mountPath: /data }]
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Mi
+`;
+
+        const create = async (name: string) =>
+            (await call(
+                resourcesRouter.createResource,
+                { projectId, name, type: "manifests", manifests },
+                { context },
+            ))!.id;
+
+        const deploy = async (resourceId: string) => {
+            const { id } = await call(
+                resourcesRouter.deploy,
+                { projectId, resourceId },
+                { context },
+            );
+
+            await deployResource(db, id, AbortSignal.timeout(150_000));
+        };
+
+        const cards = async () =>
+            (
+                await db.$client.query<{ id: string; name: string }>(
+                    "SELECT id, name FROM resources WHERE project_id = $1 AND type = 'volume'",
+                    [projectId],
+                )
+            ).rows;
+
+        const owner = () =>
+            kubectl(
+                "-n",
+                namespace,
+                "get",
+                "pvc",
+                "data-db-0",
+                "-o",
+                "jsonpath={.metadata.labels.clowder\\.run/resource}",
+            );
+
+        const first = await create("first");
+
+        await deploy(first);
+        await call(
+            resourcesRouter.deleteResource,
+            { projectId, resourceIds: [first] },
+            { context },
+        );
+
+        const [card] = await cards();
+
+        expect(card).toMatchObject({ name: "data-db-0" });
+        expect(await owner()).toBe(first);
+
+        // Deleted in the background: the replacement's StatefulSet takes its name once it's gone.
+        for (let tries = 0; tries < 90; tries++) {
+            if (!(await kubectl("-n", namespace, "get", "statefulsets,pods", "-o", "name"))) break;
+
+            await new Promise((resolve) => setTimeout(resolve, 1_000));
+        }
+
+        // Manifests naming the claim keep its card from being deleted, though no pod mounts it.
+        const second = await create("second");
+
+        await expect(
+            call(volumesRouter.remove, { projectId, resourceId: card!.id }, { context }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+
+        // Its StatefulSet mounts the claim again, so the claim is its own and the card goes.
+        await deploy(second);
+        expect(await owner()).toBe(second);
+        expect(await cards()).toEqual([]);
+    }, 300_000);
+
+    it("stops, starts and redeploys a resource's workloads in place", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const clusterId = cluster!.id;
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "runtime", clusterId },
+            { context },
+        );
+
+        const projectId = project.id!;
+        const namespace = projectNamespace(projectId);
+
+        const manifests = busybox("web").replace(
+            "spec:\n  selector",
+            "spec:\n  replicas: 2\n  selector",
+        );
+
+        const resource = await call(
+            resourcesRouter.createResource,
+            { projectId, name: "web", type: "manifests", manifests },
+            { context },
+        );
+
+        const resourceId = resource!.id;
+
+        const deploy = async (recreate = false) => {
+            const { id } = await call(
+                resourcesRouter.deploy,
+                { projectId, resourceId, recreate },
+                { context },
+            );
+
+            await deployResource(db, id, AbortSignal.timeout(150_000));
+        };
+
+        const containerSchema = v.object({
+            Id: v.string(),
+            State: v.object({ Status: v.string() }),
+        });
+
+        // What the card reads: `[Id, status]` of each container.
+        const containers = async () =>
+            (
+                (
+                    await call(
+                        resourcesRouter.getProjectContainers,
+                        { clusterId, projectId },
+                        { context },
+                    )
+                )[resourceId] ?? []
+            ).map((item) => {
+                const { Id, State } = v.parse(containerSchema, item.container);
+
+                return [Id, State.Status];
+            });
+
+        const running = async () =>
+            (await containers()).flatMap(([id, status]) => (status === "running" ? [id] : []));
+
+        const replicas = () =>
+            kubectl("-n", namespace, "get", "deployment", "web", "-o", "jsonpath={.spec.replicas}");
+
+        const setRunning = (value: boolean) =>
+            call(
+                resourcesRouter.setRunning,
+                { clusterId, projectId, resourceId, running: value },
+                { context },
+            );
+
+        const until = async (done: () => Promise<boolean>) => {
+            for (let tries = 0; !(await done()) && tries < 90; tries++)
+                await new Promise((resolve) => setTimeout(resolve, 1_000));
+        };
+
+        await deploy();
+        await until(async () => (await running()).length === 2);
+        expect(await running()).toHaveLength(2);
+
+        // Stopped: no replicas, and the card reads one exited container for the workload.
+        await setRunning(false);
+        expect(await replicas()).toBe("0");
+        expect(await containers()).toEqual([["Deployment/web", "exited"]]);
+
+        // Started: the deployed spec's replicas.
+        await setRunning(true);
+        expect(await replicas()).toBe("2");
+
+        // A deploy starts a stopped resource again, as on Uncloud.
+        await setRunning(false);
+        await deploy();
+        expect(await replicas()).toBe("2");
+        await until(async () => (await running()).length === 2);
+
+        const restartedAt = () =>
+            kubectl(
+                "-n",
+                namespace,
+                "get",
+                "deployment",
+                "web",
+                "-o",
+                "jsonpath={.spec.template.metadata.annotations.kubectl\\.kubernetes\\.io/restartedAt}",
+            );
+
+        // Redeploy replaces every pod even though nothing changed.
+        const before = await running();
+
+        await deploy(true);
+        await until(async () => (await running()).length === 2);
+
+        const after = await running();
+
+        expect(after).toHaveLength(2);
+        expect(after.filter((id) => before.includes(id))).toEqual([]);
+        expect(await restartedAt()).not.toBe("");
+
+        // The next plain deploy keeps the stamp, so it rolls nothing out.
+        const stamp = await restartedAt();
+
+        await deploy();
+        expect(await restartedAt()).toBe(stamp);
+        expect(await running()).toEqual(after);
+    }, 600_000);
 });

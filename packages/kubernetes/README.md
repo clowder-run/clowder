@@ -55,7 +55,7 @@ them, without waiting for them to go, and keeps their PersistentVolumeClaims.
 | `apply.ts`             | Discovery, server-side apply, ownership, listing and deleting by label |
 | `rollout.ts`           | `rolloutState()`, `waitForRollout()`                                   |
 | `pods.ts`              | A resource's pods, why they aren't running, `podLogLines()`            |
-| `check.ts`             | `checkCluster()`: version, missing permissions, Gateway API            |
+| `check.ts`             | `checkCluster()`: version, missing permissions, optional capabilities  |
 | `deploy.ts`            | `deployToKubernetes()`, `removeFromKubernetes()`                       |
 | `service-account.yaml` | The ServiceAccount, token and ClusterRole users apply                  |
 
