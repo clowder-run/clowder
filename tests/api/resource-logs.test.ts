@@ -489,6 +489,34 @@ describe("resource logs backend", () => {
         ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     });
 
+    it("sends the same history SQL to Uncloud clusters", async () => {
+        await db
+            .update(resources)
+            .set({ spec: "services:\n  web: { image: nginx }\n", settings: { prefixNames: false } })
+            .where(eq(resources.id, resourceId));
+        await enableHistory();
+        await call(resourcesRouter.searchLogs, { ...search, query: "boom" }, { context });
+
+        expect(queries.map((query) => query.replaceAll(clusterId, "<cluster>")))
+            .toMatchInlineSnapshot(`
+              [
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = 'monitoring' AND table_name = 'docker_logs'",
+                "SELECT
+                              CAST(greptime_timestamp AS STRING) AS timestamp, uncloud_service_id, "line", machine_id, container, CAST(NULL AS STRING) AS log_stream
+                              FROM monitoring.docker_logs
+                              WHERE customer_id = '<cluster>'
+                              AND uncloud_service_id IN ('web-id')
+                              AND greptime_timestamp >= to_timestamp_nanos('2026-01-01T00:00:00.000000000Z')
+                              AND greptime_timestamp < to_timestamp_nanos('2026-01-02T00:00:00.000000000Z')
+                              
+                              AND strpos(lower("line"), lower('boom')) > 0
+                              ORDER BY greptime_timestamp DESC, uncloud_service_id ASC, machine_id ASC NULLS FIRST,
+                                  container ASC NULLS FIRST, "line" ASC, log_stream ASC NULLS FIRST
+                              LIMIT 201 OFFSET 0",
+              ]
+            `);
+    });
+
     it("batches lines that arrive together into one event", async () => {
         await db
             .update(resources)
