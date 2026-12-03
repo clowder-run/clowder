@@ -12,7 +12,12 @@ import { resolveTypes, resourceKey } from "../../packages/kubernetes/src/apply";
 import { definesClaim, manifestsUseClaim } from "../../packages/kubernetes/src/claims";
 import { kubernetesDistribution } from "../../packages/kubernetes/src/check";
 import { manifestDatabase, withExternalService } from "../../packages/kubernetes/src/databases";
-import { execExitCode, execFrame, resizeFrame } from "../../packages/kubernetes/src/exec";
+import {
+    execExitCode,
+    execFrame,
+    resizeFrame,
+    shellOutput,
+} from "../../packages/kubernetes/src/exec";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describePod, execPod, podProblems, type Pod } from "../../packages/kubernetes/src/pods";
@@ -994,6 +999,38 @@ describe("websocket exec frames", () => {
                 }),
             ),
         ).toThrow('exec: "sh": executable file not found');
+    });
+
+    it("closes a shell whose output piles up unread instead of holding it all", async () => {
+        const close = vi.fn();
+        const { output, handle } = shellOutput(close);
+        // 64 KiB of `yes` output per frame, 16 MiB in all.
+        const frame = new Uint8Array(64 * 1024).fill(121);
+
+        for (let index = 0; index < 256; index++) handle(1, frame);
+
+        expect(close).toHaveBeenCalledOnce();
+
+        const text = Buffer.concat(await output.toArray()).toString();
+
+        expect(text.length).toBeLessThanOrEqual(4 * 1024 * 1024 + 100);
+        expect(text).toMatch(
+            /The shell was closed: its output came faster than it could be shown\.\r\n$/u,
+        );
+    });
+
+    it("keeps a shell open while its output is read", () => {
+        const close = vi.fn();
+        const { output, handle } = shellOutput(close);
+        const frame = new Uint8Array(64 * 1024).fill(121);
+
+        for (let index = 0; index < 256; index++) {
+            handle(1, frame);
+            output.read();
+        }
+
+        expect(close).not.toHaveBeenCalled();
+        expect(output.writableEnded).toBe(false);
     });
 });
 
