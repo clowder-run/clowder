@@ -79,7 +79,7 @@ export function extractReferences(objects: KubernetesObject[]) {
 }
 
 /**
- * Rewrites each env entry holding a reference to read `clowder-refs-<resourceId>` instead, and
+ * Rewrites each env entry holding references to read them from `clowder-refs-<resourceId>`, and
  * returns the objects with that Secret first, so it exists before any pod needs it. `resolved` is
  * keyed by `<resourceId>.<KEY>`. A reference anywhere else, which would deploy as literal text,
  * throws; only real resource ids count there, so `{{ $labels.instance }}` in configs keeps working.
@@ -94,9 +94,16 @@ export function applyReferences(
     const data: Record<string, string> = {};
     const pods = new Set<v.InferOutput<typeof podSchema>>();
 
-    for (const { pod, entry } of containerEnv(rewritten)) {
+    for (const { pod, container, entry } of containerEnv(rewritten)) {
         if (!hasReference(entry.value)) continue;
 
+        const generated: {
+            name: string;
+            valueFrom: { secretKeyRef: { name: string; key: string } };
+        }[] = [];
+
+        // Each reference becomes `$(CLOWDER_REF_<n>)`, which Kubernetes expands from an entry
+        // inserted before this one, so the user's own `$(NAME)` in the value keeps working.
         const value = entry.value.replaceAll(
             VARIABLE_REFERENCE,
             (reference, id: string, key: string) => {
@@ -105,16 +112,38 @@ export function applyReferences(
                 if (found === undefined)
                     throw new ManifestError(`Unresolved variable reference ${reference}.`);
 
-                return found;
+                // Positional, since newer clusters allow env names a Secret key can't hold.
+                const index = Object.keys(data).length;
+                const envName = `CLOWDER_REF_${index}`;
+
+                data[`ref-${index}`] = Buffer.from(found).toString("base64");
+                generated.push({
+                    name: envName,
+                    valueFrom: { secretKeyRef: { name, key: `ref-${index}` } },
+                });
+
+                return `$(${envName})`;
             },
         );
 
-        // Positional, since newer clusters allow env names a Secret key can't hold.
-        const key = `ref-${Object.keys(data).length}`;
+        const [single] = generated;
 
-        data[key] = Buffer.from(value).toString("base64");
-        delete entry.value;
-        entry.valueFrom = { secretKeyRef: { name, key } };
+        if (single && generated.length === 1 && value === `$(${single.name})`) {
+            delete entry.value;
+            entry.valueFrom = single.valueFrom;
+        } else {
+            const env = container.env ?? [];
+            const taken = generated.find((item) => env.some((other) => other.name === item.name));
+
+            if (taken)
+                throw new ManifestError(
+                    `Container ${container.name} defines ${taken.name}, which Clowder needs for its variable references; rename it.`,
+                );
+
+            entry.value = value;
+            env.splice(env.indexOf(entry), 0, ...generated);
+        }
+
         pods.add(pod);
     }
 

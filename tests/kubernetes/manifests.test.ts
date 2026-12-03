@@ -734,7 +734,7 @@ data:
             Buffer.from(value, "base64").toString(),
         );
 
-        expect(data).toEqual(["postgres://app:s3cret@db:5432", "files", "files", "s3cret"]);
+        expect(data).toEqual(["app", "s3cret", "files", "files", "s3cret"]);
         // Neither the values nor the references reach the workloads.
         expect(text).not.toContain("s3cret");
         expect(text).not.toContain("{{ ");
@@ -744,25 +744,67 @@ data:
                 container
             ]!.env;
 
+        // A value with more than a reference keeps its text, the references read from entries
+        // before it, which Kubernetes expands.
         expect(env(web, 0, true)).toEqual([
             {
-                name: "DATABASE_URL",
+                name: "CLOWDER_REF_0",
                 valueFrom: { secretKeyRef: { name: `clowder-refs-${RESOURCE}`, key: "ref-0" } },
             },
+            {
+                name: "CLOWDER_REF_1",
+                valueFrom: { secretKeyRef: { name: `clowder-refs-${RESOURCE}`, key: "ref-1" } },
+            },
+            { name: "DATABASE_URL", value: "postgres://$(CLOWDER_REF_0):$(CLOWDER_REF_1)@db:5432" },
         ]);
         // Literal values and the user's own secretKeyRef stay as written.
         expect(env(web, 0)).toEqual([
             { name: "PLAIN", value: "hello" },
             {
                 name: "BUCKET",
-                valueFrom: { secretKeyRef: { name: `clowder-refs-${RESOURCE}`, key: "ref-1" } },
+                valueFrom: { secretKeyRef: { name: `clowder-refs-${RESOURCE}`, key: "ref-2" } },
             },
             { name: "OWN_SECRET", valueFrom: { secretKeyRef: { name: "mine", key: "token" } } },
         ]);
-        expect(JSON.stringify(backup)).toContain('"key":"ref-3"');
+        expect(JSON.stringify(backup)).toContain('"key":"ref-4"');
         expect(alerts).toEqual(objects[2]);
         // The input is never modified.
         expect(JSON.stringify(objects)).toContain(`{{ ${DB}.PASSWORD }}`);
+    });
+
+    it("keeps the container's own $(NAME) in a value that mixes it with a reference", () => {
+        const [, web] = applyReferences(
+            parseManifests(`${deployment}          env:
+            - name: USER
+              value: app
+            - name: URL
+              value: "postgres://$(USER):{{ ${DB}.PASSWORD }}@db"
+`),
+            resolved,
+            RESOURCE,
+        );
+
+        expect(v.parse(podSchema, web).spec.template.spec.containers[0]!.env).toEqual([
+            { name: "USER", value: "app" },
+            {
+                name: "CLOWDER_REF_0",
+                valueFrom: { secretKeyRef: { name: `clowder-refs-${RESOURCE}`, key: "ref-0" } },
+            },
+            { name: "URL", value: "postgres://$(USER):$(CLOWDER_REF_0)@db" },
+        ]);
+
+        expect(() =>
+            applyReferences(
+                parseManifests(`${deployment}          env:
+            - name: CLOWDER_REF_0
+              value: mine
+            - name: URL
+              value: "postgres://{{ ${DB}.PASSWORD }}@db"
+`),
+                resolved,
+                RESOURCE,
+            ),
+        ).toThrow("Container web defines CLOWDER_REF_0");
     });
 
     it("restarts pods when a resolved value changes", () => {

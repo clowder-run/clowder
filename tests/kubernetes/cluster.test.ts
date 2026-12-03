@@ -971,6 +971,9 @@ describe("Kubernetes clusters in the API", () => {
             withEnv(busybox("app"), {
                 DB_PASS: `{{ ${dbId}.PASSWORD }}`,
                 DB_URL: `http://{{ ${dbId}.WEB_INTERNAL_HOST }}:80`,
+                DB_USER: "app",
+                // Kubernetes expands the container's own $(NAME) next to a reference.
+                DB_DSN: `postgres://$(DB_USER):{{ ${dbId}.PASSWORD }}@db`,
             }),
         );
 
@@ -982,6 +985,7 @@ describe("Kubernetes clusters in the API", () => {
 
         expect(await env("DB_PASS")).toBe("s3cret");
         expect(await env("DB_URL")).toBe(`http://web.${namespace}.svc.cluster.local:80`);
+        expect(await env("DB_DSN")).toBe("postgres://app:s3cret@db");
 
         const workload = await kubectl("-n", namespace, "get", "deployment", "app", "-o", "json");
 
