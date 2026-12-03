@@ -43,7 +43,17 @@
     const kubernetes = getCanvasCluster().kubernetes;
 
     const connection = createQuery(() =>
-        orpc.resources.getConnection.queryOptions({ input }),
+        orpc.resources.getConnection.queryOptions({
+            input,
+            // Follow an opened connection until it is deployed and has an address.
+            refetchInterval: (query) =>
+                kubernetes &&
+                query.state.data?.enabled &&
+                (query.state.data.pendingDeployment ||
+                    !query.state.data.external)
+                    ? 5000
+                    : false,
+        }),
     );
 
     const credentials = $derived.by(() => {
