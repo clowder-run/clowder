@@ -146,6 +146,47 @@ describe("Kubernetes containers", () => {
         });
     });
 
+    it("reads a crashing init container as unhealthy, not as a pod still starting", () => {
+        const initializing = (state: NonNullable<Pod["status"]["initContainerStatuses"]>[number]) =>
+            podContainers(
+                pod("web-7d9f-jkl78", {
+                    phase: "Pending",
+                    conditions: [],
+                    initContainerStatuses: [state],
+                    containerStatuses: [
+                        { name: "main", state: { waiting: { reason: "PodInitializing" } } },
+                    ],
+                }),
+                "web",
+            ).map(({ container }) => containerInfo(container));
+
+        expect(
+            initializing({
+                name: "migrate",
+                restartCount: 2,
+                state: { waiting: { reason: "CrashLoopBackOff", message: "back-off 20s" } },
+            }),
+        ).toMatchObject([
+            {
+                status: "created",
+                health: "unhealthy",
+                error: "web-7d9f-jkl78: CrashLoopBackOff (back-off 20s); web-7d9f-jkl78: PodInitializing",
+            },
+        ]);
+        expect(
+            initializing({
+                name: "migrate",
+                state: { terminated: { reason: "Error", exitCode: 1 } },
+            }),
+        ).toMatchObject([{ health: "unhealthy", error: expect.stringContaining(": Error;") }]);
+
+        // Running, or done, is how init containers normally go.
+        for (const state of [{ running: {} }, { terminated: { reason: "Completed", exitCode: 0 } }])
+            expect(initializing({ name: "migrate", state })).toMatchObject([
+                { health: "starting", error: undefined },
+            ]);
+    });
+
     it("leaves out finished and terminating pods", () => {
         expect(
             podContainers(

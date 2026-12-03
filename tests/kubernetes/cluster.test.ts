@@ -621,45 +621,65 @@ spec:
         expect(logs.some((line) => line.includes("now this resource's"))).toBe(false);
     }, 180_000);
 
-    it("reports a crash-looping pod as unhealthy, with its reason", async () => {
-        const ownNamespace = projectNamespace(randomUUID());
-        const owner = randomUUID();
+    // A crashing init container leaves the main one waiting in PodInitializing, never restarted.
+    it.each([
+        [
+            "pod",
+            busybox("crashing").replace("echo hello from clowder; sleep 3600", "exit 1"),
+            "restarting",
+        ],
+        [
+            "init container",
+            busybox("crashing").replace(
+                "      containers:\n",
+                '      initContainers:\n        - name: init\n          image: busybox:1.37\n          command: ["sh", "-c", "exit 1"]\n      containers:\n',
+            ),
+            "created",
+        ],
+    ])(
+        "reports a crash-looping %s as unhealthy, with its reason",
+        async (_, manifest, status) => {
+            const ownNamespace = projectNamespace(randomUUID());
+            const owner = randomUUID();
 
-        const crashing = busybox("crashing")
-            .replace("echo hello from clowder; sleep 3600", "exit 1")
-            .replace("spec:\n  selector", "spec:\n  progressDeadlineSeconds: 10\n  selector");
+            const crashing = manifest.replace(
+                "spec:\n  selector",
+                "spec:\n  progressDeadlineSeconds: 10\n  selector",
+            );
 
-        await expect(
-            deployToKubernetes(attempt(crashing, owner).attempt, client(), ownNamespace),
-        ).rejects.toThrow("Deployment/crashing didn't roll out");
+            await expect(
+                deployToKubernetes(attempt(crashing, owner).attempt, client(), ownNamespace),
+            ).rejects.toThrow("Deployment/crashing didn't roll out");
 
-        const objects = parseManifests(crashing);
+            const objects = parseManifests(crashing);
 
-        let container:
-            | { State: { Status: string; Health: { Status: string }; Error?: string } }
-            | undefined;
+            let container:
+                | { State: { Status: string; Health: { Status: string }; Error?: string } }
+                | undefined;
 
-        // The kubelet backs off after the second crash.
-        for (
-            let tries = 0;
-            tries < 90 && !container?.State.Error?.includes("CrashLoopBackOff");
-            tries++
-        ) {
-            [{ container } = { container: undefined }] =
-                (await runtimeContainers(client(), ownNamespace, [{ id: owner, objects }])).get(
-                    owner,
-                ) ?? [];
-            await new Promise((done) => setTimeout(done, 1_000));
-        }
+            // The kubelet backs off after the second crash.
+            for (
+                let tries = 0;
+                tries < 90 && !container?.State.Error?.includes("CrashLoopBackOff");
+                tries++
+            ) {
+                [{ container } = { container: undefined }] =
+                    (await runtimeContainers(client(), ownNamespace, [{ id: owner, objects }])).get(
+                        owner,
+                    ) ?? [];
+                await new Promise((done) => setTimeout(done, 1_000));
+            }
 
-        expect(container).toMatchObject({
-            State: {
-                Status: "restarting",
-                Health: { Status: "unhealthy" },
-                Error: expect.stringMatching(/^crashing-.*: CrashLoopBackOff/u),
-            },
-        });
-    }, 180_000);
+            expect(container).toMatchObject({
+                State: {
+                    Status: status,
+                    Health: { Status: "unhealthy" },
+                    Error: expect.stringMatching(/^crashing-.*: CrashLoopBackOff/u),
+                },
+            });
+        },
+        180_000,
+    );
 });
 
 describe("removing a resource", () => {

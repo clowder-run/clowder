@@ -513,6 +513,27 @@ describe("podProblems", () => {
             ]),
         ).toEqual(["web-1: Unschedulable (0/1 nodes are available)", "web-2: ImagePullBackOff"]);
     });
+
+    it("names a failing init container first, but not ones running or waiting their turn", () => {
+        expect(
+            podProblems([
+                {
+                    metadata: { name: "web-1" },
+                    spec: { containers: [] },
+                    status: {
+                        conditions: [],
+                        initContainerStatuses: [
+                            { state: { terminated: { reason: "Completed", exitCode: 0 } } },
+                            { state: { terminated: { exitCode: 2 } } },
+                            { state: { running: {} } },
+                            { state: { waiting: { reason: "PodInitializing" } } },
+                        ],
+                        containerStatuses: [{ state: { waiting: { reason: "PodInitializing" } } }],
+                    },
+                },
+            ]),
+        ).toEqual(["web-1: Exit code 2", "web-1: PodInitializing"]);
+    });
 });
 
 describe("resourceKey", () => {

@@ -9,7 +9,7 @@ import {
     WORKLOAD_KINDS,
     type KubernetesObject,
 } from "./manifests";
-import { podProblems, resourcePods, workloadOf, type Pod } from "./pods";
+import { initProblems, podProblems, resourcePods, STARTING, workloadOf, type Pod } from "./pods";
 
 /**
  * A container in the shape Uncloud reports them (Docker inspect fields), so the canvas reads both
@@ -54,9 +54,6 @@ const scalableListSchema = v.object({
 
 const specSchema = v.looseObject({ spec: v.optional(v.looseObject(scaleSchema.entries), {}) });
 
-// Waiting reasons of a container that is still starting normally.
-const STARTING = new Set(["ContainerCreating", "PodInitializing"]);
-
 // Finished pods (a CronJob's past runs) say nothing about what runs now.
 const LIVE_PHASES = new Set(["Pending", "Running", "Unknown"]);
 
@@ -66,16 +63,19 @@ export function podContainers(pod: Pod, service: string): RuntimeContainer[] {
 
     if (metadata.deletionTimestamp || !LIVE_PHASES.has(status.phase ?? "Pending")) return [];
 
-    const unschedulable = status.conditions.some(
-        (condition) => condition.type === "PodScheduled" && condition.status === "False",
-    );
+    // A crashing init container leaves the others in PodInitializing, which alone looks normal.
+    const stuck =
+        initProblems(pod).length > 0 ||
+        status.conditions.some(
+            (condition) => condition.type === "PodScheduled" && condition.status === "False",
+        );
 
     return spec.containers.map((container) => {
         const current = status.containerStatuses.find((item) => item.name === container.name);
         const { running, waiting, terminated } = current?.state ?? {};
 
         const failing =
-            unschedulable ||
+            stuck ||
             terminated !== undefined ||
             (waiting?.reason !== undefined && !STARTING.has(waiting.reason));
 
