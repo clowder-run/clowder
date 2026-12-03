@@ -4,11 +4,21 @@ import { unwrap } from "@clowder/uncloud";
 import { and, eq, inArray } from "drizzle-orm";
 import * as v from "valibot";
 
+import type { Database } from "@clowder/db";
 import {
+    externalAddress,
+    loadBalancersWork,
+    manifestDatabase,
+    withExternalService,
+} from "@clowder/kubernetes/databases";
+import { projectNamespace } from "@clowder/kubernetes/manifests";
+import { manifestServices } from "@clowder/kubernetes/services";
+import {
+    clusterMiddleware,
     organizationProcedure,
     resourceMiddleware,
     resourceReadMiddleware,
-    uncloudMiddleware,
+    type ClusterTarget,
 } from "../..";
 import {
     composePublishedPorts,
@@ -23,15 +33,174 @@ import {
 } from "@clowder/uncloud/compose";
 import { databaseEngine } from "../../databases";
 import { lockedComposeResource, resourceEditInput } from "./git";
-import { postgresEnv } from "./postgres";
+import { manifestPostgresEnv, postgresEnv } from "./postgres";
+
+type Resource = typeof resources.$inferSelect;
+
+type KubernetesTarget = Extract<ClusterTarget, { kubernetes: unknown }>;
+
+const POSTGRES_PORT = 5432;
+
+const connectionInput = v.object({
+    ...resourceEditInput,
+    clusterId: v.pipe(v.string(), v.uuid()),
+    // Kubernetes only: the user agreed to open the database on a port of every node.
+    nodePort: v.optional(v.boolean()),
+});
+
+/** A PostgreSQL URL with the database's credentials. */
+function postgresUrl(env: Record<string, string | undefined>, host: string, port: number) {
+    return `postgresql://${encodeURIComponent(env.POSTGRES_USER ?? "postgres")}:${encodeURIComponent(env.POSTGRES_PASSWORD ?? "")}@${host}:${port}/${encodeURIComponent(env.POSTGRES_DB ?? env.POSTGRES_USER ?? "postgres")}`;
+}
+
+/** Whether opening the database would take a NodePort, since load balancers get no address. */
+async function needsNodePort(target: KubernetesTarget) {
+    try {
+        return !(await loadBalancersWork(
+            target.kubernetes,
+            target.distribution,
+            AbortSignal.timeout(15_000),
+        ));
+    } catch (error) {
+        throw new ORPCError("BAD_GATEWAY", {
+            message: `Couldn't list the cluster's Services: ${error instanceof Error ? error.message : "the API server failed."}`,
+        });
+    }
+}
+
+/** Adds a `<statefulset>-external` Service to the manifests draft; the next deploy opens it. */
+function enableKubernetesConnection(
+    db: Database,
+    target: KubernetesTarget,
+    input: v.InferOutput<typeof connectionInput>,
+) {
+    return db.transaction(async (tx) => {
+        const resource = await lockedComposeResource(tx, input);
+        let database;
+
+        try {
+            database = resource.draftSpec ? manifestDatabase(resource.draftSpec) : undefined;
+        } catch {
+            database = undefined;
+        }
+
+        if (databaseEngine(resource) !== "postgresql" || !resource.draftSpec || !database)
+            throw new ORPCError("BAD_REQUEST", {
+                message: "A PostgreSQL StatefulSet in the manifests draft is required.",
+            });
+
+        if (database.external) return resource;
+
+        const nodePort = await needsNodePort(target);
+
+        if (nodePort && !input.nodePort)
+            throw new ORPCError("PRECONDITION_FAILED", {
+                message:
+                    "Load balancers get no address on this cluster, so the database would open on a port of every node. Confirm that to continue.",
+            });
+
+        const draftSpec = withExternalService(
+            resource.draftSpec,
+            database,
+            nodePort ? "NodePort" : "LoadBalancer",
+            POSTGRES_PORT,
+        );
+
+        const [updated] = await tx
+            .update(resources)
+            .set({ draftSpec })
+            .where(eq(resources.id, resource.id))
+            .returning();
+
+        return updated!;
+    });
+}
+
+/** A manifests database's URLs: its Service's DNS name, and its external Service's address. */
+async function kubernetesConnection(
+    db: Database,
+    target: KubernetesTarget,
+    clusterId: string,
+    resource: Resource,
+) {
+    if (databaseEngine(resource) !== "postgresql" || !resource.draftSpec) return null;
+
+    const namespace = projectNamespace(resource.projectId);
+    let database;
+    let services;
+
+    try {
+        database = manifestDatabase(resource.draftSpec);
+        services = manifestServices(resource.draftSpec, namespace);
+    } catch {
+        return null;
+    }
+
+    const host = services.find((service) => service.name === database?.name)?.internalHostname;
+
+    if (!database || !host) return null;
+
+    const env = await manifestPostgresEnv(db, clusterId, resource, resource.draftSpec);
+    const internal = postgresUrl(env, host, POSTGRES_PORT);
+
+    if (!database.external)
+        return {
+            internal,
+            external: null,
+            externalPort: null,
+            pendingDeployment: false,
+            enabled: false,
+            // Credentials still show when the API server can't say; enabling asks it again.
+            nodePort: await needsNodePort(target).catch(() => true),
+        };
+
+    let deployed;
+
+    try {
+        deployed = resource.spec ? manifestDatabase(resource.spec) : undefined;
+    } catch {
+        // An unreadable deployed spec cannot confirm that the Service was deployed.
+        deployed = undefined;
+    }
+
+    const pendingDeployment =
+        deployed?.name !== database.name || deployed.external !== database.external;
+
+    const address =
+        pendingDeployment || !resource.spec
+            ? null
+            : await externalAddress(
+                  target.kubernetes,
+                  namespace,
+                  resource.id,
+                  resource.spec,
+                  database,
+                  POSTGRES_PORT,
+                  AbortSignal.timeout(15_000),
+              ).catch(() => null);
+
+    return {
+        internal,
+        external: address?.host ? postgresUrl(env, address.host, address.port) : null,
+        externalPort: address?.port ?? null,
+        pendingDeployment,
+        enabled: true,
+        nodePort: database.external === "NodePort",
+    };
+}
 
 export const resourceConnectionRouter = {
+    /** Opens a PostgreSQL database to clients outside the cluster in its draft. */
     enableExternalConnection: organizationProcedure
-        .input(v.object({ ...resourceEditInput, clusterId: v.pipe(v.string(), v.uuid()) }))
+        .input(connectionInput)
         .use(resourceMiddleware)
-        .use(uncloudMiddleware)
-        .handler(async ({ context: { db, uc }, input }) =>
-            db.transaction(async (tx) => {
+        .use(clusterMiddleware)
+        .handler(async ({ context: { db, target }, input }) => {
+            if ("kubernetes" in target) return enableKubernetesConnection(db, target, input);
+
+            const { uc } = target;
+
+            return db.transaction(async (tx) => {
                 // Serialize automatic port selection across every resource in this cluster.
                 await tx
                     .select({ id: clusters.id })
@@ -124,9 +293,10 @@ export const resourceConnectionRouter = {
                     .returning();
 
                 return updated!;
-            }),
-        ),
+            });
+        }),
 
+    /** The database's URLs, from inside the cluster and, once opened, from outside it. */
     getConnection: organizationProcedure
         .input(
             v.object({
@@ -135,9 +305,14 @@ export const resourceConnectionRouter = {
                 resourceId: v.pipe(v.string(), v.uuid()),
             }),
         )
-        .use(uncloudMiddleware)
+        .use(clusterMiddleware)
         .use(resourceReadMiddleware)
-        .handler(async ({ context: { db, resource, uc }, input }) => {
+        .handler(async ({ context: { db, resource, target }, input }) => {
+            if ("kubernetes" in target)
+                return kubernetesConnection(db, target, input.clusterId, resource);
+
+            const { uc } = target;
+
             if (databaseEngine(resource) !== "postgresql" || !resource.draftSpec) return null;
 
             let service;
@@ -160,13 +335,19 @@ export const resourceConnectionRouter = {
                 service.name,
             );
 
-            const url = (host: string, port: number) =>
-                `postgresql://${encodeURIComponent(env.POSTGRES_USER ?? "postgres")}:${encodeURIComponent(env.POSTGRES_PASSWORD ?? "")}@${host}:${port}/${encodeURIComponent(env.POSTGRES_DB ?? env.POSTGRES_USER ?? "postgres")}`;
+            const url = (host: string, port: number) => postgresUrl(env, host, port);
 
             const internal = url(internalHostname(service.name, prefix), 5432);
 
             if (!service.published)
-                return { internal, external: null, externalPort: null, pendingDeployment: false };
+                return {
+                    internal,
+                    external: null,
+                    externalPort: null,
+                    pendingDeployment: false,
+                    enabled: false,
+                    nodePort: false,
+                };
 
             let deployedService;
 
@@ -200,6 +381,8 @@ export const resourceConnectionRouter = {
                 external: host ? url(host, service.published.port) : null,
                 externalPort: service.published.port,
                 pendingDeployment,
+                enabled: true,
+                nodePort: false,
             };
         }),
 };

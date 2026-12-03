@@ -9,11 +9,14 @@ export const composeResourceTypes = ["compose", "database"] as const;
 
 const engineSettingsSchema = v.object({ engine: v.picklist(databaseEngines) });
 
-/** The engine a `database` resource was created as, or a deployed `x-clowder.engine` set, in `settings.engine`. */
+/**
+ * The engine in `settings.engine`: what a `database` resource was created as or a deployed
+ * `x-clowder.engine` set, or the template a Kubernetes database (`manifests`) was created from.
+ */
 export function databaseEngine(
     resource: Pick<typeof resources.$inferSelect, "type" | "settings">,
 ): DatabaseEngine | null {
-    if (resource.type !== "database") return null;
+    if (resource.type !== "database" && resource.type !== "manifests") return null;
 
     const parsed = v.safeParse(engineSettingsSchema, resource.settings);
 

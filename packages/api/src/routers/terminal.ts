@@ -1,7 +1,12 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
 import { getSandboxWork, SANDBOX_PREFIX } from "@clowder/db/sandboxes";
-import { clusters, projects, resources } from "@clowder/db/schema/index";
+import { kubernetesCredentials } from "@clowder/db/clusters";
+import { clusters, kubernetesClusters, projects, resources } from "@clowder/db/schema/index";
+import { kubernetesClient } from "@clowder/kubernetes/client";
+import { podShell } from "@clowder/kubernetes/exec";
+import { projectNamespace } from "@clowder/kubernetes/manifests";
+import { runningPod, workloadNames } from "@clowder/kubernetes/pods";
 import { hasSidecar, openTerminal } from "@clowder/uncloud";
 import { prefixName } from "@clowder/uncloud/compose";
 import { eq } from "drizzle-orm";
@@ -11,6 +16,7 @@ import { Client, type ClientChannel } from "ssh2";
 import * as v from "valibot";
 
 import {
+    capabilityMissing,
     organizationProcedure,
     publicProcedure,
     requireAuth,
@@ -37,7 +43,10 @@ const id = v.pipe(v.string(), v.uuid());
 
 const size = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1000));
 
-/** A shell in a running container of one of the resource's own Compose services, via the sidecar. */
+/**
+ * A shell in a running container of one of the resource's own services: a Compose service via the
+ * sidecar, or a Kubernetes workload via the API server.
+ */
 async function containerShell(
     db: Database,
     resource: typeof resources.$inferSelect,
@@ -47,15 +56,25 @@ async function containerShell(
 ): Promise<Shell> {
     const [cluster] = await db
         .select({
+            id: clusters.id,
+            kind: clusters.kind,
             sidecarUrl: clusters.sidecarUrl,
             sidecarToken: clusters.sidecarToken,
             sidecarCertificate: clusters.sidecarCertificate,
+            capabilities: kubernetesClusters.capabilities,
         })
         .from(clusters)
         .innerJoin(projects, eq(projects.clusterId, clusters.id))
+        .leftJoin(kubernetesClusters, eq(kubernetesClusters.clusterId, clusters.id))
         .where(eq(projects.id, resource.projectId));
 
     if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+
+    if (cluster.kind === "kubernetes") {
+        capabilityMissing(cluster.capabilities, "exec");
+
+        return workloadShell(db, cluster.id, resource, service, cols, rows);
+    }
 
     if (!hasSidecar(cluster)) throw uncloudOnly();
 
@@ -104,6 +123,64 @@ async function containerShell(
         resize: (cols, rows) => send({ resize: [cols, rows] }),
         close: () => socket.destroy(),
     };
+}
+
+// Like the sidecar's terminal: bash where the image has it, else sh. Kubernetes sets no TERM.
+const SHELL = [
+    "sh",
+    "-c",
+    "export TERM=xterm-256color; command -v bash >/dev/null && exec bash || exec sh",
+];
+
+/** A shell in a running pod of one of the resource's own workloads, by its deployed manifests. */
+async function workloadShell(
+    db: Database,
+    clusterId: string,
+    resource: typeof resources.$inferSelect,
+    service: string | undefined,
+    cols: number,
+    rows: number,
+): Promise<Shell> {
+    const credentials = await kubernetesCredentials(db, clusterId);
+
+    if (!credentials) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+
+    let workloads: string[];
+
+    try {
+        workloads = resource.spec?.trim() ? workloadNames(resource.spec) : [];
+    } catch {
+        workloads = [];
+    }
+
+    const workload = service ?? workloads[0];
+
+    if (!workload || !workloads.includes(workload))
+        throw new ORPCError("NOT_FOUND", {
+            message: "This resource has no workload to open a shell in.",
+        });
+
+    const client = kubernetesClient(credentials);
+    const namespace = projectNamespace(resource.projectId);
+
+    const pod = await runningPod(client, namespace, resource.id, workloads, workload).catch(
+        (error: Error) => {
+            throw new ORPCError("BAD_GATEWAY", {
+                message: `Couldn't list the pods: ${error.message}`,
+            });
+        },
+    );
+
+    const container = pod?.spec.containers[0]?.name;
+
+    if (!pod || !container)
+        throw new ORPCError("PRECONDITION_FAILED", { message: `${workload} has no running pod.` });
+
+    return podShell(client, namespace, pod.metadata.name, container, SHELL, cols, rows).catch(
+        (error: Error) => {
+            throw new ORPCError("BAD_GATEWAY", { message: error.message });
+        },
+    );
 }
 
 /** An SSH session into a sandbox's VM, which only works when it was given a password. */
