@@ -2,6 +2,7 @@ import { ORPCError } from "@orpc/server";
 import { clusters, deployments, projects, resources } from "@clowder/db/schema/index";
 import { unwrap } from "@clowder/uncloud";
 import { and, eq, inArray } from "drizzle-orm";
+import { isIPv6 } from "node:net";
 import * as v from "valibot";
 
 import type { Database } from "@clowder/db";
@@ -48,9 +49,9 @@ const connectionInput = v.object({
     nodePort: v.optional(v.boolean()),
 });
 
-/** A PostgreSQL URL with the database's credentials. */
+/** A PostgreSQL URL with the database's credentials; an IPv6 host goes in brackets. */
 function postgresUrl(env: Record<string, string | undefined>, host: string, port: number) {
-    return `postgresql://${encodeURIComponent(env.POSTGRES_USER ?? "postgres")}:${encodeURIComponent(env.POSTGRES_PASSWORD ?? "")}@${host}:${port}/${encodeURIComponent(env.POSTGRES_DB ?? env.POSTGRES_USER ?? "postgres")}`;
+    return `postgresql://${encodeURIComponent(env.POSTGRES_USER ?? "postgres")}:${encodeURIComponent(env.POSTGRES_PASSWORD ?? "")}@${isIPv6(host) ? `[${host}]` : host}:${port}/${encodeURIComponent(env.POSTGRES_DB ?? env.POSTGRES_USER ?? "postgres")}`;
 }
 
 /** Whether opening the database would take a NodePort, since load balancers get no address. */

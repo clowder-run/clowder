@@ -28,6 +28,7 @@ describe("external connection API", () => {
     let organizationId: string;
     let failSidecar = false;
     let sidecarRequests = 0;
+    let publicIp = "203.0.113.10";
 
     const server = createServer((request, response) => {
         sidecarRequests++;
@@ -41,7 +42,7 @@ describe("external connection API", () => {
         }
 
         if (request.url === "/api/v1/machines") {
-            response.end(JSON.stringify({ items: [{ id: "machine", publicIp: "203.0.113.10" }] }));
+            response.end(JSON.stringify({ items: [{ id: "machine", publicIp }] }));
 
             return;
         }
@@ -111,6 +112,7 @@ describe("external connection API", () => {
     beforeEach(async () => {
         failSidecar = false;
         sidecarRequests = 0;
+        publicIp = "203.0.113.10";
         await db.delete(deployments);
         await db.delete(resources);
     });
@@ -214,6 +216,15 @@ describe("external connection API", () => {
         expect((await call(resourcesRouter.getConnection, input, { context }))?.internal).toContain(
             "postgres:secret@",
         );
+    });
+
+    it("puts an IPv6 machine address in brackets", async () => {
+        publicIp = "2001:db8::10";
+        const input = await resource(published(15432), published(15432));
+        const external = (await call(resourcesRouter.getConnection, input, { context }))?.external;
+
+        expect(external).toBe("postgresql://postgres:@[2001:db8::10]:15432/postgres");
+        expect(new URL(external!).port).toBe("15432");
     });
 
     it("only warns about an external port that has not been deployed", async () => {
