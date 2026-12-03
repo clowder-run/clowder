@@ -18,6 +18,16 @@ const containerStateSchema = v.object({
     ),
 });
 
+const containerStatusSchema = v.object({
+    name: v.optional(v.string()),
+    image: v.optional(v.string()),
+    imageID: v.optional(v.string()),
+    ready: v.optional(v.boolean()),
+    restartCount: v.optional(v.number()),
+    state: v.optional(containerStateSchema, {}),
+    lastState: v.optional(containerStateSchema),
+});
+
 const quantitiesSchema = v.optional(v.record(v.string(), v.string()));
 
 // Env and volume details are left out: they can hold values `describePod` must not show.
@@ -73,20 +83,8 @@ const podListSchema = v.object({
                         ),
                         [],
                     ),
-                    containerStatuses: v.optional(
-                        v.array(
-                            v.object({
-                                name: v.optional(v.string()),
-                                image: v.optional(v.string()),
-                                imageID: v.optional(v.string()),
-                                ready: v.optional(v.boolean()),
-                                restartCount: v.optional(v.number()),
-                                state: v.optional(containerStateSchema, {}),
-                                lastState: v.optional(containerStateSchema),
-                            }),
-                        ),
-                        [],
-                    ),
+                    containerStatuses: v.optional(v.array(containerStatusSchema), []),
+                    initContainerStatuses: v.optional(v.array(containerStatusSchema)),
                 }),
                 {},
             ),
@@ -154,15 +152,40 @@ export async function runningPod(
     );
 }
 
+/** Waiting reasons of a container that is still starting normally. */
+export const STARTING = new Set(["ContainerCreating", "PodInitializing"]);
+
+const describe = (pod: Pod, reason: string, message?: string) =>
+    `${pod.metadata.name}: ${reason}${message ? ` (${message})` : ""}`;
+
+/** Init containers that crashed or can't start; one running or done is fine. */
+export function initProblems(pod: Pod) {
+    return (pod.status.initContainerStatuses ?? []).flatMap(
+        ({ state: { waiting, terminated } }) => {
+            if (waiting?.reason && !STARTING.has(waiting.reason))
+                return [describe(pod, waiting.reason, waiting.message)];
+
+            if (terminated && terminated.exitCode !== 0)
+                return [
+                    describe(
+                        pod,
+                        terminated.reason ?? `Exit code ${terminated.exitCode}`,
+                        terminated.message,
+                    ),
+                ];
+
+            return [];
+        },
+    );
+}
+
 /**
  * Why pods aren't running, e.g. `web-7d9f: ImagePullBackOff (...)` or a pod no node can take,
- * for failure logs.
+ * for failure logs. A failing init container comes first: it is what keeps the others waiting.
  */
 export function podProblems(pods: Pod[]) {
-    const describe = (pod: Pod, reason: string, message?: string) =>
-        `${pod.metadata.name}: ${reason}${message ? ` (${message})` : ""}`;
-
     return pods.flatMap((pod) => [
+        ...initProblems(pod),
         ...pod.status.conditions.flatMap((condition) =>
             condition.type === "PodScheduled" && condition.status === "False"
                 ? [describe(pod, condition.reason ?? "Unschedulable", condition.message)]

@@ -9,7 +9,7 @@ import {
     type KubernetesObject,
 } from "../../packages/kubernetes/src/manifests";
 import { resolveTypes, resourceKey } from "../../packages/kubernetes/src/apply";
-import { definesClaim } from "../../packages/kubernetes/src/claims";
+import { definesClaim, manifestsUseClaim } from "../../packages/kubernetes/src/claims";
 import { kubernetesDistribution } from "../../packages/kubernetes/src/check";
 import { manifestDatabase, withExternalService } from "../../packages/kubernetes/src/databases";
 import { execExitCode, execFrame, resizeFrame } from "../../packages/kubernetes/src/exec";
@@ -249,6 +249,56 @@ ${policy}  template:
         ).toThrow("StatefulSet/db deletes its PersistentVolumeClaims");
     });
 
+    it("counts a claim any pod names in its volumes, whichever containers mount it", () => {
+        const volume = `      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: kept
+`;
+
+        // A suspended CronJob mounting it only from an init container still needs it.
+        const cronJob = `apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+spec:
+  suspend: true
+  schedule: "@daily"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          initContainers:
+            - name: copy
+              image: busybox
+              volumeMounts:
+                - { name: data, mountPath: /data }
+          containers:
+            - name: main
+              image: busybox
+${volume.replaceAll(/^/gmu, "    ")}`;
+
+        const pod = `apiVersion: v1
+kind: Pod
+metadata:
+  name: shell
+spec:
+  containers:
+    - name: main
+      image: busybox
+${volume.replaceAll(/^ {4}/gmu, "")}`;
+
+        // Named in the pod's volumes but mounted by no container.
+        const unmounted = `${deployment}${volume}`;
+
+        for (const manifests of [cronJob, pod, unmounted])
+            expect(manifestsUseClaim(manifests, "kept")).toBe(true);
+
+        expect(manifestsUseClaim(unmounted, "other")).toBe(false);
+        expect(manifestsUseClaim(deployment, "kept")).toBe(false);
+    });
+
     it("owns replicas and suspend, so a deploy undoes a Stop, but not an autoscaler's replicas", () => {
         const autoscaler = `apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -466,6 +516,27 @@ describe("podProblems", () => {
                 },
             ]),
         ).toEqual(["web-1: Unschedulable (0/1 nodes are available)", "web-2: ImagePullBackOff"]);
+    });
+
+    it("names a failing init container first, but not ones running or waiting their turn", () => {
+        expect(
+            podProblems([
+                {
+                    metadata: { name: "web-1" },
+                    spec: { containers: [] },
+                    status: {
+                        conditions: [],
+                        initContainerStatuses: [
+                            { state: { terminated: { reason: "Completed", exitCode: 0 } } },
+                            { state: { terminated: { exitCode: 2 } } },
+                            { state: { running: {} } },
+                            { state: { waiting: { reason: "PodInitializing" } } },
+                        ],
+                        containerStatuses: [{ state: { waiting: { reason: "PodInitializing" } } }],
+                    },
+                },
+            ]),
+        ).toEqual(["web-1: Exit code 2", "web-1: PodInitializing"]);
     });
 });
 
@@ -738,7 +809,7 @@ data:
             Buffer.from(value, "base64").toString(),
         );
 
-        expect(data).toEqual(["postgres://app:s3cret@db:5432", "files", "files", "s3cret"]);
+        expect(data).toEqual(["app", "s3cret", "files", "files", "s3cret"]);
         // Neither the values nor the references reach the workloads.
         expect(text).not.toContain("s3cret");
         expect(text).not.toContain("{{ ");
@@ -748,25 +819,67 @@ data:
                 container
             ]!.env;
 
+        // A value with more than a reference keeps its text, the references read from entries
+        // before it, which Kubernetes expands.
         expect(env(web, 0, true)).toEqual([
             {
-                name: "DATABASE_URL",
+                name: "CLOWDER_REF_0",
                 valueFrom: { secretKeyRef: { name: `clowder-refs-${RESOURCE}`, key: "ref-0" } },
             },
+            {
+                name: "CLOWDER_REF_1",
+                valueFrom: { secretKeyRef: { name: `clowder-refs-${RESOURCE}`, key: "ref-1" } },
+            },
+            { name: "DATABASE_URL", value: "postgres://$(CLOWDER_REF_0):$(CLOWDER_REF_1)@db:5432" },
         ]);
         // Literal values and the user's own secretKeyRef stay as written.
         expect(env(web, 0)).toEqual([
             { name: "PLAIN", value: "hello" },
             {
                 name: "BUCKET",
-                valueFrom: { secretKeyRef: { name: `clowder-refs-${RESOURCE}`, key: "ref-1" } },
+                valueFrom: { secretKeyRef: { name: `clowder-refs-${RESOURCE}`, key: "ref-2" } },
             },
             { name: "OWN_SECRET", valueFrom: { secretKeyRef: { name: "mine", key: "token" } } },
         ]);
-        expect(JSON.stringify(backup)).toContain('"key":"ref-3"');
+        expect(JSON.stringify(backup)).toContain('"key":"ref-4"');
         expect(alerts).toEqual(objects[2]);
         // The input is never modified.
         expect(JSON.stringify(objects)).toContain(`{{ ${DB}.PASSWORD }}`);
+    });
+
+    it("keeps the container's own $(NAME) in a value that mixes it with a reference", () => {
+        const [, web] = applyReferences(
+            parseManifests(`${deployment}          env:
+            - name: USER
+              value: app
+            - name: URL
+              value: "postgres://$(USER):{{ ${DB}.PASSWORD }}@db"
+`),
+            resolved,
+            RESOURCE,
+        );
+
+        expect(v.parse(podSchema, web).spec.template.spec.containers[0]!.env).toEqual([
+            { name: "USER", value: "app" },
+            {
+                name: "CLOWDER_REF_0",
+                valueFrom: { secretKeyRef: { name: `clowder-refs-${RESOURCE}`, key: "ref-0" } },
+            },
+            { name: "URL", value: "postgres://$(USER):$(CLOWDER_REF_0)@db" },
+        ]);
+
+        expect(() =>
+            applyReferences(
+                parseManifests(`${deployment}          env:
+            - name: CLOWDER_REF_0
+              value: mine
+            - name: URL
+              value: "postgres://{{ ${DB}.PASSWORD }}@db"
+`),
+                resolved,
+                RESOURCE,
+            ),
+        ).toThrow("Container web defines CLOWDER_REF_0");
     });
 
     it("restarts pods when a resolved value changes", () => {
