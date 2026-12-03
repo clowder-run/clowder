@@ -11,7 +11,7 @@ import {
     resourceKey,
     type ResourceType,
 } from "./apply";
-import { definesClaim, namespaceClaims } from "./claims";
+import { definesClaim, keepClaimTemplates, labelClaim, namespaceClaims } from "./claims";
 import { KubernetesApiError, type KubernetesClient } from "./client";
 import {
     ManifestError,
@@ -33,6 +33,20 @@ const DELETE_TIMEOUT_MS = 5 * 60_000;
 
 // Pruning one would delete its volume's data.
 const KEPT_KINDS = new Set(["PersistentVolumeClaim"]);
+
+/** What the worker records about a resource's PersistentVolumeClaims while it deploys. */
+export type ClaimRecords = {
+    /** Gets the resource's claims its manifests no longer define, before anything is pruned. */
+    keep: (claims: string[]) => Promise<void>;
+    /** The ones of `resourceIds` that still exist: a claim labelled with one is never taken over. */
+    existing: (resourceIds: string[]) => Promise<Set<string>>;
+};
+
+// Without records, nothing is kept and every resource a label names counts as existing.
+const UNRECORDED: ClaimRecords = {
+    keep: async () => {},
+    existing: async (resourceIds) => new Set(resourceIds),
+};
 
 /**
  * Every kind the cluster serves, not just those a resource's manifests name: a failed deploy may
@@ -98,8 +112,8 @@ export async function removeFromKubernetes(
  * the rest with server-side apply, then waits for its workloads to roll out. `references` holds
  * the resolved `{{ id.KEY }}` values its container env reads, keyed by `<resourceId>.<KEY>`.
  * `recreate` restarts every workload's pods even when nothing changed, as Redeploy does on Uncloud.
- * Returns the resource's PersistentVolumeClaims: `kept` ones the manifests no longer define (never
- * pruned, so their data stays) and `defined` ones they do.
+ * Claims are never pruned, so their data stays: `records.keep` gets the ones the manifests dropped.
+ * Returns the claims the manifests define, all labelled as this resource's by then.
  */
 export async function deployToKubernetes(
     attempt: DeploymentAttempt,
@@ -107,6 +121,7 @@ export async function deployToKubernetes(
     namespace: string,
     references: Record<string, string> = {},
     recreate = false,
+    records = UNRECORDED,
 ) {
     const { resourceId, signal, log } = attempt;
 
@@ -161,6 +176,15 @@ export async function deployToKubernetes(
 
     await attempt.setProgress(10);
 
+    // Recorded before pruning, so a deploy that fails later still leaves them on the canvas.
+    await records.keep(
+        (await namespaceClaims(client, namespace, signal)).flatMap((claim) =>
+            claim.resourceId === resourceId && !definesClaim(objects, claim.name)
+                ? [claim.name]
+                : [],
+        ),
+    );
+
     // Removed, and waited for, before applying, so a renamed workload never runs beside its
     // replacement on one volume.
     attempt.setStep("Removing objects the manifests no longer have.");
@@ -197,7 +221,14 @@ export async function deployToKubernetes(
         signal.throwIfAborted();
 
         try {
-            await applyObject(client, types[index]!, object, signal);
+            await applyObject(
+                client,
+                types[index]!,
+                object.kind === "StatefulSet"
+                    ? await keepClaimTemplates(client, types[index]!, object, signal)
+                    : object,
+                signal,
+            );
         } catch (error) {
             if (!(error instanceof KubernetesApiError)) throw error;
 
@@ -256,12 +287,34 @@ export async function deployToKubernetes(
         await attempt.setProgress(40 + Math.round((55 * (index + 1)) / workloads.length));
     }
 
-    const claims = (await namespaceClaims(client, namespace, signal)).flatMap((claim) =>
-        claim.resourceId === resourceId ? [claim.name] : [],
+    const claims = (await namespaceClaims(client, namespace, signal)).filter((claim) =>
+        definesClaim(objects, claim.name),
     );
 
-    return {
-        kept: claims.filter((name) => !definesClaim(objects, name)),
-        defined: claims.filter((name) => definesClaim(objects, name)),
-    };
+    const others = [
+        ...new Set(
+            claims.flatMap((claim) =>
+                claim.resourceId && claim.resourceId !== resourceId ? [claim.resourceId] : [],
+            ),
+        ),
+    ];
+
+    const existing = others.length ? await records.existing(others) : new Set<string>();
+    const defined: string[] = [];
+
+    // A claim the manifests define but that isn't labelled as this resource's was made from a
+    // template an earlier build applied unlabelled, or was left by a deleted resource and is used
+    // again. One labelled with a resource that still exists stays that resource's data.
+    for (const claim of claims) {
+        if (claim.resourceId !== resourceId) {
+            if (claim.resourceId && existing.has(claim.resourceId)) continue;
+
+            await labelClaim(client, namespace, claim.name, resourceId, signal);
+            await log(`PersistentVolumeClaim/${claim.name} is now this resource's.`);
+        }
+
+        defined.push(claim.name);
+    }
+
+    return defined;
 }

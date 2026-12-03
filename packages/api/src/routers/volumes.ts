@@ -9,8 +9,14 @@ import {
     resources,
     volumes,
 } from "@clowder/db/schema/index";
-import { claimUser, deleteClaim, storageClasses } from "@clowder/kubernetes/claims";
+import {
+    claimUser,
+    deleteClaim,
+    manifestsUseClaim,
+    storageClasses,
+} from "@clowder/kubernetes/claims";
 import { kubernetesClient } from "@clowder/kubernetes/client";
+import { projectNamespace } from "@clowder/kubernetes/manifests";
 import { UcApiError, unwrap, type SidecarColumns } from "@clowder/uncloud";
 import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 import * as v from "valibot";
@@ -69,6 +75,30 @@ async function deleteKubernetesClaim(
     const client = kubernetesClient(credentials);
     const [namespace = "", claim = ""] = volume.name.split("/");
     const signal = AbortSignal.timeout(30_000);
+
+    // A resource whose manifests still name the claim would use, or recreate empty, what's deleted,
+    // whether or not a pod mounts it right now. Drafts count: they're what deploys next.
+    const others = await db
+        .select({
+            name: resources.name,
+            projectId: resources.projectId,
+            spec: resources.spec,
+            draftSpec: resources.draftSpec,
+        })
+        .from(resources)
+        .innerJoin(projects, eq(projects.id, resources.projectId))
+        .where(eq(projects.clusterId, volume.clusterId));
+
+    const named = others.find(
+        (other) =>
+            projectNamespace(other.projectId) === namespace &&
+            [other.spec, other.draftSpec].some((spec) => spec && manifestsUseClaim(spec, claim)),
+    );
+
+    if (named)
+        throw new ORPCError("CONFLICT", {
+            message: `"${named.name}" still uses "${claim}" in its manifests. Remove it from them, and deploy, first.`,
+        });
 
     // Kubernetes would only put off deleting a claim a pod uses, then delete it once the pod stops.
     const user = await claimUser(client, namespace, claim, signal).catch(unreachable);

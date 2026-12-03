@@ -192,40 +192,58 @@ export async function deployResource(db: Database, deploymentId: string, signal:
 
                     const namespace = projectNamespace(identity.projectId);
 
-                    const claims = await deployToKubernetes(
+                    const defined = await deployToKubernetes(
                         attempt,
                         kubernetesClient(credentials),
                         namespace,
                         references,
                         input.recreate,
+                        {
+                            // Claims the manifests dropped become volume cards.
+                            keep: async (claims) => {
+                                if (!claims.length) return;
+
+                                step = "Keeping the volumes the manifests dropped.";
+                                await db.transaction(async (tx) => {
+                                    const owner = await tx.query.resources.findFirst({
+                                        columns: { groupId: true },
+                                        where: { id: resourceId },
+                                    });
+
+                                    await keepClaims(
+                                        tx,
+                                        deployment.clusterId,
+                                        identity.projectId,
+                                        owner?.groupId ?? null,
+                                        namespace,
+                                        claims,
+                                    );
+                                });
+                            },
+                            existing: async (resourceIds) =>
+                                new Set(
+                                    (
+                                        await db.$client.query<{ id: string }>(
+                                            // Labels are text: a hand-written one that isn't a UUID matches nothing.
+                                            "SELECT id FROM resources WHERE id::text = ANY($1::text[])",
+                                            [resourceIds],
+                                        )
+                                    ).rows.map((row) => row.id),
+                                ),
+                        },
                     );
 
-                    step = "Keeping the volumes the manifests dropped.";
-
-                    // Claims the manifests dropped become volume cards; ones they define again
-                    // leave theirs.
-                    await db.transaction(async (tx) => {
-                        const owner = await tx.query.resources.findFirst({
-                            columns: { groupId: true },
-                            where: { id: resourceId },
-                        });
-
-                        await keepClaims(
-                            tx,
-                            deployment.clusterId,
-                            identity.projectId,
-                            owner?.groupId ?? null,
-                            namespace,
-                            claims.kept,
-                        );
-                        await dropClaimCards(
+                    // Claims the manifests define again, or now use, leave their cards.
+                    step = "Updating the volume cards.";
+                    await db.transaction((tx) =>
+                        dropClaimCards(
                             tx,
                             deployment.clusterId,
                             identity.projectId,
                             namespace,
-                            claims.defined,
-                        );
-                    });
+                            defined,
+                        ),
+                    );
                     break;
                 }
 

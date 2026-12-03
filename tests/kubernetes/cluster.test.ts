@@ -328,11 +328,18 @@ describe("deploying manifests", () => {
         const renamed = busybox("app");
         const { attempt: deploy, logs } = attempt(renamed, resourceId);
 
+        const kept: string[][] = [];
+
         // The dropped claim is reported, so the worker can keep it as a volume card.
-        expect(await deployToKubernetes(deploy, client(), namespace)).toEqual({
-            kept: ["data"],
-            defined: [],
-        });
+        expect(
+            await deployToKubernetes(deploy, client(), namespace, {}, false, {
+                keep: async (claims) => {
+                    kept.push(claims);
+                },
+                existing: async (ids) => new Set(ids),
+            }),
+        ).toEqual([]);
+        expect(kept).toEqual([["data"]]);
 
         expect(logs).toContain("Removing Deployment/web: it is no longer in the manifests.");
         expect(logs).toContain("Removing Service/web: it is no longer in the manifests.");
@@ -530,6 +537,88 @@ describe("deploying manifests", () => {
         expect(await state()).toBe("2 0");
         await deployToKubernetes(attempt(busybox("old"), owner).attempt, client(), ownNamespace);
         expect(await state()).toBe("3 1");
+    }, 180_000);
+
+    it("redeploys a StatefulSet applied with unlabelled claim templates, and labels its claims", async () => {
+        const ownNamespace = projectNamespace(randomUUID());
+        const owner = randomUUID();
+
+        const statefulSets = {
+            apiVersion: "apps/v1",
+            kind: "StatefulSet",
+            plural: "statefulsets",
+            namespaced: true,
+        };
+
+        const manifest = `apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+spec:
+  serviceName: db
+  selector:
+    matchLabels:
+      app: db
+  template:
+    metadata:
+      labels:
+        app: db
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: ["sh", "-c", "sleep 3600"]
+          volumeMounts: [{ name: data, mountPath: /data }]
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Mi
+`;
+
+        // Applied as before Clowder labelled claim templates; they can't change once applied.
+        const [prepared] = prepareObjects(parseManifests(manifest), ownNamespace, owner);
+
+        const old: KubernetesObject = JSON.parse(JSON.stringify(prepared), (key, value) =>
+            key === "volumeClaimTemplates" ? YAML.parse(manifest).spec.volumeClaimTemplates : value,
+        );
+
+        await ensureNamespace(client(), ownNamespace);
+        await applyObject(client(), statefulSets, old);
+        expect(await waitForRollout(client(), statefulSets, ownNamespace, "db", 120_000)).toBe(
+            "ready",
+        );
+
+        const labels = async (kind: string, path: string) =>
+            JSON.parse(
+                (await kubectl("-n", ownNamespace, "get", kind, "-o", `jsonpath=${path}`)) || "{}",
+            );
+
+        // The controller labels a claim with its template's labels and the selector's: matched by
+        // name, since the selector may not be unique to the StatefulSet.
+        expect(await labels("pvc/data-db-0", "{.metadata.labels}")).toEqual({ app: "db" });
+
+        expect(
+            await deployToKubernetes(attempt(manifest, owner).attempt, client(), ownNamespace),
+        ).toEqual(["data-db-0"]);
+        expect(await labels("pvc/data-db-0", "{.metadata.labels}")).toEqual({
+            app: "db",
+            "app.kubernetes.io/managed-by": "clowder",
+            "clowder.run/resource": owner,
+        });
+        expect(
+            await labels("statefulset/db", "{.spec.volumeClaimTemplates[0].metadata.labels}"),
+        ).toEqual({});
+
+        // Labelled now, the claim isn't taken over again.
+        const { attempt: again, logs } = attempt(manifest, owner);
+
+        expect(await deployToKubernetes(again, client(), ownNamespace)).toEqual(["data-db-0"]);
+        expect(logs.some((line) => line.includes("now this resource's"))).toBe(false);
     }, 180_000);
 
     it("reports a crash-looping pod as unhealthy, with its reason", async () => {
@@ -1161,6 +1250,18 @@ spec:
         expect(await deploy(resource!.id, files("1Mi"))).toMatchObject({ status: "ready" });
         expect(await cards()).toEqual([]);
 
+        // A deploy that drops the claim and then fails to roll out still keeps it as a card.
+        const broken = busybox("web")
+            .replace("busybox:1.37", "clowder.invalid/missing:1")
+            .replace("spec:\n  selector", "spec:\n  progressDeadlineSeconds: 10\n  selector");
+
+        expect(await deploy(resource!.id, broken)).toMatchObject({ status: "failed" });
+        expect(await cards()).toEqual([
+            expect.objectContaining({ name: "data", volume: `${namespace}/data` }),
+        ]);
+        expect(await deploy(resource!.id, files("1Mi"))).toMatchObject({ status: "ready" });
+        expect(await cards()).toEqual([]);
+
         await call(
             resourcesRouter.deleteResource,
             { projectId, resourceIds: [resource!.id] },
@@ -1197,6 +1298,122 @@ spec:
         expect(await claims()).toBe("");
         expect(await cards()).toEqual([]);
     }, 600_000);
+
+    it("hands a deleted resource's claims to the StatefulSet that uses them again", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "reuse", clusterId: cluster!.id },
+            { context },
+        );
+
+        const projectId = project.id!;
+        const namespace = projectNamespace(projectId);
+
+        const manifests = `apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+spec:
+  serviceName: db
+  selector:
+    matchLabels:
+      app: db
+  template:
+    metadata:
+      labels:
+        app: db
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: ["sh", "-c", "sleep 3600"]
+          volumeMounts: [{ name: data, mountPath: /data }]
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Mi
+`;
+
+        const create = async (name: string) =>
+            (await call(
+                resourcesRouter.createResource,
+                { projectId, name, type: "manifests", manifests },
+                { context },
+            ))!.id;
+
+        const deploy = async (resourceId: string) => {
+            const { id } = await call(
+                resourcesRouter.deploy,
+                { projectId, resourceId },
+                { context },
+            );
+
+            await deployResource(db, id, AbortSignal.timeout(150_000));
+        };
+
+        const cards = async () =>
+            (
+                await db.$client.query<{ id: string; name: string }>(
+                    "SELECT id, name FROM resources WHERE project_id = $1 AND type = 'volume'",
+                    [projectId],
+                )
+            ).rows;
+
+        const owner = () =>
+            kubectl(
+                "-n",
+                namespace,
+                "get",
+                "pvc",
+                "data-db-0",
+                "-o",
+                "jsonpath={.metadata.labels.clowder\\.run/resource}",
+            );
+
+        const first = await create("first");
+
+        await deploy(first);
+        await call(
+            resourcesRouter.deleteResource,
+            { projectId, resourceIds: [first] },
+            { context },
+        );
+
+        const [card] = await cards();
+
+        expect(card).toMatchObject({ name: "data-db-0" });
+        expect(await owner()).toBe(first);
+
+        // Deleted in the background: the replacement's StatefulSet takes its name once it's gone.
+        for (let tries = 0; tries < 90; tries++) {
+            if (!(await kubectl("-n", namespace, "get", "statefulsets,pods", "-o", "name"))) break;
+
+            await new Promise((resolve) => setTimeout(resolve, 1_000));
+        }
+
+        // Manifests naming the claim keep its card from being deleted, though no pod mounts it.
+        const second = await create("second");
+
+        await expect(
+            call(volumesRouter.remove, { projectId, resourceId: card!.id }, { context }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+
+        // Its StatefulSet mounts the claim again, so the claim is its own and the card goes.
+        await deploy(second);
+        expect(await owner()).toBe(second);
+        expect(await cards()).toEqual([]);
+    }, 300_000);
 
     it("stops, starts and redeploys a resource's workloads in place", async () => {
         const {

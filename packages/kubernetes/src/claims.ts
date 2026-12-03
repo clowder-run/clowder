@@ -1,7 +1,14 @@
 import * as v from "valibot";
 import { deleteObject, resourcePath, type ResourceType } from "./apply";
-import type { KubernetesClient } from "./client";
-import { RESOURCE_LABEL, type KubernetesObject } from "./manifests";
+import { KubernetesApiError, type KubernetesClient } from "./client";
+import { manifestVolumes } from "./documents";
+import {
+    MANAGED_BY_LABEL,
+    ManifestError,
+    parseManifests,
+    RESOURCE_LABEL,
+    type KubernetesObject,
+} from "./manifests";
 
 // PersistentVolumeClaims on the cluster: the ones Clowder keeps when manifests drop them or a
 // resource is deleted, and what deleting or resizing one depends on.
@@ -65,6 +72,105 @@ const claimTemplatesSchema = v.object({
     }),
 });
 
+// A StatefulSet's claim templates with their labels, the rest of it kept as it is.
+const labelledTemplatesSchema = v.looseObject({
+    spec: v.looseObject({
+        volumeClaimTemplates: v.array(
+            v.looseObject({
+                metadata: v.looseObject({
+                    name: v.string(),
+                    labels: v.optional(v.record(v.string(), v.string())),
+                }),
+            }),
+        ),
+    }),
+});
+
+/**
+ * `statefulSet`, prepared, as it can be applied over the one on the cluster: `volumeClaimTemplates`
+ * can't change, so a claim template an earlier build applied without the resource label keeps the
+ * labels it has. `labelClaim` labels its claims instead.
+ */
+export async function keepClaimTemplates(
+    client: KubernetesClient,
+    type: ResourceType,
+    statefulSet: KubernetesObject,
+    signal?: AbortSignal,
+): Promise<KubernetesObject> {
+    const prepared = v.safeParse(labelledTemplatesSchema, statefulSet);
+
+    if (!prepared.success) return statefulSet;
+
+    let live: v.InferOutput<typeof labelledTemplatesSchema>;
+
+    try {
+        live = await client.json(
+            labelledTemplatesSchema,
+            "GET",
+            resourcePath(type, statefulSet.metadata.namespace ?? "", statefulSet.metadata.name),
+            { signal },
+        );
+    } catch (error) {
+        // Not applied yet, it takes the labelled templates. Applied without templates, the apply
+        // says they can't change.
+        if (
+            (error instanceof KubernetesApiError && error.status === 404) ||
+            error instanceof v.ValiError
+        )
+            return statefulSet;
+
+        throw error;
+    }
+
+    const unlabelled = new Map(
+        live.spec.volumeClaimTemplates.flatMap(({ metadata }) =>
+            metadata.labels?.[RESOURCE_LABEL] ? [] : [[metadata.name, metadata.labels] as const],
+        ),
+    );
+
+    return {
+        ...statefulSet,
+        spec: {
+            ...prepared.output.spec,
+            volumeClaimTemplates: prepared.output.spec.volumeClaimTemplates.map((template) =>
+                unlabelled.has(template.metadata.name)
+                    ? {
+                          ...template,
+                          // Left out when the applied template has none, as JSON drops undefined.
+                          metadata: {
+                              ...template.metadata,
+                              labels: unlabelled.get(template.metadata.name),
+                          },
+                      }
+                    : template,
+            ),
+        },
+    };
+}
+
+/** Labels a claim as `resourceId`'s, as a labelled claim template would have made it. */
+export async function labelClaim(
+    client: KubernetesClient,
+    namespace: string,
+    name: string,
+    resourceId: string,
+    signal?: AbortSignal,
+) {
+    await client.send(
+        "PATCH",
+        `${resourcePath(CLAIMS, namespace, name)}?fieldManager=clowder-claims`,
+        {
+            contentType: "application/merge-patch+json",
+            body: JSON.stringify({
+                metadata: {
+                    labels: { [MANAGED_BY_LABEL]: "clowder", [RESOURCE_LABEL]: resourceId },
+                },
+            }),
+            signal,
+        },
+    );
+}
+
 /**
  * The claims in `namespace` that aren't being deleted, with the resource whose label each carries.
  * Claims a StatefulSet's controller makes carry it too, from their labelled claim template.
@@ -102,6 +208,20 @@ export function definesClaim(objects: KubernetesObject[], name: string) {
             return name.startsWith(prefix) && /^\d+$/u.test(name.slice(prefix.length));
         });
     });
+}
+
+/** Whether the manifests `spec` define the claim `name` or mount it by name; false for ones that don't parse. */
+export function manifestsUseClaim(spec: string, name: string) {
+    try {
+        return (
+            definesClaim(parseManifests(spec), name) ||
+            manifestVolumes(spec).some((volume) => !volume.owned && volume.name === name)
+        );
+    } catch (error) {
+        if (error instanceof ManifestError) return false;
+
+        throw error;
+    }
 }
 
 /** The pod that still mounts the claim `name`; undefined when none does. */
