@@ -54,7 +54,16 @@ const OPTIONAL_ACCESS: Record<KubernetesCapability, Access[]> = {
     volumes: [{ verb: "list", group: "storage.k8s.io", resource: "storageclasses" }],
     // Detected only for now; the features that use them add their permissions here.
     gateways: [],
-    observability: [],
+    // Reading the monitoring database: a Role in clowder-system, so it reaches nothing else.
+    observability: [
+        {
+            verb: "create",
+            group: "",
+            resource: "services",
+            subresource: "proxy",
+            namespace: "clowder-system",
+        },
+    ],
 };
 
 // What each optional feature needs installed on the cluster, besides permissions.
@@ -62,13 +71,17 @@ const PREREQUISITES: Record<KubernetesCapability, string | null> = {
     exec: null,
     volumes: "a default StorageClass",
     gateways: "the Gateway API",
-    observability: "Clowder's components in clowder-system",
+    observability: "Clowder's monitoring components running in clowder-system",
 };
 
 // The components stack's log and metrics collector.
 const ALLOY_DAEMONSET = "/apis/apps/v1/namespaces/clowder-system/daemonsets/alloy";
 
 const versionSchema = v.object({ gitVersion: v.string() });
+
+const daemonSetSchema = v.object({
+    status: v.optional(v.object({ numberReady: v.optional(v.number(), 0) }), {}),
+});
 
 const reviewSchema = v.object({ status: v.object({ allowed: v.boolean() }) });
 
@@ -127,6 +140,22 @@ async function exists(client: KubernetesClient, path: string, signal?: AbortSign
         await client.send("GET", path, { signal });
 
         return true;
+    } catch (error) {
+        if (error instanceof KubernetesApiError && error.status === 404) return false;
+
+        throw error;
+    }
+}
+
+/**
+ * Whether Alloy runs on some node. GKE Autopilot and EKS Fargate accept the DaemonSet but can't
+ * run it (no hostPath), so it exists there with no ready pods.
+ */
+async function collecting(client: KubernetesClient, signal?: AbortSignal) {
+    try {
+        const { status } = await client.json(daemonSetSchema, "GET", ALLOY_DAEMONSET, { signal });
+
+        return status.numberReady > 0;
     } catch (error) {
         if (error instanceof KubernetesApiError && error.status === 404) return false;
 
@@ -205,7 +234,7 @@ export async function checkCluster(
             )),
         observability:
             observability.length === 0 &&
-            (await probe("observability", () => exists(client, ALLOY_DAEMONSET, signal), signal)),
+            (await probe("observability", () => collecting(client, signal), signal)),
     };
 
     return {

@@ -25,6 +25,8 @@ const statusSchema = v.object({ message: v.string() });
 export type RequestOptions = {
     body?: string;
     contentType?: string;
+    /** Sent on to what the API server proxies to; it keeps `authorization` for itself. */
+    headers?: Record<string, string>;
     signal?: AbortSignal;
 };
 
@@ -41,6 +43,7 @@ export function kubernetesClient(credentials: KubernetesCredentials) {
 
     async function request(method: string, path: string, options: RequestOptions = {}) {
         const headers = new Headers({
+            ...options.headers,
             accept: "application/json",
             authorization: `Bearer ${credentials.token}`,
         });
