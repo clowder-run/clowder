@@ -45,6 +45,7 @@
         type MetricUnit,
     } from "$lib/observability";
     import { orpc } from "$lib/api/orpc";
+    import { getCanvasCluster } from "$lib/components/canvas/context";
     import {
         databaseExporterEngine,
         databaseServerEngine,
@@ -186,12 +187,17 @@
 
     // An exporter referencing this resource scrapes it, whatever the image (timescaledb, postgis...).
     // Otherwise, any resource running the server next to its exporter.
+    // Kubernetes clusters run no exporters for Clowder to scrape, nor Caddy.
+    const kubernetes = getCanvasCluster().kubernetes;
+
     const engine = $derived(
-        Object.values(engines).find(
-            (item) =>
-                referrerServices.some(item.isExporter) ||
-                item.hasExporter(resourceServices),
-        ),
+        kubernetes
+            ? undefined
+            : Object.values(engines).find(
+                  (item) =>
+                      referrerServices.some(item.isExporter) ||
+                      item.hasExporter(resourceServices),
+              ),
     );
 
     // A database server not scraped yet: offered an exporter, or told one is on its way.
@@ -225,7 +231,7 @@
                 ),
         );
 
-        return server && !engine
+        return server && !engine && !kubernetes
             ? { ...engines[server], planned }
             : undefined;
     });
@@ -265,7 +271,10 @@
                 },
                 select: unpackMetric,
                 ...options,
-                enabled: options.enabled && serviceIds.length > 0,
+                enabled:
+                    options.enabled &&
+                    serviceIds.length > 0 &&
+                    !kubernetes,
             }),
         ),
     }));

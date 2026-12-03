@@ -98,7 +98,7 @@
 
     const isBucket = $derived(resource.type === "bucket");
 
-    // Kubernetes resources: their manifests in the Compose tab's editor, container env as Variables, no Metrics yet.
+    // Kubernetes resources: their manifests in the Compose tab's editor, container env as Variables.
     const isManifests = $derived(resource.type === "manifests");
 
     // Kubernetes databases are manifests created from a template, which set the engine.
@@ -111,6 +111,11 @@
 
     // Terminal and Tables run commands in pods, which the cluster's token may not be allowed to.
     const canExec = $derived(Boolean(cluster.capabilities?.exec));
+
+    // Metrics need Clowder's monitoring components on the cluster.
+    const canObserve = $derived(
+        Boolean(cluster.capabilities?.observability),
+    );
 
     const databaseInput = $derived({
         clusterId,
@@ -149,6 +154,7 @@
                         : []),
                     "variables",
                     "compose",
+                    ...(canObserve ? (["metrics"] as const) : []),
                     "logs",
                     ...(canExec ? (["terminal"] as const) : []),
                     "settings",
@@ -413,7 +419,8 @@
             {:else if active === "compose"}
                 <CanvasCompose {resource} {clusterId} />
             {:else if active === "metrics"}
-                {#if isPostgres}
+                <!-- Its query statistics are a Compose edit. -->
+                {#if isPostgres && !isManifests}
                     <div class="@container mb-10">
                         <DatabaseStats input={databaseInput} />
                     </div>

@@ -8,6 +8,14 @@
      * The optional features Clowder offers on Kubernetes so far; the cluster page lists the ones
      * that are off and counts them all. Add a feature here when it ships.
      */
+    const monitoringHints: Record<KubernetesDistribution, string> = {
+        gke: "GKE Autopilot doesn't allow the host paths Alloy reads; use a Standard cluster.",
+        eks: "EKS Fargate doesn't run DaemonSets; use nodes of a node group.",
+        k3s: "",
+        rke2: "",
+        kubernetes: "",
+    };
+
     export const kubernetesFeatures: {
         capability: KubernetesCapability;
         name: string;
@@ -29,6 +37,14 @@
                 distribution === "k3s"
                     ? "k3s ships local-path unless it was started with --disable=local-storage."
                     : "Mark one with the storageclass.kubernetes.io/is-default-class annotation.",
+        },
+        {
+            capability: "observability",
+            name: "Metrics and stored logs",
+            needs: "Needs Clowder's monitoring components, from Install monitoring, and services/proxy in clowder-system.",
+            // GKE Autopilot and EKS Fargate run no Alloy pods, so nothing is collected there.
+            hint: (distribution) =>
+                distribution ? monitoringHints[distribution] : "",
         },
     ];
 </script>
