@@ -5,6 +5,7 @@ import {
     clusterMonitoring,
     clusters,
     deployments,
+    kubernetesClusters,
     projects,
     resourceDeploymentInputs,
     resources,
@@ -18,7 +19,12 @@ import {
     type LogEvent,
     type Service,
 } from "@clowder/uncloud";
-import { sql as greptimeSql, GreptimeResponseTooLargeError } from "@clowder/uncloud/greptime";
+import {
+    sql as greptimeSql,
+    GreptimeResponseTooLargeError,
+    sidecarTransport,
+    type GreptimeTransport,
+} from "@clowder/uncloud/greptime";
 import {
     ALLOY_SERVICE,
     GREPTIME_SERVICE,
@@ -28,9 +34,15 @@ import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { and, desc, DrizzleQueryError, eq, sql } from "drizzle-orm";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import * as v from "valibot";
-import { organizationProcedure, requireAuth, resourceReadMiddleware, uncloudOnly } from "../..";
+import {
+    capabilityMissing,
+    organizationProcedure,
+    requireAuth,
+    resourceReadMiddleware,
+} from "../..";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
-import { describePod, resourcePods } from "@clowder/kubernetes/pods";
+import { greptimeProxy } from "@clowder/kubernetes/monitoring";
+import { describePod, resourcePods, workloadOf } from "@clowder/kubernetes/pods";
 import { cancellableStream } from "../../stream";
 import {
     kubernetesLogEvents,
@@ -326,7 +338,7 @@ async function deployedServices(
     return { services, names: serviceNames };
 }
 
-function selectedServices(services: LogService[], ids: string[]) {
+function selectedServices<T extends { id: string }>(services: T[], ids: string[]) {
     return ids.map((id) => {
         const service = services.find((service) => service.id === id);
 
@@ -338,6 +350,135 @@ function selectedServices(services: LogService[], ids: string[]) {
 
         return service;
     });
+}
+
+/** Where a resource's stored logs are read from, and which rows of `docker_logs` are its own. */
+type LogSource = {
+    greptime: GreptimeTransport;
+    password: string;
+    /** The column a row's service ID is in. */
+    service: string;
+    /** Columns `filter` reads besides the shared ones. */
+    columns: string[];
+    /** SQL matching the selected services' rows. */
+    filter: string;
+    /** A row's service name, from its service ID. */
+    serviceName: (id: string) => string;
+    /** Machine names by the IDs telemetry is labelled with. */
+    machineNames: Promise<Map<string, string>>;
+};
+
+async function uncloudLogSource(
+    db: Database,
+    logCluster: LogCluster & { initializedAt: Date | null },
+    resource: typeof resources.$inferSelect,
+    serviceIds: string[],
+    signal: AbortSignal,
+): Promise<LogSource> {
+    const services = selectedServices(
+        (await deployedServices(db, logCluster, resource, signal)).services,
+        serviceIds,
+    );
+
+    const [monitoring] = await db
+        .select()
+        .from(clusterMonitoring)
+        .where(eq(clusterMonitoring.clusterId, logCluster.id));
+
+    if (!monitoring || !logCluster.initializedAt)
+        throw new ORPCError("PRECONDITION_FAILED", {
+            message:
+                "Historical logs require initialized cluster monitoring. Live logs remain available.",
+        });
+
+    const uc = ucClient(logCluster.sidecarUrl, {
+        token: logCluster.sidecarToken,
+        certificate: logCluster.sidecarCertificate,
+    });
+
+    return {
+        greptime: sidecarTransport(uc),
+        password: decryptMonitoringPassword(
+            monitoring.encryptedPassword,
+            appSecret(),
+            logCluster.id,
+        ),
+        service: "uncloud_service_id",
+        columns: [],
+        filter: `uncloud_service_id IN (${services.map((service) => literal(service.id)).join(", ")})`,
+        serviceName: (id) => {
+            const service = services.find((service) => service.id === id);
+
+            if (!service) throw new Error("Unexpected log service.");
+
+            return service.name;
+        },
+        // Telemetry is labelled with Uncloud machine IDs; show names where known.
+        machineNames: unwrap(uc.GET("/api/v1/machines", { signal })).then(
+            ({ items }) => new Map(items.map((machine) => [machine.id, machine.name])),
+            () => new Map<string, string>(),
+        ),
+    };
+}
+
+/** Whether a Kubernetes cluster runs Clowder's monitoring, and the password it was rendered with. */
+async function kubernetesMonitoring(db: Database, clusterId: string) {
+    const [cluster] = await db
+        .select({
+            capabilities: kubernetesClusters.capabilities,
+            password: kubernetesClusters.monitoringPassword,
+        })
+        .from(kubernetesClusters)
+        .where(eq(kubernetesClusters.clusterId, clusterId));
+
+    return cluster;
+}
+
+/**
+ * The selected pods' workloads, back to the earliest stored line: pods change with every rollout,
+ * so rows are matched by their pod's `<workload>-` prefix, within the resource's own namespace.
+ */
+async function kubernetesLogSource(
+    db: Database,
+    clusterId: string,
+    resource: typeof resources.$inferSelect,
+    serviceIds: string[],
+    signal: AbortSignal,
+): Promise<LogSource> {
+    const cluster = await kubernetesMonitoring(db, clusterId);
+
+    capabilityMissing(cluster?.capabilities ?? null, "observability");
+
+    if (!cluster?.password)
+        throw new ORPCError("PRECONDITION_FAILED", {
+            message: "Install monitoring from the cluster's page to keep logs.",
+        });
+
+    const target = await kubernetesLogTarget(db, clusterId, resource);
+
+    const workloads = [
+        ...new Set(
+            selectedServices(await kubernetesLogServices(target, signal), serviceIds).map(
+                (pod) => pod.name,
+            ),
+        ),
+    ];
+
+    const pods = workloads
+        .map((name) => `pod = ${literal(name)} OR starts_with(pod, ${literal(`${name}-`)})`)
+        .join(" OR ");
+
+    return {
+        greptime: greptimeProxy(target.client),
+        password: decryptMonitoringPassword(cluster.password, appSecret(), clusterId),
+        service: "pod",
+        columns: ["namespace", "clowder_resource"],
+        filter: `namespace = ${literal(target.namespace)} AND clowder_resource = ${literal(resource.id)} AND (${pods})`,
+        // shortcut: matched by prefix, so `web` also takes an unselected `web-api`'s lines; filter by a workload label once pods carry one (16).
+        serviceName: (pod) => workloadOf(pod, workloads),
+        // Nodes are labelled by name.
+        machineNames: Promise.resolve(new Map()),
+    };
 }
 
 async function logHistory(
@@ -837,9 +978,14 @@ export const resourceLogsRouter = {
                 const target = await kubernetesLogTarget(db, clusterId, resource);
                 const pods = await kubernetesLogServices(target, bounded(signal));
 
+                const monitoring = await kubernetesMonitoring(db, clusterId);
+
                 return {
                     services: pods.map(({ id, name }) => ({ id, name })),
-                    historyAvailable: false,
+                    historyAvailable: Boolean(
+                        monitoring?.capabilities?.observability && monitoring.password,
+                    ),
+                    // Set in the components YAML, which Clowder doesn't read back.
                     retentionDays: null,
                 };
             }
@@ -1124,10 +1270,7 @@ export const resourceLogsRouter = {
                 cursor: v.optional(v.pipe(v.string(), v.maxLength(2048))),
             }),
         )
-        .handler(async ({ context: { db, logCluster, resource }, input, signal }) => {
-            // Kubernetes logs have no history without monitoring.
-            if (!logCluster) throw uncloudOnly();
-
+        .handler(async ({ context: { db, logCluster, clusterId, resource }, input, signal }) => {
             const start = canonicalTime(input.start);
             const end = canonicalTime(input.end);
 
@@ -1138,32 +1281,28 @@ export const resourceLogsRouter = {
             const querySignal = bounded(signal, 30_000);
 
             try {
-                const services = selectedServices(
-                    (await deployedServices(db, logCluster, resource, querySignal)).services,
-                    input.serviceIds,
-                );
+                const source = logCluster
+                    ? await uncloudLogSource(
+                          db,
+                          logCluster,
+                          resource,
+                          input.serviceIds,
+                          querySignal,
+                      )
+                    : await kubernetesLogSource(
+                          db,
+                          clusterId,
+                          resource,
+                          input.serviceIds,
+                          querySignal,
+                      );
 
-                const [monitoring] = await db
-                    .select()
-                    .from(clusterMonitoring)
-                    .where(eq(clusterMonitoring.clusterId, logCluster.id));
-
-                if (!monitoring || !logCluster.initializedAt)
-                    throw new ORPCError("PRECONDITION_FAILED", {
-                        message:
-                            "Historical logs require initialized cluster monitoring. Live logs remain available.",
-                    });
-
-                const password = decryptMonitoringPassword(
-                    monitoring.encryptedPassword,
-                    appSecret(),
-                    logCluster.id,
-                );
+                const { greptime, password } = source;
 
                 const scope = createHash("sha256")
                     .update(
                         JSON.stringify([
-                            logCluster.id,
+                            clusterId,
                             input.projectId,
                             input.resourceId,
                             [...input.serviceIds].sort(),
@@ -1209,21 +1348,8 @@ export const resourceLogsRouter = {
                     }
                 }
 
-                const uc = ucClient(logCluster.sidecarUrl, {
-                    token: logCluster.sidecarToken,
-                    certificate: logCluster.sidecarCertificate,
-                });
-
-                // Telemetry is labelled with Uncloud machine IDs; show names where known.
-                const machineNames = unwrap(
-                    uc.GET("/api/v1/machines", { signal: querySignal }),
-                ).then(
-                    ({ items }) => new Map(items.map((machine) => [machine.id, machine.name])),
-                    () => new Map<string, string>(),
-                );
-
                 const columns = await greptimeSql(
-                    uc,
+                    greptime,
                     password,
                     `SELECT column_name FROM information_schema.columns WHERE table_schema = '${MONITORING_DATABASE}' AND table_name = 'docker_logs'`,
                     querySignal,
@@ -1235,11 +1361,12 @@ export const resourceLogsRouter = {
                 if (
                     ![
                         "greptime_timestamp",
-                        "uncloud_service_id",
+                        source.service,
                         "line",
                         "machine_id",
                         "container",
                         "customer_id",
+                        ...source.columns,
                     ].every((name) => names.has(name))
                 )
                     throw new Error("Unexpected log table schema.");
@@ -1256,18 +1383,18 @@ export const resourceLogsRouter = {
 
                     try {
                         rows = await greptimeSql(
-                            uc,
+                            greptime,
                             password,
                             `SELECT
-                CAST(greptime_timestamp AS STRING) AS timestamp, uncloud_service_id, "line", machine_id, container, ${stream} AS log_stream
+                CAST(greptime_timestamp AS STRING) AS timestamp, ${source.service}, "line", machine_id, container, ${stream} AS log_stream
                 FROM ${MONITORING_DATABASE}.docker_logs
-                WHERE customer_id = ${literal(logCluster.id)}
-                AND uncloud_service_id IN (${services.map((service) => literal(service.id)).join(", ")})
+                WHERE customer_id = ${literal(clusterId)}
+                AND ${source.filter}
                 AND greptime_timestamp >= to_timestamp_nanos(${literal(start.text)})
                 AND greptime_timestamp < to_timestamp_nanos(${literal(end.text)})
                 ${cursor ? `AND greptime_timestamp <= to_timestamp_nanos(${literal(cursor.timestamp)})` : ""}
                 ${input.query ? `AND strpos(lower("line"), lower(${literal(input.query)})) > 0` : ""}
-                ORDER BY greptime_timestamp DESC, uncloud_service_id ASC, machine_id ASC NULLS FIRST,
+                ORDER BY greptime_timestamp DESC, ${source.service} ASC, machine_id ASC NULLS FIRST,
                     container ASC NULLS FIRST, "line" ASC, log_stream ASC NULLS FIRST
                 LIMIT ${pageSize + 1} OFFSET ${cursor?.offset ?? 0}`,
                             querySignal,
@@ -1284,7 +1411,7 @@ export const resourceLogsRouter = {
 
                 if (rows.length > pageSize + 1) throw new Error("Unexpected log page size.");
 
-                const machineLabels = await machineNames;
+                const machineLabels = await source.machineNames;
 
                 const logs = rows.slice(0, pageSize).map((row): ResourceLog => {
                     const [time, serviceId, message, machine, container, stream] = v.parse(
@@ -1292,9 +1419,7 @@ export const resourceLogsRouter = {
                         row,
                     );
 
-                    const service = services.find((service) => service.id === serviceId);
-
-                    if (!service) throw new Error("Unexpected log service.");
+                    const serviceName = source.serviceName(serviceId);
 
                     const parsed = canonicalTime(
                         v.parse(timestamp, time.endsWith("Z") ? time : `${time}Z`),
@@ -1306,7 +1431,7 @@ export const resourceLogsRouter = {
                     return {
                         timestamp: parsed.text,
                         serviceId,
-                        serviceName: service.name,
+                        serviceName,
                         message,
                         machine: machine ? (machineLabels.get(machine) ?? machine) : machine,
                         container,

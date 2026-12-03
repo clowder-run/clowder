@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
     dnsMetricQueries,
     httpQueries,
+    kubernetesLabels,
     metricQueries,
     mysqlMetricQueries,
     postgresMetricQueries,
@@ -157,5 +158,32 @@ describe("Uncloud PromQL", () => {
         expect(visitorsQuery(cluster, 3600, hosts)).toMatchInlineSnapshot(
             `"sum by (country, client, proto) (increase(loki_process_custom_http_visitor_requests_total{customer_id="cluster-1",host=~"app\\\\.example\\\\.com"}[3600s]))"`,
         );
+    });
+});
+
+// Kubernetes series carry the pod, and the resource only through kube-state-metrics' pod labels.
+describe("Kubernetes PromQL", () => {
+    it("joins each pod's series to its resource, within Clowder's namespaces", () => {
+        const { serviceCpu, serviceMemory, serviceNetworkIn, serviceNetworkOut } = metricQueries(
+            cluster,
+            30,
+            30,
+            ["r1"],
+            kubernetesLabels(["clowder-p1"]),
+        );
+
+        expect({
+            serviceCpu,
+            serviceMemory,
+            serviceNetworkIn,
+            serviceNetworkOut,
+        }).toMatchInlineSnapshot(`
+          {
+            "serviceCpu": "100 * sum by (machine_id, label_clowder_run_resource, pod) (max by (machine_id, label_clowder_run_resource, pod, interface) (rate(container_cpu_usage_seconds_total{customer_id="cluster-1",namespace=~"clowder-p1"}[120s]) * on (namespace, pod) group_left (label_clowder_run_resource) max by (namespace, pod, label_clowder_run_resource) (kube_pod_labels{customer_id="cluster-1",namespace=~"clowder-p1",label_clowder_run_resource=~"r1"})))",
+            "serviceMemory": "sum by (machine_id, label_clowder_run_resource, pod) (max by (machine_id, label_clowder_run_resource, pod, interface) (container_memory_working_set_bytes{customer_id="cluster-1",namespace=~"clowder-p1"} * on (namespace, pod) group_left (label_clowder_run_resource) max by (namespace, pod, label_clowder_run_resource) (kube_pod_labels{customer_id="cluster-1",namespace=~"clowder-p1",label_clowder_run_resource=~"r1"})))",
+            "serviceNetworkIn": "sum by (machine_id, label_clowder_run_resource, pod) (max by (machine_id, label_clowder_run_resource, pod, interface) (rate(container_network_receive_bytes_total{customer_id="cluster-1",namespace=~"clowder-p1"}[120s]) * on (namespace, pod) group_left (label_clowder_run_resource) max by (namespace, pod, label_clowder_run_resource) (kube_pod_labels{customer_id="cluster-1",namespace=~"clowder-p1",label_clowder_run_resource=~"r1"})))",
+            "serviceNetworkOut": "sum by (machine_id, label_clowder_run_resource, pod) (max by (machine_id, label_clowder_run_resource, pod, interface) (rate(container_network_transmit_bytes_total{customer_id="cluster-1",namespace=~"clowder-p1"}[120s]) * on (namespace, pod) group_left (label_clowder_run_resource) max by (namespace, pod, label_clowder_run_resource) (kube_pod_labels{customer_id="cluster-1",namespace=~"clowder-p1",label_clowder_run_resource=~"r1"})))",
+          }
+        `);
     });
 });
