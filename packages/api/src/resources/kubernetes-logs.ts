@@ -66,6 +66,8 @@ export async function kubernetesLogServices(target: Target, signal?: AbortSignal
                       {
                           name: pod.metadata.name,
                           containers: pod.spec.containers.map((container) => container.name),
+                          // A pending pod's containers have no logs to read yet.
+                          started: pod.status.phase !== undefined && pod.status.phase !== "Pending",
                       },
                   ]
                 : [],
@@ -177,9 +179,12 @@ export async function* kubernetesLogEvents(
     for (const service of selected)
         yield { type: "status", serviceId: service.id, state: "connected" };
 
-    // Nothing runs, e.g. scaled to zero: wait for pods here, since an ended stream is retried
-    // every 2s with a warning.
-    while (!signal.aborted && selected.every((service) => service.pods.length === 0)) {
+    // Nothing runs yet, e.g. scaled to zero or still pulling: wait for pods here, since an ended
+    // stream is retried every 2s with a warning.
+    while (
+        !signal.aborted &&
+        selected.every((service) => service.pods.every((pod) => !pod.started))
+    ) {
         await sleep(IDLE_POLL_MS, undefined, { signal }).catch(() => {});
 
         if (!signal.aborted) selected = chosen(await kubernetesLogServices(target, signal));
@@ -190,7 +195,9 @@ export async function* kubernetesLogEvents(
         target.client,
         target.namespace,
         selected.flatMap((service) =>
-            service.pods.map((pod) => ({ ...pod, id: pod.name, name: service.name })),
+            service.pods.flatMap((pod) =>
+                pod.started ? [{ ...pod, id: pod.name, name: service.name }] : [],
+            ),
         ),
         signal,
     );
