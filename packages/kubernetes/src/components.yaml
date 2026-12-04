@@ -1,0 +1,508 @@
+# Clowder's monitoring for this cluster: GreptimeDB stores metrics and logs, Alloy collects them on
+# every node, and kube-state-metrics reports which resource each pod belongs to. Apply it with
+#   kubectl apply -f clowder-components.yaml
+# Clowder reads GreptimeDB through the API server's service proxy, so nothing here is exposed
+# outside the cluster. Clowder fills in the password and the cluster ID; keep this file private.
+apiVersion: v1
+kind: Secret
+metadata:
+    name: greptime
+    namespace: clowder-system
+type: Opaque
+stringData:
+    password: "${GREPTIME_PASSWORD}"
+    user-provider: "static_user_provider:cmd:clowder=${GREPTIME_PASSWORD}"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+    name: greptime
+    namespace: clowder-system
+data:
+    greptimedb.toml: |
+        [storage]
+        type = "File"
+        data_home = "/greptimedb_data"
+
+        [http]
+        addr = "0.0.0.0:4000"
+
+        [logging]
+        level = "info"
+
+        # Cache defaults scale with the node's RAM; a few nodes' metrics fit far smaller.
+        [[region_engine]]
+        [region_engine.mito]
+        global_write_buffer_size = "256MB"
+        page_cache_size = "256MB"
+        sst_meta_cache_size = "64MB"
+        vector_cache_size = "64MB"
+        selector_result_cache_size = "64MB"
+        range_result_cache_size = "64MB"
+---
+apiVersion: v1
+kind: Service
+metadata:
+    name: greptime
+    namespace: clowder-system
+spec:
+    selector:
+        app.kubernetes.io/name: greptime
+    ports:
+        - name: http
+          port: 4000
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+    name: greptime
+    namespace: clowder-system
+spec:
+    serviceName: greptime
+    replicas: 1
+    selector:
+        matchLabels:
+            app.kubernetes.io/name: greptime
+    template:
+        metadata:
+            labels:
+                app.kubernetes.io/name: greptime
+        spec:
+            containers:
+                - name: greptime
+                  image: greptime/greptimedb:v1.2.1
+                  args: [standalone, start, -c, /etc/greptime/greptimedb.toml]
+                  env:
+                      - name: GREPTIMEDB_STANDALONE__USER_PROVIDER
+                        valueFrom:
+                            secretKeyRef: { name: greptime, key: user-provider }
+                      - name: GREPTIME_PASSWORD
+                        valueFrom:
+                            secretKeyRef: { name: greptime, key: password }
+                      - name: RETENTION_DAYS
+                        value: "14"
+                  ports:
+                      - name: http
+                        containerPort: 4000
+                  # Alloy writes into the `monitoring` database, which has to exist first. Setting
+                  # its TTL on every start applies a changed RETENTION_DAYS.
+                  lifecycle:
+                      postStart:
+                          exec:
+                              command:
+                                  - sh
+                                  - -c
+                                  - |
+                                      for attempt in $(seq 120); do
+                                        curl -sf -u "clowder:$GREPTIME_PASSWORD" http://127.0.0.1:4000/v1/sql \
+                                          --data-urlencode "sql=CREATE DATABASE IF NOT EXISTS monitoring WITH (ttl = '${RETENTION_DAYS}d')" &&
+                                        curl -sf -u "clowder:$GREPTIME_PASSWORD" http://127.0.0.1:4000/v1/sql \
+                                          --data-urlencode "sql=ALTER DATABASE monitoring SET 'ttl'='${RETENTION_DAYS}d'" &&
+                                        exit 0
+                                        sleep 1
+                                      done
+                                      exit 1
+                  readinessProbe:
+                      httpGet: { path: /health, port: 4000 }
+                  volumeMounts:
+                      - name: data
+                        mountPath: /greptimedb_data
+                      - name: config
+                        mountPath: /etc/greptime
+            volumes:
+                - name: config
+                  configMap: { name: greptime }
+    volumeClaimTemplates:
+        - metadata:
+              name: data
+          spec:
+              accessModes: [ReadWriteOnce]
+              resources:
+                  requests:
+                      storage: 20Gi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+    name: kube-state-metrics
+    namespace: clowder-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+    name: clowder-kube-state-metrics
+rules:
+    - apiGroups: [""]
+      resources: [pods]
+      verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+    name: clowder-kube-state-metrics
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: clowder-kube-state-metrics
+subjects:
+    - kind: ServiceAccount
+      name: kube-state-metrics
+      namespace: clowder-system
+---
+# Container metrics only name their pod. `kube_pod_labels` carries each pod's
+# `clowder.run/resource` label, which Clowder joins them on.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+    name: kube-state-metrics
+    namespace: clowder-system
+spec:
+    replicas: 1
+    selector:
+        matchLabels:
+            app.kubernetes.io/name: kube-state-metrics
+    template:
+        metadata:
+            labels:
+                app.kubernetes.io/name: kube-state-metrics
+        spec:
+            serviceAccountName: kube-state-metrics
+            containers:
+                - name: kube-state-metrics
+                  image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.20.0
+                  args:
+                      - --resources=pods
+                      - --metric-allowlist=kube_pod_labels
+                      - --metric-labels-allowlist=pods=[clowder.run/resource]
+                  ports:
+                      - name: http-metrics
+                        containerPort: 8080
+                  securityContext:
+                      runAsNonRoot: true
+                      runAsUser: 65534
+                      readOnlyRootFilesystem: true
+                      allowPrivilegeEscalation: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+    name: alloy
+    namespace: clowder-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+    name: clowder-alloy
+rules:
+    # Which pods run on its node, for their logs and kube-state-metrics.
+    - apiGroups: [""]
+      resources: [pods]
+      verbs: [get, list, watch]
+    # The kubelet's cAdvisor metrics.
+    - apiGroups: [""]
+      resources: [nodes/metrics]
+      verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+    name: clowder-alloy
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: clowder-alloy
+subjects:
+    - kind: ServiceAccount
+      name: alloy
+      namespace: clowder-system
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+    name: alloy
+    namespace: clowder-system
+data:
+    config.alloy: |
+        logging {
+          level  = "info"
+          format = "logfmt"
+        }
+
+        // Pods on this node only: every node runs its own Alloy.
+        discovery.kubernetes "pods" {
+          role = "pod"
+
+          selectors {
+            role  = "pod"
+            field = "spec.nodeName=" + sys.env("NODE_NAME")
+          }
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Host metrics
+        // ------------------------------------------------------------------------------------
+
+        prometheus.exporter.unix "host" {
+          procfs_path = "/host/proc"
+          sysfs_path  = "/host/sys"
+
+          // /proc/net resolves through /proc/self, i.e. Alloy's pod network namespace, so the
+          // collectors that read it run in host_network instead.
+          disable_collectors = ["netdev", "netstat", "sockstat", "arp", "softnet", "udp_queues"]
+        }
+
+        // Alloy isn't on the host network, so read /proc/net from host PID 1's network namespace.
+        prometheus.exporter.unix "host_network" {
+          procfs_path    = "/host/proc/1"
+          set_collectors = ["netdev", "netstat", "sockstat", "arp", "softnet", "udp_queues"]
+        }
+
+        prometheus.scrape "host" {
+          targets         = array.concat(
+            prometheus.exporter.unix.host.targets,
+            prometheus.exporter.unix.host_network.targets,
+          )
+          scrape_interval = sys.env("SCRAPE_INTERVAL")
+          forward_to      = [prometheus.remote_write.greptime.receiver]
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Container metrics, from this node's kubelet
+        // ------------------------------------------------------------------------------------
+
+        prometheus.scrape "cadvisor" {
+          targets           = [{"__address__" = sys.env("HOST_IP") + ":10250"}]
+          metrics_path      = "/metrics/cadvisor"
+          scheme            = "https"
+          bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+          scrape_interval   = sys.env("SCRAPE_INTERVAL")
+
+          // Kubelets usually serve a self-signed certificate, so it can't be verified. The
+          // request only goes to this pod's own node, and the token can only read: going
+          // through the API server's node proxy instead would need nodes/proxy, which allows
+          // exec into any pod.
+          tls_config {
+            insecure_skip_verify = true
+          }
+
+          forward_to = [prometheus.relabel.cadvisor.receiver]
+        }
+
+        // Only what Clowder charts, one series per pod: CPU and memory of the pod's own cgroup
+        // (no `container` or `name`), which holds all of its containers, and network counters,
+        // which only its sandbox (no `container`) has.
+        prometheus.relabel "cadvisor" {
+          rule {
+            source_labels = ["__name__", "pod", "container", "name"]
+            separator     = ";"
+            regex         = "container_(cpu_usage_seconds_total|memory_working_set_bytes);.+;;|container_network_(receive|transmit)_bytes_total;.+;;.*"
+            action        = "keep"
+          }
+
+          forward_to = [prometheus.remote_write.greptime.receiver]
+        }
+
+        // ------------------------------------------------------------------------------------
+        // kube-state-metrics, scraped by the Alloy on its node
+        // ------------------------------------------------------------------------------------
+
+        discovery.relabel "kube_state_metrics" {
+          targets = discovery.kubernetes.pods.targets
+
+          rule {
+            source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_label_app_kubernetes_io_name", "__meta_kubernetes_pod_container_port_name"]
+            separator     = ";"
+            regex         = "clowder-system;kube-state-metrics;http-metrics"
+            action        = "keep"
+          }
+        }
+
+        prometheus.scrape "kube_state_metrics" {
+          targets         = discovery.relabel.kube_state_metrics.output
+          scrape_interval = sys.env("SCRAPE_INTERVAL")
+          forward_to      = [prometheus.remote_write.greptime.receiver]
+        }
+
+        prometheus.remote_write "greptime" {
+          external_labels = {
+            machine_id  = sys.env("NODE_NAME"),
+            customer_id = sys.env("CUSTOMER_ID"),
+          }
+
+          endpoint {
+            url = "http://greptime.clowder-system.svc:4000/v1/prometheus/write?db=monitoring"
+
+            headers = {
+              "x-greptime-hints" = "ttl=" + sys.env("RETENTION_DAYS") + "d",
+            }
+
+            basic_auth {
+              username = "clowder"
+              password = sys.env("GREPTIME_PASSWORD")
+            }
+          }
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Pod logs, read from this node's /var/log/pods
+        // ------------------------------------------------------------------------------------
+
+        discovery.relabel "pod_logs" {
+          targets = discovery.kubernetes.pods.targets
+
+          // Only what Clowder deployed; other workloads' logs aren't its to keep.
+          rule {
+            source_labels = ["__meta_kubernetes_pod_label_clowder_run_resource"]
+            regex         = ".+"
+            action        = "keep"
+          }
+
+          // One target per container, not per port.
+          rule {
+            source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+            separator     = "/"
+            target_label  = "__path__"
+            replacement   = "/var/log/pods/*$1/*.log"
+          }
+
+          rule {
+            source_labels = ["__meta_kubernetes_namespace"]
+            target_label  = "namespace"
+          }
+
+          rule {
+            source_labels = ["__meta_kubernetes_pod_name"]
+            target_label  = "pod"
+          }
+
+          rule {
+            source_labels = ["__meta_kubernetes_pod_container_name"]
+            target_label  = "container"
+          }
+
+          rule {
+            source_labels = ["__meta_kubernetes_pod_label_clowder_run_resource"]
+            target_label  = "clowder_resource"
+          }
+        }
+
+        local.file_match "pod_logs" {
+          path_targets = discovery.relabel.pod_logs.output
+        }
+
+        loki.source.file "pod_logs" {
+          targets    = local.file_match.pod_logs.targets
+          forward_to = [loki.process.pod_logs.receiver]
+        }
+
+        loki.process "pod_logs" {
+          stage.cri {}
+
+          // stage.cri joins a long line's 16 KiB chunks back together, but stored-log search
+          // reads at most 32 KiB per line, so keep a line the size Docker gives Uncloud.
+          stage.truncate {
+            rule {
+              limit  = "16KiB"
+              suffix = "…"
+            }
+          }
+
+          // The file path is per container restart; pod and container already name it.
+          stage.label_drop {
+            values = ["filename"]
+          }
+
+          forward_to = [loki.write.greptime.receiver]
+        }
+
+        loki.write "greptime" {
+          external_labels = {
+            machine_id  = sys.env("NODE_NAME"),
+            customer_id = sys.env("CUSTOMER_ID"),
+          }
+
+          endpoint {
+            url = "http://greptime.clowder-system.svc:4000/v1/loki/api/v1/push"
+
+            headers = {
+              "X-Greptime-DB-Name"        = "monitoring",
+              "X-Greptime-Log-Table-Name" = "docker_logs",
+              "x-greptime-hints"          = "ttl=" + sys.env("RETENTION_DAYS") + "d",
+            }
+
+            basic_auth {
+              username = "clowder"
+              password = sys.env("GREPTIME_PASSWORD")
+            }
+          }
+        }
+---
+# Clowder checks that this DaemonSet exists before it shows metrics and stored logs.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+    name: alloy
+    namespace: clowder-system
+spec:
+    selector:
+        matchLabels:
+            app.kubernetes.io/name: alloy
+    template:
+        metadata:
+            labels:
+                app.kubernetes.io/name: alloy
+        spec:
+            serviceAccountName: alloy
+            # Every node, control plane included.
+            tolerations:
+                - operator: Exists
+            containers:
+                - name: alloy
+                  image: grafana/alloy:v1.19.2
+                  args:
+                      - run
+                      - --server.http.listen-addr=127.0.0.1:12345
+                      - --storage.path=/var/lib/alloy/data
+                      - /etc/alloy/config.alloy
+                  env:
+                      - name: NODE_NAME
+                        valueFrom:
+                            fieldRef: { fieldPath: spec.nodeName }
+                      - name: HOST_IP
+                        valueFrom:
+                            fieldRef: { fieldPath: status.hostIP }
+                      - name: CUSTOMER_ID
+                        value: "${CUSTOMER_ID}"
+                      - name: GREPTIME_PASSWORD
+                        valueFrom:
+                            secretKeyRef: { name: greptime, key: password }
+                      - name: RETENTION_DAYS
+                        value: "14"
+                      - name: SCRAPE_INTERVAL
+                        value: "30s"
+                  volumeMounts:
+                      - name: config
+                        mountPath: /etc/alloy
+                      - name: data
+                        mountPath: /var/lib/alloy/data
+                      - name: pod-logs
+                        mountPath: /var/log/pods
+                        readOnly: true
+                      - name: proc
+                        mountPath: /host/proc
+                        readOnly: true
+                      - name: sys
+                        mountPath: /host/sys
+                        readOnly: true
+            volumes:
+                - name: config
+                  configMap: { name: alloy }
+                # Read positions survive restarts, so lines aren't sent twice.
+                - name: data
+                  hostPath: { path: /var/lib/clowder-alloy, type: DirectoryOrCreate }
+                - name: pod-logs
+                  hostPath: { path: /var/log/pods }
+                - name: proc
+                  hostPath: { path: /proc }
+                - name: sys
+                  hostPath: { path: /sys }

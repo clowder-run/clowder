@@ -1,9 +1,26 @@
 import { appSecret } from "@clowder/config/env";
 import { ORPCError } from "@orpc/server";
 import { currentWindow, swr } from "@clowder/cache";
-import { clusterMonitoring, clusters, projects, resources } from "@clowder/db/schema/index";
+import type { Database } from "@clowder/db";
+import { kubernetesCredentials } from "@clowder/db/clusters";
+import {
+    clusterMonitoring,
+    clusters,
+    kubernetesClusters,
+    projects,
+    resources,
+} from "@clowder/db/schema/index";
+import { kubernetesClient, type KubernetesClient } from "@clowder/kubernetes/client";
+import { projectNamespace, RESOURCE_LABEL } from "@clowder/kubernetes/manifests";
+import { greptimeProxy } from "@clowder/kubernetes/monitoring";
+import { resourcePods, type Pod } from "@clowder/kubernetes/pods";
 import { unwrap, type UcClient } from "@clowder/uncloud";
-import { monitoringRequest, sql as greptimeSql } from "@clowder/uncloud/greptime";
+import {
+    monitoringRequest,
+    sidecarTransport,
+    sql as greptimeSql,
+    type GreptimeTransport,
+} from "@clowder/uncloud/greptime";
 import {
     ALLOY_SERVICE,
     GREPTIME_SERVICE,
@@ -11,9 +28,9 @@ import {
 } from "@clowder/uncloud/monitoring-compose";
 import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { scrapeIntervalOf } from "@clowder/uncloud/scrape-interval";
-import { and, asc, eq, getTableColumns, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray, isNull, sql } from "drizzle-orm";
 import * as v from "valibot";
-import { organizationProcedure, uncloudClient } from "../..";
+import { capabilityMissing, organizationProcedure, uncloudClient, uncloudOnly } from "../..";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { pinnedVolumeName } from "@clowder/uncloud/compose-volumes";
 import {
@@ -34,6 +51,7 @@ import {
     metricNames,
     metricQueries,
     metricWindow,
+    kubernetesLabels,
     resumeAt,
     withLatest,
     type MetricWindow,
@@ -46,6 +64,8 @@ import {
     postgresMetricTables,
     rangePresets,
     serviceHosts,
+    uncloudLabels,
+    type SeriesLabels,
     serviceIdPattern,
     type DnsMetricName,
     type HttpMetricName,
@@ -120,6 +140,13 @@ const serviceIdsInput = v.optional(
 /** `interval` is the cluster's scrape interval in seconds, which every time grid and rate() window follows. */
 type MonitoringCluster = { id: string; password: string; interval: number };
 
+/** How procedures reach a monitored cluster: its monitoring database, and its sidecar or API server. */
+type MonitoringTarget = {
+    greptime: GreptimeTransport;
+    uc: UcClient | null;
+    kubernetes: KubernetesClient | null;
+};
+
 function ucServices(cluster: MonitoringCluster, uc: UcClient) {
     return swr(`uc-services:${cluster.id}`, currentWindow(), () =>
         unwrap(uc.GET("/api/v1/services", { signal: AbortSignal.timeout(30_000) })).catch(() => {
@@ -134,14 +161,14 @@ function monitoringPassword(cluster: MonitoringCluster) {
 
 function queryText(
     cluster: MonitoringCluster,
-    uc: UcClient,
+    greptime: GreptimeTransport,
     query: string,
     start: number,
     end: number,
     step: number,
 ) {
     return monitoringRequest(
-        uc,
+        greptime,
         monitoringPassword(cluster),
         `/v1/prometheus/api/v1/query_range?db=${MONITORING_DATABASE}`,
         new URLSearchParams({
@@ -156,17 +183,19 @@ function queryText(
 
 async function queryRange(
     cluster: MonitoringCluster,
-    uc: UcClient,
+    greptime: GreptimeTransport,
     query: string,
     start: number,
     end: number,
     step: number,
+    labels = uncloudLabels,
 ): Promise<PackedMetricSeries[]> {
     return parseMetricSeries(
-        await queryText(cluster, uc, query, start, end, step),
+        await queryText(cluster, greptime, query, start, end, step),
         start,
         end,
         step,
+        labels,
     );
 }
 
@@ -194,14 +223,14 @@ async function gridWithLatest(
  */
 function collecting(
     cluster: MonitoringCluster,
-    uc: UcClient,
+    greptime: GreptimeTransport,
     kind: string,
     tables: readonly string[],
 ) {
     return swr(`${kind}-tables:${cluster.id}`, Math.floor(Date.now() / 300_000), async () => {
         // Table names are constants from this codebase, never user input.
         const rows = await greptimeSql(
-            uc,
+            greptime,
             monitoringPassword(cluster),
             `SELECT table_name FROM information_schema.tables WHERE table_schema = '${MONITORING_DATABASE}' AND table_name IN (${tables.map((table) => `'${table}'`).join(", ")})`,
             AbortSignal.timeout(30_000),
@@ -280,7 +309,7 @@ function pinnedName(resource: { spec: string | null; draftSpec: string | null },
 
 async function volumeMetric(
     cluster: MonitoringCluster,
-    uc: UcClient,
+    greptime: GreptimeTransport,
     name: VolumeMetricName,
     range: ObservabilityRange,
     points: ChartPoints,
@@ -300,7 +329,7 @@ async function volumeMetric(
                 // The size table appears once a sidecar that reports volume sizes has been scraped.
                 if (
                     name === "volumeSize" &&
-                    !(await collecting(cluster, uc, "volume", ["clowder_volume_size_bytes"]))
+                    !(await collecting(cluster, greptime, "volume", ["clowder_volume_size_bytes"]))
                 )
                     return { start, end, step, series: [], status: "not-collecting" as const };
 
@@ -319,7 +348,7 @@ async function volumeMetric(
                     end,
                     step,
                     series: await gridWithLatest(window, start, (first, last) =>
-                        queryRange(cluster, uc, query, first, last, step),
+                        queryRange(cluster, greptime, query, first, last, step),
                     ),
                     status: "ok" as const,
                 };
@@ -340,7 +369,7 @@ function isMysqlMetric(name: ObservabilityMetricName): name is MysqlMetricName {
 
 async function databaseMetric(
     cluster: MonitoringCluster,
-    uc: UcClient,
+    greptime: GreptimeTransport,
     name: PostgresMetricName | MysqlMetricName,
     range: ObservabilityRange,
     points: ChartPoints,
@@ -357,7 +386,7 @@ async function databaseMetric(
             try {
                 const tables = engine === "postgres" ? postgresMetricTables : mysqlMetricTables;
 
-                if (!(await collecting(cluster, uc, engine, tables)))
+                if (!(await collecting(cluster, greptime, engine, tables)))
                     return { start, end, step, series: [], status: "not-collecting" as const };
 
                 const query = isPostgresMetric(name)
@@ -369,7 +398,7 @@ async function databaseMetric(
                     end,
                     step,
                     series: await gridWithLatest(window, start, (first, last) =>
-                        queryRange(cluster, uc, query, first, last, step),
+                        queryRange(cluster, greptime, query, first, last, step),
                     ),
                     status: "ok" as const,
                 };
@@ -380,10 +409,19 @@ async function databaseMetric(
     );
 }
 
-/** Each service's ingress hostnames. No service filter means the whole cluster. */
-async function serviceHostMap(cluster: MonitoringCluster, uc: UcClient, serviceIds: string[]) {
-    const services = await ucServices(cluster, uc);
+/**
+ * Each service's ingress hostnames. No service filter means the whole cluster. Kubernetes has no
+ * Caddy, so its services have none.
+ */
+async function serviceHostMap(
+    cluster: MonitoringCluster,
+    uc: UcClient | null,
+    serviceIds: string[],
+) {
     const hosts = new Map<string, string[]>();
+
+    if (!uc) return hosts;
+    const services = await ucServices(cluster, uc);
 
     for (const service of services.items)
         if (!serviceIds.length || serviceIds.includes(service.id))
@@ -406,16 +444,16 @@ async function serviceHostMap(cluster: MonitoringCluster, uc: UcClient, serviceI
  * The selected services' hostnames, and whether Caddy's tables exist yet (null when GreptimeDB
  * could not be asked). Both are cached; on a miss they are two sidecar round-trips, run together.
  */
-function recordedHosts(cluster: MonitoringCluster, uc: UcClient, serviceIds: string[]) {
+function recordedHosts(cluster: MonitoringCluster, target: MonitoringTarget, serviceIds: string[]) {
     return Promise.all([
-        serviceHostMap(cluster, uc, serviceIds),
-        collecting(cluster, uc, "http", caddyMetricTables).catch(() => null),
+        serviceHostMap(cluster, target.uc, serviceIds),
+        collecting(cluster, target.greptime, "http", caddyMetricTables).catch(() => null),
     ]);
 }
 
 async function httpMetric(
     cluster: MonitoringCluster,
-    uc: UcClient,
+    target: MonitoringTarget,
     name: HttpMetricName,
     range: ObservabilityRange,
     points: ChartPoints,
@@ -426,7 +464,7 @@ async function httpMetric(
     const { step } = window;
     const from = resumeAt(window, after);
     const shown = { start: window.start, end: window.latest, step };
-    const [hosts, recorded] = await recordedHosts(cluster, uc, serviceIds);
+    const [hosts, recorded] = await recordedHosts(cluster, target, serviceIds);
     const queries = httpQueries(cluster.id, step, cluster.interval, hosts);
 
     if (!queries) return { ...shown, series: [], status: "no-routes" };
@@ -453,7 +491,7 @@ async function httpMetric(
                         return gridWithLatest(window, from, async (first, last) => {
                             const text = await queryText(
                                 cluster,
-                                uc,
+                                target.greptime,
                                 query.query,
                                 first,
                                 last,
@@ -478,13 +516,13 @@ async function httpMetric(
 /** Who sent the requests over the range. Every other HTTP figure is worked out in the browser. */
 async function httpSummary(
     cluster: MonitoringCluster,
-    uc: UcClient,
+    target: MonitoringTarget,
     range: ObservabilityRange,
     serviceIds: string[],
 ): Promise<HttpSummary> {
     // Totals are read at the newest scrape, not the step grid, so they include the latest requests.
     const { latest, duration } = metricWindow(range, cluster.interval);
-    const [hosts, recorded] = await recordedHosts(cluster, uc, serviceIds);
+    const [hosts, recorded] = await recordedHosts(cluster, target, serviceIds);
     const query = visitorsQuery(cluster.id, duration, hosts);
 
     if (!query) return { status: "no-routes", visitors: null };
@@ -498,10 +536,12 @@ async function httpSummary(
         latest,
         async () => {
             try {
-                if (!(await collecting(cluster, uc, "visitors", [visitorRequests])))
+                if (!(await collecting(cluster, target.greptime, "visitors", [visitorRequests])))
                     return { status: "ok" as const, visitors: null };
 
-                const series = parseTotals(await queryText(cluster, uc, query, latest, latest, 15));
+                const series = parseTotals(
+                    await queryText(cluster, target.greptime, query, latest, latest, 15),
+                );
 
                 return {
                     status: "ok" as const,
@@ -523,6 +563,7 @@ const monitoringMiddleware = organizationProcedure.middleware(
         const [cluster] = await db
             .select({
                 id: clusters.id,
+                kind: clusters.kind,
                 sidecarUrl: clusters.sidecarUrl,
                 sidecarToken: clusters.sidecarToken,
                 sidecarCertificate: clusters.sidecarCertificate,
@@ -531,9 +572,12 @@ const monitoringMiddleware = organizationProcedure.middleware(
                 password: clusterMonitoring.encryptedPassword,
                 monitoringResource: clusterMonitoring.resourceId,
                 monitoringProject: clusterMonitoring.projectId,
+                capabilities: kubernetesClusters.capabilities,
+                kubernetesPassword: kubernetesClusters.monitoringPassword,
             })
             .from(clusters)
             .leftJoin(clusterMonitoring, eq(clusterMonitoring.clusterId, clusters.id))
+            .leftJoin(kubernetesClusters, eq(kubernetesClusters.clusterId, clusters.id))
             .where(
                 and(eq(clusters.id, input.clusterId), eq(clusters.organizationId, organizationId)),
             )
@@ -541,23 +585,144 @@ const monitoringMiddleware = organizationProcedure.middleware(
 
         if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
 
+        // Its components YAML scrapes at the default interval.
+        const interval = scrapeIntervalOf(cluster.configuration);
+
+        if (cluster.kind === "kubernetes") {
+            capabilityMissing(cluster.capabilities, "observability");
+
+            const credentials = await kubernetesCredentials(db, cluster.id);
+
+            if (!credentials || !cluster.kubernetesPassword)
+                throw new ORPCError("PRECONDITION_FAILED", {
+                    message: "Install monitoring from the cluster's page to collect metrics.",
+                });
+
+            const kubernetes = kubernetesClient(credentials);
+
+            const target: MonitoringTarget = {
+                greptime: greptimeProxy(kubernetes),
+                uc: null,
+                kubernetes,
+            };
+
+            return next({
+                context: {
+                    cluster: { ...cluster, password: cluster.kubernetesPassword, interval },
+                    target,
+                },
+            });
+        }
+
         if (!cluster.initializedAt || !cluster.password)
             throw new ORPCError("PRECONDITION_FAILED", {
                 message: "Initialize monitoring to collect metrics.",
             });
 
+        const uc = uncloudClient(cluster);
+        const target: MonitoringTarget = { greptime: sidecarTransport(uc), uc, kubernetes: null };
+
         return next({
-            context: {
-                cluster: {
-                    ...cluster,
-                    password: cluster.password,
-                    interval: scrapeIntervalOf(cluster.configuration),
-                },
-                uc: uncloudClient(cluster),
-            },
+            context: { cluster: { ...cluster, password: cluster.password, interval }, target },
         });
     },
 );
+
+/** Uncloud's sidecar for procedures only Uncloud clusters have the data for. */
+function sidecarOf(target: MonitoringTarget) {
+    if (!target.uc) throw uncloudOnly();
+
+    return target.uc;
+}
+
+/**
+ * How a Kubernetes cluster's series are labelled when they're scoped to `serviceIds`, its
+ * resources: by the namespaces of their projects. No IDs means every project on the cluster.
+ */
+async function seriesLabels(
+    db: Database,
+    cluster: MonitoringCluster,
+    target: MonitoringTarget,
+    serviceIds: string[],
+): Promise<SeriesLabels> {
+    if (!target.kubernetes) return uncloudLabels;
+
+    const rows = await db
+        .selectDistinct({ projectId: projects.id })
+        .from(projects)
+        .innerJoin(resources, eq(resources.projectId, projects.id))
+        .where(
+            and(
+                eq(projects.clusterId, cluster.id),
+                serviceIds.length ? inArray(resources.id, serviceIds) : undefined,
+            ),
+        );
+
+    return kubernetesLabels(rows.map((row) => projectNamespace(row.projectId)));
+}
+
+/** A pod as a container of its resource's service. */
+function podContainer(pod: Pod): ObservabilityContainer {
+    const statuses = pod.status.containerStatuses;
+    const node = pod.spec.nodeName ?? "";
+    const running = pod.status.phase === "Running";
+
+    return {
+        id: pod.metadata.name,
+        name: pod.metadata.name,
+        image: pod.spec.containers[0]?.image ?? "",
+        machineId: node,
+        machineName: node,
+        running,
+        state: pod.status.phase?.toLowerCase() ?? "unknown",
+        health: running && statuses.every((status) => status.ready) ? "healthy" : null,
+        restarts: statuses.reduce((sum, status) => sum + (status.restartCount ?? 0), 0),
+        oomKilled: statuses.some((status) => status.lastState?.terminated?.reason === "OOMKilled"),
+        startedAt: pod.status.startTime ?? null,
+        // shortcut: limits aren't read, so usage is measured against the node; parse them when it matters.
+        memoryLimit: null,
+        cpuLimit: null,
+    };
+}
+
+/** On Kubernetes, each manifests resource is a service and its pods are its containers. */
+async function kubernetesServices(
+    db: Database,
+    cluster: MonitoringCluster,
+    kubernetes: KubernetesClient,
+): Promise<ObservabilityService[]> {
+    const rows = await db
+        .select({ id: resources.id, name: resources.name, projectId: resources.projectId })
+        .from(resources)
+        .innerJoin(projects, eq(projects.id, resources.projectId))
+        .where(and(eq(projects.clusterId, cluster.id), eq(resources.type, "manifests")))
+        .orderBy(asc(resources.name));
+
+    const projectIds = [...new Set(rows.map((row) => row.projectId))];
+
+    const pods = (
+        await Promise.all(
+            projectIds.map((projectId) =>
+                resourcePods(
+                    kubernetes,
+                    projectNamespace(projectId),
+                    rows.flatMap((row) => (row.projectId === projectId ? [row.id] : [])),
+                    AbortSignal.timeout(30_000),
+                ),
+            ),
+        )
+    ).flat();
+
+    return rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        resource: { projectId: row.projectId, resourceId: row.id },
+        containers: pods
+            .filter((pod) => pod.metadata.labels?.[RESOURCE_LABEL] === row.id)
+            .map(podContainer)
+            .sort((a, b) => a.name.localeCompare(b.name)),
+    }));
+}
 
 export const observabilityRouter = {
     listObservableClusters: organizationProcedure.handler(
@@ -590,10 +755,12 @@ export const observabilityRouter = {
     getObservabilityMachines: organizationProcedure
         .input(clusterInput)
         .use(monitoringMiddleware)
-        .handler(({ context: { cluster, uc } }) =>
+        .handler(({ context: { cluster, target } }) =>
             swr(`machines:${cluster.id}`, currentWindow(), async () => {
                 const machines = await unwrap(
-                    uc.GET("/api/v1/machines", { signal: AbortSignal.timeout(30_000) }),
+                    sidecarOf(target).GET("/api/v1/machines", {
+                        signal: AbortSignal.timeout(30_000),
+                    }),
                 ).catch(() => {
                     throw unreachable();
                 });
@@ -604,13 +771,18 @@ export const observabilityRouter = {
     getObservabilityServices: organizationProcedure
         .input(clusterInput)
         .use(monitoringMiddleware)
-        .handler(({ context: { db, cluster, uc } }) =>
+        .handler(({ context: { db, cluster, target } }) =>
             swr(
                 `services:${cluster.id}`,
                 currentWindow(),
                 async (): Promise<ObservabilityService[]> => {
+                    if (target.kubernetes)
+                        return kubernetesServices(db, cluster, target.kubernetes).catch(() => {
+                            throw unreachable();
+                        });
+
                     const [services, resourceList] = await Promise.all([
-                        ucServices(cluster, uc),
+                        ucServices(cluster, sidecarOf(target)),
                         db
                             .select(getTableColumns(resources))
                             .from(resources)
@@ -681,16 +853,16 @@ export const observabilityRouter = {
             }),
         )
         .use(monitoringMiddleware)
-        .handler(({ context: { cluster, uc }, input: { range, serviceIds } }) =>
-            httpSummary(cluster, uc, range, serviceIds ?? []),
+        .handler(({ context: { cluster, target }, input: { range, serviceIds } }) =>
+            httpSummary(cluster, target, range, serviceIds ?? []),
         ),
     // Each service's ingress hostnames, so the browser can sum the raw host series per service.
     getHttpRoutes: organizationProcedure
         .input(clusterInput)
         .use(monitoringMiddleware)
-        .handler(async ({ context: { cluster, uc } }) => {
+        .handler(async ({ context: { cluster, target } }) => {
             try {
-                const hosts = await serviceHostMap(cluster, uc, []);
+                const hosts = await serviceHostMap(cluster, target.uc, []);
 
                 return [...hosts].flatMap(([serviceId, names]) =>
                     names.length ? [{ serviceId, hosts: names }] : [],
@@ -736,11 +908,19 @@ export const observabilityRouter = {
         .use(monitoringMiddleware)
         .handler(
             async ({
-                context: { db, cluster, uc },
+                context: { db, cluster, target },
                 input: { name, range, points, serviceIds, volume, after },
             }): Promise<MetricResponse> => {
                 if (isHttpMetric(name))
-                    return httpMetric(cluster, uc, name, range, points, serviceIds ?? [], after);
+                    return httpMetric(
+                        cluster,
+                        target,
+                        name,
+                        range,
+                        points,
+                        serviceIds ?? [],
+                        after,
+                    );
 
                 if (isVolumeMetric(name)) {
                     if (!volume)
@@ -767,9 +947,12 @@ export const observabilityRouter = {
                     if (!resource)
                         throw new ORPCError("NOT_FOUND", { message: "Resource not found." });
 
+                    // Volume sizes come from the sidecar.
+                    if (!target.uc) throw uncloudOnly();
+
                     return volumeMetric(
                         cluster,
-                        uc,
+                        target.greptime,
                         name,
                         range,
                         points,
@@ -787,7 +970,14 @@ export const observabilityRouter = {
                             message: "Database metrics need the services to scope them to.",
                         });
 
-                    return databaseMetric(cluster, uc, name, range, points, serviceIds);
+                    return databaseMetric(
+                        cluster,
+                        target.greptime,
+                        name,
+                        range,
+                        points,
+                        serviceIds,
+                    );
                 }
 
                 const window = metricWindow(range, cluster.interval, points);
@@ -803,8 +993,21 @@ export const observabilityRouter = {
                     window.latest,
                     async () => {
                         try {
+                            const labels = await seriesLabels(
+                                db,
+                                cluster,
+                                target,
+                                serviceIds ?? [],
+                            );
+
                             const query = {
-                                ...metricQueries(cluster.id, step, cluster.interval, serviceIds),
+                                ...metricQueries(
+                                    cluster.id,
+                                    step,
+                                    cluster.interval,
+                                    serviceIds,
+                                    labels,
+                                ),
                                 ...dnsMetricQueries(cluster.id, step, cluster.interval),
                             }[name];
 
@@ -813,7 +1016,15 @@ export const observabilityRouter = {
                                 end,
                                 step,
                                 series: await gridWithLatest(window, from, (first, last) =>
-                                    queryRange(cluster, uc, query, first, last, step),
+                                    queryRange(
+                                        cluster,
+                                        target.greptime,
+                                        query,
+                                        first,
+                                        last,
+                                        step,
+                                        labels,
+                                    ),
                                 ),
                                 status: "ok" as const,
                             };

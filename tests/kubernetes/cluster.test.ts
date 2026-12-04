@@ -15,7 +15,7 @@ import { resolve } from "node:path";
 import { DeploymentError, type DeploymentAttempt } from "@clowder/db/deployments";
 import { K3sContainer, type StartedK3sContainer } from "@testcontainers/k3s";
 import YAML from "yaml";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { checkCluster } from "../../packages/kubernetes/src/check";
 import {
     KubernetesApiError,
@@ -227,6 +227,7 @@ describe("cluster check", () => {
             "get pods/exec",
             "create pods/exec",
             "list storage.k8s.io/storageclasses",
+            "create services/proxy",
         ]);
         expect(check.capabilities).toMatchObject({ exec: false, volumes: false });
     });
@@ -1757,4 +1758,175 @@ spec:
         expect(await restartedAt()).toBe(stamp);
         expect(await running()).toEqual(after);
     }, 600_000);
+
+    it("keeps a resource's logs and charts its pods once monitoring is installed", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const clusterId = cluster!.id;
+
+        // Nothing to read from until the components run.
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "observed", clusterId },
+            { context },
+        );
+
+        const projectId = project.id!;
+
+        await expect(
+            call(clusterRouter.getObservabilityServices, { clusterId }, { context }),
+        ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+        const components = await call(
+            clusterRouter.getMonitoringComponents,
+            { clusterId },
+            { context },
+        );
+
+        // Rendered once: opening the dialog again shows the same password.
+        expect(await call(clusterRouter.getMonitoringComponents, { clusterId }, { context })).toBe(
+            components,
+        );
+        expect(components).toContain(`value: "${clusterId}"`);
+        expect(components).not.toContain("${GREPTIME_PASSWORD}");
+
+        await k3s.copyContentToContainer([{ content: components, target: "/tmp/components.yaml" }]);
+        await kubectl("apply", "-f", "/tmp/components.yaml");
+
+        for (const workload of [
+            "statefulset/greptime",
+            "deployment/kube-state-metrics",
+            "daemonset/alloy",
+        ])
+            await kubectl("-n", "clowder-system", "rollout", "status", workload, "--timeout=300s");
+
+        // The cluster's page checks again, which turns the feature on.
+        const overview = await call(clusterRouter.getCluster, { clusterId }, { context });
+
+        expect(overview.kubernetes?.capabilities.observability).toBe(true);
+
+        const resource = await call(
+            resourcesRouter.createResource,
+            { projectId, name: "web", type: "manifests", manifests: busybox("web") },
+            { context },
+        );
+
+        const resourceId = resource!.id;
+        const { id } = await call(resourcesRouter.deploy, { projectId, resourceId }, { context });
+
+        await deployResource(db, id, AbortSignal.timeout(150_000));
+
+        const scope = { projectId, resourceId };
+
+        const { services, historyAvailable } = await call(resourcesRouter.listLogServices, scope, {
+            context,
+        });
+
+        expect(historyAvailable).toBe(true);
+
+        const now = Date.now();
+
+        const search = {
+            ...scope,
+            serviceIds: services.map((service) => service.id),
+            start: new Date(now - 600_000).toISOString(),
+            end: new Date(now + 600_000).toISOString(),
+            query: "hello from",
+        };
+
+        // Alloy ships lines within seconds; the API server proxies the query to GreptimeDB.
+        await vi.waitFor(
+            async () => {
+                const { logs } = await call(resourcesRouter.searchLogs, search, { context });
+
+                expect(logs).toEqual([
+                    expect.objectContaining({
+                        message: "hello from clowder",
+                        serviceName: "web",
+                        container: "main",
+                        stream: "stdout",
+                    }),
+                ]);
+            },
+            { timeout: 120_000, interval: 3_000 },
+        );
+
+        const observed = await call(
+            clusterRouter.getObservabilityServices,
+            { clusterId },
+            { context },
+        );
+
+        expect(observed).toContainEqual(
+            expect.objectContaining({
+                id: resourceId,
+                resource: { projectId, resourceId },
+                containers: [expect.objectContaining({ name: expect.stringMatching(/^web-/u) })],
+            }),
+        );
+
+        // A rate needs two scrapes, 30s apart.
+        await vi.waitFor(
+            async () => {
+                const { series } = await call(
+                    clusterRouter.getObservabilityMetric,
+                    { clusterId, name: "serviceCpu", range: "1h", serviceIds: [resourceId] },
+                    { context },
+                );
+
+                expect(series).toContainEqual(
+                    expect.objectContaining({
+                        serviceId: resourceId,
+                        container: expect.stringMatching(/^web-/u),
+                        values: expect.arrayContaining([expect.any(Number)]),
+                    }),
+                );
+            },
+            { timeout: 180_000, interval: 5_000 },
+        );
+
+        // Log services are workloads, not pods: stopped, `web` still finds the lines it kept.
+        expect(search.serviceIds).toEqual(["web"]);
+        await call(
+            resourcesRouter.setRunning,
+            { clusterId, projectId, resourceId, running: false },
+            { context },
+        );
+        await vi.waitFor(
+            async () =>
+                expect(
+                    await kubectl("-n", projectNamespace(projectId), "get", "pods", "-o", "name"),
+                ).toBe(""),
+            { timeout: 60_000, interval: 1_000 },
+        );
+        expect((await call(resourcesRouter.listLogServices, scope, { context })).services).toEqual([
+            { id: "web", name: "web" },
+        ]);
+        expect((await call(resourcesRouter.searchLogs, search, { context })).logs).toHaveLength(1);
+
+        // Live logs opened while nothing runs follow the pod that starts later.
+        const live = await call(
+            resourcesRouter.streamLogs,
+            { ...scope, serviceNames: ["web"] },
+            { context },
+        );
+
+        await live.next();
+        await call(
+            resourcesRouter.setRunning,
+            { clusterId, projectId, resourceId, running: true },
+            { context },
+        );
+
+        for await (const event of live)
+            if (
+                event.type === "logs" &&
+                event.logs.some((log) => log.message === "hello from clowder")
+            )
+                break;
+    }, 900_000);
 });

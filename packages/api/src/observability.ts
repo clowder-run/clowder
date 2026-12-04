@@ -486,19 +486,43 @@ export const excludedFilesystemTypes =
 /** Boot partitions aren't application storage. Keep root and data mounts regardless of device name. */
 export const excludedFilesystemMounts = "^/boot($|/.*)";
 
+/**
+ * What a cluster kind's container series are labelled with. On Uncloud, cAdvisor carries the
+ * service ID itself. On Kubernetes a service is a resource: series name only their pod, and
+ * kube-state-metrics' `kube_pod_labels` gives each pod's `clowder.run/resource` label.
+ */
+export type SeriesLabels = {
+    /** The service ID every series is grouped by. */
+    service: string;
+    /** Tells a service's containers apart: Docker's container name, or the pod. */
+    container: string;
+    /** Kubernetes: the project namespaces the services run in, which the join is limited to. */
+    namespaces?: string[];
+};
+
+export const uncloudLabels: SeriesLabels = {
+    service: "container_label_uncloud_service_id",
+    container: "name",
+};
+
+export function kubernetesLabels(namespaces: string[]): SeriesLabels {
+    return { service: "label_clowder_run_resource", container: "pod", namespaces };
+}
+
 export function metricQueries(
     clusterId: string,
     step: number,
     /** Seconds between scrapes on this cluster; rate() windows span at least four. */
     interval: number,
     serviceIds: string[] = [],
+    labels = uncloudLabels,
 ): Record<MetricName, string> {
     // IDs are validated at the procedure boundary; JSON quoting also escapes PromQL strings.
     const scope = `customer_id=${JSON.stringify(clusterId)}`;
 
     const services = serviceIds.length
-        ? `container_label_uncloud_service_id=~${JSON.stringify(serviceIds.join("|"))}`
-        : 'container_label_uncloud_service_id!=""';
+        ? `${labels.service}=~${JSON.stringify(serviceIds.join("|"))}`
+        : `${labels.service}!=""`;
 
     const window = `${Math.max(4 * interval, step * 2)}s`;
     const host = (metric: string, extra = "") => `${metric}{${scope}${extra}}`;
@@ -508,20 +532,37 @@ export function metricQueries(
 
     const gauge = (metric: string, extra = "") => `max by (machine_id) (${host(metric, extra)})`;
 
+    // `metric`'s series per container, with the service label, counters as rates.
+    const containers = (metric: string, counter: boolean) => {
+        const value = (selector: string) => (counter ? `rate(${selector}[${window}])` : selector);
+
+        if (!labels.namespaces) return value(host(metric, `,${services}`));
+
+        // A pod's resource comes from kube_pod_labels. The namespace is Clowder's, the label the
+        // user's manifests', so both have to match. GreptimeDB labels a join's result with the
+        // right side's labels, so that side is aggregated down to the ones the join needs.
+        const namespaces = `namespace=~${JSON.stringify(labels.namespaces.join("|"))}`;
+
+        return `${value(host(metric, `,${namespaces}`))} * on (namespace, pod) group_left (${labels.service}) max by (namespace, pod, ${labels.service}) (kube_pod_labels{${scope},${namespaces},${services}})`;
+    };
+
     // Per container (cAdvisor's `name` label); service totals are summed client-side.
     // `max` first keeps one copy of each series when two collectors report the same container
     // (they differ only in labels like `instance`); `interface` stays so per-NIC traffic still sums.
     const service = (metric: string, counter = false) => {
-        const selector = host(metric, `,${services}`);
-        const value = counter ? `rate(${selector}[${window}])` : selector;
-        const container = "machine_id, container_label_uncloud_service_id, name";
+        const container = `machine_id, ${labels.service}, ${labels.container}`;
 
-        return `sum by (${container}) (max by (${container}, interface) (${value}))`;
+        return `sum by (${container}) (max by (${container}, interface) (${containers(metric, counter)}))`;
     };
 
     // Exclude guest modes (already included in user/nice) and virtual host interfaces to avoid double counting.
     // `uncloud` is the WireGuard mesh, whose traffic is already counted on the physical NIC.
-    const interfaces = ',device!~"lo|veth.*|docker.*|br-.*|virbr.*|uncloud|uc.*|wg.*"';
+    // On Kubernetes, CNI bridges, overlays and tunnels carry pod traffic the node's NIC counts too.
+    const cni = labels.namespaces
+        ? "|cni.*|flannel.*|cali.*|cilium.*|lxc.*|tunl.*|vxlan.*|weave.*|kube-.*|nodelocaldns"
+        : "";
+
+    const interfaces = `,device!~"lo|veth.*|docker.*|br-.*|virbr.*|uncloud|uc.*|wg.*${cni}"`;
     const disks = ',device!~"loop.*|ram.*|dm-.*"';
 
     const filesystem = (metric: string) =>
@@ -718,18 +759,7 @@ const matrix = v.object({
         resultType: v.literal("matrix"),
         result: v.array(
             v.object({
-                metric: v.object({
-                    machine_id: v.optional(v.string()),
-                    container_label_uncloud_service_id: v.optional(v.string()),
-                    name: v.optional(v.string()),
-                    device: v.optional(v.string()),
-                    mountpoint: v.optional(v.string()),
-                    fstype: v.optional(v.string()),
-                    mode: v.optional(v.string()),
-                    status_class: v.optional(v.string()),
-                    host: v.optional(v.string()),
-                    le: v.optional(v.string()),
-                }),
+                metric: v.record(v.string(), v.string()),
                 values: samples,
             }),
         ),
@@ -761,21 +791,22 @@ export function parseMetricSeries(
     start: number,
     end: number,
     step: number,
+    labels = uncloudLabels,
 ): PackedMetricSeries[] {
-    return v.parse(matrix, JSON.parse(text)).data.result.map((series) => {
+    return v.parse(matrix, JSON.parse(text)).data.result.map(({ metric, ...series }) => {
         const values = onGrid(series.values, start, end, step).map(chartValue);
 
         return {
-            machineId: series.metric.machine_id ?? "",
-            serviceId: series.metric.container_label_uncloud_service_id ?? "",
-            container: series.metric.name ?? "",
-            device: series.metric.device,
-            mountpoint: series.metric.mountpoint,
-            fstype: series.metric.fstype,
-            mode: series.metric.mode,
-            statusClass: series.metric.status_class,
-            host: series.metric.host,
-            le: series.metric.le,
+            machineId: metric.machine_id ?? "",
+            serviceId: metric[labels.service] ?? "",
+            container: metric[labels.container] ?? "",
+            device: metric.device,
+            mountpoint: metric.mountpoint,
+            fstype: metric.fstype,
+            mode: metric.mode,
+            statusClass: metric.status_class,
+            host: metric.host,
+            le: metric.le,
             start,
             step,
             values,

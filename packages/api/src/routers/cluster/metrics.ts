@@ -1,7 +1,7 @@
 import { appSecret } from "@clowder/config/env";
 import { ORPCError } from "@orpc/server";
 import { clusterMonitoring, clusters } from "@clowder/db/schema/index";
-import { sql as greptimeSql } from "@clowder/uncloud/greptime";
+import { sidecarTransport, sql as greptimeSql } from "@clowder/uncloud/greptime";
 import { MONITORING_DATABASE } from "@clowder/uncloud/monitoring-compose";
 import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { and, eq } from "drizzle-orm";
@@ -84,7 +84,8 @@ export const metricsRouter = {
                     const recent = (alias: string) =>
                         `${alias}.customer_id = ${customer} AND ${alias}.greptime_timestamp >= now() - INTERVAL '5 minutes'`;
 
-                    const query = (text: string) => greptimeSql(uc, password, text, querySignal);
+                    const query = (text: string) =>
+                        greptimeSql(sidecarTransport(uc), password, text, querySignal);
 
                     const [cpu, memory, disk] = await Promise.all([
                         // Busy cores over the last five minutes: each core's non-idle share, summed.

@@ -39,6 +39,7 @@
     } from "nuqs-svelte";
     import { onMount, untrack } from "svelte";
     import CanvasLogTable from "./canvas-log-table.svelte";
+    import { getCanvasCluster } from "../context";
 
     let {
         projectId,
@@ -77,6 +78,14 @@
                   end: view.logEnd.current,
               }
             : null,
+    );
+
+    const cluster = getCanvasCluster();
+
+    // Kubernetes clusters keep logs only once Clowder's monitoring runs there.
+    const stored = $derived(
+        !cluster.kubernetes ||
+            Boolean(cluster.capabilities?.observability),
     );
 
     const ranges = [
@@ -265,7 +274,7 @@
                 {logDateTime(range.start)} to {logDateTime(range.end)}
                 <X class="size-4" aria-hidden="true" />
             </Button>
-        {:else}
+        {:else if stored}
             <Select items={ranges} bind:value={() => "", chooseRange}>
                 <SelectTrigger
                     aria-label="Search stored logs"

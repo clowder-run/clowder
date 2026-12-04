@@ -18,6 +18,7 @@ import {
     resizeFrame,
     shellOutput,
 } from "../../packages/kubernetes/src/exec";
+import { renderComponents } from "../../packages/kubernetes/src/monitoring";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describePod, execPod, podProblems, type Pod } from "../../packages/kubernetes/src/pods";
@@ -28,6 +29,7 @@ import {
     REFERENCES_ANNOTATION,
 } from "../../packages/kubernetes/src/references";
 import * as v from "valibot";
+import YAML from "yaml";
 
 const secretSchema = v.object({ data: v.record(v.string(), v.string()) });
 
@@ -694,6 +696,27 @@ describe("kubernetesDistribution", () => {
     });
 });
 
+describe("renderComponents", () => {
+    it("fills in the cluster's ID and password, and nothing else", () => {
+        const rendered = renderComponents("cluster-1", "secret-password");
+        const documents = YAML.parseAllDocuments(rendered).map((document) => document.toJSON());
+
+        expect(rendered).not.toMatch(/\$\{(CUSTOMER_ID|GREPTIME_PASSWORD)\}/u);
+        expect(documents.find((document) => document.kind === "Secret").stringData).toEqual({
+            password: "secret-password",
+            "user-provider": "static_user_provider:cmd:clowder=secret-password",
+        });
+        // Every namespaced object goes into clowder-system, which the user's ServiceAccount YAML creates.
+        expect(
+            new Set(
+                documents.flatMap((document) =>
+                    document.kind.startsWith("Cluster") ? [] : [document.metadata.namespace],
+                ),
+            ),
+        ).toEqual(new Set(["clowder-system"]));
+    });
+});
+
 describe("capabilityMissing", () => {
     const capabilities = { exec: false, volumes: true, gateways: false, observability: false };
 
@@ -714,6 +737,12 @@ describe("capabilityMissing", () => {
     it("names what to install when no permission is missing", () => {
         expect(() => capabilityMissing(capabilities, "gateways")).toThrow(
             "This needs the Gateway API.",
+        );
+    });
+
+    it("asks for both the monitoring components and the proxy permission", () => {
+        expect(() => capabilityMissing(capabilities, "observability")).toThrow(
+            "This needs Clowder's monitoring components running in clowder-system and permission to create services/proxy. Re-apply clowder.yaml to grant it, then reload the cluster's page.",
         );
     });
 

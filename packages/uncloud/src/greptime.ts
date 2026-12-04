@@ -32,10 +32,43 @@ export function readSqlRows(stdout: string): unknown[][] {
     return result.output.flatMap((output) => output.records?.rows?.map((row) => [...row]) ?? []);
 }
 
-export async function sql(uc: UcClient, password: string, query: string, signal: AbortSignal) {
+/**
+ * How a request reaches the monitoring database's HTTP API on port 4000: a form POST to `path`
+ * with Greptime's Basic `authorization`, answered with a body capped at 1 MiB (`truncated` past it).
+ */
+export type GreptimeTransport = (
+    path: string,
+    form: URLSearchParams,
+    authorization: string,
+    signal: AbortSignal,
+) => Promise<{ status: number; body: string; truncated: boolean }>;
+
+/** Through the sidecar, which reaches the monitoring service over the Uncloud network. */
+export function sidecarTransport(uc: UcClient): GreptimeTransport {
+    return (path, form, authorization, signal) =>
+        unwrap(
+            uc.POST("/api/v1/services/{name}/http", {
+                params: { path: { name: GREPTIME_SERVICE } },
+                body: {
+                    port: 4000,
+                    path,
+                    form: Object.fromEntries(form),
+                    headers: { Authorization: authorization },
+                },
+                signal,
+            }),
+        );
+}
+
+export async function sql(
+    greptime: GreptimeTransport,
+    password: string,
+    query: string,
+    signal: AbortSignal,
+) {
     return readSqlRows(
         await monitoringRequest(
-            uc,
+            greptime,
             password,
             "/v1/sql?db=public",
             new URLSearchParams({ sql: query }),
@@ -44,27 +77,19 @@ export async function sql(uc: UcClient, password: string, query: string, signal:
     );
 }
 
-/** Query the private monitoring HTTP API, which the sidecar reaches over the cluster network. */
+/** Query the private monitoring HTTP API. */
 export async function monitoringRequest(
-    uc: UcClient,
+    greptime: GreptimeTransport,
     password: string,
     path: string,
     parameters: URLSearchParams,
     signal: AbortSignal,
 ) {
-    const result = await unwrap(
-        uc.POST("/api/v1/services/{name}/http", {
-            params: { path: { name: GREPTIME_SERVICE } },
-            body: {
-                port: 4000,
-                path,
-                form: Object.fromEntries(parameters),
-                headers: {
-                    Authorization: `Basic ${Buffer.from(`clowder:${password}`).toString("base64")}`,
-                },
-            },
-            signal,
-        }),
+    const result = await greptime(
+        path,
+        parameters,
+        `Basic ${Buffer.from(`clowder:${password}`).toString("base64")}`,
+        signal,
     );
 
     if (result.truncated) throw new GreptimeResponseTooLargeError();

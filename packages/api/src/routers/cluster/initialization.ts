@@ -9,7 +9,7 @@ import {
     MONITORING_VERSION,
 } from "@clowder/uncloud/monitoring-compose";
 import { scrapeIntervals } from "@clowder/uncloud/scrape-interval";
-import { sql } from "@clowder/uncloud/greptime";
+import { sidecarTransport, sql } from "@clowder/uncloud/greptime";
 import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { and, eq, inArray, sql as drizzleSql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
@@ -340,7 +340,7 @@ export const initializationRouter = {
 
             try {
                 await sql(
-                    uc,
+                    sidecarTransport(uc),
                     password,
                     `ALTER DATABASE ${MONITORING_DATABASE} SET 'ttl'='${input.retentionDays}d'`,
                     AbortSignal.timeout(60_000),

@@ -141,6 +141,8 @@ export const kubernetesClusters = t.pgTable("kubernetes_clusters", {
     distribution: t.text("distribution").$type<KubernetesDistribution>(),
     // Which optional features the last check found; null until the first one.
     capabilities: t.jsonb("capabilities").$type<Record<KubernetesCapability, boolean>>(),
+    // The components YAML's Greptime password, encrypted like `cluster_monitoring`'s; null until it's first shown.
+    monitoringPassword: t.text("monitoring_password"),
 });
 
 // Card and frame positions on the project canvas, keyed by node id.

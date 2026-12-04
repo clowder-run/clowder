@@ -13,8 +13,11 @@ import {
 import { unwrap, type ClusterDiagnostics, type SidecarColumns } from "@clowder/uncloud";
 import { checkCluster } from "@clowder/kubernetes/check";
 import { kubernetesClient } from "@clowder/kubernetes/client";
+import { renderComponents } from "@clowder/kubernetes/monitoring";
+import { appSecret } from "@clowder/config/env";
+import { decryptMonitoringPassword, encryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { and, asc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import * as v from "valibot";
 import { queueClusterHealthCheck } from "@clowder/workflows/runtime";
 import { clusterUc, organizationProcedure, uncloudClient } from "../..";
@@ -403,6 +406,50 @@ export const clusterRouter = {
                 version: check.version,
                 capabilities: check.capabilities,
             };
+        }),
+
+    /** Clowder's monitoring components for a Kubernetes cluster, rendered with its GreptimeDB password. */
+    getMonitoringComponents: organizationProcedure
+        .input(clusterInput)
+        .handler(async ({ context: { db, organizationId }, input }) => {
+            const [cluster] = await db
+                .select({ kind: clusters.kind })
+                .from(clusters)
+                .where(
+                    and(
+                        eq(clusters.id, input.clusterId),
+                        eq(clusters.organizationId, organizationId),
+                    ),
+                );
+
+            if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+
+            if (cluster.kind !== "kubernetes")
+                throw new ORPCError("PRECONDITION_FAILED", {
+                    message: "Uncloud clusters set up monitoring from their own page.",
+                });
+
+            const generated = encryptMonitoringPassword(
+                randomBytes(32).toString("hex"),
+                appSecret(),
+                input.clusterId,
+            );
+
+            // The first render picks the password; every later one shows the same.
+            const [row] = await db
+                .update(kubernetesClusters)
+                .set({
+                    monitoringPassword: sql`coalesce(${kubernetesClusters.monitoringPassword}, ${generated})`,
+                })
+                .where(eq(kubernetesClusters.clusterId, input.clusterId))
+                .returning({ password: kubernetesClusters.monitoringPassword });
+
+            if (!row?.password) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+
+            return renderComponents(
+                input.clusterId,
+                decryptMonitoringPassword(row.password, appSecret(), input.clusterId),
+            );
         }),
 
     deleteCluster: organizationProcedure

@@ -3,10 +3,10 @@ import { kubernetesCredentials } from "@clowder/db/clusters";
 import type { resources } from "@clowder/db/schema/index";
 import { kubernetesClient, type KubernetesClient } from "@clowder/kubernetes/client";
 import { projectNamespace } from "@clowder/kubernetes/manifests";
-import { podLogLines, resourcePods, workloadOf } from "@clowder/kubernetes/pods";
+import { podLogLines, resourcePods, workloadNames, workloadOf } from "@clowder/kubernetes/pods";
 import { ORPCError } from "@orpc/server";
+import { setTimeout as sleep } from "node:timers/promises";
 
-import { manifestServices } from "@clowder/kubernetes/services";
 import type { ResourceLog, ResourceLogEvent } from "../routers/resources/logs";
 
 type Resource = typeof resources.$inferSelect;
@@ -16,6 +16,9 @@ const TAIL_LINES = 200;
 
 // Container reads pause past this many buffered lines, until the viewer catches up.
 const MAX_QUEUED = 1_000;
+
+// How often a stream with nothing running looks for pods again.
+const IDLE_POLL_MS = 5_000;
 
 /** Where a Kubernetes resource's pods run, and the client that reads their logs. */
 type Target = { client: KubernetesClient; namespace: string; resource: Resource };
@@ -36,24 +39,39 @@ export async function kubernetesLogTarget(
     };
 }
 
-/** The resource's pods as log services: the pod is the id, its workload the name the canvas selects. */
+/**
+ * The resource's deployed workloads as log services, each with its current pods. The workload's
+ * name is the id: pods change with every rollout and none run while it's scaled to zero, but its
+ * stored logs stay selectable. A pod of no deployed workload is a service of its own.
+ */
 export async function kubernetesLogServices(target: Target, signal?: AbortSignal) {
     const pods = await resourcePods(target.client, target.namespace, [target.resource.id], signal);
 
     let workloads: string[] = [];
 
     try {
-        workloads = manifestServices(target.resource.spec ?? "", target.namespace).map(
-            (service) => service.name,
-        );
+        workloads = workloadNames(target.resource.spec ?? "");
     } catch {
         // Pods of manifests that no longer parse keep their own names.
     }
 
-    return pods.map((pod) => ({
-        id: pod.metadata.name,
-        name: workloadOf(pod.metadata.name, workloads),
-        containers: pod.spec.containers.map((container) => container.name),
+    const owners = pods.map((pod) => workloadOf(pod.metadata.name, workloads));
+
+    return [...new Set([...workloads, ...owners])].map((name) => ({
+        id: name,
+        name,
+        pods: pods.flatMap((pod, index) =>
+            owners[index] === name
+                ? [
+                      {
+                          name: pod.metadata.name,
+                          containers: pod.spec.containers.map((container) => container.name),
+                          // A pending pod's containers have no logs to read yet.
+                          started: pod.status.phase !== undefined && pod.status.phase !== "Pending",
+                      },
+                  ]
+                : [],
+        ),
     }));
 }
 
@@ -108,7 +126,8 @@ async function* followContainers(
                     if (!signal.aborted)
                         queue.push({
                             type: "status",
-                            serviceId: pod.id,
+                            // A service's ID is its workload's name.
+                            serviceId: pod.name,
                             state: "error",
                             message: error instanceof Error ? error.message : undefined,
                         });
@@ -152,10 +171,34 @@ export async function* kubernetesLogEvents(
         retentionDays: null,
     };
 
-    const selected = names ? services.filter((pod) => names.includes(pod.name)) : services;
+    const chosen = (all: typeof services) =>
+        names ? all.filter((service) => names.includes(service.name)) : all;
 
-    for (const pod of selected) yield { type: "status", serviceId: pod.id, state: "connected" };
+    let selected = chosen(services);
+
+    for (const service of selected)
+        yield { type: "status", serviceId: service.id, state: "connected" };
+
+    // Nothing runs yet, e.g. scaled to zero or still pulling: wait for pods here, since an ended
+    // stream is retried every 2s with a warning.
+    while (
+        !signal.aborted &&
+        selected.every((service) => service.pods.every((pod) => !pod.started))
+    ) {
+        await sleep(IDLE_POLL_MS, undefined, { signal }).catch(() => {});
+
+        if (!signal.aborted) selected = chosen(await kubernetesLogServices(target, signal));
+    }
 
     // shortcut: pods that start after this (a rollout) need a reconnect to be followed.
-    yield* followContainers(target.client, target.namespace, selected, signal);
+    yield* followContainers(
+        target.client,
+        target.namespace,
+        selected.flatMap((service) =>
+            service.pods.flatMap((pod) =>
+                pod.started ? [{ ...pod, id: pod.name, name: service.name }] : [],
+            ),
+        ),
+        signal,
+    );
 }

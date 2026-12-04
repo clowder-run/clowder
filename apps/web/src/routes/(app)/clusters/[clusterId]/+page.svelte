@@ -11,6 +11,7 @@
     import ClusterStatStrip from "$lib/components/clusters/cluster-stat-strip.svelte";
     import ClusterSummaryStrip from "$lib/components/clusters/cluster-summary-strip.svelte";
     import InitializeClusterDialog from "$lib/components/clusters/initialize-cluster-dialog.svelte";
+    import KubernetesMonitoringDialog from "$lib/components/clusters/kubernetes-monitoring-dialog.svelte";
     import KubernetesCapabilitiesAlert, {
         kubernetesFeatures,
     } from "$lib/components/clusters/kubernetes-capabilities-alert.svelte";
@@ -231,7 +232,8 @@
             | "scrape-interval"
             | "domain"
             | "remove-domain"
-            | "add-machine",
+            | "add-machine"
+            | "install-monitoring",
     ) {
         void dialog.set(next);
     }
@@ -306,7 +308,17 @@
                 </Button>
             {/if}
             {#if kubernetes}
-                <!-- Monitoring runs on Uncloud clusters only. -->
+                <Button
+                    variant={cluster.kubernetes?.capabilities
+                        .observability
+                        ? "outline"
+                        : "default"}
+                    size="sm"
+                    onclick={() => openDialog("install-monitoring")}
+                >
+                    Install
+                    <span class="max-sm:hidden">monitoring</span>
+                </Button>
             {:else if canInitialize}
                 <Button
                     size="sm"
@@ -579,6 +591,22 @@
         : "initialize"}
     onInitialized={openDeployment}
 />
+{#if kubernetes}
+    <KubernetesMonitoringDialog
+        bind:open={
+            () => dialog.current === "install-monitoring",
+            (open) => {
+                if (
+                    !open &&
+                    dialog.current === "install-monitoring"
+                ) {
+                    void dialog.set(null);
+                }
+            }
+        }
+        {clusterId}
+    />
+{/if}
 {#if cluster?.canInitialize && !kubernetes}
     <ClusterDomainDialog {clusterId} />
     <AddMachineDialog {clusterId} />

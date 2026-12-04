@@ -109,8 +109,14 @@
 
     const actions = getCanvasActions();
 
-    // Kubernetes projects hold manifests: no Compose services to move, and no metrics.
-    const kubernetes = $derived(getCanvasCluster().kubernetes);
+    const cluster = getCanvasCluster();
+
+    // Kubernetes projects hold manifests: no Compose services to move, and metrics only with monitoring.
+    const kubernetes = $derived(cluster.kubernetes);
+
+    const observed = $derived(
+        !kubernetes || Boolean(cluster.capabilities?.observability),
+    );
 
     const configNodeId = $derived(
         target?.kind === "node" && target.nodeId.includes("#")
@@ -319,7 +325,7 @@
                 </ContextMenuItem>
             {/if}
             <ContextMenuSeparator />
-            {#each kubernetes ? views.filter((view) => view.tab !== "metrics") : views as view (view.tab)}
+            {#each observed ? views : views.filter((view) => view.tab !== "metrics") as view (view.tab)}
                 <ContextMenuItem
                     onclick={() => {
                         if (target?.kind === "node")

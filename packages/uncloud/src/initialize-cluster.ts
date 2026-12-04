@@ -19,7 +19,7 @@ import {
 } from "./monitoring-compose";
 import { decryptMonitoringPassword, encryptMonitoringPassword } from "./secrets";
 import template from "../../../internal/monitoring/compose.yaml?raw";
-import { sql } from "./greptime";
+import { sidecarTransport, sql } from "./greptime";
 
 export { readSqlRows } from "./greptime";
 
@@ -357,7 +357,7 @@ export function createInitializeClusterHandler(
             for (let attempt = 1; ; attempt++) {
                 try {
                     await sql(
-                        uc,
+                        sidecarTransport(uc),
                         password,
                         `CREATE DATABASE IF NOT EXISTS ${MONITORING_DATABASE} WITH (ttl = '${config.retentionDays}d')`,
                         bounded(signal, 60_000),
@@ -374,7 +374,7 @@ export function createInitializeClusterHandler(
             // enforce the configured retention on every run. This is what makes
             // retention changes apply when initialization is re-run.
             await sql(
-                uc,
+                sidecarTransport(uc),
                 password,
                 `ALTER DATABASE ${MONITORING_DATABASE} SET 'ttl'='${config.retentionDays}d'`,
                 bounded(signal, 60_000),
@@ -408,14 +408,14 @@ export function createInitializeClusterHandler(
                     const querySignal = bounded(signal, 60_000);
 
                     const metrics = await sql(
-                        uc,
+                        sidecarTransport(uc),
                         password,
                         `SELECT DISTINCT machine_id FROM ${MONITORING_DATABASE}.node_uname_info`,
                         querySignal,
                     );
 
                     const logs = await sql(
-                        uc,
+                        sidecarTransport(uc),
                         password,
                         `SELECT COUNT(*) FROM ${MONITORING_DATABASE}.docker_logs`,
                         querySignal,
