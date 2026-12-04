@@ -82,9 +82,17 @@ export const VOLUME_TRAY = 72;
 // Railway's replica stack: a card peeks out 12px under the one above it, two at most.
 export const REPLICA_PEEK = 12;
 
+// Past three replicas the deepest card peeks out this much further, to say how many more there are.
+export const REPLICA_MORE_PEEK = 12;
+
 /** The cards stacked under a service's card, one per extra replica. */
 export function replicaLayers(service: CanvasService | undefined) {
     return Math.min(Math.max((service?.replicas ?? 1) - 1, 0), 2);
+}
+
+/** Replicas past the card and its two stacked cards, written on the deepest one. */
+export function replicasMore(service: CanvasService | undefined) {
+    return Math.max((service?.replicas ?? 1) - 3, 0);
 }
 
 // A volume without a service is a card of its own: just a header and the mounts line.
@@ -270,7 +278,8 @@ function cardHeight(service: CanvasService | undefined) {
     return (
         CARD_HEIGHT +
         cardTrays(service).length * (VOLUME_TRAY - VOLUME_OVERLAP) +
-        replicaLayers(service) * REPLICA_PEEK
+        replicaLayers(service) * REPLICA_PEEK +
+        (replicasMore(service) ? REPLICA_MORE_PEEK : 0)
     );
 }
 

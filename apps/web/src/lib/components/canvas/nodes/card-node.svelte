@@ -12,8 +12,10 @@
     import {
         CARD_HEIGHT,
         cardTrays,
+        REPLICA_MORE_PEEK,
         REPLICA_PEEK,
         replicaLayers,
+        replicasMore,
         VOLUME_OVERLAP,
         VOLUME_TRAY,
         type CardData,
@@ -31,6 +33,8 @@
     const trays = $derived(cardTrays(service));
 
     const layers = $derived(replicaLayers(service));
+
+    const more = $derived(replicasMore(service));
 
     const actions = getCanvasActions();
 
@@ -144,27 +148,14 @@
                 1}"
         >
             <FramePanel class="flex flex-1 flex-col justify-between">
-                <div
-                    class="absolute top-2.5 right-2.5 flex gap-1 text-[10px] font-semibold"
-                >
-                    {#if service?.isNew}
-                        <!-- Railway's staged badge: in the draft, not deployed yet. -->
-                        <span
-                            class="rounded-sm bg-success/24 px-1.5 py-0.5 text-success-foreground"
-                        >
-                            New
-                        </span>
-                    {/if}
-                    {#if service && service.replicas > 3}
-                        <!-- The stack stops at three cards, so past that it says how many. -->
-                        <span
-                            class="rounded-sm bg-foreground/8 px-1.5 py-0.5 text-muted-foreground tabular-nums"
-                            title="{service.replicas} replicas"
-                        >
-                            ×{service.replicas}
-                        </span>
-                    {/if}
-                </div>
+                {#if service?.isNew}
+                    <!-- Railway's staged badge: in the draft, not deployed yet. -->
+                    <span
+                        class="absolute top-2.5 right-2.5 rounded-sm bg-success/24 px-1.5 py-0.5 text-[10px] font-semibold text-success-foreground"
+                    >
+                        New
+                    </span>
+                {/if}
                 <!-- Railway's header: 24px icon, then the name with the public domain beneath it. -->
                 <div class="flex min-w-0 items-start gap-3">
                     {#if data.icon}
@@ -262,9 +253,19 @@
         {#each { length: layers }, index (index)}
             <div
                 class="absolute inset-x-0 h-12 rounded-2xl border border-foreground/10 bg-card dark:bg-[color:color-mix(in_oklab,var(--color-background)_85%,var(--color-neutral-900))]"
-                style:bottom="{index * REPLICA_PEEK}px"
-                aria-hidden="true"
-            ></div>
+                style:bottom="{index * REPLICA_PEEK +
+                    (more && index > 0 ? REPLICA_MORE_PEEK : 0)}px"
+                aria-hidden={more && index === 0 ? undefined : "true"}
+            >
+                {#if more && index === 0}
+                    <span
+                        class="absolute inset-x-0 bottom-0 flex h-6 items-center justify-center text-[10px] font-semibold text-muted-foreground tabular-nums"
+                        title="{service?.replicas} replicas"
+                    >
+                        +{more} more
+                    </span>
+                {/if}
+            </div>
         {/each}
 
         <!-- One tray per volume, config and exporter, each tucked 24px under the one above it. -->
