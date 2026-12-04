@@ -79,9 +79,17 @@ export const gatewaysRouter = {
 
             const gateways = await listGateways(kubernetes, signal).catch(unreachable);
 
-            const labels: Record<string, string> = namespace
-                ? await namespaceLabels(kubernetes, namespace, signal).catch(unreachable)
-                : {};
+            // Only a `Selector` listener reads the namespace's labels.
+            const selects = gateways.some((gateway) =>
+                gateway.spec.listeners.some(
+                    ({ allowedRoutes }) => allowedRoutes.namespaces.from === "Selector",
+                ),
+            );
+
+            const labels: Record<string, string> =
+                namespace && selects
+                    ? await namespaceLabels(kubernetes, namespace, signal).catch(unreachable)
+                    : {};
 
             return {
                 defaultGateway: cluster?.defaultGateway ?? null,

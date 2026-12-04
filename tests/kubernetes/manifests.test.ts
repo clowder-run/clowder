@@ -780,7 +780,7 @@ describe("capabilityMissing", () => {
 
     it("asks for both the Gateway API and permission to list Gateways", () => {
         expect(() => capabilityMissing(capabilities, "gateways")).toThrow(
-            "This needs the Gateway API and permission to get gateway.networking.k8s.io/gateways, list gateway.networking.k8s.io/gateways. Re-apply clowder.yaml to grant it, then reload the cluster's page.",
+            "This needs the Gateway API and permission to get gateway.networking.k8s.io/gateways, list gateway.networking.k8s.io/gateways, get namespaces. Re-apply clowder.yaml to grant it, then reload the cluster's page.",
         );
     });
 

@@ -52,10 +52,12 @@ const OPTIONAL_ACCESS: Record<KubernetesCapability, Access[]> = {
         { verb: "create", group: "", resource: "pods", subresource: "exec" },
     ],
     volumes: [{ verb: "list", group: "storage.k8s.io", resource: "storageclasses" }],
-    // Listing them, so routes attach to a Gateway that exists and admits the project.
+    // Listing them, so routes attach to a Gateway that exists and admits the project; a Gateway
+    // that selects namespaces by label needs the project namespace's labels.
     gateways: [
         { verb: "get", group: "gateway.networking.k8s.io", resource: "gateways" },
         { verb: "list", group: "gateway.networking.k8s.io", resource: "gateways" },
+        { verb: "get", group: "", resource: "namespaces" },
     ],
     // Reading the monitoring database: a Role in clowder-system, so it reaches nothing else.
     observability: [
