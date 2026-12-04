@@ -1350,6 +1350,16 @@ describe("Gateways", () => {
             ),
         ).toEqual({ name: "web", problems: [], waiting: ["gateways/public"] });
 
+        // A controller that never sets ResolvedRefs is done once it accepted the route.
+        expect(
+            routeState(
+                route([
+                    accepted("local"),
+                    parent({ type: "Accepted", status: "True", observedGeneration: 2 }),
+                ]),
+            ),
+        ).toEqual({ name: "web", problems: [], waiting: [] });
+
         // A stale rejection doesn't count, and the current backends report alone isn't enough.
         expect(
             routeState(

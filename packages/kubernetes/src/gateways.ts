@@ -220,8 +220,12 @@ export function routeState(route: GatewayRoute) {
                     `${condition.type === "Accepted" ? "isn't accepted by" : "has backends that don't resolve on"} ${gateway}: ${condition.message || condition.reason || "no reason given"}`,
                 );
 
-        // A rejected route's backends don't matter.
-        if (!accepted || (accepted.status !== "False" && !resolved)) waiting.push(gateway);
+        // A rejected route's backends don't matter, and a controller that never sets
+        // ResolvedRefs has nothing more to say once it accepted the route.
+        const resolving = conditions.some((condition) => condition.type === "ResolvedRefs");
+
+        if (!accepted || (accepted.status !== "False" && resolving && !resolved))
+            waiting.push(gateway);
     }
 
     return { name, problems, waiting };
