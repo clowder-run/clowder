@@ -120,8 +120,28 @@
                 projectId: resource.projectId,
                 resourceId: resource.id,
             },
+            // Until each Gateway has reported on the routes' current generation.
+            refetchInterval: (query) =>
+                query.state.data?.some(
+                    (route) => route.waiting.length > 0,
+                )
+                    ? 5000
+                    : false,
         }),
     );
+
+    // A finished deploy changes the routes, so ask their Gateways again. "unseen" until the
+    // first run, so opening the panel doesn't fetch twice.
+    let finishedAt: number | null | "unseen" = "unseen";
+
+    $effect(() => {
+        const time = resource.deploymentFinishedAt?.getTime() ?? null;
+
+        if (finishedAt !== "unseen" && time !== finishedAt)
+            void statusQuery.refetch();
+
+        finishedAt = time;
+    });
 
     function gatewayAddress(gateway: string | undefined) {
         return gatewaysQuery.data?.gateways.find(
