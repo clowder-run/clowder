@@ -186,7 +186,13 @@ const serviceSchema = v.looseObject({
         v.looseObject({
             selector: labelsSchema,
             ports: v.fallback(
-                v.array(v.looseObject({ name: v.optional(v.string()), port: v.number() })),
+                v.array(
+                    v.looseObject({
+                        name: v.optional(v.string()),
+                        port: v.number(),
+                        protocol: v.optional(v.string()),
+                    }),
+                ),
                 [],
             ),
         }),
@@ -219,7 +225,12 @@ export function workloadServicePorts(spec: string, kind: string, workload: strin
         const entries = Object.entries(selector);
 
         return entries.length && entries.every(([key, value]) => labels[key] === value)
-            ? ports.map((port) => ({ service: name, port: port.port, name: port.name }))
+            ? // HTTP is TCP; a UDP twin on the same number would be a second, unusable choice.
+              ports.flatMap((port) =>
+                  (port.protocol ?? "TCP") === "TCP"
+                      ? [{ service: name, port: port.port, name: port.name }]
+                      : [],
+              )
             : [];
     });
 }

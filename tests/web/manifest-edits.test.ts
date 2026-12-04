@@ -228,6 +228,27 @@ spec:
         expect(preferredServicePort(unnamed(9090, 9091))?.port).toBe(9090);
     });
 
+    it("offers only TCP ports, so a UDP twin isn't a second choice", () => {
+        const dns = `apiVersion: v1
+kind: Service
+metadata:
+  name: app-dns
+spec:
+  selector:
+    app: app
+  ports:
+    - name: dns-tcp
+      port: 53
+    - name: dns-udp
+      port: 53
+      protocol: UDP
+`;
+
+        expect(workloadServicePorts(`${app}---\n${dns}`, "Deployment", "app")).toEqual([
+            { service: "app-dns", port: 53, name: "dns-tcp" },
+        ]);
+    });
+
     it("points at the Manifests tab when no Service selects the workload", () => {
         expect(workloadServicePorts(`${app}---\n${other}`, "Deployment", "app")).toEqual([]);
         expect(() =>
