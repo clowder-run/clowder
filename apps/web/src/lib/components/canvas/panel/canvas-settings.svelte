@@ -228,6 +228,8 @@
                     "update order",
                     "stop first",
                     "start first",
+                    "replicas",
+                    "scale",
                 ),
         },
         {

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { serviceUpdateOrder, setServiceUpdateOrder } from "../../packages/uncloud/src/update-order";
+import {
+    serviceReplicas,
+    serviceUpdateOrder,
+    setServiceReplicas,
+    setServiceUpdateOrder,
+} from "../../packages/uncloud/src/update-order";
 
 const compose = `services:
   db:
@@ -53,5 +58,37 @@ describe("serviceUpdateOrder with several services", () => {
 
         expect(serviceUpdateOrder(next, "db")).toBe("stop-first");
         expect(serviceUpdateOrder(next, "cache")).toBeNull();
+    });
+});
+
+describe("setServiceReplicas", () => {
+    it("sets replicas under deploy, keeping comments, and drops deploy again at one", () => {
+        const scaled = setServiceReplicas(bare, "cache", 4);
+
+        expect(serviceReplicas(scaled, "cache")).toBe(4);
+        expect(scaled).toContain("    deploy:\n      replicas: 4\n");
+        expect(setServiceReplicas(scaled, "cache", 1)).toBe(bare);
+        expect(setServiceReplicas(compose, "db", 3)).toContain("# keep one replica");
+    });
+
+    it("keeps deploy when it holds other keys", () => {
+        const ordered = setServiceUpdateOrder(bare, "cache", "stop-first");
+
+        expect(
+            serviceUpdateOrder(
+                setServiceReplicas(setServiceReplicas(ordered, "cache", 2), "cache", 1),
+                "cache",
+            ),
+        ).toBe("stop-first");
+    });
+
+    it("leaves global services and variable counts alone", () => {
+        expect(serviceReplicas(bare, "cache")).toBe(1);
+        expect(
+            serviceReplicas("services:\n  web:\n    deploy:\n      mode: global\n", "web"),
+        ).toBeNull();
+        expect(
+            serviceReplicas("services:\n  web:\n    deploy:\n      replicas: ${N:-2}\n", "web"),
+        ).toBeNull();
     });
 });

@@ -1,15 +1,34 @@
 import YAML, { isMap } from "yaml";
 
+// Edits to a service's Compose `deploy` block from the Deploy settings: update order and replicas.
+
 /** Uncloud's `deploy.update_config.order`; null leaves the choice to Uncloud. */
 export type UpdateOrder = "start-first" | "stop-first";
 
-function openDocument(composeText: string, service: string) {
+function openService(composeText: string, service: string) {
     const doc = YAML.parseDocument(composeText);
 
     if (doc.errors.length > 0) throw new Error("Invalid compose YAML");
 
     if (!isMap(doc.getIn(["services", service], true)))
         throw new Error(`Compose has no service "${service}"`);
+
+    return doc;
+}
+
+/** Deletes `path`, then each of its parents up to `deploy` once that leaves them empty. */
+function deleteDeployKey(doc: YAML.Document, path: string[]) {
+    doc.deleteIn(path);
+
+    for (let end = path.length - 1; end >= 3; end--) {
+        const node = doc.getIn(path.slice(0, end), true);
+
+        if (isMap(node) && node.items.length === 0) doc.deleteIn(path.slice(0, end));
+    }
+}
+
+function openDocument(composeText: string, service: string) {
+    const doc = openService(composeText, service);
 
     return { doc, path: ["services", service, "deploy", "update_config", "order"] };
 }
@@ -36,13 +55,32 @@ export function setServiceUpdateOrder(
         return doc.toString();
     }
 
-    doc.deleteIn(path);
+    deleteDeployKey(doc, path);
 
-    for (const parent of [path.slice(0, -1), path.slice(0, -2)]) {
-        const node = doc.getIn(parent, true);
+    return doc.toString();
+}
 
-        if (isMap(node) && node.items.length === 0) doc.deleteIn(parent);
-    }
+/**
+ * The service's `deploy.replicas`, 1 when unset. Null when Clowder can't edit it here: a global
+ * service, or a count written as a variable, which a number typed over it would silently drop.
+ */
+export function serviceReplicas(composeText: string, service: string): number | null {
+    const doc = openService(composeText, service);
+
+    if (doc.getIn(["services", service, "deploy", "mode"]) === "global") return null;
+
+    const replicas = doc.getIn(["services", service, "deploy", "replicas"]) ?? 1;
+
+    return Number.isInteger(replicas) ? Number(replicas) : null;
+}
+
+/** Set the service's replicas; 1 drops the key, and `deploy` once that leaves it empty. */
+export function setServiceReplicas(composeText: string, service: string, replicas: number): string {
+    const doc = openService(composeText, service);
+    const path = ["services", service, "deploy", "replicas"];
+
+    if (replicas > 1) doc.setIn(path, replicas);
+    else deleteDeployKey(doc, path);
 
     return doc.toString();
 }
