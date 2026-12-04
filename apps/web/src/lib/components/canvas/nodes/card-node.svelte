@@ -8,18 +8,12 @@
     import FileCog from "$lib/components/shared/file-gear-icon.svelte";
     import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
     import type { Node, NodeProps } from "@xyflow/svelte";
-    import {
-        Tooltip,
-        TooltipPopup,
-        TooltipTrigger,
-    } from "$lib/components/ui/tooltip";
-    import { orpc } from "$lib/api/orpc";
-    import { replicaHealth } from "$lib/resources/container-info";
-    import { createQuery } from "@tanstack/svelte-query";
-    import { getCanvasActions, getCanvasCluster } from "../context";
+    import { getCanvasActions } from "../context";
     import {
         CARD_HEIGHT,
         cardTrays,
+        REPLICA_PEEK,
+        replicaLayers,
         VOLUME_OVERLAP,
         VOLUME_TRAY,
         type CardData,
@@ -36,47 +30,9 @@
     // Volume trays first, then config trays, then the database's metrics, one stack under the card.
     const trays = $derived(cardTrays(service));
 
+    const layers = $derived(replicaLayers(service));
+
     const actions = getCanvasActions();
-
-    const cluster = getCanvasCluster();
-
-    // Same project-wide query as the status line, so the dots add no polling.
-    const containersQuery = createQuery(() =>
-        orpc.resources.getProjectContainers.queryOptions({
-            input: {
-                clusterId: cluster.id,
-                projectId: resource.projectId,
-            },
-            enabled: cluster.id.length > 0 && service !== undefined,
-            refetchInterval: 30_000,
-        }),
-    );
-
-    const replicas = $derived(
-        replicaHealth(
-            (containersQuery.data?.[resource.id] ?? []).filter(
-                (entry) => entry.service === service?.name,
-            ),
-        ),
-    );
-
-    // Until something runs, the dots show the replicas Compose or the manifest asks for, in grey.
-    const dots = $derived(
-        replicas.length > 0
-            ? replicas
-            : Array.from({ length: service?.replicas ?? 0 }, () => ({
-                  name: "",
-                  state: "not deployed",
-                  tone: "muted" as const,
-              })),
-    );
-
-    const toneClass = {
-        error: "bg-destructive-foreground",
-        warning: "bg-warning-foreground",
-        success: "bg-success-foreground",
-        muted: "bg-muted-foreground",
-    };
 
     // Railway shows one domain under the name; the rest are on the ingress page.
     const domain = $derived(service?.domains[0]);
@@ -280,73 +236,23 @@
                         Compose spec can't be read
                     </p>
                 {:else}
-                    <div class="flex min-w-0 items-center gap-3">
-                        <!-- A stack deploys as one unit, so every service shares the resource's status. -->
-                        <div class="min-w-0 flex-1">
-                            <ResourceStatus
-                                {resource}
-                                draftOnly={data.draftOnly}
-                            />
-                        </div>
-                        {#if dots.length > 1}
-                            <Tooltip>
-                                <TooltipTrigger
-                                    class="flex shrink-0 cursor-default items-center gap-1 text-xs text-muted-foreground tabular-nums"
-                                    aria-label="{dots.length} replicas"
-                                >
-                                    {#each dots.slice(0, 5) as dot, index (index)}
-                                        <span
-                                            class={cn(
-                                                "size-1.5 rounded-full",
-                                                toneClass[dot.tone],
-                                            )}
-                                        ></span>
-                                    {/each}
-                                    {#if dots.length > 5}
-                                        <span class="ml-0.5">
-                                            +{dots.length - 5}
-                                        </span>
-                                    {/if}
-                                </TooltipTrigger>
-                                <TooltipPopup
-                                    class="flex flex-col gap-1"
-                                >
-                                    {#if replicas.length}
-                                        {#each replicas as replica, index (index)}
-                                            <span
-                                                class="flex items-center gap-2"
-                                            >
-                                                <span
-                                                    class={cn(
-                                                        "size-1.5 shrink-0 rounded-full",
-                                                        toneClass[
-                                                            replica
-                                                                .tone
-                                                        ],
-                                                    )}
-                                                ></span>
-                                                <span
-                                                    class="truncate"
-                                                >
-                                                    {replica.name}
-                                                </span>
-                                                <span
-                                                    class="ml-auto pl-3 text-muted-foreground"
-                                                >
-                                                    {replica.state}
-                                                </span>
-                                            </span>
-                                        {/each}
-                                    {:else}
-                                        {dots.length} replicas, not deployed
-                                    {/if}
-                                </TooltipPopup>
-                            </Tooltip>
-                        {/if}
-                    </div>
+                    <!-- A stack deploys as one unit, so every service shares the resource's status. -->
+                    <ResourceStatus
+                        {resource}
+                        draftOnly={data.draftOnly}
+                    />
                 {/if}
             </FramePanel>
         </Frame>
+
+        <!-- Railway's replica stack: full-width cards peeking straight out under the card and its trays, deepest first. -->
+        {#each { length: layers }, index (index)}
+            <div
+                class="absolute inset-x-0 h-12 rounded-2xl border border-foreground/10 bg-card dark:bg-[color:color-mix(in_oklab,var(--color-background)_85%,var(--color-neutral-900))]"
+                style:bottom="{index * REPLICA_PEEK}px"
+                aria-hidden="true"
+            ></div>
+        {/each}
 
         <!-- One tray per volume, config and exporter, each tucked 24px under the one above it. -->
         {#each trays as { kind, name }, index (`${kind}:${name}`)}

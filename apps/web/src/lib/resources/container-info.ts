@@ -60,26 +60,3 @@ export function allExited(
         containers.every(({ container }) => containerInfo(container).status === "exited")
     );
 }
-
-const toneOrder = { error: 0, warning: 1, success: 2 } as const;
-
-/** A service's containers as canvas replica dots: failing ones first, then starting, then running. */
-export function replicaHealth(
-    containers: Awaited<ReturnType<AppRouterClient["resources"]["getContainers"]>>,
-) {
-    return containers
-        .map(({ container }) => {
-            const { name, status, health } = containerInfo(container);
-            const state = health === "unhealthy" || health === "starting" ? health : status;
-
-            const tone =
-                state === "unhealthy" || state === "exited" || state === "dead"
-                    ? ("error" as const)
-                    : state === "running"
-                      ? ("success" as const)
-                      : ("warning" as const);
-
-            return { name, state, tone };
-        })
-        .sort((a, b) => toneOrder[a.tone] - toneOrder[b.tone]);
-}
