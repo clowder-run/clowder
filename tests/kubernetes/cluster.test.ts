@@ -203,7 +203,9 @@ describe("cluster check", () => {
         role.metadata.name = "clowder-before-capabilities";
         role.rules = role.rules.filter(
             (rule: { resources: string[] }) =>
-                !rule.resources.includes("pods/exec") && !rule.resources.includes("storageclasses"),
+                !["pods/exec", "storageclasses", "gateways"].some((resource) =>
+                    rule.resources.includes(resource),
+                ),
         );
 
         await k3s.copyContentToContainer([
@@ -227,6 +229,8 @@ describe("cluster check", () => {
             "get pods/exec",
             "create pods/exec",
             "list storage.k8s.io/storageclasses",
+            "get gateway.networking.k8s.io/gateways",
+            "list gateway.networking.k8s.io/gateways",
             "create services/proxy",
         ]);
         expect(check.capabilities).toMatchObject({ exec: false, volumes: false });
@@ -1889,4 +1893,247 @@ spec:
             { timeout: 180_000, interval: 5_000 },
         );
     }, 900_000);
+
+    // Last in the file: earlier tests expect a cluster without the Gateway API. No controller
+    // runs, so the test sets Gateway and HTTPRoute status by hand, as a controller would.
+    it("lists the Gateways a project can use and warns about a route a Gateway can't resolve", async () => {
+        const crd = (plural: string, kind: string) => ({
+            apiVersion: "apiextensions.k8s.io/v1",
+            kind: "CustomResourceDefinition",
+            metadata: {
+                name: `${plural}.gateway.networking.k8s.io`,
+                // The API server only accepts CRDs in a *.k8s.io group with this annotation.
+                annotations: {
+                    "api-approved.kubernetes.io":
+                        "https://github.com/kubernetes-sigs/gateway-api/pull/1538",
+                },
+            },
+            spec: {
+                group: "gateway.networking.k8s.io",
+                scope: "Namespaced",
+                names: { plural, singular: kind.toLowerCase(), kind, listKind: `${kind}List` },
+                versions: [
+                    {
+                        name: "v1",
+                        served: true,
+                        storage: true,
+                        subresources: { status: {} },
+                        schema: {
+                            openAPIV3Schema: {
+                                type: "object",
+                                "x-kubernetes-preserve-unknown-fields": true,
+                            },
+                        },
+                    },
+                ],
+            },
+        });
+
+        const gateway = (name: string, allowedRoutes: { namespaces?: { from: string } }) => ({
+            apiVersion: "gateway.networking.k8s.io/v1",
+            kind: "Gateway",
+            metadata: { name, namespace: "gateways" },
+            spec: {
+                gatewayClassName: "test",
+                listeners: [{ name: "http", protocol: "HTTP", port: 80, allowedRoutes }],
+            },
+        });
+
+        await k3s.copyContentToContainer([
+            {
+                content: [crd("gateways", "Gateway"), crd("httproutes", "HTTPRoute")]
+                    .map((object) => YAML.stringify(object))
+                    .join("---\n"),
+                target: "/tmp/gateway-api.yaml",
+            },
+        ]);
+        await kubectl("apply", "-f", "/tmp/gateway-api.yaml");
+        await kubectl(
+            "wait",
+            "--for=condition=Established",
+            "crd/gateways.gateway.networking.k8s.io",
+            "crd/httproutes.gateway.networking.k8s.io",
+        );
+        await kubectl("create", "namespace", "gateways");
+        await k3s.copyContentToContainer([
+            {
+                content: [
+                    gateway("public", { namespaces: { from: "All" } }),
+                    gateway("private", {}),
+                ]
+                    .map((object) => YAML.stringify(object))
+                    .join("---\n"),
+                target: "/tmp/gateways.yaml",
+            },
+        ]);
+        await kubectl("apply", "-f", "/tmp/gateways.yaml");
+        await kubectl(
+            "-n",
+            "gateways",
+            "patch",
+            "gateway",
+            "public",
+            "--subresource=status",
+            "--type=merge",
+            "-p",
+            JSON.stringify({
+                status: { addresses: [{ type: "IPAddress", value: "203.0.113.10" }] },
+            }),
+        );
+
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const clusterId = cluster!.id;
+
+        // The page's health check stores the capability the Gateway API turned on.
+        const overview = await call(clusterRouter.getCluster, { clusterId }, { context });
+
+        expect(overview.kubernetes?.capabilities.gateways).toBe(true);
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "routes", clusterId },
+            { context },
+        );
+
+        const projectId = project.id!;
+
+        expect(await call(clusterRouter.listGateways, { clusterId }, { context })).toMatchObject({
+            defaultGateway: null,
+            gateways: [{ id: "gateways/private" }, { id: "gateways/public" }],
+        });
+
+        await call(
+            clusterRouter.setDefaultGateway,
+            { clusterId, gateway: "gateways/public" },
+            { context },
+        );
+
+        // `private` only takes routes from its own namespace.
+        expect(
+            await call(clusterRouter.listGateways, { clusterId, projectId }, { context }),
+        ).toEqual({
+            defaultGateway: "gateways/public",
+            gateways: [
+                {
+                    id: "gateways/public",
+                    name: "public",
+                    namespace: "gateways",
+                    listeners: [{ protocol: "HTTP", port: 80, hostname: null }],
+                    addresses: [{ type: "IPAddress", value: "203.0.113.10" }],
+                },
+            ],
+        });
+
+        const resource = await call(
+            resourcesRouter.createResource,
+            {
+                projectId,
+                name: "route",
+                type: "manifests",
+                manifests: `apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: web
+spec:
+  parentRefs: [{name: public, namespace: gateways}]
+  hostnames: [web.example.com]
+  rules: [{backendRefs: [{name: missing, port: 80}]}]
+`,
+            },
+            { context },
+        );
+
+        const scope = { clusterId, projectId, resourceId: resource!.id };
+
+        const { id } = await call(
+            resourcesRouter.deploy,
+            { projectId, resourceId: resource!.id },
+            { context },
+        );
+
+        const deploying = deployResource(db, id, AbortSignal.timeout(150_000));
+        const namespace = projectNamespace(projectId);
+
+        // What a controller would write once it finds the Service missing.
+        await vi.waitFor(
+            async () => {
+                const generation = await kubectl(
+                    "-n",
+                    namespace,
+                    "get",
+                    "httproute",
+                    "web",
+                    "-o",
+                    "jsonpath={.metadata.generation}",
+                );
+
+                const condition = (type: string, status: string, reason: string) => ({
+                    type,
+                    status,
+                    reason,
+                    message: reason === "BackendNotFound" ? "Service missing not found" : "",
+                    observedGeneration: Number(generation),
+                });
+
+                await kubectl(
+                    "-n",
+                    namespace,
+                    "patch",
+                    "httproute",
+                    "web",
+                    "--subresource=status",
+                    "--type=merge",
+                    "-p",
+                    JSON.stringify({
+                        status: {
+                            parents: [
+                                {
+                                    parentRef: { name: "public", namespace: "gateways" },
+                                    controllerName: "example.com/test",
+                                    conditions: [
+                                        condition("Accepted", "True", "Accepted"),
+                                        condition("ResolvedRefs", "False", "BackendNotFound"),
+                                    ],
+                                },
+                            ],
+                        },
+                    }),
+                );
+            },
+            { timeout: 60_000, interval: 500 },
+        );
+
+        await deploying;
+
+        const { rows } = await db.$client.query<{ status: string }>(
+            "SELECT status FROM deployments WHERE id = $1",
+            [id],
+        );
+
+        // A route the Gateway can't send anywhere still deploys, with a warning.
+        expect(rows[0]?.status).toBe("ready");
+
+        const { rows: logs } = await db.$client.query<{ text: string }>(
+            "SELECT text FROM deployment_logs WHERE deployment_id = $1",
+            [id],
+        );
+
+        expect(logs.map((log) => log.text)).toContain(
+            "Warning: HTTPRoute/web has backends that don't resolve on gateways/public: Service missing not found",
+        );
+        expect(await call(clusterRouter.getRouteStatus, scope, { context })).toEqual([
+            {
+                name: "web",
+                problems: [
+                    "has backends that don't resolve on gateways/public: Service missing not found",
+                ],
+                waiting: [],
+            },
+        ]);
+    }, 180_000);
 });

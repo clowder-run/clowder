@@ -24,6 +24,7 @@ import { clusterUc, organizationProcedure, uncloudClient } from "../..";
 import { caddyRouter } from "./caddy";
 import { deploymentsRouter } from "./deployments";
 import { domainRouter } from "./domain";
+import { gatewaysRouter } from "./gateways";
 import { initializationRouter, monitoringRouter } from "./initialization";
 import { machinesRouter } from "./machines";
 import { metricsRouter } from "./metrics";
@@ -101,6 +102,7 @@ export const clusterRouter = {
     ...observabilityRouter,
     ...caddyRouter,
     ...domainRouter,
+    ...gatewaysRouter,
     ...provisioningRouter,
     ...machinesRouter,
     listClusters: organizationProcedure
