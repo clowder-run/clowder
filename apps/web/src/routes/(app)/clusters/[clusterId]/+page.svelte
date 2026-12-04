@@ -101,9 +101,10 @@
     const kubernetes = $derived(cluster?.kind === "kubernetes");
 
     const availableFeatures = $derived(
-        kubernetesFeatures.filter(
-            (feature) =>
-                cluster?.kubernetes?.capabilities[feature.capability],
+        kubernetesFeatures.filter((feature) =>
+            feature.capabilities.some(
+                (entry) => cluster?.kubernetes?.capabilities[entry],
+            ),
         ).length,
     );
 

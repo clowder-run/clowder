@@ -44,12 +44,15 @@
                     queryKey: orpc.cluster.listClusters.queryKey(),
                 });
 
-                if (!cluster.capabilities.gateways)
+                if (
+                    !cluster.capabilities.gateways &&
+                    !cluster.capabilities.ingress
+                )
                     toastManager.add({
                         type: "warning",
                         title: `Connected ${cluster.name}`,
                         description:
-                            "Domains are off: it has no Gateway API, or the token can't list Gateways. Its page says what it needs.",
+                            "Domains are off: it has no Gateway API or Ingress controller, or the token can't list them. Its page says what it needs.",
                     });
 
                 oncreated(cluster.id);

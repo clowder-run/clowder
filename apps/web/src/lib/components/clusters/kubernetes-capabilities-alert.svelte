@@ -16,31 +16,32 @@
         kubernetes: "",
     };
 
-    // Clowder installs no Gateway controller; these say where each distribution gets one.
-    const gatewayHints: Record<KubernetesDistribution, string> = {
-        k3s: "Turn on the Gateway API provider in Traefik.",
+    // Clowder installs no Gateway or Ingress controller; these say where each distribution gets one.
+    const domainHints: Record<KubernetesDistribution, string> = {
+        k3s: "k3s ships Traefik unless it was started with --disable=traefik.",
         gke: "Enable the Gateway API on the cluster.",
-        eks: "Install the AWS Load Balancer Controller with Gateway API support.",
-        rke2: "Install the Gateway API plus Envoy Gateway or Traefik.",
+        eks: "Install the AWS Load Balancer Controller.",
+        rke2: "Install the Gateway API plus Envoy Gateway or Traefik, or an Ingress controller.",
         kubernetes:
-            "Install the Gateway API plus Envoy Gateway or Traefik.",
+            "Install the Gateway API plus Envoy Gateway or Traefik, or an Ingress controller.",
     };
 
     export const kubernetesFeatures: {
-        capability: KubernetesCapability;
+        /** The feature is on when the cluster has any of these. */
+        capabilities: KubernetesCapability[];
         name: string;
         needs: string;
         hint: (distribution: KubernetesDistribution | null) => string;
     }[] = [
         {
-            capability: "exec",
+            capabilities: ["exec"],
             name: "Terminal and database tables",
             needs: "Needs get and create on pods/exec.",
             // The permissions are the whole story; the alert says how to grant them.
             hint: () => "",
         },
         {
-            capability: "volumes",
+            capabilities: ["volumes"],
             name: "Volumes",
             needs: "Needs a default StorageClass.",
             hint: (distribution) =>
@@ -49,14 +50,14 @@
                     : "Mark one with the storageclass.kubernetes.io/is-default-class annotation.",
         },
         {
-            capability: "gateways",
+            capabilities: ["gateways", "ingress"],
             name: "Domains",
-            needs: "Needs the Gateway API with a controller, and get and list on gateways.",
+            needs: "Needs the Gateway API with a controller and get and list on gateways, or an Ingress controller and list on ingressclasses.",
             hint: (distribution) =>
-                gatewayHints[distribution ?? "kubernetes"],
+                domainHints[distribution ?? "kubernetes"],
         },
         {
-            capability: "observability",
+            capabilities: ["observability"],
             name: "Metrics and stored logs",
             needs: "Needs Clowder's monitoring components, from Install monitoring, and services/proxy in clowder-system.",
             // GKE Autopilot and EKS Fargate run no Alloy pods, so nothing is collected there.
@@ -89,7 +90,10 @@
 
     const missing = $derived(
         kubernetesFeatures.filter(
-            (feature) => !capabilities[feature.capability],
+            (feature) =>
+                !feature.capabilities.some(
+                    (entry) => capabilities[entry],
+                ),
         ),
     );
 </script>
@@ -100,7 +104,7 @@
         <AlertTitle>Some features are off on this cluster</AlertTitle>
         <AlertDescription>
             <ul class="mt-2 space-y-1 text-sm text-muted-foreground">
-                {#each missing as feature (feature.capability)}
+                {#each missing as feature (feature.name)}
                     <li>
                         <span class="font-medium text-foreground">
                             {feature.name}:
