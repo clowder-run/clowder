@@ -326,11 +326,14 @@ export async function deployToKubernetes(
         attempt.setStep("Checking the HTTPRoutes.");
 
         // The routes are applied; not being able to read their status is no reason to fail.
-        await checkRoutes(client, namespace, resourceId, log, signal).catch(async (error) => {
-            if (!(error instanceof KubernetesApiError)) throw error;
+        // A dropped connection too: the workloads are ready, only a cancel stops the deploy here.
+        await checkRoutes(client, namespace, resourceId, log, signal).catch(
+            async (error: Error) => {
+                if (signal.aborted) throw error;
 
-            await log(`Warning: couldn't read the HTTPRoutes' status: ${error.message}`);
-        });
+                await log(`Warning: couldn't read the HTTPRoutes' status: ${error.message}`);
+            },
+        );
     }
 
     const claims = (await namespaceClaims(client, namespace, signal)).filter((claim) =>
