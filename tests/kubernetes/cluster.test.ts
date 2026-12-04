@@ -1911,6 +1911,27 @@ spec:
             { id: "web", name: "web" },
         ]);
         expect((await call(resourcesRouter.searchLogs, search, { context })).logs).toHaveLength(1);
+
+        // Live logs opened while nothing runs follow the pod that starts later.
+        const live = await call(
+            resourcesRouter.streamLogs,
+            { ...scope, serviceNames: ["web"] },
+            { context },
+        );
+
+        await live.next();
+        await call(
+            resourcesRouter.setRunning,
+            { clusterId, projectId, resourceId, running: true },
+            { context },
+        );
+
+        for await (const event of live)
+            if (
+                event.type === "logs" &&
+                event.logs.some((log) => log.message === "hello from clowder")
+            )
+                break;
     }, 900_000);
 
     // Last in the file: earlier tests expect a cluster without the Gateway API. No controller
