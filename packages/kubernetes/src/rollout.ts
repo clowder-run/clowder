@@ -125,6 +125,7 @@ export async function waitForRollout(
     signal?: AbortSignal,
 ): Promise<Exclude<RolloutState, "progressing">> {
     const deadline = Date.now() + timeoutMs;
+    let failedBefore = false;
 
     for (;;) {
         const workload = await client.json(
@@ -136,7 +137,11 @@ export async function waitForRollout(
 
         const state = rolloutState(type.kind, workload);
 
-        if (state !== "progressing") return state;
+        // Going back to a template whose ReplicaSet exists keeps the last rollout's deadline
+        // condition until the controller's next sync, so a failure only counts when seen twice.
+        if (state === "failed" && !failedBefore) failedBefore = true;
+        else if (state !== "progressing") return state;
+        else failedBefore = false;
 
         if (Date.now() >= deadline) return "failed";
         await delay(2_000, undefined, { signal });
