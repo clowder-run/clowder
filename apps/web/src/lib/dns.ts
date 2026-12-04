@@ -19,17 +19,23 @@ export type DnsRecord = ReturnType<typeof dnsRecord>;
  * labels in front of example.com (not example.com itself), and anything else only itself.
  * Either side may be a wildcard; they match when some hostname fits both.
  */
-export function listenerServes(listener: string | null, hostname: string) {
-    if (!listener || listener === hostname) return true;
+export function listenerServes(listener: string | null, domain: string) {
+    if (!listener) return true;
+
+    // Hostnames are case-insensitive.
+    const pattern = listener.toLowerCase();
+    const hostname = domain.toLowerCase();
+
+    if (pattern === hostname) return true;
 
     // `*.example.com` as `.example.com`, the suffix every hostname it covers ends with.
-    const suffix = (pattern: string) => (pattern.startsWith("*.") ? pattern.slice(1) : null);
+    const suffix = (name: string) => (name.startsWith("*.") ? name.slice(1) : null);
 
-    const listenerSuffix = suffix(listener);
+    const listenerSuffix = suffix(pattern);
     const hostnameSuffix = suffix(hostname);
 
     return (
         (listenerSuffix !== null && hostname.endsWith(listenerSuffix)) ||
-        (hostnameSuffix !== null && listener.endsWith(hostnameSuffix))
+        (hostnameSuffix !== null && pattern.endsWith(hostnameSuffix))
     );
 }

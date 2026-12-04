@@ -28,6 +28,11 @@ describe("listenerServes", () => {
         expect(listenerServes("app.example.com", "api.example.com")).toBe(false);
     });
 
+    it("ignores case", () => {
+        expect(listenerServes("app.example.com", "App.Example.com")).toBe(true);
+        expect(listenerServes("*.example.com", "API.example.COM")).toBe(true);
+    });
+
     it("serves one or more labels in front of a wildcard's domain, not the domain itself", () => {
         expect(listenerServes("*.example.com", "a.example.com")).toBe(true);
         expect(listenerServes("*.example.com", "a.b.example.com")).toBe(true);
