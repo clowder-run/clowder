@@ -31,8 +31,7 @@ describe("imageManifests", () => {
     it("routes a hostname through the given Gateway to the Service", () => {
         const text = imageManifests("traefik/whoami", "whoami", 80, {
             hostname: "whoami.example.com",
-            gateway: "public",
-            gatewayNamespace: "gateways",
+            gateway: "gateways/public",
         });
 
         expect(kinds(text)).toEqual(["Deployment", "Service", "HTTPRoute"]);

@@ -49,7 +49,7 @@
                         type: "warning",
                         title: `Connected ${cluster.name}`,
                         description:
-                            "It has no Gateway API, so HTTPRoutes won't deploy until a Gateway controller is installed.",
+                            "Domains are off: it has no Gateway API, or the token can't list Gateways. Its page says what it needs.",
                     });
 
                 oncreated(cluster.id);

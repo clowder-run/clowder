@@ -16,6 +16,16 @@
         kubernetes: "",
     };
 
+    // Clowder installs no Gateway controller; these say where each distribution gets one.
+    const gatewayHints: Record<KubernetesDistribution, string> = {
+        k3s: "Turn on the Gateway API provider in Traefik.",
+        gke: "Enable the Gateway API on the cluster.",
+        eks: "Install the AWS Load Balancer Controller with Gateway API support.",
+        rke2: "Install the Gateway API plus Envoy Gateway or Traefik.",
+        kubernetes:
+            "Install the Gateway API plus Envoy Gateway or Traefik.",
+    };
+
     export const kubernetesFeatures: {
         capability: KubernetesCapability;
         name: string;
@@ -37,6 +47,13 @@
                 distribution === "k3s"
                     ? "k3s ships local-path unless it was started with --disable=local-storage."
                     : "Mark one with the storageclass.kubernetes.io/is-default-class annotation.",
+        },
+        {
+            capability: "gateways",
+            name: "Domains",
+            needs: "Needs the Gateway API with a controller, and get and list on gateways.",
+            hint: (distribution) =>
+                gatewayHints[distribution ?? "kubernetes"],
         },
         {
             capability: "observability",

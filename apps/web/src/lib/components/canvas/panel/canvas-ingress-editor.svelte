@@ -4,6 +4,7 @@
 
 <!-- Railway's "Add Custom Domain" and "Add TCP Proxy" forms, inline where the entry will appear. -->
 <script lang="ts">
+    import DnsRecord from "$lib/components/shared/dns-record.svelte";
     import { Button } from "$lib/components/ui/button";
     import {
         Frame,
@@ -18,6 +19,7 @@
         SelectTrigger,
         SelectValue,
     } from "$lib/components/ui/select";
+    import { dnsRecord as dnsRecordTo } from "$lib/dns";
     import {
         addIngressToCompose,
         buildHostSpec,
@@ -31,8 +33,6 @@
     } from "@clowder/uncloud/ingress";
     import ArrowRight from "phosphor-svelte/lib/ArrowRightIcon";
     import Cable from "phosphor-svelte/lib/PlugsConnectedIcon";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import Copy from "phosphor-svelte/lib/CopyIcon";
     import Globe from "phosphor-svelte/lib/GlobeIcon";
     import { untrack } from "svelte";
 
@@ -168,24 +168,8 @@
         )
             return null;
 
-        // A zone apex can't hold a CNAME; DNS hosts offer ALIAS or flattening there instead.
-        // shortcut: counts labels, so an apex under a co.uk-style suffix shows CNAME; use a public suffix list if that matters.
-        const labels = name.replace(/^\*\./u, "").split(".").length;
-
-        return {
-            type: labels > 2 ? "CNAME" : "ALIAS",
-            name,
-            target: clusterDomain,
-        };
+        return dnsRecordTo(name, clusterDomain);
     });
-
-    let copied = $state(false);
-
-    async function copyTarget(text: string) {
-        await navigator.clipboard.writeText(text);
-        copied = true;
-        setTimeout(() => (copied = false), 1500);
-    }
 
     const hint = $derived(
         error ? { text: error, invalid: true } : check,
@@ -486,37 +470,10 @@
             class="flex items-center justify-between gap-4 py-2 pr-1.5 pl-4"
         >
             {#if showRecord && dnsRecord}
-                <p
-                    class="flex min-w-0 items-center gap-1.5 font-mono text-xs text-muted-foreground"
+                <DnsRecord
+                    record={dnsRecord}
                     title="Add this record at your DNS host. HTTPS is issued on the first visit."
-                >
-                    <span
-                        class="shrink-0 font-semibold text-foreground"
-                    >
-                        {dnsRecord.type}
-                    </span>
-                    <span class="shrink-0">→</span>
-                    <span class="truncate">{dnsRecord.target}</span>
-                    <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        aria-label="Copy {dnsRecord.target}"
-                        onclick={() =>
-                            void copyTarget(dnsRecord.target)}
-                    >
-                        {#if copied}
-                            <Check
-                                class="size-3.5 text-success-foreground"
-                                aria-hidden="true"
-                            />
-                        {:else}
-                            <Copy
-                                class="size-3.5"
-                                aria-hidden="true"
-                            />
-                        {/if}
-                    </Button>
-                </p>
+                />
             {:else}
                 <p
                     class={[
