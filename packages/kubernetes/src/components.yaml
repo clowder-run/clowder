@@ -245,10 +245,23 @@ data:
         prometheus.exporter.unix "host" {
           procfs_path = "/host/proc"
           sysfs_path  = "/host/sys"
+
+          // /proc/net resolves through /proc/self, i.e. Alloy's pod network namespace, so the
+          // collectors that read it run in host_network instead.
+          disable_collectors = ["netdev", "netstat", "sockstat", "arp", "softnet", "udp_queues"]
+        }
+
+        // Alloy isn't on the host network, so read /proc/net from host PID 1's network namespace.
+        prometheus.exporter.unix "host_network" {
+          procfs_path    = "/host/proc/1"
+          set_collectors = ["netdev", "netstat", "sockstat", "arp", "softnet", "udp_queues"]
         }
 
         prometheus.scrape "host" {
-          targets         = prometheus.exporter.unix.host.targets
+          targets         = array.concat(
+            prometheus.exporter.unix.host.targets,
+            prometheus.exporter.unix.host_network.targets,
+          )
           scrape_interval = sys.env("SCRAPE_INTERVAL")
           forward_to      = [prometheus.remote_write.greptime.receiver]
         }
@@ -264,7 +277,10 @@ data:
           bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
           scrape_interval   = sys.env("SCRAPE_INTERVAL")
 
-          // Kubelets usually serve a self-signed certificate.
+          // Kubelets usually serve a self-signed certificate, so it can't be verified. The
+          // request only goes to this pod's own node, and the token can only read: going
+          // through the API server's node proxy instead would need nodes/proxy, which allows
+          // exec into any pod.
           tls_config {
             insecure_skip_verify = true
           }

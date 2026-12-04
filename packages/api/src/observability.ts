@@ -557,7 +557,12 @@ export function metricQueries(
 
     // Exclude guest modes (already included in user/nice) and virtual host interfaces to avoid double counting.
     // `uncloud` is the WireGuard mesh, whose traffic is already counted on the physical NIC.
-    const interfaces = ',device!~"lo|veth.*|docker.*|br-.*|virbr.*|uncloud|uc.*|wg.*"';
+    // On Kubernetes, CNI bridges, overlays and tunnels carry pod traffic the node's NIC counts too.
+    const cni = labels.namespaces
+        ? "|cni.*|flannel.*|cali.*|cilium.*|lxc.*|tunl.*|vxlan.*|weave.*|kube-.*|nodelocaldns"
+        : "";
+
+    const interfaces = `,device!~"lo|veth.*|docker.*|br-.*|virbr.*|uncloud|uc.*|wg.*${cni}"`;
     const disks = ',device!~"loop.*|ram.*|dm-.*"';
 
     const filesystem = (metric: string) =>

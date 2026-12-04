@@ -3,10 +3,9 @@ import { kubernetesCredentials } from "@clowder/db/clusters";
 import type { resources } from "@clowder/db/schema/index";
 import { kubernetesClient, type KubernetesClient } from "@clowder/kubernetes/client";
 import { projectNamespace } from "@clowder/kubernetes/manifests";
-import { podLogLines, resourcePods, workloadOf } from "@clowder/kubernetes/pods";
+import { podLogLines, resourcePods, workloadNames, workloadOf } from "@clowder/kubernetes/pods";
 import { ORPCError } from "@orpc/server";
 
-import { manifestServices } from "@clowder/kubernetes/services";
 import type { ResourceLog, ResourceLogEvent } from "../routers/resources/logs";
 
 type Resource = typeof resources.$inferSelect;
@@ -36,24 +35,37 @@ export async function kubernetesLogTarget(
     };
 }
 
-/** The resource's pods as log services: the pod is the id, its workload the name the canvas selects. */
+/**
+ * The resource's deployed workloads as log services, each with its current pods. The workload's
+ * name is the id: pods change with every rollout and none run while it's scaled to zero, but its
+ * stored logs stay selectable. A pod of no deployed workload is a service of its own.
+ */
 export async function kubernetesLogServices(target: Target, signal?: AbortSignal) {
     const pods = await resourcePods(target.client, target.namespace, [target.resource.id], signal);
 
     let workloads: string[] = [];
 
     try {
-        workloads = manifestServices(target.resource.spec ?? "", target.namespace).map(
-            (service) => service.name,
-        );
+        workloads = workloadNames(target.resource.spec ?? "");
     } catch {
         // Pods of manifests that no longer parse keep their own names.
     }
 
-    return pods.map((pod) => ({
-        id: pod.metadata.name,
-        name: workloadOf(pod.metadata.name, workloads),
-        containers: pod.spec.containers.map((container) => container.name),
+    const owners = pods.map((pod) => workloadOf(pod.metadata.name, workloads));
+
+    return [...new Set([...workloads, ...owners])].map((name) => ({
+        id: name,
+        name,
+        pods: pods.flatMap((pod, index) =>
+            owners[index] === name
+                ? [
+                      {
+                          name: pod.metadata.name,
+                          containers: pod.spec.containers.map((container) => container.name),
+                      },
+                  ]
+                : [],
+        ),
     }));
 }
 
@@ -108,7 +120,8 @@ async function* followContainers(
                     if (!signal.aborted)
                         queue.push({
                             type: "status",
-                            serviceId: pod.id,
+                            // A service's ID is its workload's name.
+                            serviceId: pod.name,
                             state: "error",
                             message: error instanceof Error ? error.message : undefined,
                         });
@@ -152,10 +165,22 @@ export async function* kubernetesLogEvents(
         retentionDays: null,
     };
 
-    const selected = names ? services.filter((pod) => names.includes(pod.name)) : services;
+    const selected = names ? services.filter((service) => names.includes(service.name)) : services;
 
-    for (const pod of selected) yield { type: "status", serviceId: pod.id, state: "connected" };
+    for (const service of selected)
+        yield { type: "status", serviceId: service.id, state: "connected" };
+
+    // Nothing runs, e.g. scaled to zero: stay open, since an ended stream is retried every 2s.
+    if (!signal.aborted && selected.every((service) => service.pods.length === 0))
+        await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
 
     // shortcut: pods that start after this (a rollout) need a reconnect to be followed.
-    yield* followContainers(target.client, target.namespace, selected, signal);
+    yield* followContainers(
+        target.client,
+        target.namespace,
+        selected.flatMap((service) =>
+            service.pods.map((pod) => ({ ...pod, id: pod.name, name: service.name })),
+        ),
+        signal,
+    );
 }

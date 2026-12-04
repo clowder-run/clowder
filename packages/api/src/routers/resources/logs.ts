@@ -435,8 +435,9 @@ async function kubernetesMonitoring(db: Database, clusterId: string) {
 }
 
 /**
- * The selected pods' workloads, back to the earliest stored line: pods change with every rollout,
- * so rows are matched by their pod's `<workload>-` prefix, within the resource's own namespace.
+ * The selected workloads' lines, back to the earliest stored one, within the resource's own
+ * namespace. Rows carry only their pod, so they're matched by the `<workload>-` prefix its
+ * controller names pods with, as `workloadOf` reads it.
  */
 async function kubernetesLogSource(
     db: Database,
@@ -456,19 +457,20 @@ async function kubernetesLogSource(
 
     const target = await kubernetesLogTarget(db, clusterId, resource);
 
-    const workloads = [
-        ...new Set(
-            selectedServices(await kubernetesLogServices(target, signal), serviceIds).map(
-                (pod) => pod.name,
-            ),
-        ),
-    ];
+    const services = await kubernetesLogServices(target, signal);
+    const workloads = services.map((service) => service.id);
 
-    const pods =
-        workloads
-            .map((name) => `pod = ${literal(name)} OR starts_with(pod, ${literal(`${name}-`)})`)
-            // No pods left to select, so no rows either.
-            .join(" OR ") || "false";
+    // A pod belongs to the longest workload name prefixing it, so `web` leaves out `web-api`'s pods.
+    // shortcut: matched by name, since rows keep no owner; a removed `web-api`'s old lines read as `web`'s. Store a workload label if that misleads.
+    const pods = selectedServices(services, serviceIds)
+        .map(({ id }) => {
+            const longer = workloads.filter((name) => name.startsWith(`${id}-`));
+
+            return `pod = ${literal(id)} OR (starts_with(pod, ${literal(`${id}-`)})${longer
+                .map((name) => ` AND NOT starts_with(pod, ${literal(`${name}-`)})`)
+                .join("")})`;
+        })
+        .join(" OR ");
 
     return {
         greptime: greptimeProxy(target.client),
@@ -476,7 +478,6 @@ async function kubernetesLogSource(
         service: "pod",
         columns: ["namespace", "clowder_resource"],
         filter: `namespace = ${literal(target.namespace)} AND clowder_resource = ${literal(resource.id)} AND (${pods})`,
-        // shortcut: matched by prefix, so `web` also takes an unselected `web-api`'s lines; filter by a workload label once pods carry one (16).
         serviceName: (pod) => workloadOf(pod, workloads),
         // Nodes are labelled by name.
         machineNames: Promise.resolve(new Map()),
@@ -978,12 +979,12 @@ export const resourceLogsRouter = {
         async ({ context: { db, logCluster, clusterId, resource }, signal }) => {
             if (!logCluster) {
                 const target = await kubernetesLogTarget(db, clusterId, resource);
-                const pods = await kubernetesLogServices(target, bounded(signal));
+                const services = await kubernetesLogServices(target, bounded(signal));
 
                 const monitoring = await kubernetesMonitoring(db, clusterId);
 
                 return {
-                    services: pods.map(({ id, name }) => ({ id, name })),
+                    services: services.map(({ id, name }) => ({ id, name })),
                     historyAvailable: Boolean(
                         monitoring?.capabilities?.observability && monitoring.password,
                     ),
