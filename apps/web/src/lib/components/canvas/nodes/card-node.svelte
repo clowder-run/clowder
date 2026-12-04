@@ -144,14 +144,27 @@
                 1}"
         >
             <FramePanel class="flex flex-1 flex-col justify-between">
-                {#if service?.isNew}
-                    <!-- Railway's staged badge: in the draft, not deployed yet. -->
-                    <span
-                        class="absolute top-2.5 right-2.5 rounded-sm bg-success/24 px-1.5 py-0.5 text-[10px] font-semibold text-success-foreground"
-                    >
-                        New
-                    </span>
-                {/if}
+                <div
+                    class="absolute top-2.5 right-2.5 flex gap-1 text-[10px] font-semibold"
+                >
+                    {#if service?.isNew}
+                        <!-- Railway's staged badge: in the draft, not deployed yet. -->
+                        <span
+                            class="rounded-sm bg-success/24 px-1.5 py-0.5 text-success-foreground"
+                        >
+                            New
+                        </span>
+                    {/if}
+                    {#if service && service.replicas > 3}
+                        <!-- The stack stops at three cards, so past that it says how many. -->
+                        <span
+                            class="rounded-sm bg-foreground/8 px-1.5 py-0.5 text-muted-foreground tabular-nums"
+                            title="{service.replicas} replicas"
+                        >
+                            ×{service.replicas}
+                        </span>
+                    {/if}
+                </div>
                 <!-- Railway's header: 24px icon, then the name with the public domain beneath it. -->
                 <div class="flex min-w-0 items-start gap-3">
                     {#if data.icon}
