@@ -79,22 +79,6 @@ export const VOLUME_OVERLAP = 24;
 
 export const VOLUME_TRAY = 72;
 
-// Railway's replica stack: a card peeks out 12px under the one above it, two at most.
-export const REPLICA_PEEK = 12;
-
-// Past three replicas the deepest card peeks out this much further, to say how many more there are.
-export const REPLICA_MORE_PEEK = 12;
-
-/** The cards stacked under a service's card, one per extra replica. */
-export function replicaLayers(service: CanvasService | undefined) {
-    return Math.min(Math.max((service?.replicas ?? 1) - 1, 0), 2);
-}
-
-/** Replicas past the card and its two stacked cards, written on the deepest one. */
-export function replicasMore(service: CanvasService | undefined) {
-    return Math.max((service?.replicas ?? 1) - 3, 0);
-}
-
 // A volume without a service is a card of its own: just a header and the mounts line.
 const VOLUME_CARD_HEIGHT = 96;
 
@@ -167,9 +151,12 @@ export function gridDots(origin: number, gap: number, length: number) {
     return dots;
 }
 
-/** Volume trays, then bind mount, config and metrics trays, each tucked under the one above. */
+/** A replicas tray, then volume, bind mount, config and metrics trays, each tucked under the one above. */
 export function cardTrays(service: CanvasService | undefined) {
     return [
+        ...(service && service.replicas > 1
+            ? [{ kind: "replicas" as const, name: `${service.replicas} replicas` }]
+            : []),
         ...(service?.volumes ?? []).map((name) => ({ kind: "volume" as const, name })),
         ...(service?.binds ?? []).map((name) => ({ kind: "bind" as const, name })),
         ...(service?.configs ?? []).map((name) => ({ kind: "config" as const, name })),
@@ -275,12 +262,7 @@ export function foldExporters(graph: CanvasGraph): CanvasGraph {
 }
 
 function cardHeight(service: CanvasService | undefined) {
-    return (
-        CARD_HEIGHT +
-        cardTrays(service).length * (VOLUME_TRAY - VOLUME_OVERLAP) +
-        replicaLayers(service) * REPLICA_PEEK +
-        (replicasMore(service) ? REPLICA_MORE_PEEK : 0)
-    );
+    return CARD_HEIGHT + cardTrays(service).length * (VOLUME_TRAY - VOLUME_OVERLAP);
 }
 
 /**

@@ -504,6 +504,14 @@ describe("exporter trays and edges", () => {
             services,
         }) as never;
 
+    it("puts a replicas tray first, only past one replica", () => {
+        expect(cardTrays({ ...service("web"), volumes: ["data"], replicas: 6 })).toEqual([
+            { kind: "replicas", name: "6 replicas" },
+            { kind: "volume", name: "data" },
+        ]);
+        expect(cardTrays(service("web"))).toEqual([]);
+    });
+
     it("shows one tray for exporters sharing a name", () => {
         expect(cardTrays({ ...service("db"), exporters: ["metrics", "metrics"] })).toEqual([
             { kind: "metrics", name: "metrics" },

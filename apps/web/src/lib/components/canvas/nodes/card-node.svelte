@@ -5,6 +5,7 @@
     import Box from "phosphor-svelte/lib/CubeIcon";
     import ChartLine from "phosphor-svelte/lib/ChartLineIcon";
     import Folder from "phosphor-svelte/lib/FolderIcon";
+    import Stack from "phosphor-svelte/lib/StackIcon";
     import FileCog from "$lib/components/shared/file-gear-icon.svelte";
     import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
     import type { Node, NodeProps } from "@xyflow/svelte";
@@ -12,10 +13,6 @@
     import {
         CARD_HEIGHT,
         cardTrays,
-        REPLICA_MORE_PEEK,
-        REPLICA_PEEK,
-        replicaLayers,
-        replicasMore,
         VOLUME_OVERLAP,
         VOLUME_TRAY,
         type CardData,
@@ -31,10 +28,6 @@
 
     // Volume trays first, then config trays, then the database's metrics, one stack under the card.
     const trays = $derived(cardTrays(service));
-
-    const layers = $derived(replicaLayers(service));
-
-    const more = $derived(replicasMore(service));
 
     const actions = getCanvasActions();
 
@@ -249,25 +242,6 @@
             </FramePanel>
         </Frame>
 
-        <!-- Railway's replica stack: full-width cards peeking straight out under the card and its trays, deepest first. -->
-        {#each { length: layers }, index (index)}
-            <div
-                class="absolute inset-x-0 h-12 rounded-2xl border border-foreground/10 bg-card dark:bg-[color:color-mix(in_oklab,var(--color-background)_85%,var(--color-neutral-900))]"
-                style:bottom="{index * REPLICA_PEEK +
-                    (more && index > 0 ? REPLICA_MORE_PEEK : 0)}px"
-                aria-hidden={more && index === 0 ? undefined : "true"}
-            >
-                {#if more && index === 0}
-                    <span
-                        class="absolute inset-x-0 bottom-0 flex h-6 items-center justify-center text-[10px] font-semibold text-muted-foreground tabular-nums"
-                        title="{service?.replicas} replicas"
-                    >
-                        +{more} more
-                    </span>
-                {/if}
-            </div>
-        {/each}
-
         <!-- One tray per volume, config and exporter, each tucked 24px under the one above it. -->
         {#each trays as { kind, name }, index (`${kind}:${name}`)}
             <button
@@ -291,6 +265,8 @@
                         actions.selectTab(id, "metrics");
                     else if (kind === "bind")
                         actions.selectTab(id, "compose");
+                    else if (kind === "replicas")
+                        actions.selectTab(id, "deployments");
                     else actions.selectVolume(resource.id, name);
                 }}
             >
@@ -306,6 +282,8 @@
                         />
                     {:else if kind === "bind"}
                         <Folder class="size-4" aria-hidden="true" />
+                    {:else if kind === "replicas"}
+                        <Stack class="size-4" aria-hidden="true" />
                     {:else}
                         <HardDrive
                             class="size-4"
