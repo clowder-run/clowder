@@ -18,6 +18,12 @@ import {
     resizeFrame,
     shellOutput,
 } from "../../packages/kubernetes/src/exec";
+import {
+    admitsRoutes,
+    gatewaySchema,
+    routeSchema,
+    routeState,
+} from "../../packages/kubernetes/src/gateways";
 import { renderComponents } from "../../packages/kubernetes/src/monitoring";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -734,9 +740,9 @@ describe("capabilityMissing", () => {
         );
     });
 
-    it("names what to install when no permission is missing", () => {
+    it("asks for both the Gateway API and permission to list Gateways", () => {
         expect(() => capabilityMissing(capabilities, "gateways")).toThrow(
-            "This needs the Gateway API.",
+            "This needs the Gateway API and permission to get gateway.networking.k8s.io/gateways, list gateway.networking.k8s.io/gateways. Re-apply clowder.yaml to grant it, then reload the cluster's page.",
         );
     });
 
@@ -1125,5 +1131,128 @@ describe("database manifests", () => {
 
         expect(selects(podLabels("resource-1"))).toBe(true);
         expect(selects(podLabels("resource-2"))).toBe(false);
+    });
+});
+
+describe("Gateways", () => {
+    type Listener = NonNullable<v.InferInput<typeof gatewaySchema>["spec"]["listeners"]>[number];
+
+    type Selector = NonNullable<NonNullable<Listener["allowedRoutes"]>["namespaces"]>["selector"];
+
+    const gateway = (listener: Partial<Listener>) =>
+        v.parse(gatewaySchema, {
+            metadata: { name: "public", namespace: "gateways" },
+            spec: { listeners: [{ name: "http", protocol: "HTTP", port: 80, ...listener }] },
+        });
+
+    const labels = { "kubernetes.io/metadata.name": "clowder-p", team: "web" };
+
+    it("takes routes only from its own namespace unless a listener says otherwise", () => {
+        expect(admitsRoutes(gateway({}), "clowder-p", labels)).toBe(false);
+        expect(admitsRoutes(gateway({}), "gateways", labels)).toBe(true);
+        expect(
+            admitsRoutes(
+                gateway({ allowedRoutes: { namespaces: { from: "All" } } }),
+                "clowder-p",
+                labels,
+            ),
+        ).toBe(true);
+    });
+
+    it("matches a namespace selector against the namespace's labels", () => {
+        const selected = (selector: Selector) =>
+            admitsRoutes(
+                gateway({ allowedRoutes: { namespaces: { from: "Selector", selector } } }),
+                "clowder-p",
+                labels,
+            );
+
+        expect(selected({ matchLabels: { team: "web" } })).toBe(true);
+        expect(selected({ matchLabels: { team: "api" } })).toBe(false);
+        expect(
+            selected({
+                matchExpressions: [{ key: "team", operator: "In", values: ["web", "api"] }],
+            }),
+        ).toBe(true);
+        expect(selected({ matchExpressions: [{ key: "team", operator: "DoesNotExist" }] })).toBe(
+            false,
+        );
+    });
+
+    it("takes HTTPRoutes only on HTTP and HTTPS listeners, or ones that list them", () => {
+        const all = { namespaces: { from: "All" } };
+
+        expect(admitsRoutes(gateway({ protocol: "TCP", allowedRoutes: all }), "x", {})).toBe(false);
+        expect(admitsRoutes(gateway({ protocol: "HTTPS", allowedRoutes: all }), "x", {})).toBe(
+            true,
+        );
+        expect(
+            admitsRoutes(
+                gateway({ allowedRoutes: { ...all, kinds: [{ kind: "GRPCRoute" }] } }),
+                "x",
+                {},
+            ),
+        ).toBe(false);
+    });
+
+    const route = (parents: object[]) =>
+        v.parse(routeSchema, {
+            metadata: { name: "web", namespace: "clowder-p", generation: 2 },
+            spec: { parentRefs: [{ name: "public", namespace: "gateways" }, { name: "local" }] },
+            status: { parents },
+        });
+
+    const accepted = (name: string, namespace?: string, generation = 2) => ({
+        parentRef: { name, namespace },
+        conditions: [
+            { type: "Accepted", status: "True", observedGeneration: generation },
+            { type: "ResolvedRefs", status: "True", observedGeneration: generation },
+        ],
+    });
+
+    it("waits for a report on the route's current generation from every parent", () => {
+        expect(routeState(route([]))).toEqual({
+            name: "web",
+            problems: [],
+            waiting: ["gateways/public", "clowder-p/local"],
+        });
+        expect(
+            routeState(route([accepted("public", "gateways", 1), accepted("local")])).waiting,
+        ).toEqual(["gateways/public"]);
+    });
+
+    it("reports a parent that rejected the route or can't resolve its backends", () => {
+        const state = routeState(
+            route([
+                accepted("local"),
+                {
+                    parentRef: { name: "public", namespace: "gateways" },
+                    conditions: [
+                        {
+                            type: "Accepted",
+                            status: "False",
+                            reason: "NotAllowedByListeners",
+                            observedGeneration: 2,
+                        },
+                        {
+                            type: "ResolvedRefs",
+                            status: "False",
+                            reason: "BackendNotFound",
+                            message: "Service clowder-p/web not found",
+                            observedGeneration: 2,
+                        },
+                    ],
+                },
+            ]),
+        );
+
+        expect(state).toEqual({
+            name: "web",
+            problems: [
+                "isn't accepted by gateways/public: NotAllowedByListeners",
+                "has backends that don't resolve on gateways/public: Service clowder-p/web not found",
+            ],
+            waiting: [],
+        });
     });
 });

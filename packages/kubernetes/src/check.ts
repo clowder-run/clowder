@@ -52,8 +52,11 @@ const OPTIONAL_ACCESS: Record<KubernetesCapability, Access[]> = {
         { verb: "create", group: "", resource: "pods", subresource: "exec" },
     ],
     volumes: [{ verb: "list", group: "storage.k8s.io", resource: "storageclasses" }],
-    // Detected only for now; the features that use them add their permissions here.
-    gateways: [],
+    // Listing them, so routes attach to a Gateway that exists and admits the project.
+    gateways: [
+        { verb: "get", group: "gateway.networking.k8s.io", resource: "gateways" },
+        { verb: "list", group: "gateway.networking.k8s.io", resource: "gateways" },
+    ],
     // Reading the monitoring database: a Role in clowder-system, so it reaches nothing else.
     observability: [
         {
@@ -128,7 +131,7 @@ export type ClusterCheck = {
     distribution: KubernetesDistribution;
     /** Permissions the token lacks, e.g. `patch apps/deployments`; empty when it can deploy. */
     missing: string[];
-    /** Optional features the cluster supports; `gateways` is whether the Gateway API is installed. */
+    /** Optional features the cluster supports, each with its permissions and prerequisites. */
     capabilities: Record<KubernetesCapability, boolean>;
     /** Optional permissions the token lacks, which re-applying `service-account.yaml` grants. */
     missingOptional: string[];
