@@ -1,4 +1,4 @@
-<!-- Picks a Gateway that takes the project's HTTPRoutes, preselecting the cluster's default. -->
+<!-- Picks a Gateway that takes the project's HTTPRoutes for the hostname, preselecting the cluster's default. -->
 <script lang="ts">
     import { orpc } from "$lib/api/orpc";
     import DnsRecord from "$lib/components/shared/dns-record.svelte";
@@ -10,7 +10,7 @@
         SelectValue,
     } from "$lib/components/ui/select";
     import { Skeleton } from "$lib/components/ui/skeleton";
-    import { dnsRecord } from "$lib/dns";
+    import { dnsRecord, listenerServes } from "$lib/dns";
     import { createQuery } from "@tanstack/svelte-query";
 
     let {
@@ -23,7 +23,7 @@
         id: string;
         clusterId: string;
         projectId: string;
-        /** The domain being routed, for the DNS record to point at the Gateway. */
+        /** The domain being routed: only Gateways serving it are offered, with its DNS record. */
         hostname: string;
         /** `namespace/name`; empty until one is picked. */
         value?: string;
@@ -35,18 +35,31 @@
         }),
     );
 
-    const gateways = $derived(query.data?.gateways ?? []);
+    // The listed listeners take the project's routes; one must also serve the hostname.
+    const gateways = $derived(
+        (query.data?.gateways ?? []).filter(
+            (gateway) =>
+                !hostname ||
+                gateway.listeners.some((listener) =>
+                    listenerServes(listener.hostname, hostname),
+                ),
+        ),
+    );
 
-    // The default, or the only Gateway there is.
+    // The default, or the only Gateway there is; dropped once it can't serve the hostname.
     $effect(() => {
-        if (value || !query.data) return;
+        if (
+            !query.data ||
+            gateways.some((gateway) => gateway.id === value)
+        )
+            return;
 
         const preferred =
             gateways.find(
                 (gateway) => gateway.id === query.data.defaultGateway,
             ) ?? (gateways.length === 1 ? gateways[0] : undefined);
 
-        if (preferred) value = preferred.id;
+        value = preferred?.id ?? "";
     });
 
     const address = $derived(
@@ -63,10 +76,15 @@
     <p class="text-xs text-destructive-foreground" role="alert">
         {query.error.message}
     </p>
-{:else if gateways.length === 0}
+{:else if query.data.gateways.length === 0}
     <p class="text-xs text-muted-foreground">
         No Gateway on this cluster takes HTTPRoutes from this
         project's namespace.
+    </p>
+{:else if gateways.length === 0}
+    <p class="text-xs text-destructive-foreground">
+        No Gateway that takes this project's HTTPRoutes has a listener
+        for {hostname}.
     </p>
 {:else}
     <Select

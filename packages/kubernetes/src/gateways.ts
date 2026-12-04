@@ -156,12 +156,16 @@ function selects(selector: v.InferOutput<typeof selectorSchema>, labels: Record<
 }
 
 /**
- * Whether one of the Gateway's listeners takes HTTPRoutes from `namespace`, whose labels are
- * `labels`. Listeners only take routes from their own namespace unless they say otherwise, and
- * only HTTP and HTTPS listeners take HTTPRoutes unless they list the kinds they take.
+ * The Gateway's listeners that take HTTPRoutes from `namespace`, whose labels are `labels`.
+ * Listeners only take routes from their own namespace unless they say otherwise, and only HTTP
+ * and HTTPS listeners take HTTPRoutes unless they list the kinds they take.
  */
-export function admitsRoutes(gateway: Gateway, namespace: string, labels: Record<string, string>) {
-    return gateway.spec.listeners.some(({ protocol, allowedRoutes }) => {
+export function admittingListeners(
+    gateway: Gateway,
+    namespace: string,
+    labels: Record<string, string>,
+) {
+    return gateway.spec.listeners.filter(({ protocol, allowedRoutes }) => {
         const { from, selector } = allowedRoutes.namespaces;
 
         const kind = allowedRoutes.kinds.length

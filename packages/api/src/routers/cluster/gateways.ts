@@ -3,7 +3,7 @@ import { kubernetesClusters, projects } from "@clowder/db/schema/index";
 import { missingCapabilityMessage } from "@clowder/kubernetes/check";
 import { KubernetesApiError } from "@clowder/kubernetes/client";
 import {
-    admitsRoutes,
+    admittingListeners,
     listGateways,
     namespaceLabels,
     resourceRoutes,
@@ -93,25 +93,30 @@ export const gatewaysRouter = {
 
             return {
                 defaultGateway: cluster?.defaultGateway ?? null,
-                gateways: gateways.flatMap((gateway) =>
-                    namespace === null || admitsRoutes(gateway, namespace, labels)
+                gateways: gateways.flatMap((gateway) => {
+                    // Only the listeners that take the project's routes, so the hostnames they
+                    // serve say which domains the Gateway can route for it.
+                    const listeners =
+                        namespace === null
+                            ? gateway.spec.listeners
+                            : admittingListeners(gateway, namespace, labels);
+
+                    return listeners.length
                         ? [
                               {
                                   id: `${gateway.metadata.namespace}/${gateway.metadata.name}`,
                                   name: gateway.metadata.name,
                                   namespace: gateway.metadata.namespace,
-                                  listeners: gateway.spec.listeners.map(
-                                      ({ protocol, port, hostname }) => ({
-                                          protocol,
-                                          port,
-                                          hostname: hostname ?? null,
-                                      }),
-                                  ),
+                                  listeners: listeners.map(({ protocol, port, hostname }) => ({
+                                      protocol,
+                                      port,
+                                      hostname: hostname ?? null,
+                                  })),
                                   addresses: gateway.status.addresses,
                               },
                           ]
-                        : [],
-                ),
+                        : [];
+                }),
             };
         }),
 

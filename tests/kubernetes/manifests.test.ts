@@ -19,7 +19,7 @@ import {
     shellOutput,
 } from "../../packages/kubernetes/src/exec";
 import {
-    admitsRoutes,
+    admittingListeners,
     gatewaySchema,
     routeSchema,
     routeState,
@@ -1251,6 +1251,31 @@ describe("Gateways", () => {
         });
 
     const labels = { "kubernetes.io/metadata.name": "clowder-p", team: "web" };
+
+    const admitsRoutes = (...args: Parameters<typeof admittingListeners>) =>
+        admittingListeners(...args).length > 0;
+
+    it("returns only the listeners that take the namespace's routes", () => {
+        const parsed = v.parse(gatewaySchema, {
+            metadata: { name: "public", namespace: "gateways" },
+            spec: {
+                listeners: [
+                    { name: "internal", protocol: "HTTP", port: 80, hostname: "*.internal" },
+                    {
+                        name: "public",
+                        protocol: "HTTPS",
+                        port: 443,
+                        hostname: "*.example.com",
+                        allowedRoutes: { namespaces: { from: "All" } },
+                    },
+                ],
+            },
+        });
+
+        expect(
+            admittingListeners(parsed, "clowder-p", labels).map((listener) => listener.name),
+        ).toEqual(["public"]);
+    });
 
     it("takes routes only from its own namespace unless a listener says otherwise", () => {
         expect(admitsRoutes(gateway({}), "clowder-p", labels)).toBe(false);

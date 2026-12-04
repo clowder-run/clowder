@@ -12,3 +12,24 @@ export function dnsRecord(hostname: string, target: string) {
 }
 
 export type DnsRecord = ReturnType<typeof dnsRecord>;
+
+/**
+ * Whether a Gateway listener with `listener` as its hostname serves `hostname`, as the Gateway
+ * API matches them: no listener hostname serves every one, `*.example.com` serves one or more
+ * labels in front of example.com (not example.com itself), and anything else only itself.
+ * Either side may be a wildcard; they match when some hostname fits both.
+ */
+export function listenerServes(listener: string | null, hostname: string) {
+    if (!listener || listener === hostname) return true;
+
+    // `*.example.com` as `.example.com`, the suffix every hostname it covers ends with.
+    const suffix = (pattern: string) => (pattern.startsWith("*.") ? pattern.slice(1) : null);
+
+    const listenerSuffix = suffix(listener);
+    const hostnameSuffix = suffix(hostname);
+
+    return (
+        (listenerSuffix !== null && hostname.endsWith(listenerSuffix)) ||
+        (hostnameSuffix !== null && listener.endsWith(hostnameSuffix))
+    );
+}
