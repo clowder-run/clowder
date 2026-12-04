@@ -23,6 +23,9 @@ const PROTOCOLS = ["v5.channel.k8s.io", "v4.channel.k8s.io"];
 // What `podRun` keeps of each output stream, like the sidecar's exec.
 const MAX_OUTPUT = 1024 * 1024;
 
+// What a shell's output may hold for a reader that falls behind; undici's WebSocket can't pause.
+const MAX_PENDING = 4 * 1024 * 1024;
+
 const statusSchema = v.object({
     status: v.optional(v.string()),
     message: v.optional(v.string()),
@@ -136,6 +139,42 @@ async function openExec(
     return { socket, send, closed };
 }
 
+/**
+ * A shell's output, and what reads each of its frames into it. Past MAX_PENDING bytes unread, it
+ * says so, ends and calls `close`, since the socket can't be paused and memory would grow instead.
+ */
+export function shellOutput(close: () => void) {
+    const output = new PassThrough();
+
+    const handle = (channel: number, payload: Uint8Array) => {
+        if (output.writableEnded) return;
+
+        if (channel === STDOUT) {
+            if (output.readableLength + output.writableLength + payload.length > MAX_PENDING) {
+                output.end(
+                    "\r\nThe shell was closed: its output came faster than it could be shown.\r\n",
+                );
+                close();
+
+                return;
+            }
+
+            output.write(payload);
+        }
+
+        if (channel !== STATUS) return;
+
+        // A command that never ran, e.g. an image without `sh`, says why on the terminal.
+        try {
+            execExitCode(new TextDecoder().decode(payload));
+        } catch (error) {
+            output.write(`\r\n${error instanceof Error ? error.message : String(error)}\r\n`);
+        }
+    };
+
+    return { output, handle };
+}
+
 /** An interactive `command` on a TTY in a pod's container; `output` ends when it exits. */
 export async function podShell(
     client: KubernetesClient,
@@ -146,7 +185,9 @@ export async function podShell(
     cols: number,
     rows: number,
 ) {
-    const output = new PassThrough();
+    // Aborting closes the socket, even when output overflows before `openExec` returns it.
+    const overflow = new AbortController();
+    const { output, handle } = shellOutput(() => overflow.abort());
 
     const { socket, send, closed } = await openExec(
         client,
@@ -155,18 +196,8 @@ export async function podShell(
         container,
         command,
         true,
-        (channel, payload) => {
-            if (channel === STDOUT) output.write(payload);
-
-            if (channel !== STATUS) return;
-
-            // A command that never ran, e.g. an image without `sh`, says why on the terminal.
-            try {
-                execExitCode(new TextDecoder().decode(payload));
-            } catch (error) {
-                output.write(`\r\n${error instanceof Error ? error.message : String(error)}\r\n`);
-            }
-        },
+        handle,
+        overflow.signal,
     );
 
     void closed.then(() => output.end());

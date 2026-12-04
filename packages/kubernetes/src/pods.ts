@@ -144,12 +144,27 @@ export async function runningPod(
 ) {
     const pods = await resourcePods(client, namespace, [resourceId], signal);
 
-    return pods.find(
+    return execPod(pods, workloads, workload);
+}
+
+// The container exec uses: the first, as the terminal and Tables pick it.
+const execContainer = (pod: Pod) =>
+    pod.status.containerStatuses.find(({ name }) => name === pod.spec.containers[0]?.name);
+
+/**
+ * The pod of `workload` to exec in: one whose container is running and ready, else just running.
+ * A Running pod whose container crash-loops refuses an exec, so it never counts.
+ */
+export function execPod(pods: Pod[], workloads: string[], workload: string) {
+    const running = pods.filter(
         (pod) =>
             pod.status.phase === "Running" &&
             !pod.metadata.deletionTimestamp &&
-            workloadOf(pod.metadata.name, workloads) === workload,
+            workloadOf(pod.metadata.name, workloads) === workload &&
+            execContainer(pod)?.state.running !== undefined,
     );
+
+    return running.find((pod) => execContainer(pod)?.ready) ?? running[0];
 }
 
 /** Waiting reasons of a container that is still starting normally. */
