@@ -1888,5 +1888,24 @@ spec:
             },
             { timeout: 180_000, interval: 5_000 },
         );
+
+        // Log services are workloads, not pods: stopped, `web` still finds the lines it kept.
+        expect(search.serviceIds).toEqual(["web"]);
+        await call(
+            resourcesRouter.setRunning,
+            { clusterId, projectId, resourceId, running: false },
+            { context },
+        );
+        await vi.waitFor(
+            async () =>
+                expect(
+                    await kubectl("-n", projectNamespace(projectId), "get", "pods", "-o", "name"),
+                ).toBe(""),
+            { timeout: 60_000, interval: 1_000 },
+        );
+        expect((await call(resourcesRouter.listLogServices, scope, { context })).services).toEqual([
+            { id: "web", name: "web" },
+        ]);
+        expect((await call(resourcesRouter.searchLogs, search, { context })).logs).toHaveLength(1);
     }, 900_000);
 });
