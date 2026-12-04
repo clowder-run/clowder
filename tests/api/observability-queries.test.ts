@@ -164,21 +164,18 @@ describe("Uncloud PromQL", () => {
 // Kubernetes series carry the pod, and the resource only through kube-state-metrics' pod labels.
 describe("Kubernetes PromQL", () => {
     it("joins each pod's series to its resource, within Clowder's namespaces", () => {
-        const { serviceCpu, serviceMemory, serviceNetworkIn, serviceNetworkOut } = metricQueries(
-            cluster,
-            30,
-            30,
-            ["r1"],
-            kubernetesLabels(["clowder-p1"]),
-        );
+        const { networkIn, serviceCpu, serviceMemory, serviceNetworkIn, serviceNetworkOut } =
+            metricQueries(cluster, 30, 30, ["r1"], kubernetesLabels(["clowder-p1"]));
 
         expect({
+            networkIn,
             serviceCpu,
             serviceMemory,
             serviceNetworkIn,
             serviceNetworkOut,
         }).toMatchInlineSnapshot(`
           {
+            "networkIn": "sum by (machine_id) (rate(node_network_receive_bytes_total{customer_id="cluster-1",device!~"lo|veth.*|docker.*|br-.*|virbr.*|uncloud|uc.*|wg.*|cni.*|flannel.*|cali.*|cilium.*|lxc.*|tunl.*|vxlan.*|weave.*|kube-.*|nodelocaldns"}[120s]))",
             "serviceCpu": "100 * sum by (machine_id, label_clowder_run_resource, pod) (max by (machine_id, label_clowder_run_resource, pod, interface) (rate(container_cpu_usage_seconds_total{customer_id="cluster-1",namespace=~"clowder-p1"}[120s]) * on (namespace, pod) group_left (label_clowder_run_resource) max by (namespace, pod, label_clowder_run_resource) (kube_pod_labels{customer_id="cluster-1",namespace=~"clowder-p1",label_clowder_run_resource=~"r1"})))",
             "serviceMemory": "sum by (machine_id, label_clowder_run_resource, pod) (max by (machine_id, label_clowder_run_resource, pod, interface) (container_memory_working_set_bytes{customer_id="cluster-1",namespace=~"clowder-p1"} * on (namespace, pod) group_left (label_clowder_run_resource) max by (namespace, pod, label_clowder_run_resource) (kube_pod_labels{customer_id="cluster-1",namespace=~"clowder-p1",label_clowder_run_resource=~"r1"})))",
             "serviceNetworkIn": "sum by (machine_id, label_clowder_run_resource, pod) (max by (machine_id, label_clowder_run_resource, pod, interface) (rate(container_network_receive_bytes_total{customer_id="cluster-1",namespace=~"clowder-p1"}[120s]) * on (namespace, pod) group_left (label_clowder_run_resource) max by (namespace, pod, label_clowder_run_resource) (kube_pod_labels{customer_id="cluster-1",namespace=~"clowder-p1",label_clowder_run_resource=~"r1"})))",
