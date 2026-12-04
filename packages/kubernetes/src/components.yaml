@@ -198,9 +198,9 @@ rules:
     - apiGroups: [""]
       resources: [pods]
       verbs: [get, list, watch]
-    # The kubelet's cAdvisor metrics, through the API server's node proxy.
+    # The kubelet's cAdvisor metrics.
     - apiGroups: [""]
-      resources: [nodes/proxy]
+      resources: [nodes/metrics]
       verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -270,17 +270,19 @@ data:
         // Container metrics, from this node's kubelet
         // ------------------------------------------------------------------------------------
 
-        // Kubelets often serve a self-signed certificate, so the token goes to the API server,
-        // whose certificate the ServiceAccount CA verifies, and it proxies to this node's kubelet.
         prometheus.scrape "cadvisor" {
-          targets           = [{"__address__" = "kubernetes.default.svc:443"}]
-          metrics_path      = "/api/v1/nodes/" + sys.env("NODE_NAME") + "/proxy/metrics/cadvisor"
+          targets           = [{"__address__" = sys.env("HOST_IP") + ":10250"}]
+          metrics_path      = "/metrics/cadvisor"
           scheme            = "https"
           bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
           scrape_interval   = sys.env("SCRAPE_INTERVAL")
 
+          // Kubelets usually serve a self-signed certificate, so it can't be verified. The
+          // request only goes to this pod's own node, and the token can only read: going
+          // through the API server's node proxy instead would need nodes/proxy, which allows
+          // exec into any pod.
           tls_config {
-            ca_file = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+            insecure_skip_verify = true
           }
 
           forward_to = [prometheus.relabel.cadvisor.receiver]
@@ -457,6 +459,9 @@ spec:
                       - name: NODE_NAME
                         valueFrom:
                             fieldRef: { fieldPath: spec.nodeName }
+                      - name: HOST_IP
+                        valueFrom:
+                            fieldRef: { fieldPath: status.hostIP }
                       - name: CUSTOMER_ID
                         value: "${CUSTOMER_ID}"
                       - name: GREPTIME_PASSWORD
