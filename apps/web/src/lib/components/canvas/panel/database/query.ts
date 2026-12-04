@@ -3,7 +3,7 @@ import * as v from "valibot";
 
 export type DatabaseInput = { clusterId: string; projectId: string; resourceId: string };
 
-/** A read-only SQL query through the sidecar, cached like any other query. */
+/** A read-only SQL query in the database's container, cached like any other query. */
 export function sqlQuery(input: DatabaseInput, query: string) {
     return orpc.resources.queryPostgres.queryOptions({
         input: { ...input, query },

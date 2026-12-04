@@ -46,7 +46,11 @@ const REQUIRED_ACCESS: Access[] = [
 
 // What each optional feature needs on top of `REQUIRED_ACCESS`; a token without it only loses that feature.
 const OPTIONAL_ACCESS: Record<KubernetesCapability, Access[]> = {
-    exec: [{ verb: "create", group: "", resource: "pods", subresource: "exec" }],
+    // The websocket upgrade is a `get`; Kubernetes 1.35+ also checks `create`.
+    exec: [
+        { verb: "get", group: "", resource: "pods", subresource: "exec" },
+        { verb: "create", group: "", resource: "pods", subresource: "exec" },
+    ],
     volumes: [{ verb: "list", group: "storage.k8s.io", resource: "storageclasses" }],
     // Detected only for now; the features that use them add their permissions here.
     gateways: [],

@@ -2,7 +2,14 @@ import { ORPCError, os } from "@orpc/server";
 
 import { kubernetesCredentials } from "@clowder/db/clusters";
 import { getOrganizationMembership } from "@clowder/db/organizations";
-import { clusters, projects, resources, type KubernetesCapability } from "@clowder/db/schema/index";
+import {
+    clusters,
+    kubernetesClusters,
+    projects,
+    resources,
+    type KubernetesCapability,
+    type KubernetesDistribution,
+} from "@clowder/db/schema/index";
 import { missingCapabilityMessage } from "@clowder/kubernetes/check";
 import { kubernetesClient, type KubernetesClient } from "@clowder/kubernetes/client";
 import { hasSidecar, ucClient, type SidecarColumns } from "@clowder/uncloud";
@@ -101,8 +108,11 @@ async function readyCluster(db: Context["db"], organizationId: string, clusterId
             sidecarToken: clusters.sidecarToken,
             sidecarCertificate: clusters.sidecarCertificate,
             provisioning: clusters.provisioning,
+            capabilities: kubernetesClusters.capabilities,
+            distribution: kubernetesClusters.distribution,
         })
         .from(clusters)
+        .leftJoin(kubernetesClusters, eq(kubernetesClusters.clusterId, clusters.id))
         .where(and(eq(clusters.id, clusterId), eq(clusters.organizationId, organizationId)))
         .limit(1);
 
@@ -119,7 +129,13 @@ async function readyCluster(db: Context["db"], organizationId: string, clusterId
     return cluster;
 }
 
-type ClusterTarget = { uc: ReturnType<typeof uncloudClient> } | { kubernetes: KubernetesClient };
+export type ClusterTarget =
+    | { uc: ReturnType<typeof uncloudClient> }
+    | {
+          kubernetes: KubernetesClient;
+          capabilities: Record<KubernetesCapability, boolean> | null;
+          distribution: KubernetesDistribution | null;
+      };
 
 /** The cluster's API for features both kinds have: its sidecar, or its Kubernetes API server. */
 export const clusterMiddleware = organizationProcedure.middleware(
@@ -132,7 +148,11 @@ export const clusterMiddleware = organizationProcedure.middleware(
 
             if (!credentials) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
 
-            target = { kubernetes: kubernetesClient(credentials) };
+            target = {
+                kubernetes: kubernetesClient(credentials),
+                capabilities: cluster.capabilities,
+                distribution: cluster.distribution,
+            };
         } else target = { uc: uncloudClient(cluster) };
 
         return next({ context: { target } });

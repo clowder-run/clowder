@@ -17,19 +17,35 @@ import {
     serviceVariable,
 } from "@clowder/uncloud/compose";
 import { parseEnvLines, setEnvVariable } from "@clowder/config/env-lines";
+import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import {
     referencedResourceIds,
+    referenceEnv,
     referenceKeys,
     referenceTargets,
+    referenceVariables,
     resolveReferences,
 } from "@clowder/workflows/references";
+import type { KubernetesClient } from "@clowder/kubernetes/client";
+import { manifestDatabase } from "@clowder/kubernetes/databases";
+import { podRun, type ExecResult } from "@clowder/kubernetes/exec";
+import { projectNamespace } from "@clowder/kubernetes/manifests";
+import { runningPod, workloadNames } from "@clowder/kubernetes/pods";
 import { eq, sql } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
 import { parseEnv } from "node:util";
 import * as v from "valibot";
 import YAML, { isSeq } from "yaml";
 
-import { organizationProcedure, resourceMiddleware, uncloudMiddleware } from "../..";
+import {
+    capabilityMissing,
+    clusterMiddleware,
+    organizationProcedure,
+    resourceMiddleware,
+    uncloudMiddleware,
+    uncloudOnly,
+    type ClusterTarget,
+} from "../..";
 import { postgresService } from "@clowder/uncloud/compose-ports";
 import { databaseEngine } from "../../databases";
 import { composeServices } from "../../project-graph";
@@ -242,50 +258,168 @@ export function parsePsqlOutput(stdout: string) {
     };
 }
 
-/** Runs `script` in the deployed PostgreSQL container with the roles `$user` may be. */
-async function execPostgres(
+/** Runs `script` (with `stdin`) in a deployed PostgreSQL container, passing the roles to try. */
+type PostgresExec = (resource: Resource, script: string, stdin: string) => Promise<ExecResult>;
+
+const notDeployed = () =>
+    new ORPCError("PRECONDITION_FAILED", { message: "Deploy the database first." });
+
+const notRunning = () =>
+    new ORPCError("PRECONDITION_FAILED", { message: "The database isn't running." });
+
+/** In the running container of the deployed Compose service, via the sidecar. */
+function uncloudPostgresExec(db: Database, uc: UcClient, clusterId: string): PostgresExec {
+    return async (resource, script, stdin) => {
+        let service;
+
+        try {
+            service = resource.spec ? postgresService(resource.spec) : undefined;
+        } catch {
+            service = undefined;
+        }
+
+        if (!service) throw notDeployed();
+
+        const name = prefixName(service.name, resourceComposePrefix(resource));
+        const env = await postgresEnv(db, clusterId, resource, resource.spec ?? "", service.name);
+
+        const { containers } = await unwrap(
+            uc.GET("/api/v1/services/{id}", { params: { path: { id: name } } }),
+        );
+
+        const container = containers
+            .map(({ container }) => v.parse(containerSchema, container))
+            .find(({ State }) => State?.Running);
+
+        if (!container) throw notRunning();
+
+        return unwrap(
+            uc.POST("/api/v1/services/{id}/containers/{container}/exec", {
+                params: { path: { id: name, container: container.Id } },
+                body: {
+                    command: ["sh", "-c", script, "sh", env.POSTGRES_USER || "postgres", name],
+                    stdin,
+                },
+                signal: AbortSignal.timeout(60_000),
+            }),
+        );
+    };
+}
+
+/** In a running pod of the deployed StatefulSet, via the API server. */
+function kubernetesPostgresExec(
     db: Database,
-    uc: UcClient,
+    client: KubernetesClient,
+    clusterId: string,
+): PostgresExec {
+    return async (resource, script, stdin) => {
+        const spec = resource.spec ?? "";
+        let database;
+        let workloads: string[];
+
+        try {
+            database = manifestDatabase(spec);
+            workloads = workloadNames(spec);
+        } catch {
+            throw notDeployed();
+        }
+
+        if (!database) throw notDeployed();
+
+        const env = await manifestPostgresEnv(db, clusterId, resource, spec);
+        const namespace = projectNamespace(resource.projectId);
+
+        try {
+            const pod = await runningPod(client, namespace, resource.id, workloads, database.name);
+            const container = pod?.spec.containers[0]?.name;
+
+            if (!pod || !container) throw notRunning();
+
+            return await podRun(
+                client,
+                namespace,
+                pod.metadata.name,
+                container,
+                ["sh", "-c", script, "sh", env.POSTGRES_USER || "postgres"],
+                stdin,
+                AbortSignal.timeout(60_000),
+            );
+        } catch (error) {
+            if (error instanceof ORPCError) throw error;
+
+            throw new ORPCError("BAD_GATEWAY", {
+                message: error instanceof Error ? error.message : "The API server failed.",
+            });
+        }
+    };
+}
+
+/** How PostgreSQL commands reach the cluster's containers; Kubernetes needs the `exec` capability. */
+function postgresExec(db: Database, target: ClusterTarget, clusterId: string) {
+    if ("uc" in target) return uncloudPostgresExec(db, target.uc, clusterId);
+
+    capabilityMissing(target.capabilities, "exec");
+
+    return kubernetesPostgresExec(db, target.kubernetes, clusterId);
+}
+
+/**
+ * A manifests database's container env with its references filled in: what apps get from it.
+ * Credentials whose references don't resolve throw rather than pass their `{{ }}` text along.
+ */
+export async function manifestPostgresEnv(
+    db: Database,
     clusterId: string,
     resource: Resource,
-    script: string,
-    stdin: string,
-) {
-    let service;
+    spec: string,
+): Promise<Record<string, string | undefined>> {
+    const envText = referenceEnv(resource, spec);
+
+    // What `spec` references, since a draft can reference resources the deployed spec doesn't.
+    const targets = await referenceTargets(db, clusterId, [
+        resource.id,
+        ...referencedResourceIds(envText),
+    ]);
+
+    const found = targets.find((target) => target.id === resource.id);
+
+    if (!found) return {};
+
+    const target = { ...found, spec };
 
     try {
-        service = resource.spec ? postgresService(resource.spec) : undefined;
-    } catch {
-        service = undefined;
+        return referenceVariables(
+            target,
+            undefined,
+            resolveReferences(envText, targets, undefined, resource.id),
+        );
+    } catch (error) {
+        let env: Record<string, string>;
+
+        try {
+            env = referenceVariables(target);
+        } catch {
+            return {};
+        }
+
+        const unresolved = ["POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"].some(
+            (key) => (env[key] ?? "").search(VARIABLE_REFERENCE) !== -1,
+        );
+
+        if (unresolved)
+            throw new ORPCError("PRECONDITION_FAILED", {
+                message: `The database's credentials can't be resolved: ${error instanceof Error ? error.message : "a reference is broken."}`,
+            });
+
+        return env;
     }
+}
 
-    if (databaseEngine(resource) !== "postgresql" || !service)
-        throw new ORPCError("PRECONDITION_FAILED", { message: "Deploy the database first." });
+/** Runs `script` in the deployed PostgreSQL container with the roles `$user` may be. */
+async function execPostgres(exec: PostgresExec, resource: Resource, script: string, stdin: string) {
+    if (databaseEngine(resource) !== "postgresql") throw notDeployed();
 
-    const name = prefixName(service.name, resourceComposePrefix(resource));
-    const env = await postgresEnv(db, clusterId, resource, resource.spec ?? "", service.name);
-
-    const { containers } = await unwrap(
-        uc.GET("/api/v1/services/{id}", { params: { path: { id: name } } }),
-    );
-
-    const container = containers
-        .map(({ container }) => v.parse(containerSchema, container))
-        .find(({ State }) => State?.Running);
-
-    if (!container)
-        throw new ORPCError("PRECONDITION_FAILED", { message: "The database isn't running." });
-
-    const result = await unwrap(
-        uc.POST("/api/v1/services/{id}/containers/{container}/exec", {
-            params: { path: { id: name, container: container.Id } },
-            body: {
-                command: ["sh", "-c", script, "sh", env.POSTGRES_USER || "postgres", name],
-                stdin,
-            },
-            signal: AbortSignal.timeout(60_000),
-        }),
-    );
+    const result = await exec(resource, script, stdin);
 
     if (result.exitCode !== 0)
         throw new ORPCError("BAD_REQUEST", {
@@ -297,14 +431,8 @@ async function execPostgres(
 }
 
 /** Runs SQL with psql inside the deployed PostgreSQL container, as the database's own user. */
-export async function queryPostgres(
-    db: Database,
-    uc: UcClient,
-    clusterId: string,
-    resource: Resource,
-    query: string,
-) {
-    const result = await execPostgres(db, uc, clusterId, resource, psql, query);
+export async function queryPostgres(exec: PostgresExec, resource: Resource, query: string) {
+    const result = await execPostgres(exec, resource, psql, query);
 
     if (result.truncated)
         throw new ORPCError("BAD_REQUEST", {
@@ -370,9 +498,9 @@ export const resourcePostgresRouter = {
     queryPostgres: organizationProcedure
         .input(v.object({ ...postgresInput.entries, query: v.pipe(v.string(), v.minLength(1)) }))
         .use(resourceMiddleware)
-        .use(uncloudMiddleware)
-        .handler(({ context: { db, resource, uc }, input }) =>
-            queryPostgres(db, uc, input.clusterId, resource, input.query),
+        .use(clusterMiddleware)
+        .handler(({ context: { db, resource, target }, input }) =>
+            queryPostgres(postgresExec(db, target, input.clusterId), resource, input.query),
         ),
 
     /**
@@ -384,7 +512,12 @@ export const resourcePostgresRouter = {
         .use(resourceMiddleware)
         .use(uncloudMiddleware)
         .handler(async ({ context: { db, resource, uc }, input }) => {
-            await execPostgres(db, uc, input.clusterId, resource, renameRole, "");
+            await execPostgres(
+                uncloudPostgresExec(db, uc, input.clusterId),
+                resource,
+                renameRole,
+                "",
+            );
         }),
 
     /** Changes the role's password on the server, then the Variable, rolling back if the server refuses. */
@@ -470,9 +603,7 @@ export const resourcePostgresRouter = {
 
                 // Runs before the new Variable commits, so a refused change keeps the old one.
                 await queryPostgres(
-                    db,
-                    uc,
-                    input.clusterId,
+                    uncloudPostgresExec(db, uc, input.clusterId),
                     resource,
                     // Untracked, so pg_stat_statements (shown under Stats) never records the password.
                     `SET pg_stat_statements.track_utility = off; ALTER ROLE CURRENT_USER PASSWORD '${password}'`,
@@ -486,19 +617,17 @@ export const resourcePostgresRouter = {
         .use(resourceMiddleware)
         .use(uncloudMiddleware)
         .handler(async ({ context: { db, resource, uc }, input }) => {
+            const exec = uncloudPostgresExec(db, uc, input.clusterId);
+
             const preloaded = await queryPostgres(
-                db,
-                uc,
-                input.clusterId,
+                exec,
                 resource,
                 "SHOW shared_preload_libraries",
             ).then(({ rows }) => rows[0]?.[0] ?? "");
 
             if (preloaded.includes("pg_stat_statements")) {
                 await queryPostgres(
-                    db,
-                    uc,
-                    input.clusterId,
+                    exec,
                     resource,
                     "CREATE EXTENSION IF NOT EXISTS pg_stat_statements",
                 );
@@ -541,6 +670,9 @@ export const resourcePostgresRouter = {
         .input(postgresInput)
         .use(resourceMiddleware)
         .handler(async ({ context: { db, resource }, input }) => {
+            // PgDog is a Compose resource, which Kubernetes projects can't hold.
+            if (resource.type === "manifests") throw uncloudOnly();
+
             const [target] = await referenceTargets(db, input.clusterId, [resource.id]);
             let service;
 

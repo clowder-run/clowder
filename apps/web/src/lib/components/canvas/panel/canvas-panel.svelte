@@ -40,6 +40,7 @@
     import CanvasBucketVariables from "./canvas-bucket-variables.svelte";
     import CanvasManifestVariables from "./canvas-manifest-variables.svelte";
     import CanvasVariables from "./canvas-variables.svelte";
+    import { getCanvasCluster } from "../context";
 
     let {
         clusterId,
@@ -97,13 +98,19 @@
 
     const isBucket = $derived(resource.type === "bucket");
 
-    // Kubernetes resources: their manifests in the Compose tab's editor, container env as Variables, no sidecar-backed tabs.
+    // Kubernetes resources: their manifests in the Compose tab's editor, container env as Variables, no Metrics yet.
     const isManifests = $derived(resource.type === "manifests");
 
+    // Kubernetes databases are manifests created from a template, which set the engine.
     const isPostgres = $derived(
-        resource.type === "database" &&
+        (resource.type === "database" || isManifests) &&
             resource.engine === "postgresql",
     );
+
+    const cluster = getCanvasCluster();
+
+    // Terminal and Tables run commands in pods, which the cluster's token may not be allowed to.
+    const canExec = $derived(Boolean(cluster.capabilities?.exec));
 
     const databaseInput = $derived({
         clusterId,
@@ -137,9 +144,13 @@
             : isManifests
               ? ([
                     "deployments",
+                    ...(isPostgres && canExec
+                        ? (["tables", "config"] as const)
+                        : []),
                     "variables",
                     "compose",
                     "logs",
+                    ...(canExec ? (["terminal"] as const) : []),
                     "settings",
                 ] as const)
               : resource.type === "sandbox"

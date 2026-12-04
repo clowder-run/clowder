@@ -1,5 +1,5 @@
 import { pinnedAgent } from "@clowder/config/pinned-agent";
-import { fetch, Headers } from "undici";
+import { fetch, Headers, WebSocket } from "undici";
 import * as v from "valibot";
 
 /** How Clowder reaches a cluster: its API server, the CA that signed it, and a ServiceAccount token. */
@@ -67,6 +67,16 @@ export function kubernetesClient(credentials: KubernetesCredentials) {
 
     return {
         request,
+        /** Opens a websocket to `path`, such as a pod's `exec`, offering `protocols`. */
+        websocket(path: string, protocols: string[]) {
+            return new WebSocket(`${base}${path}`.replace(/^https:/u, "wss:"), {
+                protocols,
+                headers: { authorization: `Bearer ${credentials.token}` },
+                dispatcher: credentials.certificate
+                    ? pinnedAgent(credentials.certificate)
+                    : undefined,
+            });
+        },
         /** Sends a request whose response body isn't needed. */
         async send(method: string, path: string, options?: RequestOptions) {
             const response = await request(method, path, options);

@@ -30,7 +30,10 @@ import {
     projectNamespace,
     type KubernetesObject,
 } from "../../packages/kubernetes/src/manifests";
-import { podLogLines, resourcePods } from "../../packages/kubernetes/src/pods";
+import { podRun, podShell } from "../../packages/kubernetes/src/exec";
+import { podLogLines, resourcePods, runningPod } from "../../packages/kubernetes/src/pods";
+import { terminalRouter } from "../../packages/api/src/routers/terminal";
+import { connect } from "node:net";
 import { waitForRollout } from "../../packages/kubernetes/src/rollout";
 import { runtimeContainers, setWorkloadsRunning } from "../../packages/kubernetes/src/runtime";
 import * as v from "valibot";
@@ -221,6 +224,7 @@ describe("cluster check", () => {
 
         expect(check.missing).toEqual([]);
         expect(check.missingOptional).toEqual([
+            "get pods/exec",
             "create pods/exec",
             "list storage.k8s.io/storageclasses",
         ]);
@@ -321,6 +325,52 @@ describe("deploying manifests", () => {
 
         expect(lines).toContain("hello from clowder");
     }, 180_000);
+
+    it("runs commands and a shell in the resource's pod over websocket exec", async () => {
+        const pod = await runningPod(client(), namespace, resourceId, ["web"], "web");
+        const name = pod!.metadata.name;
+
+        expect(await podRun(client(), namespace, name, "main", ["echo", "hi"], "")).toEqual({
+            stdout: "hi\n",
+            stderr: "",
+            exitCode: 0,
+            truncated: false,
+        });
+        expect(
+            await podRun(
+                client(),
+                namespace,
+                name,
+                "main",
+                ["sh", "-c", "cat; echo oops >&2; exit 3"],
+                "piped\n",
+            ),
+        ).toEqual({ stdout: "piped\n", stderr: "oops\n", exitCode: 3, truncated: false });
+
+        const shell = await podShell(client(), namespace, name, "main", ["sh"], 100, 30);
+        let output = "";
+
+        shell.output.on("data", (chunk: Buffer) => (output += chunk.toString()));
+
+        // The TTY takes the new size a moment after the resize frame.
+        const until = async (text: string, input: string) => {
+            for (let tries = 0; !output.includes(text) && tries < 20; tries++) {
+                shell.write(input);
+                await new Promise((done) => setTimeout(done, 500));
+            }
+
+            expect(output).toContain(text);
+        };
+
+        await until("30 100", "stty size\n");
+        shell.resize(120, 40);
+        await until("40 120", "stty size\n");
+
+        const ended = new Promise((done) => shell.output.once("end", done));
+
+        shell.write("exit\n");
+        await ended;
+    }, 60_000);
 
     it("redeploys idempotently, then prunes what the manifests dropped but keeps volumes", async () => {
         await deployToKubernetes(attempt(first, resourceId).attempt, client(), namespace);
@@ -1172,6 +1222,145 @@ spec:
                 "jsonpath={.metadata.labels.clowder\\.run/resource}",
             ),
         ).toBe(database!.id);
+
+        const input = { clusterId: cluster!.id, projectId, resourceId: database!.id };
+        const namespace = projectNamespace(projectId);
+
+        const query = (sql: string) =>
+            call(resourcesRouter.queryPostgres, { ...input, query: sql }, { context });
+
+        // The Tables tab's queries run psql in the database's pod.
+        expect(
+            await query(
+                "CREATE TABLE notes (id int, body text); INSERT INTO notes VALUES (1, 'hi'); SELECT * FROM notes",
+            ),
+        ).toEqual({ columns: ["id", "body"], rows: [["1", "hi"]], command: "SELECT 1" });
+        expect(
+            (
+                await query(
+                    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'",
+                )
+            ).rows,
+        ).toEqual([["notes"]]);
+
+        // A terminal round trip through the API, in the database's own pod.
+        const events = await call(
+            terminalRouter.open,
+            { projectId, resourceId: database!.id, cols: 100, rows: 30 },
+            { context },
+        );
+
+        const next = async () => {
+            const { value, done } = await events.next();
+
+            return done ? undefined : value;
+        };
+
+        const opened = await next();
+
+        expect(opened).toMatchObject({ type: "open" });
+
+        const id = opened?.type === "open" ? opened.id : "";
+
+        await call(terminalRouter.send, { id, data: "echo $((6 * 7))\n" }, { context });
+
+        let output = "";
+
+        while (!output.includes("42")) {
+            const event = await next();
+
+            if (event?.type !== "output") break;
+            output += event.data;
+        }
+
+        expect(output).toContain("42");
+        await events.return?.(undefined);
+
+        // Credentials come from the StatefulSet's env, the host from its Service.
+        const connection = await call(resourcesRouter.getConnection, input, { context });
+
+        expect(connection).toMatchObject({
+            internal: expect.stringMatching(
+                new RegExp(
+                    `^postgresql://postgres:[^@]+@postgres\\.${namespace}\\.svc\\.cluster\\.local:5432/app$`,
+                ),
+            ),
+            enabled: false,
+            // Traefik is off, so no LoadBalancer has an address on this cluster.
+            nodePort: true,
+        });
+
+        const {
+            rows: [draft],
+        } = await db.$client.query<{ draft_spec: string }>(
+            "SELECT draft_spec FROM resources WHERE id = $1",
+            [database!.id],
+        );
+
+        const edit = { ...input, expectedSpec: draft!.draft_spec, expectedSource: null };
+
+        // A NodePort opens the database on every node, so it needs the user's say-so.
+        await expect(
+            call(resourcesRouter.enableExternalConnection, edit, { context }),
+        ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+        const enabled = await call(
+            resourcesRouter.enableExternalConnection,
+            { ...edit, nodePort: true },
+            { context },
+        );
+
+        expect(enabled.draftSpec).toContain("name: postgres-external");
+        expect(await call(resourcesRouter.getConnection, input, { context })).toMatchObject({
+            enabled: true,
+            pendingDeployment: true,
+            external: null,
+        });
+
+        await deploy(database!.id);
+
+        const external = await call(resourcesRouter.getConnection, input, { context });
+
+        expect(external).toMatchObject({ enabled: true, pendingDeployment: false, nodePort: true });
+
+        const address = new URL(external!.external!);
+
+        expect(Number(address.port)).toBeGreaterThanOrEqual(30_000);
+
+        // The node's port answers from outside the cluster, once kube-proxy has caught up.
+        const answers = () =>
+            new Promise<boolean>((done) => {
+                const socket = connect(Number(address.port), address.hostname, () => {
+                    socket.end();
+                    done(true);
+                }).once("error", () => done(false));
+            });
+
+        for (let tries = 0; !(await answers()) && tries < 30; tries++)
+            await new Promise((done) => setTimeout(done, 500));
+
+        expect(await answers()).toBe(true);
+
+        // Without the exec capability, Tables and Terminal refuse.
+        await db.$client.query(
+            `UPDATE kubernetes_clusters SET capabilities = jsonb_set(capabilities, '{exec}', 'false')
+            WHERE cluster_id = $1`,
+            [cluster!.id],
+        );
+        await expect(query("SELECT 1")).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+        const refused = await call(
+            terminalRouter.open,
+            { projectId, resourceId: database!.id, cols: 100, rows: 30 },
+            { context },
+        );
+
+        await expect(refused.next()).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+        await db.$client.query(
+            `UPDATE kubernetes_clusters SET capabilities = jsonb_set(capabilities, '{exec}', 'true')
+            WHERE cluster_id = $1`,
+            [cluster!.id],
+        );
     }, 600_000);
 
     it("keeps claims as volume cards, and only deleting a card deletes one", async () => {

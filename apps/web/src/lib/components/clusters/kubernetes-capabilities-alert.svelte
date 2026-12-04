@@ -15,6 +15,13 @@
         hint: (distribution: KubernetesDistribution | null) => string;
     }[] = [
         {
+            capability: "exec",
+            name: "Terminal and database tables",
+            needs: "Needs get and create on pods/exec.",
+            // The permissions are the whole story; the alert says how to grant them.
+            hint: () => "",
+        },
+        {
             capability: "volumes",
             name: "Volumes",
             needs: "Needs a default StorageClass.",

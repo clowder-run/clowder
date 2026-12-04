@@ -223,6 +223,9 @@ describe("Kubernetes containers", () => {
         // Answers each list call from `lists`, by the kind its path names.
         const client: KubernetesClient = {
             request: () => Promise.reject(new Error("not used")),
+            websocket: () => {
+                throw new Error("not used");
+            },
             send: () => Promise.reject(new Error("not used")),
             json: async (schema, _method, path) => {
                 const plural = /\/(\w+)\?/u.exec(path)?.[1] ?? "";
@@ -303,6 +306,9 @@ describe("Kubernetes containers", () => {
 
             const client: KubernetesClient = {
                 request: () => Promise.reject(new Error("not used")),
+                websocket: () => {
+                    throw new Error("not used");
+                },
                 send: () => Promise.reject(new Error("not used")),
                 json: async (schema, _method, path) => {
                     const plural = /\/(\w+)\?/u.exec(path)?.[1] ?? "";

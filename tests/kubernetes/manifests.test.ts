@@ -11,7 +11,16 @@ import {
 import { resolveTypes, resourceKey } from "../../packages/kubernetes/src/apply";
 import { definesClaim, manifestsUseClaim } from "../../packages/kubernetes/src/claims";
 import { kubernetesDistribution } from "../../packages/kubernetes/src/check";
-import { describePod, podProblems } from "../../packages/kubernetes/src/pods";
+import { manifestDatabase, withExternalService } from "../../packages/kubernetes/src/databases";
+import {
+    execExitCode,
+    execFrame,
+    resizeFrame,
+    shellOutput,
+} from "../../packages/kubernetes/src/exec";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describePod, execPod, podProblems, type Pod } from "../../packages/kubernetes/src/pods";
 import { rolloutState } from "../../packages/kubernetes/src/rollout";
 import {
     applyReferences,
@@ -536,6 +545,39 @@ describe("podProblems", () => {
     });
 });
 
+describe("execPod", () => {
+    const pod = (name: string, state: "running" | "waiting", ready: boolean): Pod => ({
+        metadata: { name },
+        spec: { containers: [{ name: "db" }, { name: "sidecar" }] },
+        status: {
+            phase: "Running",
+            conditions: [],
+            containerStatuses: [
+                { name: "sidecar", ready: true, state: { running: {} } },
+                {
+                    name: "db",
+                    ready,
+                    state:
+                        state === "running"
+                            ? { running: {} }
+                            : { waiting: { reason: "CrashLoopBackOff" } },
+                },
+            ],
+        },
+    });
+
+    it("skips a Running pod whose first container crash-loops and prefers a ready one", () => {
+        const crashing = pod("postgres-0", "waiting", false);
+        const starting = pod("postgres-1", "running", false);
+        const ready = pod("postgres-2", "running", true);
+
+        expect(execPod([crashing, starting, ready], ["postgres"], "postgres")).toBe(ready);
+        expect(execPod([crashing, starting], ["postgres"], "postgres")).toBe(starting);
+        expect(execPod([crashing], ["postgres"], "postgres")).toBeUndefined();
+        expect(execPod([ready], ["postgres", "web"], "web")).toBeUndefined();
+    });
+});
+
 describe("resourceKey", () => {
     const type = (apiVersion: string, plural: string) => ({
         apiVersion,
@@ -664,7 +706,7 @@ describe("capabilityMissing", () => {
             expect.objectContaining({
                 code: "PRECONDITION_FAILED",
                 message:
-                    "This needs permission to create pods/exec. Re-apply clowder.yaml to grant it, then reload the cluster's page.",
+                    "This needs permission to get pods/exec, create pods/exec. Re-apply clowder.yaml to grant it, then reload the cluster's page.",
             }),
         );
     });
@@ -924,5 +966,135 @@ data:
                 RESOURCE,
             ),
         ).toThrow(`{{ ${DB}.URL }} only works as the value of a container env entry`);
+    });
+});
+
+describe("websocket exec frames", () => {
+    it("puts the channel byte before the payload", () => {
+        expect([...execFrame(0, "ls\n")]).toEqual([0, 108, 115, 10]);
+        expect(new TextDecoder().decode(resizeFrame(120, 40).subarray(1))).toBe(
+            '{"Width":120,"Height":40}',
+        );
+        expect(resizeFrame(120, 40)[0]).toBe(4);
+    });
+
+    it("reads the exit code from the channel 3 Status", () => {
+        expect(execExitCode('{"metadata":{},"status":"Success"}')).toBe(0);
+        expect(
+            execExitCode(
+                JSON.stringify({
+                    status: "Failure",
+                    reason: "NonZeroExitCode",
+                    message: "command terminated with non-zero exit code",
+                    details: { causes: [{ reason: "ExitCode", message: "3" }] },
+                }),
+            ),
+        ).toBe(3);
+        // The command never ran, so there's no exit code to report.
+        expect(() =>
+            execExitCode(
+                JSON.stringify({
+                    status: "Failure",
+                    message: 'exec: "sh": executable file not found in $PATH',
+                }),
+            ),
+        ).toThrow('exec: "sh": executable file not found');
+    });
+
+    it("closes a shell whose output piles up unread instead of holding it all", async () => {
+        const close = vi.fn();
+        const { output, handle } = shellOutput(close);
+        // 64 KiB of `yes` output per frame, 16 MiB in all.
+        const frame = new Uint8Array(64 * 1024).fill(121);
+
+        for (let index = 0; index < 256; index++) handle(1, frame);
+
+        expect(close).toHaveBeenCalledOnce();
+
+        const text = Buffer.concat(await output.toArray()).toString();
+
+        expect(text.length).toBeLessThanOrEqual(4 * 1024 * 1024 + 100);
+        expect(text).toMatch(
+            /The shell was closed: its output came faster than it could be shown\.\r\n$/u,
+        );
+    });
+
+    it("keeps a shell open while its output is read", () => {
+        const close = vi.fn();
+        const { output, handle } = shellOutput(close);
+        const frame = new Uint8Array(64 * 1024).fill(121);
+
+        for (let index = 0; index < 256; index++) {
+            handle(1, frame);
+            output.read();
+        }
+
+        expect(close).not.toHaveBeenCalled();
+        expect(output.writableEnded).toBe(false);
+    });
+});
+
+describe("database manifests", () => {
+    const template = readFileSync(
+        resolve(import.meta.dirname, "../../templates/postgresql/versions/18/k8s.yaml"),
+        "utf8",
+    );
+
+    it("finds the PostgreSQL template's StatefulSet", () => {
+        expect(manifestDatabase(template)).toEqual({
+            name: "postgres",
+            selector: { "app.kubernetes.io/name": "postgres" },
+            external: null,
+        });
+    });
+
+    it("adds an external Service that selects only this resource's database pods", () => {
+        const database = manifestDatabase(template)!;
+        const spec = withExternalService(template, database, "resource-1", "NodePort", 5432);
+
+        // The template's text and comments stay as they were.
+        expect(spec.startsWith(template.trimEnd())).toBe(true);
+        expect(manifestDatabase(spec)?.external).toBe("NodePort");
+        expect(parseManifests(spec).at(-1)).toEqual({
+            apiVersion: "v1",
+            kind: "Service",
+            metadata: { name: "postgres-external" },
+            spec: {
+                type: "NodePort",
+                selector: {
+                    "app.kubernetes.io/name": "postgres",
+                    "clowder.run/resource": "resource-1",
+                },
+                ports: [{ name: "external", port: 5432, targetPort: 5432 }],
+            },
+        });
+
+        // Another resource's database in the project carries the same app label, but not this id.
+        const podLabels = (resourceId: string) =>
+            v.parse(
+                v.object({
+                    spec: v.object({
+                        template: v.object({
+                            metadata: v.object({ labels: v.record(v.string(), v.string()) }),
+                        }),
+                    }),
+                }),
+                prepareObjects(parseManifests(template), "ns", resourceId).find(
+                    (object) => object.kind === "StatefulSet",
+                ),
+            ).spec.template.metadata.labels;
+
+        const selector = Object.entries(
+            v.parse(
+                v.object({ spec: v.object({ selector: v.record(v.string(), v.string()) }) }),
+                parseManifests(spec).at(-1),
+            ).spec.selector,
+        );
+
+        const selects = (labels: Record<string, string>) =>
+            selector.every(([key, value]) => labels[key] === value);
+
+        expect(selects(podLabels("resource-1"))).toBe(true);
+        expect(selects(podLabels("resource-2"))).toBe(false);
     });
 });
