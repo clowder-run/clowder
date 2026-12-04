@@ -148,6 +148,44 @@ export async function postgresEnv(
     return { ...variables, ...environment };
 }
 
+/**
+ * The database's credentials as the Config tab shows them: `postgresEnv`, but throwing rather than
+ * passing a broken reference's `{{ }}` text along. Exec keeps `postgresEnv`, as it only tries roles.
+ */
+export async function postgresCredentials(
+    db: Database,
+    clusterId: string,
+    resource: Resource,
+    compose: string,
+    service: string,
+): Promise<Record<string, string | undefined>> {
+    const { variables, environment, error } = await postgresVariables(
+        db,
+        clusterId,
+        resource,
+        compose,
+        service,
+    );
+
+    const env = { ...variables, ...environment };
+
+    if (error !== undefined) refuseUnresolved(env, error);
+
+    return env;
+}
+
+/** Throws when a credential still holds `{{ }}` text after resolving failed with `error`. */
+function refuseUnresolved(env: Record<string, string | undefined>, error: string) {
+    const unresolved = ["POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"].some(
+        (key) => (env[key] ?? "").search(VARIABLE_REFERENCE) !== -1,
+    );
+
+    if (unresolved)
+        throw new ORPCError("PRECONDITION_FAILED", {
+            message: `The database's credentials can't be resolved: ${error}`,
+        });
+}
+
 /** The resource's Variables and the database service's Compose `environment`, resolved like a deploy. */
 async function postgresVariables(
     db: Database,
@@ -155,7 +193,12 @@ async function postgresVariables(
     resource: Resource,
     compose: string,
     service: string,
-): Promise<{ variables: Record<string, string | undefined>; environment: Record<string, string> }> {
+): Promise<{
+    variables: Record<string, string | undefined>;
+    environment: Record<string, string>;
+    /** Why resolving failed, leaving the Variables as written. */
+    error?: string;
+}> {
     const envText = resourceEnv(resource);
 
     try {
@@ -191,8 +234,12 @@ async function postgresVariables(
         } catch {
             return { variables, environment: {} };
         }
-    } catch {
-        return { variables: parseEnv(envText), environment: {} };
+    } catch (error) {
+        return {
+            variables: parseEnv(envText),
+            environment: {},
+            error: error instanceof Error ? error.message : "a reference is broken.",
+        };
     }
 }
 
@@ -402,14 +449,7 @@ export async function manifestPostgresEnv(
             return {};
         }
 
-        const unresolved = ["POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"].some(
-            (key) => (env[key] ?? "").search(VARIABLE_REFERENCE) !== -1,
-        );
-
-        if (unresolved)
-            throw new ORPCError("PRECONDITION_FAILED", {
-                message: `The database's credentials can't be resolved: ${error instanceof Error ? error.message : "a reference is broken."}`,
-            });
+        refuseUnresolved(env, error instanceof Error ? error.message : "a reference is broken.");
 
         return env;
     }

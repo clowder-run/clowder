@@ -10,7 +10,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus
 import { postgresService } from "../../packages/uncloud/src/compose-ports";
 import type { Context } from "../../packages/api/src/context";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
-import { manifestPostgresEnv } from "../../packages/api/src/routers/resources/postgres";
+import {
+    manifestPostgresEnv,
+    postgresEnv,
+} from "../../packages/api/src/routers/resources/postgres";
 import { insertUserWithOrganization } from "../users";
 
 const draft = "# Database\nservices:\n  db:\n    image: postgres:18\n";
@@ -217,6 +220,37 @@ describe("external connection API", () => {
         expect((await call(resourcesRouter.getConnection, input, { context }))?.internal).toContain(
             "postgres:secret@",
         );
+    });
+
+    it("refuses to show credentials whose reference can't resolve, but still execs", async () => {
+        const input = await resource();
+
+        await db
+            .update(resources)
+            .set({
+                settings: {
+                    engine: "postgresql",
+                    env: `POSTGRES_PASSWORD={{ ${randomUUID()}.PASSWORD }}\n`,
+                },
+            })
+            .where(eq(resources.id, input.resourceId));
+
+        await expect(call(resourcesRouter.getConnection, input, { context })).rejects.toMatchObject(
+            {
+                code: "PRECONDITION_FAILED",
+                message: expect.stringContaining("The database's credentials can't be resolved:"),
+            },
+        );
+
+        // Tables only needs the user to try, so it keeps working with the raw password.
+        const [database] = await db
+            .select()
+            .from(resources)
+            .where(eq(resources.id, input.resourceId));
+
+        expect(await postgresEnv(db, clusterId, database!, draft, "db")).toMatchObject({
+            POSTGRES_PASSWORD: expect.stringContaining("{{"),
+        });
     });
 
     it("puts an IPv6 machine address in brackets", async () => {
