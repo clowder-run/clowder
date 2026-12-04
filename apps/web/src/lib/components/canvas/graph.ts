@@ -79,8 +79,8 @@ export const VOLUME_OVERLAP = 24;
 
 export const VOLUME_TRAY = 72;
 
-// Railway's replica stack: a card peeks out 8px under the one above it, two at most.
-export const REPLICA_PEEK = 8;
+// Railway's replica stack: a card peeks out 12px under the one above it, two at most.
+export const REPLICA_PEEK = 12;
 
 /** The cards stacked under a service's card, one per extra replica. */
 export function replicaLayers(service: CanvasService | undefined) {

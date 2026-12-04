@@ -262,13 +262,11 @@
             </FramePanel>
         </Frame>
 
-        <!-- Railway's replica stack: narrower cards peeking out under the card and its trays, deepest first. -->
+        <!-- Railway's replica stack: full-width cards peeking straight out under the card and its trays, deepest first. -->
         {#each { length: layers }, index (index)}
-            {@const depth = layers - index}
             <div
-                class="absolute h-12 rounded-2xl border border-foreground/10 bg-card dark:bg-[color:color-mix(in_oklab,var(--color-background)_85%,var(--color-neutral-900))]"
-                style:inset-inline="{depth * 8}px"
-                style:bottom="{(layers - depth) * REPLICA_PEEK}px"
+                class="absolute inset-x-0 h-12 rounded-2xl border border-foreground/10 bg-card dark:bg-[color:color-mix(in_oklab,var(--color-background)_85%,var(--color-neutral-900))]"
+                style:bottom="{index * REPLICA_PEEK}px"
                 aria-hidden="true"
             ></div>
         {/each}
