@@ -173,7 +173,8 @@
         )?.address;
     }
 
-    // What the deployed routes' Gateways report, by route name.
+    // What the deployed HTTPRoutes' Gateways report, by route name. Only HTTPRoute rows read it:
+    // an Ingress may share a name with an HTTPRoute.
     const routeWarnings = $derived(
         new Map(
             (statusQuery.data?.routes ?? []).map((route) => [
@@ -347,7 +348,9 @@
                     domain.gateway,
                 )}
                 {@const warnings =
-                    routeWarnings.get(domain.route) ?? []}
+                    domain.kind === "HTTPRoute"
+                        ? (routeWarnings.get(domain.route) ?? [])
+                        : []}
                 <div
                     class="flex items-center gap-4 rounded-md border px-4 py-3"
                 >
