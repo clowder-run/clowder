@@ -5,6 +5,7 @@ import { kubernetesClient, type KubernetesClient } from "@clowder/kubernetes/cli
 import { projectNamespace } from "@clowder/kubernetes/manifests";
 import { podLogLines, resourcePods, workloadNames, workloadOf } from "@clowder/kubernetes/pods";
 import { ORPCError } from "@orpc/server";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import type { ResourceLog, ResourceLogEvent } from "../routers/resources/logs";
 
@@ -15,6 +16,9 @@ const TAIL_LINES = 200;
 
 // Container reads pause past this many buffered lines, until the viewer catches up.
 const MAX_QUEUED = 1_000;
+
+// How often a stream with nothing running looks for pods again.
+const IDLE_POLL_MS = 5_000;
 
 /** Where a Kubernetes resource's pods run, and the client that reads their logs. */
 type Target = { client: KubernetesClient; namespace: string; resource: Resource };
@@ -165,14 +169,21 @@ export async function* kubernetesLogEvents(
         retentionDays: null,
     };
 
-    const selected = names ? services.filter((service) => names.includes(service.name)) : services;
+    const chosen = (all: typeof services) =>
+        names ? all.filter((service) => names.includes(service.name)) : all;
+
+    let selected = chosen(services);
 
     for (const service of selected)
         yield { type: "status", serviceId: service.id, state: "connected" };
 
-    // Nothing runs, e.g. scaled to zero: stay open, since an ended stream is retried every 2s.
-    if (!signal.aborted && selected.every((service) => service.pods.length === 0))
-        await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+    // Nothing runs, e.g. scaled to zero: wait for pods here, since an ended stream is retried
+    // every 2s with a warning.
+    while (!signal.aborted && selected.every((service) => service.pods.length === 0)) {
+        await sleep(IDLE_POLL_MS, undefined, { signal }).catch(() => {});
+
+        if (!signal.aborted) selected = chosen(await kubernetesLogServices(target, signal));
+    }
 
     // shortcut: pods that start after this (a rollout) need a reconnect to be followed.
     yield* followContainers(
