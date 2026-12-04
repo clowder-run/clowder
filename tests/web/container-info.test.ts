@@ -4,7 +4,11 @@ import type { KubernetesClient } from "../../packages/kubernetes/src/client";
 import { parseManifests } from "../../packages/kubernetes/src/manifests";
 import type { Pod } from "../../packages/kubernetes/src/pods";
 import { podContainers, runtimeContainers } from "../../packages/kubernetes/src/runtime";
-import { allExited, containerInfo } from "../../apps/web/src/lib/resources/container-info";
+import {
+    allExited,
+    containerInfo,
+    replicaHealth,
+} from "../../apps/web/src/lib/resources/container-info";
 
 describe("containerInfo", () => {
     it("preserves full names and separates health from runtime status", () => {
@@ -331,5 +335,29 @@ describe("Kubernetes containers", () => {
         // Suspending doesn't stop a Job already running, so the resource reads running.
         expect(await containers([running])).toEqual([["backup", "running"]]);
         expect(await containers([])).toEqual([["backup", "exited"]]);
+    });
+});
+
+describe("replicaHealth", () => {
+    it("puts failing replicas first, then starting, then running", () => {
+        const replica = (Name: string, Status: string, Health?: string) => ({
+            machineId: "m1",
+            machineName: "machine-1",
+            container: { Name, State: { Status, Health: Health ? { Status: Health } : undefined } },
+        });
+
+        expect(
+            replicaHealth([
+                replica("/web-1", "running", "healthy"),
+                replica("/web-2", "running", "starting"),
+                replica("/web-3", "running", "unhealthy"),
+                replica("/web-4", "exited"),
+            ]),
+        ).toEqual([
+            { name: "web-3", state: "unhealthy", tone: "error" },
+            { name: "web-4", state: "exited", tone: "error" },
+            { name: "web-2", state: "starting", tone: "warning" },
+            { name: "web-1", state: "running", tone: "success" },
+        ]);
     });
 });

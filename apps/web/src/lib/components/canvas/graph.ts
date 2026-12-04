@@ -79,14 +79,6 @@ export const VOLUME_OVERLAP = 24;
 
 export const VOLUME_TRAY = 72;
 
-// Railway's replica stack: a card peeks out 12px under the one above it, two at most.
-export const REPLICA_PEEK = 12;
-
-/** The cards stacked under a service's card, one per extra replica. */
-export function replicaLayers(service: CanvasService | undefined) {
-    return Math.min(Math.max((service?.replicas ?? 1) - 1, 0), 2);
-}
-
 // A volume without a service is a card of its own: just a header and the mounts line.
 const VOLUME_CARD_HEIGHT = 96;
 
@@ -267,11 +259,7 @@ export function foldExporters(graph: CanvasGraph): CanvasGraph {
 }
 
 function cardHeight(service: CanvasService | undefined) {
-    return (
-        CARD_HEIGHT +
-        cardTrays(service).length * (VOLUME_TRAY - VOLUME_OVERLAP) +
-        replicaLayers(service) * REPLICA_PEEK
-    );
+    return CARD_HEIGHT + cardTrays(service).length * (VOLUME_TRAY - VOLUME_OVERLAP);
 }
 
 /**

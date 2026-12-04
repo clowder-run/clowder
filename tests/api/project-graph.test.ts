@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { manifestVolumes } from "../../packages/kubernetes/src/documents";
+import { manifestServices } from "../../packages/kubernetes/src/services";
 
 import {
     buildProjectGraph,
@@ -524,6 +525,22 @@ spec:
         - name: main
           image: postgres:18
 `;
+
+    it("reads replicas, counting null or none as one without dropping the workload", () => {
+        const spec = manifests
+            .replace(
+                "  selector:\n    matchLabels: { app: web }",
+                "  replicas: 3\n  selector:\n    matchLabels: { app: web }",
+            )
+            .replace("  serviceName: db", "  serviceName: db\n  replicas: null");
+
+        expect(
+            manifestServices(spec, "ns").map(({ name, replicas }) => ({ name, replicas })),
+        ).toEqual([
+            { name: "web", replicas: 3 },
+            { name: "db", replicas: 1 },
+        ]);
+    });
 
     it("draws workloads with their image, routed hostnames and Service DNS once deployed", () => {
         const input: GraphResourceInput = {

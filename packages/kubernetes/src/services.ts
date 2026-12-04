@@ -5,8 +5,9 @@ const labelsSchema = v.record(v.string(), v.string());
 
 const workloadSchema = v.object({
     spec: v.object({
-        // DaemonSets and Jobs have none: one card, like a single replica.
-        replicas: v.optional(v.number(), 1),
+        // DaemonSets and Jobs have none, and Kubernetes reads null as unset: one replica. Display
+        // only, so a bad value must not drop the workload.
+        replicas: v.fallback(v.nullish(v.number(), 1), 1),
         template: v.object({
             metadata: v.optional(v.object({ labels: v.optional(labelsSchema) })),
             spec: v.object({ containers: v.array(v.object({ image: v.optional(v.string()) })) }),
