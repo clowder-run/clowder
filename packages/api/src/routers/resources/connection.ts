@@ -34,7 +34,7 @@ import {
 } from "@clowder/uncloud/compose";
 import { databaseEngine } from "../../databases";
 import { lockedComposeResource, resourceEditInput } from "./git";
-import { manifestPostgresEnv, postgresEnv } from "./postgres";
+import { manifestPostgresEnv, postgresCredentials } from "./postgres";
 
 type Resource = typeof resources.$inferSelect;
 
@@ -329,7 +329,7 @@ export const resourceConnectionRouter = {
 
             const prefix = resourceComposePrefix(resource);
 
-            const env = await postgresEnv(
+            const env = await postgresCredentials(
                 db,
                 input.clusterId,
                 resource,

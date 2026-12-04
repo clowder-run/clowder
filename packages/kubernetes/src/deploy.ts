@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { DeploymentError, type DeploymentAttempt } from "@clowder/db/deployments";
 import {
     applyObject,
@@ -13,6 +14,7 @@ import {
 } from "./apply";
 import { definesClaim, keepClaimTemplates, labelClaim, namespaceClaims } from "./claims";
 import { KubernetesApiError, type KubernetesClient } from "./client";
+import { resourceRoutes } from "./gateways";
 import {
     ManifestError,
     objectName,
@@ -27,6 +29,9 @@ import { restartWorkload, waitForRollout } from "./rollout";
 
 // StatefulSets and DaemonSets have no deadline of their own; Deployments usually fail sooner.
 const ROLLOUT_TIMEOUT_MS = 10 * 60_000;
+
+// How long a deploy waits for Gateway controllers to report on its HTTPRoutes.
+const ROUTE_STATUS_TIMEOUT_MS = 30_000;
 
 // Pods get 30s to stop by default; this leaves room for longer grace periods.
 const DELETE_TIMEOUT_MS = 5 * 60_000;
@@ -70,6 +75,36 @@ function appliedObjects(
             names: await labelledNames(client, type, namespace, resourceId, signal),
         })),
     );
+}
+
+/**
+ * Waits a little for the Gateways' controllers to report on the resource's HTTPRoutes, then logs
+ * warnings for routes they rejected or can't send anywhere, and for parents that never reported.
+ * Lines starting with "Warning:" show as warnings; they don't fail the deploy, which did apply.
+ */
+async function checkRoutes(
+    client: KubernetesClient,
+    namespace: string,
+    resourceId: string,
+    log: DeploymentAttempt["log"],
+    signal: AbortSignal,
+) {
+    const deadline = Date.now() + ROUTE_STATUS_TIMEOUT_MS;
+    let routes = await resourceRoutes(client, namespace, resourceId, signal);
+
+    while (routes.some((route) => route.waiting.length) && Date.now() < deadline) {
+        await delay(2_000, undefined, { signal });
+        routes = await resourceRoutes(client, namespace, resourceId, signal);
+    }
+
+    for (const { name, problems, waiting } of routes) {
+        for (const problem of problems) await log(`Warning: HTTPRoute/${name} ${problem}`);
+
+        for (const gateway of waiting)
+            await log(
+                `Warning: Gateway ${gateway} hasn't reported on HTTPRoute/${name}. Check that it exists and has a running controller.`,
+            );
+    }
 }
 
 /**
@@ -285,6 +320,20 @@ export async function deployToKubernetes(
 
         await log(`${objectName(object)} is ready.`);
         await attempt.setProgress(40 + Math.round((55 * (index + 1)) / workloads.length));
+    }
+
+    if (objects.some((object) => object.kind === "HTTPRoute")) {
+        attempt.setStep("Checking the HTTPRoutes.");
+
+        // The routes are applied; not being able to read their status is no reason to fail.
+        // A dropped connection too: the workloads are ready, only a cancel stops the deploy here.
+        await checkRoutes(client, namespace, resourceId, log, signal).catch(
+            async (error: Error) => {
+                if (signal.aborted) throw error;
+
+                await log(`Warning: couldn't read the HTTPRoutes' status: ${error.message}`);
+            },
+        );
     }
 
     const claims = (await namespaceClaims(client, namespace, signal)).filter((claim) =>

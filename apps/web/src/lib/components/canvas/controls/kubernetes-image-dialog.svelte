@@ -21,6 +21,8 @@
     import { Input } from "$lib/components/ui/input";
     import { Label } from "$lib/components/ui/label";
     import { createMutation } from "@tanstack/svelte-query";
+    import { getCanvasCluster } from "../context";
+    import GatewaySelect from "../gateway-select.svelte";
     import { imageManifests, imageObjectName } from "./docker-image";
 
     let {
@@ -45,7 +47,7 @@
 
     let gateway = $state("");
 
-    let gatewayNamespace = $state("");
+    const cluster = getCanvasCluster();
 
     const portNumber = $derived(port.trim() ? Number(port) : null);
 
@@ -70,10 +72,7 @@
     const canSubmit = $derived(
         /^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/u.test(name) &&
             validPort &&
-            (!routed ||
-                (portNumber !== null &&
-                    Boolean(gateway.trim()) &&
-                    Boolean(gatewayNamespace.trim()))) &&
+            (!routed || (portNumber !== null && Boolean(gateway))) &&
             !createState.isPending,
     );
 
@@ -92,11 +91,7 @@
                 name,
                 portNumber,
                 routed
-                    ? {
-                          hostname: hostname.trim(),
-                          gateway: gateway.trim(),
-                          gatewayNamespace: gatewayNamespace.trim(),
-                      }
+                    ? { hostname: hostname.trim(), gateway }
                     : null,
             ),
         });
@@ -176,43 +171,26 @@
                     <FieldDescription
                         id="kubernetes-image-hostname-hint"
                     >
-                        Adds an HTTPRoute. Point the domain's DNS at
-                        your Gateway's load balancer.
+                        Adds an HTTPRoute through one of the cluster's
+                        Gateways.
                     </FieldDescription>
                 </Field>
                 {#if routed}
-                    <div class="grid gap-4 sm:grid-cols-2">
-                        <Field>
-                            <Label
-                                for="kubernetes-image-gateway"
-                                required
-                            >
-                                Gateway
-                            </Label>
-                            <Input
-                                id="kubernetes-image-gateway"
-                                bind:value={gateway}
-                                placeholder="public"
-                                required
-                                autocomplete="off"
-                            />
-                        </Field>
-                        <Field>
-                            <Label
-                                for="kubernetes-image-gateway-namespace"
-                                required
-                            >
-                                Gateway namespace
-                            </Label>
-                            <Input
-                                id="kubernetes-image-gateway-namespace"
-                                bind:value={gatewayNamespace}
-                                placeholder="gateway-system"
-                                required
-                                autocomplete="off"
-                            />
-                        </Field>
-                    </div>
+                    <Field>
+                        <Label
+                            for="kubernetes-image-gateway"
+                            required
+                        >
+                            Gateway
+                        </Label>
+                        <GatewaySelect
+                            id="kubernetes-image-gateway"
+                            clusterId={cluster.id}
+                            {projectId}
+                            hostname={hostname.trim()}
+                            bind:value={gateway}
+                        />
+                    </Field>
                 {/if}
             </form>
         </DialogPanel>

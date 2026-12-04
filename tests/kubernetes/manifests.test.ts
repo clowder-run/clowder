@@ -18,11 +18,26 @@ import {
     resizeFrame,
     shellOutput,
 } from "../../packages/kubernetes/src/exec";
+import {
+    admittingListeners,
+    gatewaySchema,
+    routeSchema,
+    routeState,
+} from "../../packages/kubernetes/src/gateways";
 import { renderComponents } from "../../packages/kubernetes/src/monitoring";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describePod, execPod, podProblems, type Pod } from "../../packages/kubernetes/src/pods";
-import { rolloutState } from "../../packages/kubernetes/src/rollout";
+import {
+    describePod,
+    execPod,
+    logWorkloadNames,
+    podProblems,
+    workloadNames,
+    workloadOf,
+    type Pod,
+} from "../../packages/kubernetes/src/pods";
+import type { KubernetesClient } from "../../packages/kubernetes/src/client";
+import { rolloutState, waitForRollout } from "../../packages/kubernetes/src/rollout";
 import {
     applyReferences,
     extractReferences,
@@ -471,6 +486,72 @@ describe("rolloutState", () => {
     });
 });
 
+describe("waitForRollout", () => {
+    const deployments = {
+        apiVersion: "apps/v1",
+        kind: "Deployment",
+        plural: "deployments",
+        namespaced: true,
+    };
+
+    const deployment = (state: string) => ({
+        metadata: { generation: 1 },
+        spec: { replicas: 1 },
+        status: {
+            observedGeneration: 1,
+            replicas: 1,
+            updatedReplicas: state === "ready" ? 1 : 0,
+            availableReplicas: state === "ready" ? 1 : 0,
+            conditions:
+                state === "failed"
+                    ? [{ type: "Progressing", reason: "ProgressDeadlineExceeded" }]
+                    : [],
+        },
+    });
+
+    // Answers each poll with the next of `states`, the last one from then on, and counts them.
+    async function rollout(states: string[]) {
+        let polls = 0;
+
+        const client: KubernetesClient = {
+            request: () => Promise.reject(new Error("not used")),
+            websocket: () => {
+                throw new Error("not used");
+            },
+            send: () => Promise.reject(new Error("not used")),
+            json: async (schema) =>
+                v.parse(schema, deployment(states[Math.min(polls++, states.length - 1)] ?? "")),
+        };
+
+        const state = await waitForRollout(
+            client,
+            deployments,
+            "clowder-p",
+            "web",
+            60_000,
+            undefined,
+            1,
+        );
+
+        return { state, polls };
+    }
+
+    it("ignores a deadline condition the next poll no longer shows", async () => {
+        expect(await rollout(["failed", "ready"])).toEqual({ state: "ready", polls: 2 });
+    });
+
+    it("needs two failed polls in a row", async () => {
+        expect(await rollout(["failed", "progressing", "failed", "failed"])).toEqual({
+            state: "failed",
+            polls: 4,
+        });
+    });
+
+    it("fails when the deadline condition stays", async () => {
+        expect(await rollout(["failed", "failed"])).toEqual({ state: "failed", polls: 2 });
+    });
+});
+
 describe("stopBlocker", () => {
     it("names a DaemonSet or an autoscaled workload, which Stop can't take to zero", () => {
         const autoscaler = `apiVersion: autoscaling/v2
@@ -577,6 +658,36 @@ describe("execPod", () => {
         expect(execPod([crashing, starting], ["postgres"], "postgres")).toBe(starting);
         expect(execPod([crashing], ["postgres"], "postgres")).toBeUndefined();
         expect(execPod([ready], ["postgres", "web"], "web")).toBeUndefined();
+    });
+});
+
+describe("logWorkloadNames", () => {
+    const spec = `apiVersion: batch/v1
+kind: Job
+metadata:
+  name: web-migrate
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+`;
+
+    it("adds bare Jobs after the workloads, leaving the terminal's list alone", () => {
+        expect(workloadNames(spec)).toEqual(["web", "backup"]);
+        expect(logWorkloadNames(spec)).toEqual(["web", "backup", "web-migrate"]);
+    });
+
+    it("gives a Job's pods to the Job, not a workload its name starts with", () => {
+        const workloads = logWorkloadNames(spec);
+
+        expect(workloadOf("web-migrate-x7k2p", workloads)).toBe("web-migrate");
+        expect(workloadOf("web-7d9f8-abcde", workloads)).toBe("web");
     });
 });
 
@@ -734,9 +845,9 @@ describe("capabilityMissing", () => {
         );
     });
 
-    it("names what to install when no permission is missing", () => {
+    it("asks for both the Gateway API and permission to list Gateways", () => {
         expect(() => capabilityMissing(capabilities, "gateways")).toThrow(
-            "This needs the Gateway API.",
+            "This needs the Gateway API and permission to get gateway.networking.k8s.io/gateways, list gateway.networking.k8s.io/gateways, get namespaces. Re-apply clowder.yaml to grant it, then reload the cluster's page.",
         );
     });
 
@@ -1125,5 +1236,220 @@ describe("database manifests", () => {
 
         expect(selects(podLabels("resource-1"))).toBe(true);
         expect(selects(podLabels("resource-2"))).toBe(false);
+    });
+});
+
+describe("Gateways", () => {
+    type Listener = NonNullable<v.InferInput<typeof gatewaySchema>["spec"]["listeners"]>[number];
+
+    type Selector = NonNullable<NonNullable<Listener["allowedRoutes"]>["namespaces"]>["selector"];
+
+    const gateway = (listener: Partial<Listener>) =>
+        v.parse(gatewaySchema, {
+            metadata: { name: "public", namespace: "gateways" },
+            spec: { listeners: [{ name: "http", protocol: "HTTP", port: 80, ...listener }] },
+        });
+
+    const labels = { "kubernetes.io/metadata.name": "clowder-p", team: "web" };
+
+    const admitsRoutes = (...args: Parameters<typeof admittingListeners>) =>
+        admittingListeners(...args).length > 0;
+
+    it("returns only the listeners that take the namespace's routes", () => {
+        const parsed = v.parse(gatewaySchema, {
+            metadata: { name: "public", namespace: "gateways" },
+            spec: {
+                listeners: [
+                    { name: "internal", protocol: "HTTP", port: 80, hostname: "*.internal" },
+                    {
+                        name: "public",
+                        protocol: "HTTPS",
+                        port: 443,
+                        hostname: "*.example.com",
+                        allowedRoutes: { namespaces: { from: "All" } },
+                    },
+                ],
+            },
+        });
+
+        expect(
+            admittingListeners(parsed, "clowder-p", labels).map((listener) => listener.name),
+        ).toEqual(["public"]);
+    });
+
+    it("takes routes only from its own namespace unless a listener says otherwise", () => {
+        expect(admitsRoutes(gateway({}), "clowder-p", labels)).toBe(false);
+        expect(admitsRoutes(gateway({}), "gateways", labels)).toBe(true);
+        expect(
+            admitsRoutes(
+                gateway({ allowedRoutes: { namespaces: { from: "All" } } }),
+                "clowder-p",
+                labels,
+            ),
+        ).toBe(true);
+    });
+
+    it("matches a namespace selector against the namespace's labels", () => {
+        const selected = (selector: Selector) =>
+            admitsRoutes(
+                gateway({ allowedRoutes: { namespaces: { from: "Selector", selector } } }),
+                "clowder-p",
+                labels,
+            );
+
+        expect(selected({ matchLabels: { team: "web" } })).toBe(true);
+        expect(selected({ matchLabels: { team: "api" } })).toBe(false);
+        expect(
+            selected({
+                matchExpressions: [{ key: "team", operator: "In", values: ["web", "api"] }],
+            }),
+        ).toBe(true);
+        expect(selected({ matchExpressions: [{ key: "team", operator: "DoesNotExist" }] })).toBe(
+            false,
+        );
+    });
+
+    it("takes HTTPRoutes only on HTTP and HTTPS listeners, or ones that list them", () => {
+        const all = { namespaces: { from: "All" } };
+
+        expect(admitsRoutes(gateway({ protocol: "TCP", allowedRoutes: all }), "x", {})).toBe(false);
+        expect(admitsRoutes(gateway({ protocol: "HTTPS", allowedRoutes: all }), "x", {})).toBe(
+            true,
+        );
+        expect(
+            admitsRoutes(
+                gateway({ allowedRoutes: { ...all, kinds: [{ kind: "GRPCRoute" }] } }),
+                "x",
+                {},
+            ),
+        ).toBe(false);
+    });
+
+    const route = (parents: object[]) =>
+        v.parse(routeSchema, {
+            metadata: { name: "web", namespace: "clowder-p", generation: 2 },
+            spec: { parentRefs: [{ name: "public", namespace: "gateways" }, { name: "local" }] },
+            status: { parents },
+        });
+
+    const accepted = (name: string, namespace?: string, generation = 2) => ({
+        parentRef: { name, namespace },
+        conditions: [
+            { type: "Accepted", status: "True", observedGeneration: generation },
+            { type: "ResolvedRefs", status: "True", observedGeneration: generation },
+        ],
+    });
+
+    it("waits for a report on the route's current generation from every parent", () => {
+        expect(routeState(route([]))).toEqual({
+            name: "web",
+            problems: [],
+            waiting: ["gateways/public", "clowder-p/local"],
+        });
+        expect(
+            routeState(route([accepted("public", "gateways", 1), accepted("local")])).waiting,
+        ).toEqual(["gateways/public"]);
+    });
+
+    it("only reads conditions on the route's current generation", () => {
+        const parent = (...conditions: object[]) => ({
+            parentRef: { name: "public", namespace: "gateways" },
+            conditions,
+        });
+
+        // Accepted now, but the False backends report is from before the last edit.
+        expect(
+            routeState(
+                route([
+                    accepted("local"),
+                    parent(
+                        { type: "Accepted", status: "True", observedGeneration: 2 },
+                        {
+                            type: "ResolvedRefs",
+                            status: "False",
+                            reason: "BackendNotFound",
+                            observedGeneration: 1,
+                        },
+                    ),
+                ]),
+            ),
+        ).toEqual({ name: "web", problems: [], waiting: ["gateways/public"] });
+
+        // A controller that never sets ResolvedRefs is done once it accepted the route.
+        expect(
+            routeState(
+                route([
+                    accepted("local"),
+                    parent({ type: "Accepted", status: "True", observedGeneration: 2 }),
+                ]),
+            ),
+        ).toEqual({ name: "web", problems: [], waiting: [] });
+
+        // A stale rejection doesn't count, and the current backends report alone isn't enough.
+        expect(
+            routeState(
+                route([
+                    accepted("local"),
+                    parent(
+                        { type: "Accepted", status: "False", observedGeneration: 1 },
+                        { type: "ResolvedRefs", status: "True", observedGeneration: 2 },
+                    ),
+                ]),
+            ),
+        ).toEqual({ name: "web", problems: [], waiting: ["gateways/public"] });
+
+        // A current rejection is final, whatever the backends.
+        expect(
+            routeState(
+                route([
+                    accepted("local"),
+                    parent({
+                        type: "Accepted",
+                        status: "False",
+                        reason: "NotAllowedByListeners",
+                        observedGeneration: 2,
+                    }),
+                ]),
+            ),
+        ).toEqual({
+            name: "web",
+            problems: ["isn't accepted by gateways/public: NotAllowedByListeners"],
+            waiting: [],
+        });
+    });
+
+    it("reports a parent that rejected the route or can't resolve its backends", () => {
+        const state = routeState(
+            route([
+                accepted("local"),
+                {
+                    parentRef: { name: "public", namespace: "gateways" },
+                    conditions: [
+                        {
+                            type: "Accepted",
+                            status: "False",
+                            reason: "NotAllowedByListeners",
+                            observedGeneration: 2,
+                        },
+                        {
+                            type: "ResolvedRefs",
+                            status: "False",
+                            reason: "BackendNotFound",
+                            message: "Service clowder-p/web not found",
+                            observedGeneration: 2,
+                        },
+                    ],
+                },
+            ]),
+        );
+
+        expect(state).toEqual({
+            name: "web",
+            problems: [
+                "isn't accepted by gateways/public: NotAllowedByListeners",
+                "has backends that don't resolve on gateways/public: Service clowder-p/web not found",
+            ],
+            waiting: [],
+        });
     });
 });

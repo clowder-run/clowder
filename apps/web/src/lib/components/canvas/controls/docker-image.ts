@@ -1,4 +1,5 @@
 import YAML from "yaml";
+import { httpRouteObject } from "../panel/manifest-edits";
 
 /** The image's last path segment as a Compose service name: `ghcr.io/org/my_app:1` is `my_app`. */
 export function imageServiceName(image: string) {
@@ -33,8 +34,8 @@ export function imageObjectName(image: string) {
     return name || "app";
 }
 
-/** Where an HTTPRoute sends a public hostname: through an existing Gateway, since Clowder installs none. */
-export type ImageRoute = { hostname: string; gateway: string; gatewayNamespace: string };
+/** Where an HTTPRoute sends a public hostname: through an existing Gateway (`namespace/name`), since Clowder installs none. */
+export type ImageRoute = { hostname: string; gateway: string };
 
 /**
  * Manifests running `image` as a Deployment named `name`, with a Service when it listens on `port`
@@ -73,17 +74,8 @@ export function imageManifests(
         spec: { selector: labels, ports: [{ port, targetPort: port }] },
     };
 
-    const httpRoute = port !== null &&
-        route && {
-            apiVersion: "gateway.networking.k8s.io/v1",
-            kind: "HTTPRoute",
-            metadata: { name },
-            spec: {
-                parentRefs: [{ name: route.gateway, namespace: route.gatewayNamespace }],
-                hostnames: [route.hostname],
-                rules: [{ backendRefs: [{ name, port }] }],
-            },
-        };
+    const httpRoute =
+        port !== null && route && httpRouteObject(name, route.gateway, route.hostname, name, port);
 
     return (
         [deployment, service, httpRoute]

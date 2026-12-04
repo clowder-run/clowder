@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { parseAllDocuments } from "yaml";
 import {
     manifestVolumes,
     manifestWorkloads,
@@ -6,6 +7,9 @@ import {
 } from "../../packages/kubernetes/src/documents";
 import {
     addManifestVolume,
+    addRoute,
+    preferredServicePort,
+    workloadServicePorts,
     manifestEnvironment,
     manifestRoutes,
     removeManifestClaim,
@@ -112,16 +116,160 @@ spec:
 
 describe("manifest routes", () => {
     it("reads and replaces hostnames", () => {
-        expect(manifestRoutes(spec)).toEqual([{ name: "web", hostnames: ["a.example.com"] }]);
+        expect(manifestRoutes(spec, "clowder-p")).toEqual([
+            { name: "web", hostnames: ["a.example.com"], gateways: [] },
+        ]);
 
         const next = setRouteHostnames(spec, "web", ["a.example.com", "b.example.com"]);
 
-        expect(manifestRoutes(next)[0]?.hostnames).toEqual(["a.example.com", "b.example.com"]);
+        expect(manifestRoutes(next, "clowder-p")[0]?.hostnames).toEqual([
+            "a.example.com",
+            "b.example.com",
+        ]);
         expect(next.startsWith(deployment)).toBe(true);
+    });
+
+    it("names each route's Gateways, in the route's namespace unless it names one", () => {
+        const routed = `apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: web}
+spec:
+  parentRefs: [{name: public, namespace: gateways}, {name: local}]
+`;
+
+        expect(manifestRoutes(routed, "clowder-p")[0]?.gateways).toEqual([
+            "gateways/public",
+            "clowder-p/local",
+        ]);
     });
 
     it("refuses to leave a route answering every hostname", () => {
         expect(() => setRouteHostnames(spec, "web", [])).toThrow("every hostname");
+    });
+});
+
+describe("addRoute", () => {
+    const app = `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: app}
+spec:
+  template:
+    metadata:
+      labels: {app: app, tier: web}
+    spec:
+      containers: [{name: app, image: nginx}]
+`;
+
+    const other = `apiVersion: v1
+kind: Service
+metadata: {name: other}
+spec:
+  selector: {app: other}
+  ports: [{port: 9000}]
+`;
+
+    const service = `apiVersion: v1
+kind: Service
+metadata: {name: app-svc}
+spec:
+  selector: {app: app}
+  ports: [{name: metrics, port: 9090}, {name: http, port: 80}]
+`;
+
+    it("routes to the Service port it is given, whatever their order", () => {
+        const manifests = `${app}---\n${other}---\n${service}`;
+
+        const next = addRoute(
+            manifests,
+            "Deployment",
+            "app",
+            "app.example.com",
+            "gateways/public",
+            "app-svc",
+            80,
+        );
+
+        expect(next.startsWith(manifests)).toBe(true);
+        expect(parseAllDocuments(next).at(-1)?.toJS()).toEqual({
+            apiVersion: "gateway.networking.k8s.io/v1",
+            kind: "HTTPRoute",
+            metadata: { name: "app" },
+            spec: {
+                parentRefs: [{ name: "public", namespace: "gateways" }],
+                hostnames: ["app.example.com"],
+                rules: [{ backendRefs: [{ name: "app-svc", port: 80 }] }],
+            },
+        });
+        expect(manifestRoutes(next, "clowder-p")).toEqual([
+            { name: "app", hostnames: ["app.example.com"], gateways: ["gateways/public"] },
+        ]);
+        expect(() =>
+            addRoute(manifests, "Deployment", "app", "a.example.com", "g/public", "other", 9000),
+        ).toThrow("has no port 9000");
+    });
+
+    it("offers the selecting Services' ports and prefers the web one", () => {
+        const ports = workloadServicePorts(
+            `${app}---\n${other}---\n${service}`,
+            "Deployment",
+            "app",
+        );
+
+        expect(ports).toEqual([
+            { service: "app-svc", port: 9090, name: "metrics" },
+            { service: "app-svc", port: 80, name: "http" },
+        ]);
+        expect(preferredServicePort(ports)?.port).toBe(80);
+
+        const unnamed = (...numbers: number[]) =>
+            numbers.map((port) => ({ service: "s", port, name: undefined }));
+
+        expect(preferredServicePort(unnamed(9090, 8080))?.port).toBe(8080);
+        expect(preferredServicePort(unnamed(9090, 9091))?.port).toBe(9090);
+    });
+
+    it("offers only TCP ports, so a UDP twin isn't a second choice", () => {
+        const dns = `apiVersion: v1
+kind: Service
+metadata:
+  name: app-dns
+spec:
+  selector:
+    app: app
+  ports:
+    - name: dns-tcp
+      port: 53
+    - name: dns-udp
+      port: 53
+      protocol: UDP
+`;
+
+        expect(workloadServicePorts(`${app}---\n${dns}`, "Deployment", "app")).toEqual([
+            { service: "app-dns", port: 53, name: "dns-tcp" },
+        ]);
+    });
+
+    it("points at the Manifests tab when no Service selects the workload", () => {
+        expect(workloadServicePorts(`${app}---\n${other}`, "Deployment", "app")).toEqual([]);
+        expect(() =>
+            addRoute(
+                `${app}---\n${other}`,
+                "Deployment",
+                "app",
+                "app.example.com",
+                "g/public",
+                "other",
+                9000,
+            ),
+        ).toThrow("Manifests tab");
+    });
+
+    it("refuses a route name that's taken", () => {
+        const taken = `${app}---\n${service}---\n${route.replace("name: web", "name: app")}`;
+
+        expect(() =>
+            addRoute(taken, "Deployment", "app", "b.example.com", "g/public", "app-svc", 80),
+        ).toThrow("already exists");
     });
 });
 

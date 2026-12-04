@@ -7,14 +7,21 @@ import {
     type ManifestWorkload,
 } from "@clowder/kubernetes/documents";
 
-// Guided edits of Kubernetes manifests: container env, HTTPRoute hostnames, and PVC mounts and
-// sizes. Each edit rewrites only the document it touches, so other documents keep their text and
-// comments.
+// Guided edits of Kubernetes manifests: container env, HTTPRoutes and their hostnames, and PVC
+// mounts and sizes. Each edit rewrites only the document it touches, so other documents keep
+// their text and comments.
 
 const routeSchema = v.looseObject({
-    spec: v.fallback(v.looseObject({ hostnames: v.fallback(v.array(v.string()), []) }), {
-        hostnames: [],
-    }),
+    spec: v.fallback(
+        v.looseObject({
+            hostnames: v.fallback(v.array(v.string()), []),
+            parentRefs: v.fallback(
+                v.array(v.looseObject({ name: v.string(), namespace: v.optional(v.string()) })),
+                [],
+            ),
+        }),
+        { hostnames: [], parentRefs: [] },
+    ),
 });
 
 /** A container, by its workload's kind and name and its own name. */
@@ -116,13 +123,26 @@ export function setManifestEnvironment(
     });
 }
 
-/** The HTTPRoutes and the hostnames they answer; none means every hostname on their Gateway. */
-export function manifestRoutes(spec: string) {
-    return manifestDocuments(spec).flatMap(({ kind, name, document }) =>
-        kind === "HTTPRoute"
-            ? [{ name, hostnames: v.parse(routeSchema, document.toJS()).spec.hostnames }]
-            : [],
-    );
+/**
+ * The HTTPRoutes, the hostnames they answer (none means every hostname on their Gateway) and the
+ * Gateways they attach to, as `namespace/name`; `namespace` is the route's own when it names none.
+ */
+export function manifestRoutes(spec: string, namespace: string) {
+    return manifestDocuments(spec).flatMap(({ kind, name, document }) => {
+        if (kind !== "HTTPRoute") return [];
+
+        const route = v.parse(routeSchema, document.toJS()).spec;
+
+        return [
+            {
+                name,
+                hostnames: route.hostnames,
+                gateways: route.parentRefs.map(
+                    (parent) => `${parent.namespace ?? namespace}/${parent.name}`,
+                ),
+            },
+        ];
+    });
 }
 
 /** Replaces an HTTPRoute's hostnames. Refuses none, which would answer every hostname on the Gateway. */
@@ -135,6 +155,130 @@ export function setRouteHostnames(spec: string, route: string, hostnames: string
     return editDocument(spec, "HTTPRoute", route, (document) =>
         document.setIn(["spec", "hostnames"], document.createNode(hostnames)),
     );
+}
+
+/** An HTTPRoute named `name` sending `hostname` to port `port` of Service `service`, through `gateway` (`namespace/name`). */
+export function httpRouteObject(
+    name: string,
+    gateway: string,
+    hostname: string,
+    service: string,
+    port: number,
+) {
+    const [namespace, gatewayName] = gateway.split("/");
+
+    return {
+        apiVersion: "gateway.networking.k8s.io/v1",
+        kind: "HTTPRoute",
+        metadata: { name },
+        spec: {
+            parentRefs: [{ name: gatewayName, namespace }],
+            hostnames: [hostname],
+            rules: [{ backendRefs: [{ name: service, port }] }],
+        },
+    };
+}
+
+const labelsSchema = v.fallback(v.record(v.string(), v.string()), {});
+
+const serviceSchema = v.looseObject({
+    spec: v.fallback(
+        v.looseObject({
+            selector: labelsSchema,
+            ports: v.fallback(
+                v.array(
+                    v.looseObject({
+                        name: v.optional(v.string()),
+                        port: v.number(),
+                        protocol: v.optional(v.string()),
+                    }),
+                ),
+                [],
+            ),
+        }),
+        { selector: {}, ports: [] },
+    ),
+});
+
+/** A port of a Service, for an HTTPRoute's backend. */
+export type ServicePort = { service: string; port: number; name: string | undefined };
+
+/** The ports of every Service selecting the workload's pods, in manifest order. */
+export function workloadServicePorts(spec: string, kind: string, workload: string): ServicePort[] {
+    const documents = manifestDocuments(spec);
+
+    const found = documents.find((entry) => entry.kind === kind && entry.name === workload);
+
+    if (!found) return [];
+
+    const node = found.document.getIn(
+        [...podSpecPath(kind).slice(0, -1), "metadata", "labels"],
+        true,
+    );
+
+    const labels = v.parse(labelsSchema, isMap(node) ? node.toJS(found.document) : {});
+
+    return documents.flatMap(({ kind, name, document }) => {
+        if (kind !== "Service") return [];
+
+        const { selector, ports } = v.parse(serviceSchema, document.toJS()).spec;
+        const entries = Object.entries(selector);
+
+        return entries.length && entries.every(([key, value]) => labels[key] === value)
+            ? // HTTP is TCP; a UDP twin on the same number would be a second, unusable choice.
+              ports.flatMap((port) =>
+                  (port.protocol ?? "TCP") === "TCP"
+                      ? [{ service: name, port: port.port, name: port.name }]
+                      : [],
+              )
+            : [];
+    });
+}
+
+/** The port a website most likely listens on: one named http or web, then 80, 8080, the first. */
+export function preferredServicePort(ports: ServicePort[]) {
+    return (
+        ports.find((entry) => entry.name === "http" || entry.name === "web") ??
+        ports.find((entry) => entry.port === 80) ??
+        ports.find((entry) => entry.port === 8080) ??
+        ports[0]
+    );
+}
+
+/**
+ * Appends an HTTPRoute, named after the workload, that sends `hostname` through `gateway`
+ * (`namespace/name`) to `port` of `service`, a Service selecting the workload's pods.
+ */
+export function addRoute(
+    spec: string,
+    kind: string,
+    workload: string,
+    hostname: string,
+    gateway: string,
+    service: string,
+    port: number,
+) {
+    const documents = manifestDocuments(spec);
+
+    if (!documents.some((entry) => entry.kind === kind && entry.name === workload))
+        throw new Error(`${kind}/${workload} is no longer in the manifests.`);
+
+    const ports = workloadServicePorts(spec, kind, workload);
+
+    if (ports.length === 0)
+        throw new Error(
+            `No Service with a port selects ${workload}'s pods. Add one in the Manifests tab, then add the domain.`,
+        );
+
+    if (!ports.some((entry) => entry.service === service && entry.port === port))
+        throw new Error(`Service ${service} has no port ${port} for ${workload}'s pods.`);
+
+    if (documents.some((entry) => entry.kind === "HTTPRoute" && entry.name === workload))
+        throw new Error(`HTTPRoute ${workload} already exists. Add the domain to it instead.`);
+
+    const route = httpRouteObject(workload, gateway, hostname, service, port);
+
+    return `${spec.replace(/\n*$/u, "\n")}---\n${stringify(route)}`;
 }
 
 /**

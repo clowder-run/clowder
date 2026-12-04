@@ -12,6 +12,7 @@
     import ClusterSummaryStrip from "$lib/components/clusters/cluster-summary-strip.svelte";
     import InitializeClusterDialog from "$lib/components/clusters/initialize-cluster-dialog.svelte";
     import KubernetesMonitoringDialog from "$lib/components/clusters/kubernetes-monitoring-dialog.svelte";
+    import KubernetesGatewayCard from "$lib/components/clusters/kubernetes-gateway-card.svelte";
     import KubernetesCapabilitiesAlert, {
         kubernetesFeatures,
     } from "$lib/components/clusters/kubernetes-capabilities-alert.svelte";
@@ -485,6 +486,13 @@
                         .missingOptional}
                     distribution={cluster.kubernetes.distribution}
                 />
+                {#if cluster.kubernetes.capabilities.gateways}
+                    <div class="grid gap-6 lg:grid-cols-3">
+                        <KubernetesGatewayCard
+                            clusterId={cluster.id}
+                        />
+                    </div>
+                {/if}
             {/if}
         {:else if diagnostics}
             <ClusterSummaryStrip

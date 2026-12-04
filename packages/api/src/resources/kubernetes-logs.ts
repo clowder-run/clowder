@@ -3,7 +3,7 @@ import { kubernetesCredentials } from "@clowder/db/clusters";
 import type { resources } from "@clowder/db/schema/index";
 import { kubernetesClient, type KubernetesClient } from "@clowder/kubernetes/client";
 import { projectNamespace } from "@clowder/kubernetes/manifests";
-import { podLogLines, resourcePods, workloadNames, workloadOf } from "@clowder/kubernetes/pods";
+import { logWorkloadNames, podLogLines, resourcePods, workloadOf } from "@clowder/kubernetes/pods";
 import { ORPCError } from "@orpc/server";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -50,7 +50,7 @@ export async function kubernetesLogServices(target: Target, signal?: AbortSignal
     let workloads: string[] = [];
 
     try {
-        workloads = workloadNames(target.resource.spec ?? "");
+        workloads = logWorkloadNames(target.resource.spec ?? "");
     } catch {
         // Pods of manifests that no longer parse keep their own names.
     }

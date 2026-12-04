@@ -143,6 +143,8 @@ export const kubernetesClusters = t.pgTable("kubernetes_clusters", {
     capabilities: t.jsonb("capabilities").$type<Record<KubernetesCapability, boolean>>(),
     // The components YAML's Greptime password, encrypted like `cluster_monitoring`'s; null until it's first shown.
     monitoringPassword: t.text("monitoring_password"),
+    // The Gateway new HTTPRoutes attach to unless the user picks another, as `namespace/name`.
+    defaultGateway: t.text("default_gateway"),
 });
 
 // Card and frame positions on the project canvas, keyed by node id.
