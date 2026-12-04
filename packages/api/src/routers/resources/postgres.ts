@@ -15,6 +15,7 @@ import {
     resourceComposePrefix,
     resourceEnv,
     serviceVariable,
+    type VariableReferences,
 } from "@clowder/uncloud/compose";
 import { parseEnvLines, setEnvVariable } from "@clowder/config/env-lines";
 import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
@@ -159,7 +160,7 @@ export async function postgresCredentials(
     compose: string,
     service: string,
 ): Promise<Record<string, string | undefined>> {
-    const { variables, environment, error } = await postgresVariables(
+    const { variables, environment, error, unresolved } = await postgresVariables(
         db,
         clusterId,
         resource,
@@ -167,12 +168,20 @@ export async function postgresCredentials(
         service,
     );
 
-    const env = { ...variables, ...environment };
+    if (error === undefined) return { ...variables, ...environment };
 
-    if (error !== undefined) refuseUnresolved(env, error);
+    // Variables that can't interpolate even without references leave no credentials to show.
+    if (!unresolved) throw credentialsError(error);
 
-    return env;
+    refuseUnresolved(unresolved, error);
+
+    return unresolved;
 }
+
+const credentialsError = (error: string) =>
+    new ORPCError("PRECONDITION_FAILED", {
+        message: `The database's credentials can't be resolved: ${error}`,
+    });
 
 /** Throws when a credential still holds `{{ }}` text after resolving failed with `error`. */
 function refuseUnresolved(env: Record<string, string | undefined>, error: string) {
@@ -180,10 +189,7 @@ function refuseUnresolved(env: Record<string, string | undefined>, error: string
         (key) => (env[key] ?? "").search(VARIABLE_REFERENCE) !== -1,
     );
 
-    if (unresolved)
-        throw new ORPCError("PRECONDITION_FAILED", {
-            message: `The database's credentials can't be resolved: ${error}`,
-        });
+    if (unresolved) throw credentialsError(error);
 }
 
 /** The resource's Variables and the database service's Compose `environment`, resolved like a deploy. */
@@ -198,19 +204,17 @@ async function postgresVariables(
     environment: Record<string, string>;
     /** Why resolving failed, leaving the Variables as written. */
     error?: string;
+    /** After a failure, the container's env interpolated with references left as `{{ }}` text. */
+    unresolved?: Record<string, string>;
 }> {
     const envText = resourceEnv(resource);
 
-    try {
-        const ids = referencedResourceIds(envText);
-        const targets = ids.length > 0 ? await referenceTargets(db, clusterId, ids) : [];
-        const references = resolveReferences(envText, targets, undefined, resource.id);
+    const [project] = await db
+        .select({ name: projects.name })
+        .from(projects)
+        .where(eq(projects.id, resource.projectId));
 
-        const [project] = await db
-            .select({ name: projects.name })
-            .from(projects)
-            .where(eq(projects.id, resource.projectId));
-
+    const interpolate = (references?: VariableReferences) => {
         // `CLOWDER_PROJECT_*` / `CLOWDER_RESOURCE_*` resolve like the deploy does.
         const args = [
             compose,
@@ -234,11 +238,28 @@ async function postgresVariables(
         } catch {
             return { variables, environment: {} };
         }
+    };
+
+    try {
+        const ids = referencedResourceIds(envText);
+        const targets = ids.length > 0 ? await referenceTargets(db, clusterId, ids) : [];
+
+        return interpolate(resolveReferences(envText, targets, undefined, resource.id));
     } catch (error) {
+        let unresolved;
+
+        try {
+            const { variables, environment } = interpolate();
+            unresolved = { ...variables, ...environment };
+        } catch {
+            unresolved = undefined;
+        }
+
         return {
             variables: parseEnv(envText),
             environment: {},
             error: error instanceof Error ? error.message : "a reference is broken.",
+            unresolved,
         };
     }
 }

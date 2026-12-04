@@ -253,6 +253,62 @@ describe("external connection API", () => {
         });
     });
 
+    it("refuses credentials Compose environment interpolates from a broken reference", async () => {
+        const input = await resource(
+            `${draft}    environment:\n      POSTGRES_PASSWORD: \${DB_PASSWORD}\n`,
+        );
+
+        await db
+            .update(resources)
+            .set({
+                settings: {
+                    engine: "postgresql",
+                    env: `DB_PASSWORD={{ ${randomUUID()}.PASSWORD }}\n`,
+                },
+            })
+            .where(eq(resources.id, input.resourceId));
+
+        await expect(call(resourcesRouter.getConnection, input, { context })).rejects.toMatchObject(
+            {
+                code: "PRECONDITION_FAILED",
+                message: expect.stringContaining("does not exist on this cluster"),
+            },
+        );
+
+        // A Variable that can't interpolate leaves no credentials either.
+        await db
+            .update(resources)
+            .set({
+                settings: {
+                    engine: "postgresql",
+                    env: `DB_PASSWORD=\${MISSING:?}\nOTHER={{ ${randomUUID()}.KEY }}\n`,
+                },
+            })
+            .where(eq(resources.id, input.resourceId));
+
+        await expect(call(resourcesRouter.getConnection, input, { context })).rejects.toMatchObject(
+            {
+                code: "PRECONDITION_FAILED",
+                message: expect.stringContaining("The database's credentials can't be resolved:"),
+            },
+        );
+
+        // A broken reference elsewhere still shows the credentials, interpolated like a deploy.
+        await db
+            .update(resources)
+            .set({
+                settings: {
+                    engine: "postgresql",
+                    env: `DB_PASSWORD=secret\nOTHER={{ ${randomUUID()}.KEY }}\n`,
+                },
+            })
+            .where(eq(resources.id, input.resourceId));
+
+        expect((await call(resourcesRouter.getConnection, input, { context }))?.internal).toContain(
+            "postgres:secret@",
+        );
+    });
+
     it("puts an IPv6 machine address in brackets", async () => {
         publicIp = "2001:db8::10";
         const input = await resource(published(15432), published(15432));
