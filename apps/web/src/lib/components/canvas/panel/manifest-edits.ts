@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { isMap, isNode, isSeq, stringify, type Document } from "yaml";
+import { isMap, isNode, isSeq, stringify, visit, type Document } from "yaml";
 import {
     manifestDocuments,
     podSpecPath,
@@ -206,18 +206,57 @@ export function setRouteHostnames(
         );
 
     return editDocument(spec, kind, route, (document) => {
-        const rules = document.getIn(["spec", "rules"], true);
+        const found = document.getIn(["spec", "rules"], true);
+        const defaultBackend = document.getIn(["spec", "defaultBackend"], true);
 
-        if (!isSeq(rules))
+        if (!isSeq(found) && !isNode(defaultBackend))
             throw new Error(`Ingress ${route} has no rules. Edit it in the manifests.`);
 
-        const template = rules.items.find((rule) => isMap(rule) && rule.has("http"));
-        const http = isMap(template) ? template.get("http", true) : undefined;
+        const rules = isSeq(found) ? found : document.createNode([]);
 
-        rules.items = rules.items.filter(
+        if (!isSeq(found)) document.setIn(["spec", "rules"], rules);
+
+        // New hosts copy the first rule's paths, or send everything to the default backend.
+        const template = rules.items.find((rule) => isMap(rule) && rule.has("http"));
+
+        const paths = isMap(template) ? template.get("http", true) : undefined;
+
+        // Plain copies: an anchor or alias in the original can't be duplicated or left dangling.
+        const http = isNode(paths)
+            ? document.createNode(paths.toJS(document))
+            : isNode(defaultBackend)
+              ? document.createNode({
+                    paths: [
+                        { path: "/", pathType: "Prefix", backend: defaultBackend.toJS(document) },
+                    ],
+                })
+              : undefined;
+
+        const removed = rules.items.filter(
             (rule) =>
-                !isMap(rule) || !rule.has("host") || hostnames.includes(String(rule.get("host"))),
+                isMap(rule) && rule.has("host") && !hostnames.includes(String(rule.get("host"))),
         );
+
+        // An alias whose anchor sits in a removed rule would dangle, so it gets its own copy.
+        const anchored = new Set<unknown>();
+
+        for (const rule of removed)
+            if (isNode(rule))
+                visit(rule, (_, node) => {
+                    if (isNode(node) && node.anchor) anchored.add(node);
+                });
+
+        // While the anchors still exist, so the aliases resolve.
+        visit(document, {
+            Alias(_, alias) {
+                const target = alias.resolve(document);
+
+                if (anchored.has(target) && isNode(target))
+                    return document.createNode(target.toJS(document));
+            },
+        });
+
+        rules.items = rules.items.filter((rule) => !removed.includes(rule));
 
         const hosts = new Set(rules.items.map((rule) => (isMap(rule) ? rule.get("host") : null)));
 

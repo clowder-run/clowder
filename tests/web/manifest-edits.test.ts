@@ -374,6 +374,65 @@ spec:
         expect(() => setRouteHostnames(removed, "Ingress", "web", [])).toThrow("needs a host");
     });
 
+    it("keeps paths another rule aliases when their host is removed", () => {
+        const shared = `apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: web}
+spec:
+  rules:
+    - host: a.example.com
+      http: &paths
+        paths: [{path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 80}}}}]
+    - host: b.example.com
+      http: *paths
+`;
+
+        const removed = setRouteHostnames(shared, "Ingress", "web", ["b.example.com"]);
+        const rules = parseAllDocuments(removed)[0]?.toJS().spec.rules;
+
+        expect(rules).toEqual([
+            {
+                host: "b.example.com",
+                http: {
+                    paths: [
+                        {
+                            path: "/",
+                            pathType: "Prefix",
+                            backend: { service: { name: "web", port: { number: 80 } } },
+                        },
+                    ],
+                },
+            },
+        ]);
+    });
+
+    it("gives an Ingress with only a default backend its first host", () => {
+        const fallback = `apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: web}
+spec:
+  defaultBackend: {service: {name: web, port: {number: 80}}}
+`;
+
+        const added = setRouteHostnames(fallback, "Ingress", "web", ["a.example.com"]);
+
+        expect(parseAllDocuments(added)[0]?.toJS().spec.rules).toEqual([
+            {
+                host: "a.example.com",
+                http: {
+                    paths: [
+                        {
+                            path: "/",
+                            pathType: "Prefix",
+                            backend: { service: { name: "web", port: { number: 80 } } },
+                        },
+                    ],
+                },
+            },
+        ]);
+        expect(manifestRoutes(added, "clowder-p")[0]?.hostnames).toEqual(["a.example.com"]);
+    });
+
     it("routes through a Gateway when one takes the project's routes, else an Ingress", () => {
         expect(newRouteKind(1, 1)).toBe("HTTPRoute");
         expect(newRouteKind(0, 1)).toBe("Ingress");
