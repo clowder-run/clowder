@@ -398,6 +398,15 @@ data:
         loki.process "pod_logs" {
           stage.cri {}
 
+          // stage.cri joins a long line's 16 KiB chunks back together, but stored-log search
+          // reads at most 32 KiB per line, so keep a line the size Docker gives Uncloud.
+          stage.truncate {
+            rule {
+              limit  = "16KiB"
+              suffix = "…"
+            }
+          }
+
           // The file path is per container restart; pod and container already name it.
           stage.label_drop {
             values = ["filename"]
