@@ -131,6 +131,18 @@ export function workloadNames(spec: string) {
 }
 
 /**
+ * `workloadNames` and then bare Jobs (pods `<job>-<hash>`), whose stored logs outlive their pods.
+ * Only logs list Jobs: the terminal's default workload is the first of `workloadNames`.
+ */
+export function logWorkloadNames(spec: string) {
+    const jobs = parseManifests(spec).flatMap((object) =>
+        object.kind === "Job" ? [object.metadata.name] : [],
+    );
+
+    return [...workloadNames(spec), ...jobs];
+}
+
+/**
  * A running pod of `workload` that isn't shutting down, among the resource's own pods (by its
  * label), so a name in someone else's manifests can't reach another resource's containers.
  */

@@ -27,7 +27,15 @@ import {
 import { renderComponents } from "../../packages/kubernetes/src/monitoring";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describePod, execPod, podProblems, type Pod } from "../../packages/kubernetes/src/pods";
+import {
+    describePod,
+    execPod,
+    logWorkloadNames,
+    podProblems,
+    workloadNames,
+    workloadOf,
+    type Pod,
+} from "../../packages/kubernetes/src/pods";
 import { rolloutState } from "../../packages/kubernetes/src/rollout";
 import {
     applyReferences,
@@ -583,6 +591,36 @@ describe("execPod", () => {
         expect(execPod([crashing, starting], ["postgres"], "postgres")).toBe(starting);
         expect(execPod([crashing], ["postgres"], "postgres")).toBeUndefined();
         expect(execPod([ready], ["postgres", "web"], "web")).toBeUndefined();
+    });
+});
+
+describe("logWorkloadNames", () => {
+    const spec = `apiVersion: batch/v1
+kind: Job
+metadata:
+  name: web-migrate
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+`;
+
+    it("adds bare Jobs after the workloads, leaving the terminal's list alone", () => {
+        expect(workloadNames(spec)).toEqual(["web", "backup"]);
+        expect(logWorkloadNames(spec)).toEqual(["web", "backup", "web-migrate"]);
+    });
+
+    it("gives a Job's pods to the Job, not a workload its name starts with", () => {
+        const workloads = logWorkloadNames(spec);
+
+        expect(workloadOf("web-migrate-x7k2p", workloads)).toBe("web-migrate");
+        expect(workloadOf("web-7d9f8-abcde", workloads)).toBe("web");
     });
 });
 
