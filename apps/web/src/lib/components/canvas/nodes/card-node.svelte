@@ -5,6 +5,7 @@
     import Box from "phosphor-svelte/lib/CubeIcon";
     import ChartLine from "phosphor-svelte/lib/ChartLineIcon";
     import Folder from "phosphor-svelte/lib/FolderIcon";
+    import Stack from "phosphor-svelte/lib/StackIcon";
     import FileCog from "$lib/components/shared/file-gear-icon.svelte";
     import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
     import type { Node, NodeProps } from "@xyflow/svelte";
@@ -12,6 +13,8 @@
     import {
         CARD_HEIGHT,
         cardTrays,
+        REPLICA_PEEK,
+        replicaLayers,
         VOLUME_OVERLAP,
         VOLUME_TRAY,
         type CardData,
@@ -27,6 +30,8 @@
 
     // Volume trays first, then config trays, then the database's metrics, one stack under the card.
     const trays = $derived(cardTrays(service));
+
+    const layers = $derived(replicaLayers(service));
 
     const actions = getCanvasActions();
 
@@ -232,14 +237,41 @@
                         Compose spec can't be read
                     </p>
                 {:else}
-                    <!-- A stack deploys as one unit, so every service shares the resource's status. -->
-                    <ResourceStatus
-                        {resource}
-                        draftOnly={data.draftOnly}
-                    />
+                    <div class="flex min-w-0 items-center gap-3">
+                        <!-- A stack deploys as one unit, so every service shares the resource's status. -->
+                        <div class="min-w-0 flex-1">
+                            <ResourceStatus
+                                {resource}
+                                draftOnly={data.draftOnly}
+                            />
+                        </div>
+                        {#if service && service.replicas > 1}
+                            <span
+                                class="flex shrink-0 items-center gap-1.5 text-sm text-muted-foreground tabular-nums"
+                                title="{service.replicas} replicas"
+                            >
+                                <Stack
+                                    class="size-4"
+                                    aria-hidden="true"
+                                />
+                                {service.replicas}
+                            </span>
+                        {/if}
+                    </div>
                 {/if}
             </FramePanel>
         </Frame>
+
+        <!-- Railway's replica stack: narrower cards peeking out under the card and its trays, deepest first. -->
+        {#each { length: layers }, index (index)}
+            {@const depth = layers - index}
+            <div
+                class="absolute h-12 rounded-2xl border border-foreground/10 bg-card dark:bg-[color:color-mix(in_oklab,var(--color-background)_85%,var(--color-neutral-900))]"
+                style:inset-inline="{depth * 8}px"
+                style:bottom="{(layers - depth) * REPLICA_PEEK}px"
+                aria-hidden="true"
+            ></div>
+        {/each}
 
         <!-- One tray per volume, config and exporter, each tucked 24px under the one above it. -->
         {#each trays as { kind, name }, index (`${kind}:${name}`)}

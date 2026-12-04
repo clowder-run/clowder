@@ -194,6 +194,7 @@ describe("buildCanvas", () => {
         isNew: false,
         domains: [],
         internalHostname: null,
+        replicas: 1,
     });
 
     // SAFETY: the layout only reads `id`, `name`, `projectId`, `icon`, `engine` and `groupId` of a resource.
@@ -484,6 +485,7 @@ describe("exporter trays and edges", () => {
         isNew: false,
         domains: [],
         internalHostname: null,
+        replicas: 1,
     });
 
     // SAFETY: the layout only reads `id`, `name`, `projectId`, `icon`, `engine` and `groupId` of a resource.

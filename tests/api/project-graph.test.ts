@@ -41,16 +41,47 @@ describe("composeServices", () => {
 `);
 
         expect(services).toEqual([
-            { name: "web", image: "nginx", dependsOn: ["api"], volumes: [], binds: [] },
-            { name: "api", image: undefined, dependsOn: ["db"], volumes: [], binds: ["./config"] },
+            {
+                name: "web",
+                image: "nginx",
+                dependsOn: ["api"],
+                volumes: [],
+                binds: [],
+                replicas: 1,
+            },
+            {
+                name: "api",
+                image: undefined,
+                dependsOn: ["db"],
+                volumes: [],
+                binds: ["./config"],
+                replicas: 1,
+            },
             {
                 name: "db",
                 image: "postgres:18",
                 dependsOn: [],
                 volumes: ["pg-data", "wal"],
                 binds: ["/srv"],
+                replicas: 1,
             },
         ]);
+    });
+
+    it("reads deploy.replicas, counting an unreadable value as one", () => {
+        const services = composeServices(`services:
+  web:
+    deploy:
+      replicas: 3
+  api:
+    deploy:
+      replicas: "2"
+  worker:
+    deploy:
+      replicas: lots
+`);
+
+        expect(services.map((service) => service.replicas)).toEqual([3, 2, 1]);
     });
 });
 
