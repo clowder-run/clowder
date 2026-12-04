@@ -123,6 +123,8 @@ export async function waitForRollout(
     name: string,
     timeoutMs: number,
     signal?: AbortSignal,
+    // Tests poll faster than the API server should be.
+    pollMs = 2_000,
 ): Promise<Exclude<RolloutState, "progressing">> {
     const deadline = Date.now() + timeoutMs;
     let failedBefore = false;
@@ -144,6 +146,6 @@ export async function waitForRollout(
         else failedBefore = false;
 
         if (Date.now() >= deadline) return "failed";
-        await delay(2_000, undefined, { signal });
+        await delay(pollMs, undefined, { signal });
     }
 }

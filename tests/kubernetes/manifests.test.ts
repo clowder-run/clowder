@@ -36,7 +36,8 @@ import {
     workloadOf,
     type Pod,
 } from "../../packages/kubernetes/src/pods";
-import { rolloutState } from "../../packages/kubernetes/src/rollout";
+import type { KubernetesClient } from "../../packages/kubernetes/src/client";
+import { rolloutState, waitForRollout } from "../../packages/kubernetes/src/rollout";
 import {
     applyReferences,
     extractReferences,
@@ -482,6 +483,72 @@ describe("rolloutState", () => {
         expect(rolloutState("DaemonSet", status({ ...scheduled, numberAvailable: 3 }))).toBe(
             "ready",
         );
+    });
+});
+
+describe("waitForRollout", () => {
+    const deployments = {
+        apiVersion: "apps/v1",
+        kind: "Deployment",
+        plural: "deployments",
+        namespaced: true,
+    };
+
+    const deployment = (state: string) => ({
+        metadata: { generation: 1 },
+        spec: { replicas: 1 },
+        status: {
+            observedGeneration: 1,
+            replicas: 1,
+            updatedReplicas: state === "ready" ? 1 : 0,
+            availableReplicas: state === "ready" ? 1 : 0,
+            conditions:
+                state === "failed"
+                    ? [{ type: "Progressing", reason: "ProgressDeadlineExceeded" }]
+                    : [],
+        },
+    });
+
+    // Answers each poll with the next of `states`, the last one from then on, and counts them.
+    async function rollout(states: string[]) {
+        let polls = 0;
+
+        const client: KubernetesClient = {
+            request: () => Promise.reject(new Error("not used")),
+            websocket: () => {
+                throw new Error("not used");
+            },
+            send: () => Promise.reject(new Error("not used")),
+            json: async (schema) =>
+                v.parse(schema, deployment(states[Math.min(polls++, states.length - 1)] ?? "")),
+        };
+
+        const state = await waitForRollout(
+            client,
+            deployments,
+            "clowder-p",
+            "web",
+            60_000,
+            undefined,
+            1,
+        );
+
+        return { state, polls };
+    }
+
+    it("ignores a deadline condition the next poll no longer shows", async () => {
+        expect(await rollout(["failed", "ready"])).toEqual({ state: "ready", polls: 2 });
+    });
+
+    it("needs two failed polls in a row", async () => {
+        expect(await rollout(["failed", "progressing", "failed", "failed"])).toEqual({
+            state: "failed",
+            polls: 4,
+        });
+    });
+
+    it("fails when the deadline condition stays", async () => {
+        expect(await rollout(["failed", "failed"])).toEqual({ state: "failed", polls: 2 });
     });
 });
 
