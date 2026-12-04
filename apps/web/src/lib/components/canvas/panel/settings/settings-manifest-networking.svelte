@@ -41,7 +41,10 @@
     import {
         addRoute,
         manifestRoutes,
+        preferredServicePort,
         setRouteHostnames,
+        workloadServicePorts,
+        type ServicePort,
     } from "../manifest-edits";
     import SettingsTitle from "./settings-title.svelte";
 
@@ -181,6 +184,34 @@
 
     let gateway = $state("");
 
+    // The new route's backend, as `service:port`.
+    let backend = $state("");
+
+    const backendKey = (entry: ServicePort) =>
+        `${entry.service}:${entry.port}`;
+
+    // The ports of the Services selecting the new route's workload.
+    const ports = $derived.by(() => {
+        const [kind = "", workloadName = ""] = workload.split("/");
+
+        return route === NEW_ROUTE && workloadName && !parsed.invalid
+            ? workloadServicePorts(draft, kind, workloadName)
+            : [];
+    });
+
+    const chosenPort = $derived(
+        ports.find((entry) => backendKey(entry) === backend),
+    );
+
+    // A workload's ports change with it, so the preferred one is picked again.
+    $effect(() => {
+        if (chosenPort) return;
+
+        const preferred = preferredServicePort(ports);
+
+        backend = preferred ? backendKey(preferred) : "";
+    });
+
     let hostname = $state("");
 
     // Gateway API hostnames take no trailing dot.
@@ -202,6 +233,7 @@
         (chosen !== undefined ||
             (route === NEW_ROUTE &&
                 Boolean(workload) &&
+                chosenPort !== undefined &&
                 Boolean(gateway))) &&
             Boolean(name) &&
             !nameError &&
@@ -247,7 +279,15 @@
 
         const [kind = "", workloadName = ""] = workload.split("/");
 
-        return addRoute(draft, kind, workloadName, name, gateway);
+        return addRoute(
+            draft,
+            kind,
+            workloadName,
+            name,
+            gateway,
+            chosenPort?.service ?? "",
+            chosenPort?.port ?? 0,
+        );
     }
 </script>
 
@@ -555,6 +595,59 @@
                                             label={entry}
                                         >
                                             {entry}
+                                        </SelectItem>
+                                    {/each}
+                                </SelectContent>
+                            </Select>
+                        </Field>
+                    {/if}
+                    {#if workload && ports.length === 0}
+                        <p class="text-xs text-muted-foreground">
+                            No Service with a port selects this
+                            workload's pods. Add one in the <a
+                                href={manifestsHref}
+                                class="underline hover:text-foreground"
+                            >
+                                Manifests tab
+                            </a>
+                            first.
+                        </p>
+                    {:else if ports.length > 1}
+                        <Field>
+                            <Label
+                                for="manifest-domain-port"
+                                required
+                            >
+                                Service port
+                            </Label>
+                            <Select
+                                bind:value={backend}
+                                items={ports.map((entry) => ({
+                                    label: `${entry.service} :${entry.port}`,
+                                    value: backendKey(entry),
+                                }))}
+                                disabled={savingDraft}
+                            >
+                                <SelectTrigger
+                                    id="manifest-domain-port"
+                                    aria-label="Service port"
+                                >
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {#each ports as entry (backendKey(entry))}
+                                        <SelectItem
+                                            value={backendKey(entry)}
+                                            label="{entry.service} :{entry.port}"
+                                        >
+                                            {entry.service} :{entry.port}
+                                            {#if entry.name}
+                                                <span
+                                                    class="text-xs text-muted-foreground"
+                                                >
+                                                    {entry.name}
+                                                </span>
+                                            {/if}
                                         </SelectItem>
                                     {/each}
                                 </SelectContent>

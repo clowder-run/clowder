@@ -8,6 +8,8 @@ import {
 import {
     addManifestVolume,
     addRoute,
+    preferredServicePort,
+    workloadServicePorts,
     manifestEnvironment,
     manifestRoutes,
     removeManifestClaim,
@@ -174,9 +176,18 @@ spec:
   ports: [{name: metrics, port: 9090}, {name: http, port: 80}]
 `;
 
-    it("routes to the first port of the Service selecting the workload's pods", () => {
+    it("routes to the Service port it is given, whatever their order", () => {
         const manifests = `${app}---\n${other}---\n${service}`;
-        const next = addRoute(manifests, "Deployment", "app", "app.example.com", "gateways/public");
+
+        const next = addRoute(
+            manifests,
+            "Deployment",
+            "app",
+            "app.example.com",
+            "gateways/public",
+            "app-svc",
+            80,
+        );
 
         expect(next.startsWith(manifests)).toBe(true);
         expect(parseAllDocuments(next).at(-1)?.toJS()).toEqual({
@@ -186,26 +197,58 @@ spec:
             spec: {
                 parentRefs: [{ name: "public", namespace: "gateways" }],
                 hostnames: ["app.example.com"],
-                rules: [{ backendRefs: [{ name: "app-svc", port: 9090 }] }],
+                rules: [{ backendRefs: [{ name: "app-svc", port: 80 }] }],
             },
         });
         expect(manifestRoutes(next, "clowder-p")).toEqual([
             { name: "app", hostnames: ["app.example.com"], gateways: ["gateways/public"] },
         ]);
+        expect(() =>
+            addRoute(manifests, "Deployment", "app", "a.example.com", "g/public", "other", 9000),
+        ).toThrow("has no port 9000");
+    });
+
+    it("offers the selecting Services' ports and prefers the web one", () => {
+        const ports = workloadServicePorts(
+            `${app}---\n${other}---\n${service}`,
+            "Deployment",
+            "app",
+        );
+
+        expect(ports).toEqual([
+            { service: "app-svc", port: 9090, name: "metrics" },
+            { service: "app-svc", port: 80, name: "http" },
+        ]);
+        expect(preferredServicePort(ports)?.port).toBe(80);
+
+        const unnamed = (...numbers: number[]) =>
+            numbers.map((port) => ({ service: "s", port, name: undefined }));
+
+        expect(preferredServicePort(unnamed(9090, 8080))?.port).toBe(8080);
+        expect(preferredServicePort(unnamed(9090, 9091))?.port).toBe(9090);
     });
 
     it("points at the Manifests tab when no Service selects the workload", () => {
+        expect(workloadServicePorts(`${app}---\n${other}`, "Deployment", "app")).toEqual([]);
         expect(() =>
-            addRoute(`${app}---\n${other}`, "Deployment", "app", "app.example.com", "g/public"),
+            addRoute(
+                `${app}---\n${other}`,
+                "Deployment",
+                "app",
+                "app.example.com",
+                "g/public",
+                "other",
+                9000,
+            ),
         ).toThrow("Manifests tab");
     });
 
     it("refuses a route name that's taken", () => {
         const taken = `${app}---\n${service}---\n${route.replace("name: web", "name: app")}`;
 
-        expect(() => addRoute(taken, "Deployment", "app", "b.example.com", "g/public")).toThrow(
-            "already exists",
-        );
+        expect(() =>
+            addRoute(taken, "Deployment", "app", "b.example.com", "g/public", "app-svc", 80),
+        ).toThrow("already exists");
     });
 });
 
