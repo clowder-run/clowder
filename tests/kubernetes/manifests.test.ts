@@ -1259,6 +1259,63 @@ describe("Gateways", () => {
         ).toEqual(["gateways/public"]);
     });
 
+    it("only reads conditions on the route's current generation", () => {
+        const parent = (...conditions: object[]) => ({
+            parentRef: { name: "public", namespace: "gateways" },
+            conditions,
+        });
+
+        // Accepted now, but the False backends report is from before the last edit.
+        expect(
+            routeState(
+                route([
+                    accepted("local"),
+                    parent(
+                        { type: "Accepted", status: "True", observedGeneration: 2 },
+                        {
+                            type: "ResolvedRefs",
+                            status: "False",
+                            reason: "BackendNotFound",
+                            observedGeneration: 1,
+                        },
+                    ),
+                ]),
+            ),
+        ).toEqual({ name: "web", problems: [], waiting: ["gateways/public"] });
+
+        // A stale rejection doesn't count, and the current backends report alone isn't enough.
+        expect(
+            routeState(
+                route([
+                    accepted("local"),
+                    parent(
+                        { type: "Accepted", status: "False", observedGeneration: 1 },
+                        { type: "ResolvedRefs", status: "True", observedGeneration: 2 },
+                    ),
+                ]),
+            ),
+        ).toEqual({ name: "web", problems: [], waiting: ["gateways/public"] });
+
+        // A current rejection is final, whatever the backends.
+        expect(
+            routeState(
+                route([
+                    accepted("local"),
+                    parent({
+                        type: "Accepted",
+                        status: "False",
+                        reason: "NotAllowedByListeners",
+                        observedGeneration: 2,
+                    }),
+                ]),
+            ),
+        ).toEqual({
+            name: "web",
+            problems: ["isn't accepted by gateways/public: NotAllowedByListeners"],
+            waiting: [],
+        });
+    });
+
     it("reports a parent that rejected the route or can't resolve its backends", () => {
         const state = routeState(
             route([

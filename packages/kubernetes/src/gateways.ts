@@ -182,10 +182,11 @@ export function admitsRoutes(gateway: Gateway, namespace: string, labels: Record
 }
 
 /**
- * What the Gateways' controllers report on a route: `problems` for each parent that rejected it
- * or can't resolve its backends, and `waiting`, the parents with no report on its current
- * generation yet. A controller only reports on Gateways it runs, so a parent that stays waiting
- * usually names a Gateway that doesn't exist.
+ * What the Gateways' controllers report on a route's current generation: `problems` for each
+ * parent that rejected it or can't resolve its backends, and `waiting`, the parents that haven't
+ * said whether they accept it and, once accepted, whether its backends resolve. A controller only
+ * reports on Gateways it runs, so a parent that stays waiting usually names a Gateway that doesn't
+ * exist.
  */
 export function routeState(route: GatewayRoute) {
     const { name, namespace, generation } = route.metadata;
@@ -203,19 +204,24 @@ export function routeState(route: GatewayRoute) {
                 : [],
         );
 
-        if (!conditions.some((condition) => condition.observedGeneration >= generation)) {
-            waiting.push(gateway);
-            continue;
-        }
+        // A condition from an older generation says nothing about the route as it is now.
+        const current = (type: string) =>
+            conditions.find(
+                (condition) =>
+                    condition.type === type && condition.observedGeneration >= generation,
+            );
 
-        for (const condition of conditions)
-            if (
-                condition.status === "False" &&
-                (condition.type === "Accepted" || condition.type === "ResolvedRefs")
-            )
+        const accepted = current("Accepted");
+        const resolved = current("ResolvedRefs");
+
+        for (const condition of [accepted, resolved])
+            if (condition?.status === "False")
                 problems.push(
                     `${condition.type === "Accepted" ? "isn't accepted by" : "has backends that don't resolve on"} ${gateway}: ${condition.message || condition.reason || "no reason given"}`,
                 );
+
+        // A rejected route's backends don't matter.
+        if (!accepted || (accepted.status !== "False" && !resolved)) waiting.push(gateway);
     }
 
     return { name, problems, waiting };
