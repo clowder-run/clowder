@@ -178,7 +178,13 @@ describe("creating templates on Kubernetes (PostgreSQL)", () => {
                 clusterId,
                 server: "https://127.0.0.1:6443",
                 token: "token",
-                capabilities: { exec: true, volumes, gateways: false, observability: false },
+                capabilities: {
+                    exec: true,
+                    volumes,
+                    gateways: false,
+                    ingress: false,
+                    observability: false,
+                },
             });
             await db.insert(projects).values({ id, clusterId, name: "Apps" });
         }

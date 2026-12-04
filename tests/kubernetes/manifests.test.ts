@@ -24,6 +24,12 @@ import {
     routeSchema,
     routeState,
 } from "../../packages/kubernetes/src/gateways";
+import {
+    ingressClassInfo,
+    ingressClassSchema,
+    ingressSchema,
+    ingressState,
+} from "../../packages/kubernetes/src/ingresses";
 import { renderComponents } from "../../packages/kubernetes/src/monitoring";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -829,7 +835,13 @@ describe("renderComponents", () => {
 });
 
 describe("capabilityMissing", () => {
-    const capabilities = { exec: false, volumes: true, gateways: false, observability: false };
+    const capabilities = {
+        exec: false,
+        volumes: true,
+        gateways: false,
+        ingress: false,
+        observability: false,
+    };
 
     it("passes a capability the cluster has", () => {
         expect(() => capabilityMissing(capabilities, "volumes")).not.toThrow();
@@ -1451,5 +1463,56 @@ describe("Gateways", () => {
             ],
             waiting: [],
         });
+    });
+});
+
+describe("Ingresses", () => {
+    it("marks the IngressClass Ingresses without a class get", () => {
+        const info = (annotations: Record<string, string>) =>
+            ingressClassInfo(
+                v.parse(ingressClassSchema, {
+                    metadata: { name: "traefik", annotations },
+                    spec: { controller: "traefik.io/ingress-controller" },
+                }),
+            );
+
+        expect(info({ "ingressclass.kubernetes.io/is-default-class": "true" })).toEqual({
+            name: "traefik",
+            controller: "traefik.io/ingress-controller",
+            isDefault: true,
+        });
+        expect(info({}).isDefault).toBe(false);
+        expect(info({ "ingressclass.kubernetes.io/is-default-class": "false" }).isDefault).toBe(
+            false,
+        );
+    });
+
+    it("reads the hosts and the address the controller published", () => {
+        const state = (
+            loadBalancer: { ingress: { ip?: string; hostname?: string }[] } | undefined,
+        ) =>
+            ingressState(
+                v.parse(ingressSchema, {
+                    metadata: { name: "web" },
+                    spec: { rules: [{ host: "web.example.com" }, {}] },
+                    status: { loadBalancer },
+                }),
+            );
+
+        expect(state(undefined)).toEqual({
+            name: "web",
+            hostnames: ["web.example.com"],
+            address: null,
+        });
+        expect(state({ ingress: [{ ip: "203.0.113.10" }, { ip: "203.0.113.11" }] }).address).toBe(
+            "203.0.113.10",
+        );
+        expect(state({ ingress: [{ hostname: "lb.example.net" }] }).address).toBe("lb.example.net");
+    });
+
+    it("asks for an Ingress controller and permission to list IngressClasses", () => {
+        expect(() => capabilityMissing(null, "ingress")).toThrow(
+            "This needs an Ingress controller with an IngressClass and permission to list networking.k8s.io/ingressclasses. Re-apply clowder.yaml to grant it, then reload the cluster's page.",
+        );
     });
 });
