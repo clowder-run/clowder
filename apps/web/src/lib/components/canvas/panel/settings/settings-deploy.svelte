@@ -165,39 +165,63 @@
     // Counts being stepped to, saved once the clicks pause so a run of them is one draft save.
     let pendingReplicas = $state<Record<string, number>>({});
 
-    const scaleTimers = new Map<
-        string,
-        ReturnType<typeof setTimeout>
-    >();
+    let scaleTimer: ReturnType<typeof setTimeout> | undefined;
+
+    // Each save waits for the one before, so none goes out with a draft that is already stale.
+    let scaleSaving = Promise.resolve();
 
     let replicasError = $state("");
 
-    function scale(service: string, replicas: number) {
-        pendingReplicas = { ...pendingReplicas, [service]: replicas };
-        clearTimeout(scaleTimers.get(service));
-        scaleTimers.set(
-            service,
-            setTimeout(async () => {
-                try {
-                    replicasError =
-                        (await saveDraft(
+    function scale(service: string, replicas: number, saved: number) {
+        const { [service]: _, ...others } = pendingReplicas;
+
+        // Stepping back to the saved count cancels the change instead of saving the step before it.
+        pendingReplicas =
+            replicas === saved
+                ? others
+                : { ...others, [service]: replicas };
+        clearTimeout(scaleTimer);
+        scaleTimer = setTimeout(() => {
+            scaleSaving = scaleSaving.then(saveReplicas);
+        }, 500);
+    }
+
+    /** Saves every pending count in one draft save. */
+    async function saveReplicas() {
+        const counts = Object.entries(pendingReplicas);
+
+        if (counts.length === 0) return;
+
+        try {
+            replicasError =
+                (await saveDraft(
+                    counts.reduce(
+                        (compose, [service, replicas]) =>
                             setServiceReplicas(
-                                draftCompose,
+                                compose,
                                 service,
                                 replicas,
                             ),
-                        )) ?? "";
-                } catch (cause) {
-                    replicasError =
-                        cause instanceof Error
-                            ? cause.message
-                            : "Unable to update the Compose file.";
-                }
+                        draftCompose,
+                    ),
+                )) ?? "";
+        } catch (cause) {
+            replicasError =
+                cause instanceof Error
+                    ? cause.message
+                    : "Unable to update the Compose file.";
+        }
 
-                const { [service]: _, ...rest } = pendingReplicas;
-
-                pendingReplicas = rest;
-            }, 500),
+        // Steps taken while this saved stay pending for the next save.
+        pendingReplicas = Object.fromEntries(
+            Object.entries(pendingReplicas).filter(
+                ([service, replicas]) =>
+                    !counts.some(
+                        ([savedService, saved]) =>
+                            savedService === service &&
+                            saved === replicas,
+                    ),
+            ),
         );
     }
 </script>
@@ -207,7 +231,7 @@
     replicas: number | null | undefined,
 )}
     {#if replicas === null}
-        <!-- A global service, or a count written as a variable. -->
+        <!-- A global service, a count written as a variable, or one a YAML merge key may set. -->
         <span class="text-sm text-muted-foreground">
             Set in Compose
         </span>
@@ -220,8 +244,8 @@
             bind:value={
                 () => pendingReplicas[service] ?? replicas,
                 (next) => {
-                    if (next !== undefined && next !== replicas)
-                        scale(service, next);
+                    if (next !== undefined)
+                        scale(service, next, replicas);
                 }
             }
         >

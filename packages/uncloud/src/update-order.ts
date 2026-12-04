@@ -1,4 +1,4 @@
-import YAML, { isMap } from "yaml";
+import YAML, { isMap, isScalar } from "yaml";
 
 // Edits to a service's Compose `deploy` block from the Deploy settings: update order and replicas.
 
@@ -60,14 +60,28 @@ export function setServiceUpdateOrder(
     return doc.toString();
 }
 
+/** Whether the map at `path` pulls keys in from a YAML anchor with `<<: *name`. */
+function hasMergeKey(doc: YAML.Document, path: string[]) {
+    const node = doc.getIn(path, true);
+
+    return isMap(node) && node.items.some((pair) => isScalar(pair.key) && pair.key.value === "<<");
+}
+
 /**
  * The service's `deploy.replicas`, 1 when unset. Null when Clowder can't edit it here: a global
- * service, or a count written as a variable, which a number typed over it would silently drop.
+ * service; a count written as a variable, which a number typed over it would silently drop; or a
+ * service or `deploy` with a merge key, whose anchor may set replicas (or the whole `deploy`,
+ * which a `deploy` written here would replace, since merges are shallow).
  */
 export function serviceReplicas(composeText: string, service: string): number | null {
     const doc = openService(composeText, service);
 
-    if (doc.getIn(["services", service, "deploy", "mode"]) === "global") return null;
+    if (
+        hasMergeKey(doc, ["services", service]) ||
+        hasMergeKey(doc, ["services", service, "deploy"]) ||
+        doc.getIn(["services", service, "deploy", "mode"]) === "global"
+    )
+        return null;
 
     const replicas = doc.getIn(["services", service, "deploy", "replicas"]) ?? 1;
 

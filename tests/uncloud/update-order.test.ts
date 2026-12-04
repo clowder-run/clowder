@@ -82,8 +82,20 @@ describe("setServiceReplicas", () => {
         ).toBe("stop-first");
     });
 
-    it("leaves global services and variable counts alone", () => {
+    it("leaves global services, variable counts and merged deploy blocks alone", () => {
         expect(serviceReplicas(bare, "cache")).toBe(1);
+        expect(
+            serviceReplicas(
+                "x-deploy: &deploy\n  replicas: 6\nservices:\n  web:\n    deploy:\n      <<: *deploy\n      replicas: 3\n",
+                "web",
+            ),
+        ).toBeNull();
+        expect(
+            serviceReplicas(
+                "x-base: &base\n  deploy:\n    replicas: 6\nservices:\n  web:\n    <<: *base\n",
+                "web",
+            ),
+        ).toBeNull();
         expect(
             serviceReplicas("services:\n  web:\n    deploy:\n      mode: global\n", "web"),
         ).toBeNull();

@@ -333,6 +333,9 @@
                     <ArrowRightLeft aria-hidden="true" />
                     Move service…
                 </ContextMenuItem>
+            {/if}
+            <!-- Only Compose resources have Deploy settings; a sandbox's service has none. -->
+            {#if card.services > 0 && !kubernetes && actions.resourceType(id) !== "sandbox"}
                 <ContextMenuItem
                     onclick={() => {
                         // After opening: selecting another card clears the panel's filter.
