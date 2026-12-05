@@ -54,7 +54,24 @@ const REFERENCES = new Map<string, Reference[]>([
 const MAX_NAME = new Map([
     ["Service", 63],
     ["StatefulSet", 52],
+    // Its Jobs are named `<name>-<11-digit time>`.
+    ["CronJob", 52],
 ]);
+
+/** Where a pod spec picks other pods by `labelSelector`: (anti-)affinity terms and spreading. */
+const POD_SELECTOR_TERMS = [
+    ...["podAffinity", "podAntiAffinity"].flatMap((affinity) => [
+        ["affinity", affinity, "requiredDuringSchedulingIgnoredDuringExecution", "*"],
+        [
+            "affinity",
+            affinity,
+            "preferredDuringSchedulingIgnoredDuringExecution",
+            "*",
+            "podAffinityTerm",
+        ],
+    ]),
+    ["topologySpreadConstraints", "*"],
+];
 
 const MAX_LABEL = 63;
 
@@ -135,13 +152,19 @@ function expressionPairs(expressions: Node[]) {
 export function retargetNamespace(spec: string, from: string, to: string) {
     const documents = parseAllDocuments(spec);
 
-    const named = documents.filter(
-        (document) => document.getIn(["metadata", "namespace"]) === from,
-    );
+    // Each object's own namespace, and the one a RoleBinding names its ServiceAccounts in.
+    const named = documents
+        .flatMap((document) => [
+            ...nodesAt(document.contents, ["metadata", "namespace"]),
+            ...(document.get("kind") === "RoleBinding"
+                ? nodesAt(document.contents, ["subjects", "*", "namespace"])
+                : []),
+        ])
+        .flatMap((node) => (isScalar(node) && node.value === from ? [node] : []));
 
     if (!named.length || documents.some((document) => document.errors.length)) return spec;
 
-    for (const document of named) document.setIn(["metadata", "namespace"], to);
+    for (const node of named) node.value = to;
 
     return documents.map((document) => document.toString()).join("");
 }
@@ -167,14 +190,17 @@ export function renameObjects(spec: string, prefix: string, namespace: string) {
             : [];
     });
 
-    const selectors = documents.flatMap(({ kind, document }) =>
+    // A claim's selector picks PersistentVolumes, not pods.
+    const picking = documents.filter(({ kind }) => kind !== "PersistentVolumeClaim");
+
+    const selectors = picking.flatMap(({ kind, document }) =>
         nodesAt(
             document.contents,
             kind === "Service" ? ["spec", "selector"] : ["spec", "selector", "matchLabels"],
         ),
     );
 
-    const expressions = documents.flatMap(({ kind, document }) =>
+    const expressions = picking.flatMap(({ kind, document }) =>
         kind === "Service"
             ? []
             : nodesAt(document.contents, ["spec", "selector", "matchExpressions", "*"]),
@@ -182,12 +208,41 @@ export function renameObjects(spec: string, prefix: string, namespace: string) {
 
     const selected = [...labelPairs(selectors), ...expressionPairs(expressions)];
 
+    // Terms that pick pods in this namespace only: another namespace's pods keep their labels.
+    const local = (term: Node) =>
+        isMap(term) &&
+        // `namespaceSelector: null` is the same as leaving it out.
+        term.get("namespaceSelector") == null &&
+        nodesAt(term, ["namespaces", "*"]).every(
+            (entry) => isScalar(entry) && entry.value === namespace,
+        );
+
+    // Scheduling labels tie too, so a copy spreads its own pods, not the original's.
+    const scheduling = documents.flatMap(({ kind, document }) => {
+        const pod = podSpecPath(kind);
+
+        const labelSelectors = pod.length
+            ? POD_SELECTOR_TERMS.flatMap((path) =>
+                  nodesAt(document.contents, [...pod, ...path]),
+              ).flatMap((term) => (local(term) ? nodesAt(term, ["labelSelector"]) : []))
+            : [];
+
+        return [
+            ...labelPairs(labelSelectors.flatMap((node) => nodesAt(node, ["matchLabels"]))),
+            ...expressionPairs(
+                labelSelectors.flatMap((node) => nodesAt(node, ["matchExpressions", "*"])),
+            ),
+        ];
+    });
+
     const templated = new Set(labelPairs(templates).map(({ id }) => id));
 
     // A pair counts once a selector picks a copied pod template with it.
-    const tied = new Set(selected.flatMap(({ id }) => (templated.has(id) ? [id] : [])));
+    const tied = new Set(
+        [...selected, ...scheduling].flatMap(({ id }) => (templated.has(id) ? [id] : [])),
+    );
 
-    for (const { id, value } of [...labelPairs(templates), ...selected])
+    for (const { id, value } of [...labelPairs(templates), ...selected, ...scheduling])
         if (tied.has(id)) {
             const renamed = `${prefix}-${String(value.value)}`;
 
