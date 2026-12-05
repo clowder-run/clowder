@@ -2292,4 +2292,86 @@ spec:
             ingresses: [{ name: "web", hostnames: ["web.example.com"], address: "203.0.113.20" }],
         });
     }, 180_000);
+
+    it("follows a rollout's new pods in an open log stream, which carry their workload's label", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "rollout", clusterId: cluster!.id },
+            { context },
+        );
+
+        const projectId = project.id!;
+
+        const resource = await call(
+            resourcesRouter.createResource,
+            { projectId, name: "web", type: "manifests", manifests: busybox("web") },
+            { context },
+        );
+
+        const resourceId = resource!.id;
+
+        const deploy = async (manifests: string) => {
+            // What saving the editor writes.
+            await db.$client.query("UPDATE resources SET draft_spec = $1 WHERE id = $2", [
+                manifests,
+                resourceId,
+            ]);
+
+            const { id } = await call(
+                resourcesRouter.deploy,
+                { projectId, resourceId },
+                { context },
+            );
+
+            await deployResource(db, id, AbortSignal.timeout(150_000));
+        };
+
+        await deploy(busybox("web"));
+
+        const events = await call(
+            resourcesRouter.streamLogs,
+            { projectId, resourceId, serviceNames: ["web"] },
+            { context, signal: AbortSignal.timeout(150_000) },
+        );
+
+        const logs: { message: string; serviceId: string; serviceName: string }[] = [];
+        let rollout: Promise<void> | undefined;
+
+        for await (const event of events) {
+            if (event.type === "logs") logs.push(...event.logs);
+
+            const messages = logs.map((log) => log.message);
+
+            // The new pod starts after the stream opened, so only the watch finds it.
+            rollout ??= messages.includes("hello from clowder")
+                ? deploy(busybox("web").replace("hello from clowder", "hello again"))
+                : undefined;
+
+            if (messages.includes("hello again")) break;
+        }
+
+        await rollout;
+
+        const pods = await kubectl(
+            "-n",
+            projectNamespace(projectId),
+            "get",
+            "pods",
+            "-l",
+            "clowder.run/workload=web",
+            "-o",
+            "jsonpath={.items[*].metadata.name}",
+        );
+
+        const latest = logs.find((log) => log.message === "hello again");
+
+        expect(latest).toMatchObject({ serviceName: "web" });
+        expect(pods.split(" ")).toContain(latest?.serviceId);
+    }, 300_000);
 });
