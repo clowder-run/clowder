@@ -1,6 +1,10 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
-import { kubernetesCredentials, latestProvisioningDeployments } from "@clowder/db/clusters";
+import {
+    kubernetesCredentials,
+    latestProvisioningDeployments,
+    setKubernetesClusterCheck,
+} from "@clowder/db/clusters";
 import {
     clusters,
     deployments,
@@ -51,7 +55,18 @@ async function getClusterDiagnostics(cluster: SidecarColumns) {
     }
 }
 
-/** A Kubernetes cluster's health in the sidecar's diagnostics shape (degraded while the token lacks access), plus what its overview shows. */
+/** A Kubernetes cluster's health in the sidecar's diagnostics shape: degraded while the token lacks access. */
+function kubernetesDiagnostics(missing: string[]): ClusterDiagnostics {
+    return {
+        status: missing.length ? "degraded" : "healthy",
+        issues: missing.map((access) => `The token can't ${access}.`),
+        links: [],
+        machines: [],
+        versionDrift: false,
+    };
+}
+
+/** A Kubernetes cluster's diagnostics, plus what its overview shows. */
 async function kubernetesHealth(db: Database, clusterId: string, signal: AbortSignal) {
     const credentials = await kubernetesCredentials(db, clusterId);
 
@@ -62,28 +77,10 @@ async function kubernetesHealth(db: Database, clusterId: string, signal: AbortSi
         signal,
     );
 
-    // Clusters added before detection, upgraded, or given a newer role catch up here.
-    await db
-        .update(kubernetesClusters)
-        .set({ distribution, capabilities })
-        .where(
-            and(
-                eq(kubernetesClusters.clusterId, clusterId),
-                or(
-                    sql`${kubernetesClusters.distribution} is distinct from ${distribution}`,
-                    sql`${kubernetesClusters.capabilities} is distinct from ${JSON.stringify(capabilities)}::jsonb`,
-                ),
-            ),
-        );
+    await setKubernetesClusterCheck(db, clusterId, distribution, capabilities);
 
     return {
-        diagnostics: {
-            status: missing.length ? ("degraded" as const) : ("healthy" as const),
-            issues: missing.map((access) => `The token can't ${access}.`),
-            links: [],
-            machines: [],
-            versionDrift: false,
-        } satisfies ClusterDiagnostics,
+        diagnostics: kubernetesDiagnostics(missing),
         overview: {
             server: credentials.server,
             version,
@@ -596,10 +593,20 @@ export const clusterRouter = {
             ]);
 
             try {
-                if (cluster.kind === "kubernetes")
-                    return (
-                        (await kubernetesHealth(db, input.clusterId, timeout))?.diagnostics ?? null
-                    );
+                // The cluster lists ask every minute, so only whether the API server takes the
+                // token. The full check's ~60 access reviews run on the cluster's page and in the
+                // worker's health check, which store what they find.
+                if (cluster.kind === "kubernetes") {
+                    const credentials = await kubernetesCredentials(db, input.clusterId);
+
+                    if (!credentials) return null;
+
+                    await kubernetesClient(credentials).send("GET", "/version", {
+                        signal: timeout,
+                    });
+
+                    return kubernetesDiagnostics([]);
+                }
 
                 return await unwrap(
                     uncloudClient(cluster).GET("/api/v1/cluster/diagnostics", { signal: timeout }),

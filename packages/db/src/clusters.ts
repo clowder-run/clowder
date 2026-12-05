@@ -1,10 +1,12 @@
-import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import {
     clusters,
     deployments,
     kubernetesClusters,
     type ClusterProvisioning,
+    type KubernetesCapability,
+    type KubernetesDistribution,
     type PendingMachine,
 } from "./schema";
 
@@ -179,4 +181,38 @@ export async function kubernetesCredentials(db: Pick<Database, "select">, cluste
         .limit(1);
 
     return credentials;
+}
+
+/** Every Kubernetes cluster's credentials, or just `clusterId`'s when it is one. */
+export async function kubernetesClusterCredentials(db: Database, clusterId?: string) {
+    return db
+        .select({
+            clusterId: kubernetesClusters.clusterId,
+            server: kubernetesClusters.server,
+            token: kubernetesClusters.token,
+            certificate: kubernetesClusters.certificate,
+        })
+        .from(kubernetesClusters)
+        .where(clusterId === undefined ? undefined : eq(kubernetesClusters.clusterId, clusterId));
+}
+
+/** Stores what a cluster check found; clusters added before detection, upgraded, or given a newer role catch up here. */
+export async function setKubernetesClusterCheck(
+    db: Database,
+    clusterId: string,
+    distribution: KubernetesDistribution,
+    capabilities: Record<KubernetesCapability, boolean>,
+) {
+    await db
+        .update(kubernetesClusters)
+        .set({ distribution, capabilities })
+        .where(
+            and(
+                eq(kubernetesClusters.clusterId, clusterId),
+                or(
+                    sql`${kubernetesClusters.distribution} is distinct from ${distribution}`,
+                    sql`${kubernetesClusters.capabilities} is distinct from ${JSON.stringify(capabilities)}::jsonb`,
+                ),
+            ),
+        );
 }

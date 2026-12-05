@@ -9,6 +9,9 @@ import { projectsRouter } from "../../packages/api/src/routers/projects";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
 import { volumesRouter } from "../../packages/api/src/routers/volumes";
 import { deployResource } from "../../packages/workflows/src/deploy-resource";
+import { runHealthCheck } from "../../packages/workflows/src/health-check";
+import { kubernetesClusters } from "@clowder/db/schema/index";
+import { eq } from "drizzle-orm";
 import { insertUserWithOrganization } from "../users";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -2374,4 +2377,50 @@ spec:
         expect(latest).toMatchObject({ serviceName: "web" });
         expect(pods.split(" ")).toContain(latest?.serviceId);
     }, 300_000);
+
+    it("stores what the worker's health check finds, and lists ask only whether the API server answers", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const clusterId = cluster!.id;
+
+        await db.$client.query(
+            "UPDATE kubernetes_clusters SET distribution = NULL, capabilities = NULL WHERE cluster_id = $1",
+            [clusterId],
+        );
+
+        await runHealthCheck(db, AbortSignal.timeout(60_000), clusterId);
+
+        const { items } = await call(clusterRouter.listClusters, undefined, { context });
+
+        expect(items).toEqual([
+            expect.objectContaining({
+                id: clusterId,
+                distribution: "k3s",
+                capabilities: expect.objectContaining({ exec: true, volumes: true }),
+            }),
+        ]);
+
+        expect(await call(clusterRouter.healthz, { clusterId }, { context })).toMatchObject({
+            status: "healthy",
+        });
+
+        // A revoked token reads as unknown in the lists.
+        await db
+            .update(kubernetesClusters)
+            .set({ token: "revoked" })
+            .where(eq(kubernetesClusters.clusterId, clusterId));
+
+        try {
+            expect(await call(clusterRouter.healthz, { clusterId }, { context })).toBeNull();
+        } finally {
+            await db
+                .update(kubernetesClusters)
+                .set({ token: credentials.token })
+                .where(eq(kubernetesClusters.clusterId, clusterId));
+        }
+    }, 120_000);
 });
