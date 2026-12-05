@@ -5,6 +5,7 @@
         InputGroup,
         InputGroupAddon,
         InputGroupInput,
+        InputGroupTextarea,
     } from "$lib/components/ui/input-group";
     import { Label } from "$lib/components/ui/label";
     import Check from "phosphor-svelte/lib/CheckIcon";
@@ -47,7 +48,10 @@
     }
 
     function selectAll(event: Event) {
-        if (event.currentTarget instanceof HTMLInputElement)
+        if (
+            event.currentTarget instanceof HTMLInputElement ||
+            event.currentTarget instanceof HTMLTextAreaElement
+        )
             event.currentTarget.select();
     }
 </script>
@@ -55,13 +59,25 @@
 <Field>
     <Label for={id}>{label}</Label>
     <InputGroup>
-        <InputGroupInput
-            {id}
-            readonly
-            value={displayValue}
-            class="font-mono"
-            onclick={selectAll}
-        />
+        <!-- An input drops newlines, so selecting and copying a script by hand would break it. -->
+        {#if value.includes("\n")}
+            <InputGroupTextarea
+                {id}
+                readonly
+                value={displayValue}
+                rows={4}
+                class="font-mono text-xs [&_textarea]:max-h-32"
+                onclick={selectAll}
+            />
+        {:else}
+            <InputGroupInput
+                {id}
+                readonly
+                value={displayValue}
+                class="font-mono"
+                onclick={selectAll}
+            />
+        {/if}
         <InputGroupAddon align="inline-end">
             {#if secret}
                 <Button

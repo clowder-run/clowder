@@ -8,7 +8,7 @@ Clowder deploys Kubernetes manifests into one namespace per project, `clowder-<p
 
 ## Connect
 
-On the Clusters page, open `Create cluster` and pick `Connect Kubernetes cluster`. Copy the command it shows and run it in a shell where `kubectl` reaches the cluster. It applies Clowder's ServiceAccount, waits for its token and prints three lines:
+On the Clusters page, open `Create cluster` and pick `Connect Kubernetes cluster`. Copy the command it shows and run it in bash, zsh or sh, where `kubectl` reaches the cluster. It applies Clowder's ServiceAccount, waits for its token and prints three lines:
 
 ```text
 server=https://…
@@ -16,7 +16,7 @@ ca=…
 token=…
 ```
 
-Paste them into `Its output`, which fills in the API server, its CA and the token. To read the role before applying it, `Copy clowder.yaml` gives you the file on its own.
+Paste them into `Its output`, which fills in the API server, its CA and the token. To read the role before applying it, or on a shell without heredocs like fish or PowerShell, `Copy clowder.yaml` gives you the file on its own to `kubectl apply -f`.
 
 The API server URL must be reachable from Clowder's worker. The command prints the one in your kubeconfig, which on k3s is `https://127.0.0.1:6443`: change it to `https://<server IP>:6443`.
 

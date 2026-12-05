@@ -45,15 +45,34 @@
 
     const command = connectCommand(serviceAccount);
 
-    // Fills whatever the pasted output holds; each field stays editable.
-    function paste(text: string) {
-        const values = parseConnectOutput(text);
+    // What the last paste filled in, said under the box it went into.
+    let pasted = $state<string | undefined>();
+
+    // Only a paste fills the fields, so it never undoes an edit made after it. The output isn't
+    // kept in the box: it holds the token, which the Token field masks.
+    function paste(event: ClipboardEvent) {
+        event.preventDefault();
+
+        const values = parseConnectOutput(
+            event.clipboardData?.getData("text") ?? "",
+        );
 
         if (values.server) server = values.server;
 
-        if (values.certificate) certificate = values.certificate;
+        if (values.certificate !== undefined)
+            certificate = values.certificate;
 
         if (values.token) token = values.token;
+
+        const filled = Object.entries({
+            "the API server": values.server,
+            "its CA": values.certificate,
+            "the token": values.token,
+        }).flatMap(([label, value]) => (value ? [label] : []));
+
+        pasted = filled.length
+            ? `Filled in ${new Intl.ListFormat("en").format(filled)}.`
+            : "Found no server=, ca= or token= line to fill in. Paste the command's whole output.";
     }
 
     const createMutationState = createMutation(() =>
@@ -124,10 +143,11 @@
             value={command}
         />
         <FieldDescription>
-            It applies Clowder's ServiceAccount and prints what to
-            paste below. Its role covers what Clowder deploys into its
-            project namespaces, but can't delete them: remove a
-            deleted project's namespace with kubectl.
+            In bash, zsh or sh, it applies Clowder's ServiceAccount
+            and prints what to paste below. Its role covers what
+            Clowder deploys into its project namespaces, but can't
+            delete them: remove a deleted project's namespace with
+            kubectl.
         </FieldDescription>
         <div>
             <CopyServiceAccountButton />
@@ -137,17 +157,21 @@
         <Label for="kubernetes-cluster-output">Its output</Label>
         <Textarea
             id="kubernetes-cluster-output"
-            placeholder={"server=https://…\nca=…\ntoken=…"}
-            rows={3}
-            class="max-h-24 font-mono text-xs"
+            placeholder="Paste server=…, ca=… and token=… here"
+            rows={2}
+            class="font-mono text-xs"
             autocomplete="off"
             spellcheck={false}
             disabled={createMutationState.isPending}
-            oninput={(event) => paste(event.currentTarget.value)}
+            onpaste={paste}
             aria-describedby="kubernetes-cluster-output-hint"
         />
-        <FieldDescription id="kubernetes-cluster-output-hint">
-            Fills in the API server, its CA and the token.
+        <FieldDescription
+            id="kubernetes-cluster-output-hint"
+            aria-live="polite"
+        >
+            {pasted ??
+                "Fills in the API server, its CA and the token."}
         </FieldDescription>
     </Field>
 </div>
