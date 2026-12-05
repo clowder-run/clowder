@@ -239,6 +239,19 @@ spec:
         expect((await stored(live.id))?.projectId).toBe(projectId);
     });
 
+    it("refuses to move a deployed resource whose deployments were removed", async () => {
+        const live = await resource(projectId, "manifests", manifests);
+        await db.update(resources).set({ spec: live.draftSpec }).where(eq(resources.id, live.id));
+
+        await expect(
+            call(
+                resourcesRouter.moveResource,
+                { projectId, resourceId: live.id, toProjectId: siblingProjectId },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+    });
+
     it("moves a draft to another project", async () => {
         const draft = await resource(projectId, "manifests", manifests);
 

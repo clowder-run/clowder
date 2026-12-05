@@ -180,17 +180,27 @@ async function crossClusterIssue(
 /**
  * On Uncloud, its services stay on the old cluster and removal would only look on the new one. On
  * Kubernetes, its objects stay in the old project's namespace, and its volumes' data can't follow.
+ * A deployed spec counts too: its deployment rows can be removed while it keeps running.
  */
-async function assertNotDeployed(db: Executor, resourceIds: string[], kind: ClusterKind) {
-    if (!resourceIds.length) return;
+async function assertNotDeployed(
+    db: Executor,
+    rows: { id: string; spec: string | null }[],
+    kind: ClusterKind,
+) {
+    if (!rows.length) return;
 
-    const [deployed] = await db
+    const [recorded] = await db
         .select({ id: deployments.id })
         .from(deployments)
-        .where(inArray(deployments.resourceId, resourceIds))
+        .where(
+            inArray(
+                deployments.resourceId,
+                rows.map((row) => row.id),
+            ),
+        )
         .limit(1);
 
-    if (deployed)
+    if (recorded || rows.some((row) => row.spec?.trim()))
         throw new ORPCError("CONFLICT", {
             message:
                 kind === "kubernetes"
@@ -224,7 +234,7 @@ function copiedSpec(
         if (!(error instanceof ManifestError)) throw error;
 
         throw new ORPCError("BAD_REQUEST", {
-            message: `Fix "${resource.name}"'s manifests before copying it into its own project: ${error.message}`,
+            message: `"${resource.name}" can't be copied into its own project: ${error.message}`,
         });
     }
 }
@@ -308,7 +318,7 @@ export const resourceTransferRouter = {
                 const resource = await lockedResource(tx, input.projectId, input.resourceId);
 
                 if (from.kind === "kubernetes" || from.clusterId !== to.clusterId)
-                    await assertNotDeployed(tx, [resource.id], from.kind);
+                    await assertNotDeployed(tx, [resource], from.kind);
 
                 if (from.clusterId !== to.clusterId) {
                     const issue = await crossClusterIssue(
@@ -397,7 +407,7 @@ export const resourceTransferRouter = {
                 const ids = members.map((member) => member.id);
 
                 if (from.kind === "kubernetes" || from.clusterId !== to.clusterId)
-                    await assertNotDeployed(tx, ids, from.kind);
+                    await assertNotDeployed(tx, members, from.kind);
 
                 if (from.clusterId !== to.clusterId) {
                     for (const member of members) {

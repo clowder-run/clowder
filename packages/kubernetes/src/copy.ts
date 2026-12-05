@@ -1,5 +1,6 @@
 import { isMap, isNode, isScalar, isSeq, type Node } from "yaml";
 import { manifestDocuments, podSpecPath } from "./documents";
+import { ManifestError } from "./manifests";
 
 // A copy of a resource's manifests for its own project, whose namespace already holds the
 // original's objects. Each document is edited in place, so the copy keeps its text and comments.
@@ -11,6 +12,9 @@ const POD_REFERENCES: Reference[] = [
     [["PersistentVolumeClaim"], ["volumes", "*", "persistentVolumeClaim", "claimName"]],
     [["ConfigMap"], ["volumes", "*", "configMap", "name"]],
     [["Secret"], ["volumes", "*", "secret", "secretName"]],
+    [["ConfigMap"], ["volumes", "*", "projected", "sources", "*", "configMap", "name"]],
+    [["Secret"], ["volumes", "*", "projected", "sources", "*", "secret", "name"]],
+    [["Secret"], ["imagePullSecrets", "*", "name"]],
     [["ServiceAccount"], ["serviceAccountName"]],
     ...["containers", "initContainers"].flatMap((list): Reference[] => [
         [["ConfigMap"], [list, "*", "envFrom", "*", "configMapRef", "name"]],
@@ -45,6 +49,20 @@ const REFERENCES = new Map<string, Reference[]>([
     ],
 ]);
 
+// The longest names the API server takes: Services and label values are DNS labels, and a
+// StatefulSet's pods carry a `<name>-<hash>` revision label, its hash up to 10 characters.
+const MAX_NAME = new Map([
+    ["Service", 63],
+    ["StatefulSet", 52],
+]);
+
+const MAX_LABEL = 63;
+
+const refused = (what: string) =>
+    new ManifestError(
+        `Its ${what}, which Kubernetes refuses. Pick a shorter copy name that starts with a letter.`,
+    );
+
 /** The nodes at `path` under `node`, where `*` steps into every item of a list. */
 function nodesAt(node: Node | null, path: string[]): Node[] {
     const [step, ...rest] = path;
@@ -70,6 +88,22 @@ function labelPairs(maps: Node[]) {
                 ? [{ id: `${String(key.value)}=${String(value.value)}`, value }]
                 : [],
         );
+}
+
+/** Each value of `matchExpressions` items, as `key=value` with the value's node. */
+function expressionPairs(expressions: Node[]) {
+    return expressions.flatMap((expression) => {
+        const key = isMap(expression) ? expression.get("key", true) : null;
+        const values = isMap(expression) ? expression.get("values", true) : null;
+
+        return isScalar(key) && isSeq(values)
+            ? values.items.flatMap((value) =>
+                  isScalar(value)
+                      ? [{ id: `${String(key.value)}=${String(value.value)}`, value }]
+                      : [],
+              )
+            : [];
+    });
 }
 
 /**
@@ -100,15 +134,27 @@ export function renameObjects(spec: string, prefix: string) {
         ),
     );
 
+    const expressions = documents.flatMap(({ kind, document }) =>
+        kind === "Service"
+            ? []
+            : nodesAt(document.contents, ["spec", "selector", "matchExpressions", "*"]),
+    );
+
+    const selected = [...labelPairs(selectors), ...expressionPairs(expressions)];
+
     const templated = new Set(labelPairs(templates).map(({ id }) => id));
 
     // A pair counts once a selector picks a copied pod template with it.
-    const tied = new Set(
-        labelPairs(selectors).flatMap(({ id }) => (templated.has(id) ? [id] : [])),
-    );
+    const tied = new Set(selected.flatMap(({ id }) => (templated.has(id) ? [id] : [])));
 
-    for (const { id, value } of labelPairs([...templates, ...selectors]))
-        if (tied.has(id)) value.value = `${prefix}-${String(value.value)}`;
+    for (const { id, value } of [...labelPairs(templates), ...selected])
+        if (tied.has(id)) {
+            const renamed = `${prefix}-${String(value.value)}`;
+
+            if (renamed.length > MAX_LABEL) throw refused(`label would be "${renamed}"`);
+
+            value.value = renamed;
+        }
 
     for (const { kind, name, document } of documents) {
         const pod = podSpecPath(kind);
@@ -128,7 +174,15 @@ export function renameObjects(spec: string, prefix: string) {
                 )
                     node.value = `${prefix}-${String(node.value)}`;
 
-        document.setIn(["metadata", "name"], `${prefix}-${name}`);
+        const renamed = `${prefix}-${name}`;
+
+        if (
+            renamed.length > (MAX_NAME.get(kind) ?? 253) ||
+            (kind === "Service" && !/^[a-z]/u.test(renamed))
+        )
+            throw refused(`${kind} would be named "${renamed}"`);
+
+        document.setIn(["metadata", "name"], renamed);
     }
 
     // Documents without an object are empty, so leaving them out loses nothing but their comments.

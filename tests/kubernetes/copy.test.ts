@@ -209,6 +209,46 @@ spec:
         });
     });
 
+    it("renames matchExpressions values and pull secrets the manifests own", () => {
+        const spec = `apiVersion: apps/v1
+kind: Deployment
+metadata: { name: web }
+spec:
+  selector:
+    matchExpressions: [{ key: app, operator: In, values: [web] }]
+  template:
+    metadata: { labels: { app: web } }
+    spec:
+      imagePullSecrets: [{ name: regcred }, { name: shared }]
+      containers: [{ name: web, image: nginx }]
+---
+apiVersion: v1
+kind: Secret
+metadata: { name: regcred }
+type: kubernetes.io/dockerconfigjson
+`;
+
+        const [deployment] = parseManifests(renameObjects(spec, "copy"));
+
+        expect(deployment).toMatchObject({
+            spec: {
+                selector: { matchExpressions: [{ values: ["copy-web"] }] },
+                template: {
+                    metadata: { labels: { app: "copy-web" } },
+                    spec: { imagePullSecrets: [{ name: "copy-regcred" }, { name: "shared" }] },
+                },
+            },
+        });
+    });
+
+    it("refuses names Kubernetes would reject", () => {
+        const service = "apiVersion: v1\nkind: Service\nmetadata: { name: game }\nspec: {}\n";
+
+        expect(() => renameObjects(service, "2048-copy-zm9m7f")).toThrow(ManifestError);
+        expect(() => renameObjects(service, `a${"b".repeat(60)}`)).toThrow(ManifestError);
+        expect(renameObjects(service, "copy")).toContain("name: copy-game");
+    });
+
     it("refuses manifests Clowder can't deploy", () => {
         expect(() => renameObjects("kind: Service\n", "copy")).toThrow(ManifestError);
     });
