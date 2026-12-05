@@ -290,6 +290,75 @@ subjects: []
         );
     });
 
+    it("renames affinity and spreading selectors with the pods, but never a claim's volume selector", () => {
+        const spec = `apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: pg }
+spec:
+  serviceName: pg
+  selector: { matchLabels: { app: pg } }
+  template:
+    metadata: { labels: { app: pg } }
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - { topologyKey: kubernetes.io/hostname, labelSelector: { matchLabels: { app: pg } } }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: { matchExpressions: [{ key: app, operator: In, values: [pg] }] }
+      containers: [{ name: pg, image: postgres }]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: data }
+spec:
+  selector: { matchExpressions: [{ key: app, operator: In, values: [pg] }] }
+  resources: { requests: { storage: 1Gi } }
+`;
+
+        const [statefulSet, claim] = parseManifests(renameObjects(spec, "cp", "clowder-p"));
+
+        expect(statefulSet).toMatchObject({
+            spec: {
+                template: {
+                    spec: {
+                        affinity: {
+                            podAntiAffinity: {
+                                requiredDuringSchedulingIgnoredDuringExecution: [
+                                    { labelSelector: { matchLabels: { app: "cp-pg" } } },
+                                ],
+                            },
+                        },
+                        topologySpreadConstraints: [
+                            { labelSelector: { matchExpressions: [{ values: ["cp-pg"] }] } },
+                        ],
+                    },
+                },
+            },
+        });
+        expect(claim).toMatchObject({
+            spec: { selector: { matchExpressions: [{ values: ["pg"] }] } },
+        });
+    });
+
+    it("points a RoleBinding's ServiceAccounts in the old namespace at the new one", () => {
+        const spec = `apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: app }
+roleRef: { kind: Role, name: app }
+subjects:
+  - { kind: ServiceAccount, name: app, namespace: clowder-a }
+  - { kind: ServiceAccount, name: ci, namespace: tools }
+`;
+
+        expect(parseManifests(retargetNamespace(spec, "clowder-a", "clowder-b"))[0]).toMatchObject({
+            subjects: [{ namespace: "clowder-b" }, { namespace: "tools" }],
+        });
+    });
+
     it("refuses names Kubernetes would reject", () => {
         const service = "apiVersion: v1\nkind: Service\nmetadata: { name: game }\nspec: {}\n";
 
@@ -300,6 +369,13 @@ subjects: []
             ManifestError,
         );
         expect(renameObjects(service, "copy", "clowder-p")).toContain("name: copy-game");
+        expect(() =>
+            renameObjects(
+                `kind: CronJob\nmetadata: { name: ${"n".repeat(48)} }\nspec: {}\n`,
+                "copy",
+                "clowder-p",
+            ),
+        ).toThrow(ManifestError);
     });
 
     it("refuses manifests Clowder can't deploy", () => {
