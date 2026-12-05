@@ -251,28 +251,21 @@
                     ? "Show contents"
                     : "Hide contents"}
             </ContextMenuItem>
-            <!-- Resources only move or copy between Uncloud projects. -->
-            {#if !kubernetes}
-                <ContextMenuSeparator />
-                <ContextMenuItem
-                    onclick={() => actions.edit("duplicate", id)}
-                >
-                    <CopyPlus aria-hidden="true" />
-                    Duplicate…
-                </ContextMenuItem>
-                <ContextMenuItem
-                    onclick={() => actions.edit("move", id)}
-                >
-                    <FolderInput aria-hidden="true" />
-                    Move to Project…
-                </ContextMenuItem>
-                <ContextMenuItem
-                    onclick={() => actions.edit("copy", id)}
-                >
-                    <Copy aria-hidden="true" />
-                    Copy to Project…
-                </ContextMenuItem>
-            {/if}
+            <ContextMenuSeparator />
+            <ContextMenuItem
+                onclick={() => actions.edit("duplicate", id)}
+            >
+                <CopyPlus aria-hidden="true" />
+                Duplicate…
+            </ContextMenuItem>
+            <ContextMenuItem onclick={() => actions.edit("move", id)}>
+                <FolderInput aria-hidden="true" />
+                Move to Project…
+            </ContextMenuItem>
+            <ContextMenuItem onclick={() => actions.edit("copy", id)}>
+                <Copy aria-hidden="true" />
+                Copy to Project…
+            </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem
                 variant="destructive"
@@ -397,28 +390,21 @@
                 </ContextMenuItem>
             {/if}
 
-            <!-- Resources only move or copy between Uncloud projects. -->
-            {#if !kubernetes}
-                <ContextMenuSeparator />
-                <ContextMenuItem
-                    onclick={() => actions.edit("duplicate", id)}
-                >
-                    <CopyPlus aria-hidden="true" />
-                    Duplicate…
-                </ContextMenuItem>
-                <ContextMenuItem
-                    onclick={() => actions.edit("move", id)}
-                >
-                    <FolderInput aria-hidden="true" />
-                    Move to Project…
-                </ContextMenuItem>
-                <ContextMenuItem
-                    onclick={() => actions.edit("copy", id)}
-                >
-                    <Copy aria-hidden="true" />
-                    Copy to Project…
-                </ContextMenuItem>
-            {/if}
+            <ContextMenuSeparator />
+            <ContextMenuItem
+                onclick={() => actions.edit("duplicate", id)}
+            >
+                <CopyPlus aria-hidden="true" />
+                Duplicate…
+            </ContextMenuItem>
+            <ContextMenuItem onclick={() => actions.edit("move", id)}>
+                <FolderInput aria-hidden="true" />
+                Move to Project…
+            </ContextMenuItem>
+            <ContextMenuItem onclick={() => actions.edit("copy", id)}>
+                <Copy aria-hidden="true" />
+                Copy to Project…
+            </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuLinkItem
                 href="/projects/{projectId}/{resourceId}"
