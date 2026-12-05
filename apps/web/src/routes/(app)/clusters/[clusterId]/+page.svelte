@@ -488,11 +488,7 @@
                     distribution={cluster.kubernetes.distribution}
                 />
                 {#if cluster.kubernetes.capabilities.gateways}
-                    <div class="grid gap-6 lg:grid-cols-3">
-                        <KubernetesGatewayCard
-                            clusterId={cluster.id}
-                        />
-                    </div>
+                    <KubernetesGatewayCard clusterId={cluster.id} />
                 {/if}
             {/if}
         {:else if diagnostics}

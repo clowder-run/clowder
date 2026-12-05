@@ -572,7 +572,7 @@ spec:
             manifestServices(spec, "ns").map(({ name, domains }) => ({ name, domains })),
         ).toEqual([
             { name: "web", domains: ["shop.example.com"] },
-            { name: "db", domains: ["shop.example.com", "other.example.com"] },
+            { name: "db", domains: ["other.example.com"] },
         ]);
     });
 
