@@ -48,7 +48,13 @@ const ingressSchema = v.object({
                         host: v.optional(v.string()),
                         http: v.optional(
                             v.object({
-                                paths: v.array(v.object({ backend: ingressBackendSchema })),
+                                paths: v.array(
+                                    v.object({
+                                        path: v.optional(v.string()),
+                                        pathType: v.optional(v.string()),
+                                        backend: ingressBackendSchema,
+                                    }),
+                                ),
                             }),
                         ),
                     }),
@@ -90,7 +96,8 @@ export function manifestServices(spec: string, namespace: string) {
         return [{ hostnames: parsed.output.spec?.hostnames ?? [], backends }];
     });
 
-    // Each Ingress rule is a route for its host; the default backend serves every host.
+    // Each Ingress rule is a route for its host; the default backend serves the hosts whose
+    // paths leave something unmatched, so not those with a `/` Prefix catch-all.
     const ingressRoutes = objects.flatMap((object) => {
         const parsed = object.kind === "Ingress" ? v.safeParse(ingressSchema, object) : null;
 
@@ -98,7 +105,18 @@ export function manifestServices(spec: string, namespace: string) {
 
         const { defaultBackend, rules = [] } = parsed.output.spec ?? {};
 
-        const hosts = rules.flatMap((rule) => (rule.host ? [rule.host] : []));
+        // A host can have several rules; any one with a catch-all keeps it from the default backend.
+        const caught = new Set(
+            rules.flatMap((rule) =>
+                rule.http?.paths.some(({ path, pathType }) => path === "/" && pathType === "Prefix")
+                    ? [rule.host]
+                    : [],
+            ),
+        );
+
+        const hosts = rules.flatMap((rule) =>
+            rule.host && !caught.has(rule.host) ? [rule.host] : [],
+        );
 
         const fallback = defaultBackend?.service
             ? [{ hostnames: hosts, backends: [defaultBackend.service.name] }]
