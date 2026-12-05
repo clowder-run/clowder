@@ -321,6 +321,8 @@ it("keeps machine and service identities cluster-scoped and CPU above 100%, with
     expect(rows[0]).toMatchObject({ cpu: 120, memory: null, memoryPercent: null, networkIn: null });
     expect(percent(rows[0]?.cpu)).toBe("120%");
     expect(percent(0)).toBe("0%");
+    expect(percent(0.0123)).toBe("0.012%");
+    expect(percent(12.34)).toBe("12.3%");
     expect(percent(null)).toBe("—");
     expect(current(base.metrics.serviceCpu?.[0]?.points, 90, 15)).toBeNull();
     const sent = chartSeries(machines, "networkOut");

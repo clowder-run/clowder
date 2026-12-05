@@ -230,8 +230,8 @@ describe("templates", () => {
     it("expands each placeholder independently", () => {
         const [a, b, uuid] = expandSecrets("{{ 32 }} {{32}} {{ uuid }}").split(" ");
 
-        expect(a).toMatch(/^[A-Za-z0-9+/]{32}$/u);
-        expect(b).toMatch(/^[A-Za-z0-9+/]{32}$/u);
+        expect(a).toMatch(/^[A-Za-z0-9]{32}$/u);
+        expect(b).toMatch(/^[A-Za-z0-9]{32}$/u);
         expect(a).not.toBe(b);
         expect(uuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
         expect(() => expandSecrets("{{ 0 }}")).toThrow();

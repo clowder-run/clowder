@@ -252,9 +252,13 @@ export function splitUnit(text: string) {
 }
 
 export function percent(value: number | null | undefined) {
-    return value == null
-        ? "—"
-        : `${value.toLocaleString(undefined, { maximumFractionDigits: 1 })}%`;
+    if (value == null) return "—";
+
+    // Below 1%, significant digits, so an idle service's axis doesn't read 0% at every tick.
+    const digits =
+        Math.abs(value) < 1 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 1 };
+
+    return `${value.toLocaleString(undefined, digits)}%`;
 }
 
 export function bytes(value: number | null | undefined) {

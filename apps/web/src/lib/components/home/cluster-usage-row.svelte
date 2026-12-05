@@ -14,6 +14,7 @@
     type Cluster = {
         id: string;
         name: string;
+        kind: "uncloud" | "kubernetes";
         projectCount: number;
         diagnosticsPending?: boolean;
         diagnostics: {
@@ -158,7 +159,10 @@
                 class="relative z-10 h-auto px-0 text-xs"
                 size="sm"
                 variant="link"
-                href="/clusters/{cluster.id}"
+                href="/clusters/{cluster.id}?dialog={cluster.kind ===
+                'kubernetes'
+                    ? 'install-monitoring'
+                    : 'initialize'}"
             >
                 Set up
             </Button>

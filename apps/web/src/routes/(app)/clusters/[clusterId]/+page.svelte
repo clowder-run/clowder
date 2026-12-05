@@ -71,21 +71,40 @@
 
     const clusterId = $derived(page.params.clusterId ?? "");
 
-    const clusterQuery = createQuery(() => ({
-        ...orpc.cluster.getCluster.queryOptions({
-            input: { clusterId },
-            enabled: clusterId.length > 0,
-        }),
-        refetchInterval: (query) => {
-            const status = query.state.data?.initializationStatus;
+    const dialog = useQueryState(
+        "dialog",
+        parseAsString.withOptions({ shallow: true, scroll: false }),
+    );
 
-            return ["queued", "running", "retrying"].includes(
-                status ?? "",
-            )
-                ? 3000
-                : false;
-        },
-    }));
+    const clusterQuery = createQuery(() => {
+        // Read here, not in `refetchInterval`, so opening the dialog starts the polling.
+        const installOpen = dialog.current === "install-monitoring";
+
+        return {
+            ...orpc.cluster.getCluster.queryOptions({
+                input: { clusterId },
+                enabled: clusterId.length > 0,
+            }),
+            refetchInterval: (query) => {
+                const status = query.state.data?.initializationStatus;
+
+                // While the install dialog is open, until the applied components answer.
+                const installing =
+                    installOpen &&
+                    query.state.data?.kubernetes?.capabilities
+                        .observability === false;
+
+                // Each check runs ~60 access reviews, so it asks less often.
+                if (installing) return 5000;
+
+                return ["queued", "running", "retrying"].includes(
+                    status ?? "",
+                )
+                    ? 3000
+                    : false;
+            },
+        };
+    });
 
     const cluster = $derived(clusterQuery.data);
 
@@ -157,11 +176,6 @@
         ["queued", "running", "retrying"].includes(
             initializationStatus,
         ),
-    );
-
-    const dialog = useQueryState(
-        "dialog",
-        parseAsString.withOptions({ shallow: true, scroll: false }),
     );
 
     const removal = useQueryStates(
@@ -606,6 +620,8 @@
                     dialog.current === "install-monitoring"
                 ) {
                     void dialog.set(null);
+                    // Checks the cluster again, so components applied meanwhile show up.
+                    void clusterQuery.refetch();
                 }
             }
         }
