@@ -141,6 +141,8 @@ export type ClusterCheck = {
     capabilities: Record<KubernetesCapability, boolean>;
     /** Optional permissions the token lacks, which re-applying `service-account.yaml` grants. */
     missingOptional: string[];
+    /** Capabilities whose probe failed, so their `false` may be a passing error. */
+    failed: KubernetesCapability[];
 };
 
 /** False when the API server answers 404: it isn't installed. */
@@ -172,23 +174,6 @@ async function collecting(client: KubernetesClient, signal?: AbortSignal) {
     }
 }
 
-/** An optional feature's probe; a failure turns off that feature, never the whole check. */
-async function probe(
-    capability: KubernetesCapability,
-    run: () => Promise<boolean>,
-    signal?: AbortSignal,
-) {
-    try {
-        return await run();
-    } catch (error) {
-        if (signal?.aborted) throw error;
-
-        console.warn(`Checking the Kubernetes ${capability} capability failed:`, error);
-
-        return false;
-    }
-}
-
 /** Checks that the API server answers and that the token can do what Clowder needs. */
 export async function checkCluster(
     client: KubernetesClient,
@@ -215,6 +200,22 @@ export async function checkCluster(
         return accesses.flatMap((access, index) => (results[index] ? [] : [accessName(access)]));
     };
 
+    const failed: KubernetesCapability[] = [];
+
+    // An optional feature's probe; a failure turns off that feature, never the whole check.
+    const probe = async (capability: KubernetesCapability, run: () => Promise<boolean>) => {
+        try {
+            return await run();
+        } catch (error) {
+            if (signal?.aborted) throw error;
+
+            console.warn(`Checking the Kubernetes ${capability} capability failed:`, error);
+            failed.push(capability);
+
+            return false;
+        }
+    };
+
     const [missing, exec, volumes, gateways, ingress, observability] = await Promise.all([
         lacking(REQUIRED_ACCESS),
         lacking(OPTIONAL_ACCESS.exec),
@@ -229,29 +230,20 @@ export async function checkCluster(
         // Listing StorageClasses is itself optional, so an older token isn't asked to.
         volumes:
             volumes.length === 0 &&
-            (await probe(
-                "volumes",
-                async () =>
-                    (await storageClasses(client, signal)).some((storage) => storage.isDefault),
-                signal,
+            (await probe("volumes", async () =>
+                (await storageClasses(client, signal)).some((storage) => storage.isDefault),
             )),
         gateways:
             gateways.length === 0 &&
-            (await probe(
-                "gateways",
-                () => exists(client, "/apis/gateway.networking.k8s.io/v1", signal),
-                signal,
+            (await probe("gateways", () =>
+                exists(client, "/apis/gateway.networking.k8s.io/v1", signal),
             )),
         ingress:
             ingress.length === 0 &&
-            (await probe(
-                "ingress",
-                async () => (await ingressClasses(client, signal)).length > 0,
-                signal,
-            )),
+            (await probe("ingress", async () => (await ingressClasses(client, signal)).length > 0)),
         observability:
             observability.length === 0 &&
-            (await probe("observability", () => collecting(client, signal), signal)),
+            (await probe("observability", () => collecting(client, signal))),
     };
 
     return {
@@ -260,5 +252,6 @@ export async function checkCluster(
         missing,
         capabilities,
         missingOptional: [...exec, ...volumes, ...gateways, ...ingress, ...observability],
+        failed,
     };
 }

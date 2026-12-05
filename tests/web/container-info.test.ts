@@ -83,7 +83,7 @@ describe("Kubernetes containers", () => {
     const labels = { "clowder.run/resource": resourceId };
 
     const pod = (name: string, status: Pod["status"]): Pod => ({
-        metadata: { name, labels },
+        metadata: { name, uid: name, labels },
         spec: { nodeName: "node-1", containers: [{ name: "main", image: "nginx:1.27" }] },
         status,
     });

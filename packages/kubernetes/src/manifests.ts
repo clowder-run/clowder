@@ -6,6 +6,9 @@ export const MANAGED_BY_LABEL = "app.kubernetes.io/managed-by";
 
 export const RESOURCE_LABEL = "clowder.run/resource";
 
+/** On a workload's pods: the workload's name, so pods are told apart without reading names. */
+export const WORKLOAD_LABEL = "clowder.run/workload";
+
 /** A manifest the user wrote can't be deployed; the message says why. */
 export class ManifestError extends Error {}
 
@@ -145,6 +148,18 @@ export function objectName(object: KubernetesObject) {
     return `${object.kind}/${object.metadata.name}`;
 }
 
+/**
+ * The workload label for the pods `object` starts: workloads and CronJobs only. A bare Job's pod
+ * template can't change once applied, and a name past 63 characters can't be a label value; their
+ * pods are matched by name instead.
+ */
+function workloadLabel(object: KubernetesObject): Record<string, string> {
+    const { name } = object.metadata;
+    const labelled = WORKLOAD_KINDS.has(object.kind) || object.kind === "CronJob";
+
+    return labelled && name.length <= 63 ? { [WORKLOAD_LABEL]: name } : {};
+}
+
 /** The namespace a project's resources deploy into. */
 export function projectNamespace(projectId: string) {
     return `clowder-${projectId.toLowerCase()}`;
@@ -208,7 +223,8 @@ export function parseManifests(text: string): KubernetesObject[] {
 
 /**
  * The objects as Clowder applies them: in `namespace`, labelled with the resource (pod and claim
- * templates too). An object naming another namespace is rejected rather than moved.
+ * templates too), and workloads' pods with their workload. An object naming another namespace is
+ * rejected rather than moved.
  *
  * Deployments and StatefulSets that leave out `replicas` get `replicas: 1`, and CronJobs that leave
  * out `suspend` get `suspend: false`: the defaults, so nothing rolls out, but the forced apply now
@@ -242,7 +258,10 @@ export function prepareObjects(
         const workload = v.safeParse(workloadSchema, prepared);
 
         if (workload.success) {
-            const labelled = labelPods(workload.output.spec, labels);
+            const labelled = labelPods(workload.output.spec, {
+                ...labels,
+                ...workloadLabel(object),
+            });
 
             const spec =
                 REPLICATED_KINDS.has(object.kind) && !autoscaled.has(objectName(object))
@@ -268,7 +287,7 @@ export function prepareObjects(
                 ...spec,
                 jobTemplate: {
                     ...spec.jobTemplate,
-                    spec: labelPods(spec.jobTemplate.spec, labels),
+                    spec: labelPods(spec.jobTemplate.spec, { ...labels, ...workloadLabel(object) }),
                 },
             },
         };

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
-import { kubernetesCredentials } from "@clowder/db/clusters";
+import { kubernetesCredentials, setKubernetesClusterCheck } from "@clowder/db/clusters";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import type { Context } from "../../packages/api/src/context";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
@@ -9,6 +9,9 @@ import { projectsRouter } from "../../packages/api/src/routers/projects";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
 import { volumesRouter } from "../../packages/api/src/routers/volumes";
 import { deployResource } from "../../packages/workflows/src/deploy-resource";
+import { runHealthCheck } from "../../packages/workflows/src/health-check";
+import { kubernetesClusters } from "@clowder/db/schema/index";
+import { eq } from "drizzle-orm";
 import { insertUserWithOrganization } from "../users";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -181,6 +184,7 @@ describe("cluster check", () => {
         expect(check.distribution).toBe("k3s");
         expect(check.missing).toEqual([]);
         expect(check.missingOptional).toEqual([]);
+        expect(check.failed).toEqual([]);
         // local-path is the default StorageClass; no Traefik, so no Gateway API, and no components.
         expect(check.capabilities).toEqual({
             exec: true,
@@ -296,6 +300,7 @@ describe("cluster check", () => {
         });
 
         expect(check.missing).toEqual([]);
+        expect(check.failed).toEqual(["volumes", "gateways", "ingress", "observability"]);
         expect(check.capabilities).toEqual({
             exec: true,
             volumes: false,
@@ -2292,4 +2297,167 @@ spec:
             ingresses: [{ name: "web", hostnames: ["web.example.com"], address: "203.0.113.20" }],
         });
     }, 180_000);
+
+    it("follows a rollout's new pods in an open log stream, which carry their workload's label", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "rollout", clusterId: cluster!.id },
+            { context },
+        );
+
+        const projectId = project.id!;
+
+        const resource = await call(
+            resourcesRouter.createResource,
+            { projectId, name: "web", type: "manifests", manifests: busybox("web") },
+            { context },
+        );
+
+        const resourceId = resource!.id;
+
+        const deploy = async (manifests: string) => {
+            // What saving the editor writes.
+            await db.$client.query("UPDATE resources SET draft_spec = $1 WHERE id = $2", [
+                manifests,
+                resourceId,
+            ]);
+
+            const { id } = await call(
+                resourcesRouter.deploy,
+                { projectId, resourceId },
+                { context },
+            );
+
+            await deployResource(db, id, AbortSignal.timeout(150_000));
+        };
+
+        await deploy(busybox("web"));
+
+        const events = await call(
+            resourcesRouter.streamLogs,
+            { projectId, resourceId, serviceNames: ["web"] },
+            { context, signal: AbortSignal.timeout(150_000) },
+        );
+
+        const logs: { message: string; serviceId: string; serviceName: string }[] = [];
+        let rollout: Promise<void> | undefined;
+
+        for await (const event of events) {
+            if (event.type === "logs") logs.push(...event.logs);
+
+            const messages = logs.map((log) => log.message);
+
+            // The new pod starts after the stream opened, so only the watch finds it.
+            rollout ??= messages.includes("hello from clowder")
+                ? deploy(busybox("web").replace("hello from clowder", "hello again"))
+                : undefined;
+
+            if (messages.includes("hello again")) break;
+        }
+
+        await rollout;
+
+        const pods = await kubectl(
+            "-n",
+            projectNamespace(projectId),
+            "get",
+            "pods",
+            "-l",
+            "clowder.run/workload=web",
+            "-o",
+            "jsonpath={.items[*].metadata.name}",
+        );
+
+        const latest = logs.find((log) => log.message === "hello again");
+
+        expect(latest).toMatchObject({ serviceName: "web" });
+        expect(pods.split(" ")).toContain(latest?.serviceId);
+    }, 300_000);
+
+    it("stores what the worker's health check finds, and lists ask only whether the API server answers", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const clusterId = cluster!.id;
+
+        await db.$client.query(
+            "UPDATE kubernetes_clusters SET distribution = NULL, capabilities = NULL WHERE cluster_id = $1",
+            [clusterId],
+        );
+
+        await runHealthCheck(db, AbortSignal.timeout(60_000), clusterId);
+
+        const { items } = await call(clusterRouter.listClusters, undefined, { context });
+
+        expect(items).toEqual([
+            expect.objectContaining({
+                id: clusterId,
+                distribution: "k3s",
+                capabilities: expect.objectContaining({ exec: true, volumes: true }),
+            }),
+        ]);
+
+        expect(await call(clusterRouter.healthz, { clusterId }, { context })).toMatchObject({
+            status: "healthy",
+        });
+
+        // A revoked token reads as unknown in the lists.
+        await db
+            .update(kubernetesClusters)
+            .set({ token: "revoked" })
+            .where(eq(kubernetesClusters.clusterId, clusterId));
+
+        try {
+            expect(await call(clusterRouter.healthz, { clusterId }, { context })).toBeNull();
+        } finally {
+            await db
+                .update(kubernetesClusters)
+                .set({ token: credentials.token })
+                .where(eq(kubernetesClusters.clusterId, clusterId));
+        }
+    }, 120_000);
+
+    it("keeps a capability's stored value when its probe fails, and stores the others", async () => {
+        const [stored] = await db
+            .select({ clusterId: kubernetesClusters.clusterId })
+            .from(kubernetesClusters)
+            .limit(1);
+
+        const clusterId = stored!.clusterId;
+
+        const all = {
+            exec: true,
+            volumes: true,
+            gateways: true,
+            ingress: true,
+            observability: true,
+        };
+
+        const none = {
+            exec: false,
+            volumes: false,
+            gateways: false,
+            ingress: false,
+            observability: false,
+        };
+
+        await setKubernetesClusterCheck(db, clusterId, "k3s", all, []);
+        await setKubernetesClusterCheck(db, clusterId, "k3s", none, ["volumes"]);
+
+        const [row] = await db
+            .select({ capabilities: kubernetesClusters.capabilities })
+            .from(kubernetesClusters)
+            .where(eq(kubernetesClusters.clusterId, clusterId));
+
+        expect(row?.capabilities).toEqual({ ...none, volumes: true });
+    });
 });

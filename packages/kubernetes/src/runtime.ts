@@ -9,7 +9,7 @@ import {
     WORKLOAD_KINDS,
     type KubernetesObject,
 } from "./manifests";
-import { initProblems, podProblems, resourcePods, STARTING, workloadOf, type Pod } from "./pods";
+import { initProblems, podProblems, podWorkload, resourcePods, STARTING, type Pod } from "./pods";
 
 /**
  * A container in the shape Uncloud reports them (Docker inspect fields), so the canvas reads both
@@ -172,7 +172,7 @@ export async function runtimeContainers(
 
             const live = pods.flatMap((pod) =>
                 pod.metadata.labels?.[RESOURCE_LABEL] === id
-                    ? podContainers(pod, workloadOf(pod.metadata.name, workloads))
+                    ? podContainers(pod, podWorkload(pod, workloads))
                     : [],
             );
 

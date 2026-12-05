@@ -105,7 +105,8 @@
         </div>
         <FieldDescription>
             Save it as clowder.yaml. Its role covers what Clowder
-            deploys into its project namespaces.
+            deploys into its project namespaces, but can't delete
+            them: remove a deleted project's namespace with kubectl.
         </FieldDescription>
     </Field>
     <ConnectionField
