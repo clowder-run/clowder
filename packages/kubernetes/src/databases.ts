@@ -3,7 +3,7 @@ import YAML from "yaml";
 import type { KubernetesDistribution } from "@clowder/db/schema/index";
 import { KubernetesApiError, type KubernetesClient } from "./client";
 import { parseManifests, RESOURCE_LABEL } from "./manifests";
-import { resourcePods, workloadNames, workloadOf } from "./pods";
+import { podWorkload, resourcePods, workloadNames } from "./pods";
 
 // A database template's StatefulSet, and the extra Service that opens it to clients outside the
 // cluster: LoadBalancer where the cluster gives those an address, NodePort otherwise.
@@ -172,8 +172,7 @@ export async function externalAddress(
 
     const pod = (await resourcePods(client, namespace, [resourceId], signal)).find(
         (candidate) =>
-            candidate.status.hostIP &&
-            workloadOf(candidate.metadata.name, workloads) === database.name,
+            candidate.status.hostIP && podWorkload(candidate, workloads) === database.name,
     );
 
     return { host: pod?.status.hostIP ?? null, port: nodePort };

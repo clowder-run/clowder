@@ -38,6 +38,7 @@ import {
     execPod,
     logWorkloadNames,
     podProblems,
+    podWorkload,
     workloadNames,
     workloadOf,
     type Pod,
@@ -159,6 +160,66 @@ describe("prepareObjects", () => {
         });
     });
 
+    it("labels a workload's pods with its name, but not a bare Job's, whose template can't change", () => {
+        const job = `apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+`;
+
+        const [web, migrate] = prepareObjects(
+            parseManifests(`${deployment}---\n${job}`),
+            namespace,
+            "resource-1",
+        );
+
+        // Only the template: a selector can't change once applied.
+        expect(web?.spec).toEqual({
+            replicas: 1,
+            selector: { matchLabels: { app: "web" } },
+            template: {
+                metadata: {
+                    labels: {
+                        app: "web",
+                        "app.kubernetes.io/managed-by": "clowder",
+                        "clowder.run/resource": "resource-1",
+                        "clowder.run/workload": "web",
+                    },
+                },
+                spec: { containers: [{ name: "web", image: "nginx:alpine" }] },
+            },
+        });
+        expect(web?.metadata.labels).not.toHaveProperty("clowder.run/workload");
+        expect(migrate?.spec).toEqual({
+            template: {
+                metadata: {
+                    labels: {
+                        "app.kubernetes.io/managed-by": "clowder",
+                        "clowder.run/resource": "resource-1",
+                    },
+                },
+                spec: { restartPolicy: "Never" },
+            },
+        });
+
+        // A label value is at most 63 characters; such a workload's pods are matched by name.
+        const [long] = prepareObjects(
+            parseManifests(deployment.replace("  name: web\n", `  name: ${"w".repeat(64)}\n`)),
+            namespace,
+            "resource-1",
+        );
+
+        expect(long).not.toMatchObject({
+            spec: {
+                template: { metadata: { labels: { "clowder.run/workload": expect.anything() } } },
+            },
+        });
+    });
+
     it("leaves objects without a pod template alone beyond their own labels", () => {
         const [service] = prepareObjects(
             parseManifests(
@@ -208,7 +269,12 @@ spec:
                 jobTemplate: {
                     spec: {
                         template: {
-                            metadata: { labels: { "clowder.run/resource": "resource-1" } },
+                            metadata: {
+                                labels: {
+                                    "clowder.run/resource": "resource-1",
+                                    "clowder.run/workload": "backup",
+                                },
+                            },
                             spec: { restartPolicy: "OnFailure" },
                         },
                     },
@@ -583,7 +649,7 @@ describe("podProblems", () => {
         expect(
             podProblems([
                 {
-                    metadata: { name: "web-1" },
+                    metadata: { name: "web-1", uid: "web-1" },
                     spec: { containers: [] },
                     status: {
                         conditions: [
@@ -598,7 +664,7 @@ describe("podProblems", () => {
                     },
                 },
                 {
-                    metadata: { name: "web-2" },
+                    metadata: { name: "web-2", uid: "web-2" },
                     spec: { containers: [] },
                     status: {
                         conditions: [{ type: "PodScheduled", status: "True" }],
@@ -616,7 +682,7 @@ describe("podProblems", () => {
         expect(
             podProblems([
                 {
-                    metadata: { name: "web-1" },
+                    metadata: { name: "web-1", uid: "web-1" },
                     spec: { containers: [] },
                     status: {
                         conditions: [],
@@ -636,7 +702,7 @@ describe("podProblems", () => {
 
 describe("execPod", () => {
     const pod = (name: string, state: "running" | "waiting", ready: boolean): Pod => ({
-        metadata: { name },
+        metadata: { name, uid: name },
         spec: { containers: [{ name: "db" }, { name: "sidecar" }] },
         status: {
             phase: "Running",
@@ -695,6 +761,26 @@ metadata:
         expect(workloadOf("web-migrate-x7k2p", workloads)).toBe("web-migrate");
         expect(workloadOf("web-7d9f8-abcde", workloads)).toBe("web");
     });
+
+    it("reads a pod's workload label before its name", () => {
+        const workloads = logWorkloadNames(spec);
+
+        const pod = (name: string, labels?: Record<string, string>): Pod => ({
+            metadata: { name, uid: name, labels },
+            spec: { containers: [] },
+            status: { conditions: [], containerStatuses: [] },
+        });
+
+        // `web-api` left the manifests, but its pods still say whose they are.
+        expect(
+            podWorkload(
+                pod("web-api-7d9f8-abcde", { "clowder.run/workload": "web-api" }),
+                workloads,
+            ),
+        ).toBe("web-api");
+        expect(podWorkload(pod("web-api-7d9f8-abcde"), workloads)).toBe("web");
+        expect(podWorkload(pod("web-migrate-x7k2p"), workloads)).toBe("web-migrate");
+    });
 });
 
 describe("resourceKey", () => {
@@ -742,6 +828,7 @@ describe("describePod", () => {
         const text = describePod({
             metadata: {
                 name: "web-1",
+                uid: "web-1",
                 namespace: "clowder-p",
                 labels: { app: "web", tier: "front" },
             },

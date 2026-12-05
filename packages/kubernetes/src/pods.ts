@@ -1,6 +1,6 @@
 import * as v from "valibot";
-import type { KubernetesClient } from "./client";
-import { parseManifests, RESOURCE_LABEL, WORKLOAD_KINDS } from "./manifests";
+import { KubernetesApiError, type KubernetesClient } from "./client";
+import { parseManifests, RESOURCE_LABEL, WORKLOAD_KINDS, WORKLOAD_LABEL } from "./manifests";
 
 const containerStateSchema = v.object({
     waiting: v.optional(
@@ -31,68 +31,93 @@ const containerStatusSchema = v.object({
 const quantitiesSchema = v.optional(v.record(v.string(), v.string()));
 
 // Env and volume details are left out: they can hold values `describePod` must not show.
-const podListSchema = v.object({
-    items: v.array(
+const podSchema = v.object({
+    metadata: v.object({
+        name: v.string(),
+        uid: v.string(),
+        namespace: v.optional(v.string()),
+        labels: v.optional(v.record(v.string(), v.string())),
+        deletionTimestamp: v.optional(v.string()),
+    }),
+    spec: v.optional(
         v.object({
-            metadata: v.object({
-                name: v.string(),
-                namespace: v.optional(v.string()),
-                labels: v.optional(v.record(v.string(), v.string())),
-                deletionTimestamp: v.optional(v.string()),
-            }),
-            spec: v.optional(
+            nodeName: v.optional(v.string()),
+            containers: v.array(
                 v.object({
-                    nodeName: v.optional(v.string()),
-                    containers: v.array(
-                        v.object({
-                            name: v.string(),
-                            image: v.optional(v.string()),
-                            ports: v.optional(
-                                v.array(
-                                    v.object({
-                                        containerPort: v.number(),
-                                        protocol: v.optional(v.string()),
-                                    }),
-                                ),
-                            ),
-                            resources: v.optional(
-                                v.object({ requests: quantitiesSchema, limits: quantitiesSchema }),
-                            ),
-                        }),
-                    ),
-                }),
-                { containers: [] },
-            ),
-            status: v.optional(
-                v.object({
-                    phase: v.optional(v.string()),
-                    reason: v.optional(v.string()),
-                    message: v.optional(v.string()),
-                    podIP: v.optional(v.string()),
-                    hostIP: v.optional(v.string()),
-                    startTime: v.optional(v.string()),
-                    qosClass: v.optional(v.string()),
-                    conditions: v.optional(
+                    name: v.string(),
+                    image: v.optional(v.string()),
+                    ports: v.optional(
                         v.array(
                             v.object({
-                                type: v.string(),
-                                status: v.string(),
-                                reason: v.optional(v.string()),
-                                message: v.optional(v.string()),
+                                containerPort: v.number(),
+                                protocol: v.optional(v.string()),
                             }),
                         ),
-                        [],
                     ),
-                    containerStatuses: v.optional(v.array(containerStatusSchema), []),
-                    initContainerStatuses: v.optional(v.array(containerStatusSchema)),
+                    resources: v.optional(
+                        v.object({ requests: quantitiesSchema, limits: quantitiesSchema }),
+                    ),
                 }),
-                {},
             ),
         }),
+        { containers: [] },
+    ),
+    status: v.optional(
+        v.object({
+            phase: v.optional(v.string()),
+            reason: v.optional(v.string()),
+            message: v.optional(v.string()),
+            podIP: v.optional(v.string()),
+            hostIP: v.optional(v.string()),
+            startTime: v.optional(v.string()),
+            qosClass: v.optional(v.string()),
+            conditions: v.optional(
+                v.array(
+                    v.object({
+                        type: v.string(),
+                        status: v.string(),
+                        reason: v.optional(v.string()),
+                        message: v.optional(v.string()),
+                    }),
+                ),
+                [],
+            ),
+            containerStatuses: v.optional(v.array(containerStatusSchema), []),
+            initContainerStatuses: v.optional(v.array(containerStatusSchema)),
+        }),
+        {},
     ),
 });
 
-export type Pod = v.InferOutput<typeof podListSchema>["items"][number];
+const podListSchema = v.object({
+    metadata: v.optional(v.object({ resourceVersion: v.optional(v.string()) }), {}),
+    items: v.array(podSchema),
+});
+
+export type Pod = v.InferOutput<typeof podSchema>;
+
+function podsPath(namespace: string, resourceIds: string[]) {
+    const selector = encodeURIComponent(`${RESOURCE_LABEL} in (${resourceIds.join(",")})`);
+
+    return `/api/v1/namespaces/${namespace}/pods?labelSelector=${selector}`;
+}
+
+/** The pods the resources run, and the list's `resourceVersion` to watch them from. */
+export async function listResourcePods(
+    client: KubernetesClient,
+    namespace: string,
+    resourceIds: string[],
+    signal?: AbortSignal,
+) {
+    const { metadata, items } = await client.json(
+        podListSchema,
+        "GET",
+        podsPath(namespace, resourceIds),
+        { signal },
+    );
+
+    return { items, resourceVersion: metadata.resourceVersion };
+}
 
 /** The pods the resources run, from one list call. */
 export async function resourcePods(
@@ -101,16 +126,57 @@ export async function resourcePods(
     resourceIds: string[],
     signal?: AbortSignal,
 ) {
-    const selector = encodeURIComponent(`${RESOURCE_LABEL} in (${resourceIds.join(",")})`);
+    return (await listResourcePods(client, namespace, resourceIds, signal)).items;
+}
 
-    const { items } = await client.json(
-        podListSchema,
-        "GET",
-        `/api/v1/namespaces/${namespace}/pods?labelSelector=${selector}`,
-        { signal },
-    );
+const watchEventSchema = v.object({ type: v.string(), object: v.looseObject({}) });
 
-    return items;
+type PodEvent = { type: "ADDED" | "MODIFIED" | "DELETED"; pod: Pod };
+
+/**
+ * Changes to the resources' pods after `resourceVersion`, until the API server closes the watch
+ * (it times watches out) or the list is too old to watch from (410 Gone); either way, list again.
+ */
+export async function* watchResourcePods(
+    client: KubernetesClient,
+    namespace: string,
+    resourceIds: string[],
+    resourceVersion: string | undefined,
+    signal?: AbortSignal,
+): AsyncGenerator<PodEvent> {
+    const query = new URLSearchParams({ watch: "1" });
+
+    if (resourceVersion) query.set("resourceVersion", resourceVersion);
+
+    const response = await client
+        .request("GET", `${podsPath(namespace, resourceIds)}&${query}`, { signal })
+        .catch((error: Error) => {
+            if (error instanceof KubernetesApiError && error.status === 410) return null;
+
+            throw error;
+        });
+
+    if (!response) return;
+
+    for await (const line of bodyLines(response)) {
+        if (!line) continue;
+
+        const event = v.parse(watchEventSchema, JSON.parse(line));
+
+        // An ERROR is the watch's end, usually a 410 Gone sent inside the stream.
+        if (event.type === "ERROR") return;
+
+        if (event.type === "ADDED" || event.type === "MODIFIED" || event.type === "DELETED")
+            yield { type: event.type, pod: v.parse(podSchema, event.object) };
+    }
+}
+
+/**
+ * The workload whose pod this is, by its workload label, or for pods from before the label (and
+ * bare Jobs' pods) by name, as `workloadOf` reads it.
+ */
+export function podWorkload(pod: Pod, workloads: string[]) {
+    return pod.metadata.labels?.[WORKLOAD_LABEL] ?? workloadOf(pod.metadata.name, workloads);
 }
 
 /** The workload whose pod this is, by the `<workload>-` prefix controllers name pods with. */
@@ -172,7 +238,7 @@ export function execPod(pods: Pod[], workloads: string[], workload: string) {
         (pod) =>
             pod.status.phase === "Running" &&
             !pod.metadata.deletionTimestamp &&
-            workloadOf(pod.metadata.name, workloads) === workload &&
+            podWorkload(pod, workloads) === workload &&
             execContainer(pod)?.state.running !== undefined,
     );
 
@@ -327,6 +393,8 @@ export type PodLogOptions = {
     /** Keep the stream open for new lines; pass a `signal` to stop it. */
     follow?: boolean;
     tailLines?: number;
+    /** Only lines from this RFC 3339 time on, such as a pod's start. */
+    sinceTime?: string;
     /** Prefix each line with its RFC 3339 time and a space. */
     timestamps?: boolean;
     signal?: AbortSignal;
@@ -347,6 +415,8 @@ export async function* podLogLines(
 
     if (options.tailLines !== undefined) query.set("tailLines", String(options.tailLines));
 
+    if (options.sinceTime) query.set("sinceTime", options.sinceTime);
+
     if (options.timestamps) query.set("timestamps", "true");
 
     const response = await client.request(
@@ -355,6 +425,11 @@ export async function* podLogLines(
         { signal: options.signal },
     );
 
+    yield* bodyLines(response);
+}
+
+/** A streamed response body, line by line. */
+async function* bodyLines(response: Awaited<ReturnType<KubernetesClient["request"]>>) {
     if (!response.body) return;
 
     const decoder = new TextDecoder();
