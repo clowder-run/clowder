@@ -117,7 +117,9 @@
         const id = live?.id;
 
         if (seenLive !== null && id !== seenLive)
-            void containersQuery.refetch();
+            void queryClient.invalidateQueries({
+                queryKey: orpc.resources.getContainers.key(),
+            });
 
         seenLive = id;
     });
