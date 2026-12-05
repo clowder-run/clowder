@@ -210,6 +210,12 @@ export async function* kubernetesLogEvents(
             if (!signal.aborted) {
                 following.delete(run);
                 ended.add(run);
+
+                // The next pod event or re-list may be an hour away, so look again after a backoff.
+                void sleep(RETRY_MS, undefined, { signal }).then(
+                    () => follow(false),
+                    () => {},
+                );
             }
         }
     };

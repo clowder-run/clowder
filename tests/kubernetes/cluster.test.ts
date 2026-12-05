@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
-import { kubernetesCredentials } from "@clowder/db/clusters";
+import { kubernetesCredentials, setKubernetesClusterCheck } from "@clowder/db/clusters";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import type { Context } from "../../packages/api/src/context";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
@@ -184,7 +184,7 @@ describe("cluster check", () => {
         expect(check.distribution).toBe("k3s");
         expect(check.missing).toEqual([]);
         expect(check.missingOptional).toEqual([]);
-        expect(check.guessed).toBe(false);
+        expect(check.failed).toEqual([]);
         // local-path is the default StorageClass; no Traefik, so no Gateway API, and no components.
         expect(check.capabilities).toEqual({
             exec: true,
@@ -300,7 +300,7 @@ describe("cluster check", () => {
         });
 
         expect(check.missing).toEqual([]);
-        expect(check.guessed).toBe(true);
+        expect(check.failed).toEqual(["volumes", "gateways", "ingress", "observability"]);
         expect(check.capabilities).toEqual({
             exec: true,
             volumes: false,
@@ -2425,4 +2425,39 @@ spec:
                 .where(eq(kubernetesClusters.clusterId, clusterId));
         }
     }, 120_000);
+
+    it("keeps a capability's stored value when its probe fails, and stores the others", async () => {
+        const [stored] = await db
+            .select({ clusterId: kubernetesClusters.clusterId })
+            .from(kubernetesClusters)
+            .limit(1);
+
+        const clusterId = stored!.clusterId;
+
+        const all = {
+            exec: true,
+            volumes: true,
+            gateways: true,
+            ingress: true,
+            observability: true,
+        };
+
+        const none = {
+            exec: false,
+            volumes: false,
+            gateways: false,
+            ingress: false,
+            observability: false,
+        };
+
+        await setKubernetesClusterCheck(db, clusterId, "k3s", all, []);
+        await setKubernetesClusterCheck(db, clusterId, "k3s", none, ["volumes"]);
+
+        const [row] = await db
+            .select({ capabilities: kubernetesClusters.capabilities })
+            .from(kubernetesClusters)
+            .where(eq(kubernetesClusters.clusterId, clusterId));
+
+        expect(row?.capabilities).toEqual({ ...none, volumes: true });
+    });
 });

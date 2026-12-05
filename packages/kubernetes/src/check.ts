@@ -141,8 +141,8 @@ export type ClusterCheck = {
     capabilities: Record<KubernetesCapability, boolean>;
     /** Optional permissions the token lacks, which re-applying `service-account.yaml` grants. */
     missingOptional: string[];
-    /** A probe failed, so a `false` capability may be a passing error: don't store it. */
-    guessed: boolean;
+    /** Capabilities whose probe failed, so their `false` may be a passing error. */
+    failed: KubernetesCapability[];
 };
 
 /** False when the API server answers 404: it isn't installed. */
@@ -200,7 +200,7 @@ export async function checkCluster(
         return accesses.flatMap((access, index) => (results[index] ? [] : [accessName(access)]));
     };
 
-    let guessed = false;
+    const failed: KubernetesCapability[] = [];
 
     // An optional feature's probe; a failure turns off that feature, never the whole check.
     const probe = async (capability: KubernetesCapability, run: () => Promise<boolean>) => {
@@ -210,7 +210,7 @@ export async function checkCluster(
             if (signal?.aborted) throw error;
 
             console.warn(`Checking the Kubernetes ${capability} capability failed:`, error);
-            guessed = true;
+            failed.push(capability);
 
             return false;
         }
@@ -252,6 +252,6 @@ export async function checkCluster(
         missing,
         capabilities,
         missingOptional: [...exec, ...volumes, ...gateways, ...ingress, ...observability],
-        guessed,
+        failed,
     };
 }

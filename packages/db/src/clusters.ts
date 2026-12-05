@@ -201,8 +201,20 @@ export async function setKubernetesClusterCheck(
     db: Database,
     clusterId: string,
     distribution: KubernetesDistribution,
-    capabilities: Record<KubernetesCapability, boolean>,
+    checked: Record<KubernetesCapability, boolean>,
+    failed: KubernetesCapability[],
 ) {
+    const [stored] = await db
+        .select({ capabilities: kubernetesClusters.capabilities })
+        .from(kubernetesClusters)
+        .where(eq(kubernetesClusters.clusterId, clusterId));
+
+    // A capability whose probe failed keeps what the last check stored.
+    const capabilities = { ...checked };
+
+    for (const capability of failed)
+        capabilities[capability] = stored?.capabilities?.[capability] ?? false;
+
     await db
         .update(kubernetesClusters)
         .set({ distribution, capabilities })
