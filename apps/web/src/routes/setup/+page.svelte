@@ -164,7 +164,7 @@
         description={deploymentId.current
             ? "Monitoring is deploying to your cluster. You can follow it from the deployment page."
             : clusterId.current
-              ? "Your cluster is connected. Set up monitoring any time from its page."
+              ? "Your cluster is connected. Set up monitoring now or any time from its page."
               : "Your workspace is ready. Connect a cluster any time from the Clusters page."}
     >
         {#if data.isAdmin}
@@ -178,6 +178,19 @@
             <Button href="/" class="w-full" size="sm">
                 Go to dashboard
             </Button>
+            {#if clusterId.current && !deploymentId.current}
+                <Button
+                    href="/clusters/{clusterId.current}?dialog={kind.current ===
+                    'kubernetes'
+                        ? 'install-monitoring'
+                        : 'initialize'}"
+                    variant="outline"
+                    class="w-full"
+                    size="sm"
+                >
+                    Set up monitoring
+                </Button>
+            {/if}
             {#if deploymentId.current}
                 <Button
                     href="/deployments/{deploymentId.current}"

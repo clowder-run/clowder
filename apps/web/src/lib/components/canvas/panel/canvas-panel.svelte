@@ -401,6 +401,12 @@
                     {icon}
                     {changed}
                 />
+            {:else if active === "tables" && !resource.deploymentId}
+                <p
+                    class="px-4 py-12 text-center text-sm text-muted-foreground"
+                >
+                    Deploy this database to browse its tables.
+                </p>
             {:else if active === "tables"}
                 <DatabaseData input={databaseInput} />
             {:else if active === "config"}

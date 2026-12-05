@@ -111,7 +111,7 @@
 </script>
 
 <div
-    class="relative flex min-w-0 flex-1 items-center rounded-lg border border-input bg-background text-base shadow-xs/5 ring-ring/24 transition-shadow has-[.cm-focused]:border-ring has-[.cm-focused]:ring-[3px] sm:text-sm dark:bg-input/32"
+    class="relative flex w-full min-w-0 flex-1 items-center rounded-lg border border-input bg-background text-base shadow-xs/5 ring-ring/24 transition-shadow has-[.cm-focused]:border-ring has-[.cm-focused]:ring-[3px] sm:text-sm dark:bg-input/32"
 >
     <div bind:this={container} class="min-w-0 flex-1"></div>
     <button

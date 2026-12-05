@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { parseEnv } from "node:util";
 import * as v from "valibot";
 import YAML from "yaml";
@@ -294,7 +294,9 @@ export function fillVariables(env: string, values: Record<string, string>) {
     });
 }
 
-const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+// Only letters and digits: templates put secrets in URLs (`postgresql://user:pass@host`) and on
+// command lines, where `/`, `+` or a leading `-` would break them.
+const ALPHANUMERIC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 /** Replace every `{{ UUID }}` / `{{ N }}` placeholder with a fresh random value, and `{{ DNS }}` with the cluster domain. */
 export function expandSecrets(text: string, domain?: string): string {
@@ -312,7 +314,6 @@ export function expandSecrets(text: string, domain?: string): string {
         if (length < 1 || length > 256)
             throw new Error(`Invalid secret placeholder ${placeholder}.`);
 
-        // 256 is a multiple of 64, so `byte % 64` stays uniform.
-        return Array.from(randomBytes(length), (byte) => BASE64[byte % 64]).join("");
+        return Array.from({ length }, () => ALPHANUMERIC[randomInt(ALPHANUMERIC.length)]).join("");
     });
 }
