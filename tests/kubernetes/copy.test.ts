@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { renameObjects } from "../../packages/kubernetes/src/copy";
+import { renameObjects, retargetNamespace } from "../../packages/kubernetes/src/copy";
 import { manifestDatabase, withExternalService } from "../../packages/kubernetes/src/databases";
 import { ManifestError, parseManifests } from "../../packages/kubernetes/src/manifests";
 
@@ -239,6 +239,41 @@ type: kubernetes.io/dockerconfigjson
                 },
             },
         });
+    });
+
+    it("renames a RoleBinding's Role and ServiceAccount along with them", () => {
+        const spec = `apiVersion: v1
+kind: ServiceAccount
+metadata: { name: app }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: reader }
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: app-reader }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: reader }
+subjects: [{ kind: ServiceAccount, name: app }, { kind: ServiceAccount, name: other }]
+`;
+
+        expect(parseManifests(renameObjects(spec, "copy"))[2]).toMatchObject({
+            metadata: { name: "copy-app-reader" },
+            roleRef: { name: "copy-reader" },
+            subjects: [{ name: "copy-app" }, { name: "other" }],
+        });
+    });
+
+    it("points objects in the old namespace at the new one, and leaves other specs as they are", () => {
+        const spec = "kind: ConfigMap\nmetadata:\n  name: web\n  namespace: clowder-a # mine\n";
+
+        expect(retargetNamespace(spec, "clowder-a", "clowder-b")).toBe(
+            "kind: ConfigMap\nmetadata:\n  name: web\n  namespace: clowder-b # mine\n",
+        );
+        expect(retargetNamespace("kind: ConfigMap\n", "clowder-a", "clowder-b")).toBe(
+            "kind: ConfigMap\n",
+        );
     });
 
     it("refuses names Kubernetes would reject", () => {

@@ -165,6 +165,28 @@ spec:
         });
     });
 
+    it("points manifests that name their project's namespace at the new project's", async () => {
+        const named = () =>
+            `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: web\n  namespace: clowder-${projectId}\n`;
+
+        const original = await resource(projectId, "manifests", named);
+        const retargeted = named().replace(projectId, siblingProjectId);
+
+        const copy = await call(
+            resourcesRouter.copyResource,
+            { projectId, resourceId: original.id, toProjectId: siblingProjectId, name: "web" },
+            { context },
+        );
+
+        const moved = await call(
+            resourcesRouter.moveResource,
+            { projectId, resourceId: original.id, toProjectId: siblingProjectId },
+            { context },
+        );
+
+        expect([copy.draftSpec, moved.draftSpec]).toEqual([retargeted, retargeted]);
+    });
+
     it("renames the objects of a copy in its own project, so they don't clash", async () => {
         const original = await resource(projectId, "manifests", manifests);
 

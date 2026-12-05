@@ -19,8 +19,8 @@ import * as v from "valibot";
 import { organizationProcedure } from "../..";
 import { resourceEnv } from "@clowder/uncloud/compose";
 import { unpinVolumeNames } from "@clowder/uncloud/compose-move";
-import { renameObjects } from "@clowder/kubernetes/copy";
-import { ManifestError } from "@clowder/kubernetes/manifests";
+import { renameObjects, retargetNamespace } from "@clowder/kubernetes/copy";
+import { ManifestError, projectNamespace } from "@clowder/kubernetes/manifests";
 import { composeResourceTypes } from "../../databases";
 
 type Executor = Pick<Database, "select">;
@@ -220,13 +220,14 @@ function copiedSpec(
     resource: Resource,
     spec: string,
     copies: Map<string, string>,
+    projectId: string,
     prefix: string | null,
 ) {
     if (resource.type !== "manifests") return unpinVolumeNames(spec);
 
     const remapped = spec.replaceAll(RESOURCE_ID, (id) => copies.get(id.toLowerCase()) ?? id);
 
-    if (prefix === null) return remapped;
+    if (prefix === null) return retargetedSpec(resource, remapped, projectId);
 
     try {
         return renameObjects(remapped, prefix);
@@ -237,6 +238,13 @@ function copiedSpec(
             message: `"${resource.name}" can't be copied into its own project: ${error.message}`,
         });
     }
+}
+
+/** Manifests that name their project's namespace, pointed at `projectId`'s. */
+function retargetedSpec(resource: Resource, spec: string, projectId: string) {
+    return resource.type === "manifests"
+        ? retargetNamespace(spec, projectNamespace(resource.projectId), projectNamespace(projectId))
+        : spec;
 }
 
 /** The configuration as a new draft, never volume data. `copies` maps resource ids to their copies'. */
@@ -253,7 +261,7 @@ async function copyRow(
     const slug = resourceSlug(name);
     const spec = resource.draftSpec ?? resource.spec;
     const prefix = projectId === resource.projectId ? slug : null;
-    const draftSpec = spec === null ? null : copiedSpec(resource, spec, copies, prefix);
+    const draftSpec = spec === null ? null : copiedSpec(resource, spec, copies, projectId, prefix);
 
     // Deploying the copy would push its own volume or object names into the original's Git file.
     const keepsGit = draftSpec === spec;
@@ -335,7 +343,13 @@ export const resourceTransferRouter = {
                 // Groups belong to a project, so it arrives ungrouped.
                 const [moved] = await tx
                     .update(resources)
-                    .set({ projectId: to.id, groupId: null })
+                    .set({
+                        projectId: to.id,
+                        groupId: null,
+                        draftSpec:
+                            resource.draftSpec &&
+                            retargetedSpec(resource, resource.draftSpec, to.id),
+                    })
                     .where(eq(resources.id, resource.id))
                     .returning();
 
@@ -429,11 +443,15 @@ export const resourceTransferRouter = {
                     .where(eq(resourceGroups.id, group.id))
                     .returning();
 
-                if (ids.length)
+                for (const member of members)
                     await tx
                         .update(resources)
-                        .set({ projectId: to.id })
-                        .where(inArray(resources.id, ids));
+                        .set({
+                            projectId: to.id,
+                            draftSpec:
+                                member.draftSpec && retargetedSpec(member, member.draftSpec, to.id),
+                        })
+                        .where(eq(resources.id, member.id));
 
                 return moved!;
             }),

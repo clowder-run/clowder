@@ -1,4 +1,4 @@
-import { isMap, isNode, isScalar, isSeq, type Node } from "yaml";
+import { isMap, isNode, isScalar, isSeq, parseAllDocuments, type Node } from "yaml";
 import { manifestDocuments, podSpecPath } from "./documents";
 import { ManifestError } from "./manifests";
 
@@ -36,6 +36,13 @@ const REFERENCES = new Map<string, Reference[]>([
         ],
     ],
     ["HTTPRoute", [[["Service"], ["spec", "rules", "*", "backendRefs", "*", "name"]]]],
+    [
+        "RoleBinding",
+        [
+            [["Role"], ["roleRef", "name"]],
+            [["ServiceAccount"], ["subjects", "*", "name"]],
+        ],
+    ],
     [
         "Ingress",
         [
@@ -104,6 +111,24 @@ function expressionPairs(expressions: Node[]) {
               )
             : [];
     });
+}
+
+/**
+ * The manifests with each object that names namespace `from` moved to `to`, for a resource going to
+ * another project: deploys refuse any namespace but the project's. `spec` itself when none does.
+ */
+export function retargetNamespace(spec: string, from: string, to: string) {
+    const documents = parseAllDocuments(spec);
+
+    const named = documents.filter(
+        (document) => document.getIn(["metadata", "namespace"]) === from,
+    );
+
+    if (!named.length || documents.some((document) => document.errors.length)) return spec;
+
+    for (const document of named) document.setIn(["metadata", "namespace"], to);
+
+    return documents.map((document) => document.toString()).join("");
 }
 
 /**
