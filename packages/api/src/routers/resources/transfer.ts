@@ -20,6 +20,7 @@ import { organizationProcedure } from "../..";
 import { resourceEnv } from "@clowder/uncloud/compose";
 import { unpinVolumeNames } from "@clowder/uncloud/compose-move";
 import { renameObjects, retargetNamespace } from "@clowder/kubernetes/copy";
+import { withoutExternalService } from "@clowder/kubernetes/databases";
 import { ManifestError, projectNamespace } from "@clowder/kubernetes/manifests";
 import { composeResourceTypes } from "../../databases";
 
@@ -225,7 +226,12 @@ function copiedSpec(
 ) {
     if (resource.type !== "manifests") return unpinVolumeNames(spec);
 
-    const remapped = spec.replaceAll(RESOURCE_ID, (id) => copies.get(id.toLowerCase()) ?? id);
+    // A copy starts closed: the original's load balancer already holds the port, and opening
+    // another database to the internet is the user's call.
+    const remapped = withoutExternalService(spec).replaceAll(
+        RESOURCE_ID,
+        (id) => copies.get(id.toLowerCase()) ?? id,
+    );
 
     if (prefix === null) return retargetedSpec(resource, remapped, projectId);
 

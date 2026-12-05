@@ -52,7 +52,7 @@
                 `Deleting ${deletedNames} removes their services from the cluster and their deployment history. Buckets have their keys revoked and are deleted if empty. This cannot be undone.`,
             removals.length &&
                 `Deploying stops and removes ${removals.join(", ")}, which the Compose file no longer has.`,
-            "Volumes stay on the machines.",
+            "Volumes are kept.",
         ]
             .filter(Boolean)
             .join(" "),

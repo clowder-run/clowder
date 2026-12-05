@@ -176,7 +176,7 @@
 <ConfirmDialog
     bind:open={deleteOpen}
     title={`Delete ${project.name}?`}
-    description="Every resource's services are removed from the cluster and the project is deleted. Volumes stay on the machines. Delete its S3 buckets first. This cannot be undone."
+    description="Every resource's services are removed from the cluster and the project is deleted. Volumes are kept. Delete its S3 buckets first. This cannot be undone."
     confirmLabel="Delete project"
     pending={deleteMutation.isPending}
     error={deleteMutation.error?.message ?? ""}

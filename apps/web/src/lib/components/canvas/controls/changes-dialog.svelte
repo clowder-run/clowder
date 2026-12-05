@@ -133,7 +133,7 @@
                         >
                             {resource.type === "bucket"
                                 ? "Revokes its keys and deletes the bucket if it is empty."
-                                : "Removes its services from the cluster and its deployment history. Volumes stay on the machines."}
+                                : "Removes its services from the cluster and its deployment history. Volumes are kept."}
                         </p>
                     {:else if query?.isError}
                         <Alert variant="error">

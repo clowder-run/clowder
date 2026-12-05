@@ -1,0 +1,45 @@
+---
+title: Kubernetes
+icon: Cube
+description: Connect a Kubernetes cluster, such as k3s, and what Clowder needs from it
+---
+
+Clowder deploys Kubernetes manifests into one namespace per project, `clowder-<project id>`, with a ServiceAccount token you give it. Nothing runs on the cluster for Clowder itself.
+
+## Connect
+
+On the Clusters page, open `Create cluster`, pick `Connect Kubernetes cluster` and copy the ServiceAccount. Save it as `clowder.yaml`, then:
+
+```bash
+kubectl apply -f clowder.yaml
+# The token
+kubectl -n clowder-system get secret clowder-token -o jsonpath='{.data.token}' | base64 -d
+# The API server's CA
+kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d
+```
+
+The API server URL must be reachable from Clowder's worker. On k3s it's `https://<server IP>:6443`.
+
+The role covers what Clowder deploys into project namespaces. Kubernetes can't limit a ClusterRole to a namespace prefix, so it applies cluster-wide. It can't delete namespaces: a deleted project leaves its empty namespace behind, which `kubectl delete namespace clowder-<project id>` removes.
+
+## Features
+
+The cluster page lists what the cluster supports. Each one needs its permissions in the role and something on the cluster:
+
+- **Volumes**: a default StorageClass. k3s ships `local-path`.
+- **Domains**: a Gateway that takes routes from project namespaces, or an IngressClass. k3s ships Traefik, which Clowder uses through Ingress.
+- **Terminal and database tools**: `pods/exec`.
+- **Metrics and logs**: the monitoring components below.
+
+A role applied before a feature existed lacks its permissions; apply the current `clowder.yaml` again.
+
+## Monitoring
+
+`Install monitoring` on the cluster page gives you `clowder-components.yaml`: GreptimeDB, Alloy and kube-state-metrics in the `clowder-system` namespace. Apply it with `kubectl apply -f clowder-components.yaml`.
+
+Alloy reads container metrics from each node's kubelet on port `10250`. On a host with a firewall (NixOS, firewalld, ufw), allow the pod network to reach it, or CPU and memory charts stay empty. On k3s with Flannel:
+
+```bash
+iptables -I INPUT -i cni0 -p tcp --dport 10250 -j ACCEPT
+iptables -I INPUT -i flannel.1 -p tcp --dport 10250 -j ACCEPT
+```

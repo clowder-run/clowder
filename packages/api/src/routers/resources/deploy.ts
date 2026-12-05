@@ -143,7 +143,10 @@ export const resourceDeployRouter = {
                                     }
                                   : undefined,
                           }
-                        : { source: "docker", trigger: "manual" },
+                        : {
+                              source: resource.type === "manifests" ? "manifests" : "docker",
+                              trigger: "manual",
+                          },
                     // Edited files ship as edited; the push below commits them.
                     { ...configFiles, ...resource.draftConfigFiles },
                 );

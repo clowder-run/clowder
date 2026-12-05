@@ -133,6 +133,22 @@
 
     const clusters = $derived(list.data ?? []);
 
+    // Only Uncloud clusters are listed; any other cluster means the org runs Kubernetes only.
+    const anyCluster = createQuery(() =>
+        orpc.cluster.listClusters.queryOptions({
+            input: {
+                limit: 1,
+                includeDiagnostics: false,
+                includeSettingUp: false,
+            },
+            enabled: browser,
+        }),
+    );
+
+    const kubernetesOnly = $derived(
+        !clusters.length && !!anyCluster.data?.items.length,
+    );
+
     // Without an explicit selection, open on a cluster with monitoring when one exists.
     const defaultCluster = $derived(
         clusters.find((cluster) => cluster.monitored) ?? clusters[0],
@@ -754,11 +770,15 @@
                 <EmptyTitle>
                     {clusters.length
                         ? "Select a cluster"
-                        : "No clusters yet"}
+                        : kubernetesOnly
+                          ? "No Uncloud clusters"
+                          : "No clusters yet"}
                 </EmptyTitle><EmptyDescription>
                     {clusters.length
                         ? "Choose one or more clusters to view their machines and services."
-                        : "Add a cluster and initialize monitoring to see system usage."}
+                        : kubernetesOnly
+                          ? "This page covers Uncloud clusters. A Kubernetes cluster's usage is on its page and in each resource's Metrics tab."
+                          : "Add a cluster and initialize monitoring to see system usage."}
                 </EmptyDescription>
             </EmptyHeader>
             <a

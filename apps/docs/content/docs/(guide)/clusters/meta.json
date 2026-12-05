@@ -1,4 +1,12 @@
 {
     "title": "Clusters",
-    "pages": ["create", "connect-existing", "machines", "domains", "sidecar", "monitoring"]
+    "pages": [
+        "create",
+        "connect-existing",
+        "kubernetes",
+        "machines",
+        "domains",
+        "sidecar",
+        "monitoring"
+    ]
 }

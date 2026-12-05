@@ -3,11 +3,16 @@
     import AuthForm from "$lib/components/auth/auth-form.svelte";
     import AuthShell from "$lib/components/auth/auth-shell.svelte";
     import CreateClusterForm from "$lib/components/clusters/create-cluster-form.svelte";
+    import CreateKubernetesClusterForm from "$lib/components/clusters/create-kubernetes-cluster-form.svelte";
     import InitializeClusterForm from "$lib/components/clusters/initialize-cluster-form.svelte";
     import CreateOrganizationForm from "$lib/components/organization/create-organization-form.svelte";
     import { Button } from "$lib/components/ui/button";
     import { Label } from "$lib/components/ui/label";
     import { Switch } from "$lib/components/ui/switch";
+    import {
+        ToggleGroup,
+        ToggleGroupItem,
+    } from "$lib/components/ui/toggle-group";
     import {
         parseAsString,
         parseAsStringLiteral,
@@ -33,6 +38,13 @@
     const clusterId = useQueryState(
         "cluster",
         parseAsString.withOptions(urlOptions),
+    );
+
+    const kind = useQueryState(
+        "kind",
+        parseAsStringLiteral(["uncloud", "kubernetes"])
+            .withDefault("uncloud")
+            .withOptions(urlOptions),
     );
 
     const deploymentId = useQueryState(
@@ -181,21 +193,52 @@
 {:else if !clusterId.current}
     <AuthShell
         title="Connect a cluster"
-        description="Point Clowder at the sidecar running on your Uncloud cluster. You can also do this later."
+        description={kind.current === "kubernetes"
+            ? "Point Clowder at your cluster's API server with the token of the ServiceAccount below. You can also do this later."
+            : "Point Clowder at the sidecar running on your Uncloud cluster. You can also do this later."}
         {eyebrow}
         wide
     >
-        <CreateClusterForm
-            formId="setup-cluster-form"
-            bind:pending
-            bind:canSubmit
-            oncreated={(id) => void clusterId.set(id)}
-        />
-        <p class="text-sm text-muted-foreground">
-            No sidecar yet? Deploy it with
-            <span class="font-mono">uc deploy</span>
-            as the README shows.
-        </p>
+        <ToggleGroup
+            variant="outline"
+            size="sm"
+            aria-label="Cluster type"
+            value={[kind.current]}
+            disabled={pending}
+            onValueChange={(next) => {
+                if (next[0] === "uncloud" || next[0] === "kubernetes")
+                    void kind.set(next[0]);
+            }}
+        >
+            <ToggleGroupItem value="uncloud">Uncloud</ToggleGroupItem>
+            <ToggleGroupItem value="kubernetes">
+                Kubernetes
+            </ToggleGroupItem>
+        </ToggleGroup>
+        {#if kind.current === "kubernetes"}
+            <!-- Monitoring on Kubernetes installs from the cluster's page, so connecting finishes setup. -->
+            <CreateKubernetesClusterForm
+                formId="setup-cluster-form"
+                bind:pending
+                bind:canSubmit
+                oncreated={(id) => {
+                    void clusterId.set(id);
+                    void clusterStep.set("done");
+                }}
+            />
+        {:else}
+            <CreateClusterForm
+                formId="setup-cluster-form"
+                bind:pending
+                bind:canSubmit
+                oncreated={(id) => void clusterId.set(id)}
+            />
+            <p class="text-sm text-muted-foreground">
+                No sidecar yet? Deploy it with
+                <span class="font-mono">uc deploy</span>
+                as the README shows.
+            </p>
+        {/if}
         <div class="flex justify-end gap-2">
             <Button
                 variant="outline"
