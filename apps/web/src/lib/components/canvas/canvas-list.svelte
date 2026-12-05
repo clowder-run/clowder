@@ -5,6 +5,7 @@
     import Box from "phosphor-svelte/lib/CubeIcon";
     import ChartLine from "phosphor-svelte/lib/ChartLineIcon";
     import Folder from "phosphor-svelte/lib/FolderIcon";
+    import Stack from "phosphor-svelte/lib/StackIcon";
     import { getCanvasActions } from "./context";
     import {
         cardTrays,
@@ -179,6 +180,11 @@
                                         card.id,
                                         "compose",
                                     );
+                                else if (kind === "replicas")
+                                    actions.selectTab(
+                                        card.id,
+                                        "deployments",
+                                    );
                                 else
                                     actions.selectVolume(
                                         data.resource.id,
@@ -198,6 +204,11 @@
                                 />
                             {:else if kind === "bind"}
                                 <Folder
+                                    class="size-4 shrink-0"
+                                    aria-hidden="true"
+                                />
+                            {:else if kind === "replicas"}
+                                <Stack
                                     class="size-4 shrink-0"
                                     aria-hidden="true"
                                 />

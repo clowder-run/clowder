@@ -62,7 +62,11 @@
     import Braces from "phosphor-svelte/lib/BracketsCurlyIcon";
     import Zap from "phosphor-svelte/lib/LightningIcon";
     import type { Snippet } from "svelte";
-    import { parseAsBoolean, useQueryState } from "nuqs-svelte";
+    import {
+        parseAsBoolean,
+        parseAsString,
+        useQueryState,
+    } from "nuqs-svelte";
     import type { AddPage } from "./add-palette.svelte";
     import { getCanvasActions, getCanvasCluster } from "../context";
     import { parseNodeId } from "../graph";
@@ -99,6 +103,12 @@
     const addSandbox = useQueryState(
         "addSandbox",
         parseAsBoolean.withOptions({ shallow: true, scroll: false }),
+    );
+
+    // Scale opens the Deploy settings narrowed to Replicas, through the settings filter.
+    const settingsFilter = useQueryState(
+        "settingsFilter",
+        parseAsString.withOptions({ shallow: true, scroll: false }),
     );
 
     const resourceId = $derived(
@@ -322,6 +332,19 @@
                 >
                     <ArrowRightLeft aria-hidden="true" />
                     Move service…
+                </ContextMenuItem>
+            {/if}
+            <!-- Only Compose resources have Deploy settings; a sandbox's service has none. -->
+            {#if card.services > 0 && !kubernetes && actions.resourceType(id) !== "sandbox"}
+                <ContextMenuItem
+                    onclick={() => {
+                        // After opening: selecting another card clears the panel's filter.
+                        onopen(card.nodeId, "settings");
+                        void settingsFilter.set("replicas");
+                    }}
+                >
+                    <Layers aria-hidden="true" />
+                    Scale…
                 </ContextMenuItem>
             {/if}
             <ContextMenuSeparator />

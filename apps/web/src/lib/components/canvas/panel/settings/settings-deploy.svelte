@@ -10,7 +10,16 @@
         ToggleGroupItem,
     } from "$lib/components/ui/toggle-group";
     import {
+        NumberField,
+        NumberFieldDecrement,
+        NumberFieldGroup,
+        NumberFieldIncrement,
+        NumberFieldInput,
+    } from "$lib/components/ui/number-field";
+    import {
+        serviceReplicas,
         serviceUpdateOrder,
+        setServiceReplicas,
         setServiceUpdateOrder,
         type UpdateOrder,
     } from "@clowder/uncloud/update-order";
@@ -135,7 +144,123 @@
                     : "Unable to update the Compose file.";
         }
     }
+
+    // Per service; undefined when the draft can't be read, null when only Compose can change it.
+    const replicaCounts = $derived(
+        services.map((service) => {
+            try {
+                return {
+                    service: service.name,
+                    replicas: serviceReplicas(
+                        draftCompose,
+                        service.name,
+                    ),
+                };
+            } catch {
+                return { service: service.name, replicas: undefined };
+            }
+        }),
+    );
+
+    // Counts being stepped to, saved once the clicks pause so a run of them is one draft save.
+    let pendingReplicas = $state<Record<string, number>>({});
+
+    let scaleTimer: ReturnType<typeof setTimeout> | undefined;
+
+    // Each save waits for the one before, so none goes out with a draft that is already stale.
+    let scaleSaving = Promise.resolve();
+
+    let replicasError = $state("");
+
+    function scale(service: string, replicas: number, saved: number) {
+        const { [service]: _, ...others } = pendingReplicas;
+
+        // Stepping back to the saved count cancels the change instead of saving the step before it.
+        pendingReplicas =
+            replicas === saved
+                ? others
+                : { ...others, [service]: replicas };
+        clearTimeout(scaleTimer);
+        scaleTimer = setTimeout(() => {
+            scaleSaving = scaleSaving.then(saveReplicas);
+        }, 500);
+    }
+
+    /** Saves every pending count in one draft save. */
+    async function saveReplicas() {
+        const counts = Object.entries(pendingReplicas);
+
+        if (counts.length === 0) return;
+
+        try {
+            replicasError =
+                (await saveDraft(
+                    counts.reduce(
+                        (compose, [service, replicas]) =>
+                            setServiceReplicas(
+                                compose,
+                                service,
+                                replicas,
+                            ),
+                        draftCompose,
+                    ),
+                )) ?? "";
+        } catch (cause) {
+            replicasError =
+                cause instanceof Error
+                    ? cause.message
+                    : "Unable to update the Compose file.";
+        }
+
+        // Steps taken while this saved stay pending for the next save.
+        pendingReplicas = Object.fromEntries(
+            Object.entries(pendingReplicas).filter(
+                ([service, replicas]) =>
+                    !counts.some(
+                        ([savedService, saved]) =>
+                            savedService === service &&
+                            saved === replicas,
+                    ),
+            ),
+        );
+    }
 </script>
+
+{#snippet replicasField(
+    service: string,
+    replicas: number | null | undefined,
+)}
+    {#if replicas === null}
+        <!-- A global service, a count written as a variable, or one a YAML merge key may set. -->
+        <span class="text-sm text-muted-foreground">
+            Set in Compose
+        </span>
+    {:else if replicas !== undefined}
+        <NumberField
+            size="sm"
+            class="w-28 shrink-0"
+            min={1}
+            disabled={readOnly}
+            bind:value={
+                () => pendingReplicas[service] ?? replicas,
+                (next) => {
+                    if (next !== undefined)
+                        scale(service, next, replicas);
+                }
+            }
+        >
+            <NumberFieldGroup>
+                <NumberFieldDecrement />
+                <NumberFieldInput
+                    aria-label={services.length === 1
+                        ? "Replicas"
+                        : `Replicas of ${service}`}
+                />
+                <NumberFieldIncrement />
+            </NumberFieldGroup>
+        </NumberField>
+    {/if}
+{/snippet}
 
 {#snippet updateOrderToggle(
     service: string,
@@ -225,6 +350,37 @@
             <AlertDescription>
                 {updateOrderError}
             </AlertDescription>
+        </Alert>
+    {/if}
+</div>
+<div>
+    {#if services.length === 1}
+        <div class="flex items-center justify-between gap-4">
+            <SettingsTitle
+                text={"Replicas"}
+                description={"Containers to run. Applies on the next deploy."}
+            />
+            {#each replicaCounts as entry (entry.service)}
+                {@render replicasField(entry.service, entry.replicas)}
+            {/each}
+        </div>
+    {:else}
+        <SettingsTitle
+            text={"Replicas"}
+            description={"Containers to run. Applies on the next deploy."}
+        />
+        {#each replicaCounts as entry (entry.service)}
+            <div class="mt-3 flex items-center justify-between gap-4">
+                <span class="truncate text-sm">
+                    {entry.service}
+                </span>
+                {@render replicasField(entry.service, entry.replicas)}
+            </div>
+        {/each}
+    {/if}
+    {#if replicasError}
+        <Alert variant="error" class="mt-3">
+            <AlertDescription>{replicasError}</AlertDescription>
         </Alert>
     {/if}
 </div>

@@ -151,9 +151,12 @@ export function gridDots(origin: number, gap: number, length: number) {
     return dots;
 }
 
-/** Volume trays, then bind mount, config and metrics trays, each tucked under the one above. */
+/** A replicas tray, then volume, bind mount, config and metrics trays, each tucked under the one above. */
 export function cardTrays(service: CanvasService | undefined) {
     return [
+        ...(service && service.replicas > 1
+            ? [{ kind: "replicas" as const, name: `${service.replicas} replicas` }]
+            : []),
         ...(service?.volumes ?? []).map((name) => ({ kind: "volume" as const, name })),
         ...(service?.binds ?? []).map((name) => ({ kind: "bind" as const, name })),
         ...(service?.configs ?? []).map((name) => ({ kind: "config" as const, name })),

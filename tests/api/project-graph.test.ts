@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { manifestVolumes } from "../../packages/kubernetes/src/documents";
+import { manifestServices } from "../../packages/kubernetes/src/services";
 
 import {
     buildProjectGraph,
@@ -41,16 +42,47 @@ describe("composeServices", () => {
 `);
 
         expect(services).toEqual([
-            { name: "web", image: "nginx", dependsOn: ["api"], volumes: [], binds: [] },
-            { name: "api", image: undefined, dependsOn: ["db"], volumes: [], binds: ["./config"] },
+            {
+                name: "web",
+                image: "nginx",
+                dependsOn: ["api"],
+                volumes: [],
+                binds: [],
+                replicas: 1,
+            },
+            {
+                name: "api",
+                image: undefined,
+                dependsOn: ["db"],
+                volumes: [],
+                binds: ["./config"],
+                replicas: 1,
+            },
             {
                 name: "db",
                 image: "postgres:18",
                 dependsOn: [],
                 volumes: ["pg-data", "wal"],
                 binds: ["/srv"],
+                replicas: 1,
             },
         ]);
+    });
+
+    it("reads deploy.replicas, counting an unreadable value as one", () => {
+        const services = composeServices(`services:
+  web:
+    deploy:
+      replicas: 3
+  api:
+    deploy:
+      replicas: "2"
+  worker:
+    deploy:
+      replicas: lots
+`);
+
+        expect(services.map((service) => service.replicas)).toEqual([3, 2, 1]);
     });
 });
 
@@ -493,6 +525,22 @@ spec:
         - name: main
           image: postgres:18
 `;
+
+    it("reads replicas, counting null or none as one without dropping the workload", () => {
+        const spec = manifests
+            .replace(
+                "  selector:\n    matchLabels: { app: web }",
+                "  replicas: 3\n  selector:\n    matchLabels: { app: web }",
+            )
+            .replace("  serviceName: db", "  serviceName: db\n  replicas: null");
+
+        expect(
+            manifestServices(spec, "ns").map(({ name, replicas }) => ({ name, replicas })),
+        ).toEqual([
+            { name: "web", replicas: 3 },
+            { name: "db", replicas: 1 },
+        ]);
+    });
 
     it("draws workloads with their image, routed hostnames and Service DNS once deployed", () => {
         const input: GraphResourceInput = {

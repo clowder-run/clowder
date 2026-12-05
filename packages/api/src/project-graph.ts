@@ -51,6 +51,22 @@ const serviceSchema = v.nullish(
             [],
         ),
         volumes: v.optional(v.array(volumeSchema), []),
+        // Interpolated replicas come back as strings; anything unreadable counts as one.
+        deploy: v.nullish(
+            v.object({
+                replicas: v.fallback(
+                    v.optional(
+                        v.pipe(
+                            v.union([v.number(), v.pipe(v.string(), v.transform(Number))]),
+                            v.integer(),
+                            v.minValue(0),
+                        ),
+                        1,
+                    ),
+                    1,
+                ),
+            }),
+        ),
     }),
 );
 
@@ -83,6 +99,8 @@ export type GraphService = {
     /** Host paths bind-mounted into the service, like `/mnt/storage`. */
     binds: string[];
     configs: string[];
+    /** Compose `deploy.replicas` or a workload's `spec.replicas`; 1 when unset. */
+    replicas: number;
 };
 
 export type GraphResourceInput = {
@@ -147,6 +165,7 @@ export function composeServices(compose: string) {
         // One entry per volume or host path, even when a service mounts it at several paths.
         volumes: mountSources(service?.volumes, "volume"),
         binds: mountSources(service?.volumes, "bind"),
+        replicas: service?.deploy?.replicas ?? 1,
     }));
 }
 
@@ -500,6 +519,7 @@ export function volumeGraph(volume: string, sandbox: { slug: string; image: stri
                 volumes: [volume],
                 binds: [],
                 configs: [],
+                replicas: 1,
             },
         ] satisfies GraphService[],
         volumes: [

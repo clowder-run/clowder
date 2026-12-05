@@ -5,6 +5,7 @@
     import Box from "phosphor-svelte/lib/CubeIcon";
     import ChartLine from "phosphor-svelte/lib/ChartLineIcon";
     import Folder from "phosphor-svelte/lib/FolderIcon";
+    import Stack from "phosphor-svelte/lib/StackIcon";
     import FileCog from "$lib/components/shared/file-gear-icon.svelte";
     import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
     import type { Node, NodeProps } from "@xyflow/svelte";
@@ -264,6 +265,8 @@
                         actions.selectTab(id, "metrics");
                     else if (kind === "bind")
                         actions.selectTab(id, "compose");
+                    else if (kind === "replicas")
+                        actions.selectTab(id, "deployments");
                     else actions.selectVolume(resource.id, name);
                 }}
             >
@@ -279,6 +282,8 @@
                         />
                     {:else if kind === "bind"}
                         <Folder class="size-4" aria-hidden="true" />
+                    {:else if kind === "replicas"}
+                        <Stack class="size-4" aria-hidden="true" />
                     {:else}
                         <HardDrive
                             class="size-4"

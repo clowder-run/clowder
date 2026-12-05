@@ -55,7 +55,7 @@ export const [getCanvasActions, setCanvasActions] = createContext<{
     disconnectVolume: (nodeId: string) => void;
     isVolumeMounted: (nodeId: string) => boolean;
     /** Opens a card on one tab: Metrics from an exporter's tray, Compose from a bind mount's. */
-    selectTab: (nodeId: string, tab: "metrics" | "compose") => void;
+    selectTab: (nodeId: string, tab: "metrics" | "compose" | "deployments") => void;
     /** Opens a config's pane, from its tray or its own card. */
     selectConfig: (resourceId: string, config: string) => void;
     /** Asks to delete a config; the canvas confirms it first. */

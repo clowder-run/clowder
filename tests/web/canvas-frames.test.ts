@@ -194,6 +194,7 @@ describe("buildCanvas", () => {
         isNew: false,
         domains: [],
         internalHostname: null,
+        replicas: 1,
     });
 
     // SAFETY: the layout only reads `id`, `name`, `projectId`, `icon`, `engine` and `groupId` of a resource.
@@ -484,6 +485,7 @@ describe("exporter trays and edges", () => {
         isNew: false,
         domains: [],
         internalHostname: null,
+        replicas: 1,
     });
 
     // SAFETY: the layout only reads `id`, `name`, `projectId`, `icon`, `engine` and `groupId` of a resource.
@@ -501,6 +503,14 @@ describe("exporter trays and edges", () => {
             configs: [],
             services,
         }) as never;
+
+    it("puts a replicas tray first, only past one replica", () => {
+        expect(cardTrays({ ...service("web"), volumes: ["data"], replicas: 6 })).toEqual([
+            { kind: "replicas", name: "6 replicas" },
+            { kind: "volume", name: "data" },
+        ]);
+        expect(cardTrays(service("web"))).toEqual([]);
+    });
 
     it("shows one tray for exporters sharing a name", () => {
         expect(cardTrays({ ...service("db"), exporters: ["metrics", "metrics"] })).toEqual([
