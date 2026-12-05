@@ -204,27 +204,31 @@ export async function setKubernetesClusterCheck(
     checked: Record<KubernetesCapability, boolean>,
     failed: KubernetesCapability[],
 ) {
-    const [stored] = await db
-        .select({ capabilities: kubernetesClusters.capabilities })
-        .from(kubernetesClusters)
-        .where(eq(kubernetesClusters.clusterId, clusterId));
+    // Locked, so a check that overlaps this one can't save between the read and the write.
+    await db.transaction(async (tx) => {
+        const [stored] = await tx
+            .select({ capabilities: kubernetesClusters.capabilities })
+            .from(kubernetesClusters)
+            .where(eq(kubernetesClusters.clusterId, clusterId))
+            .for("update");
 
-    // A capability whose probe failed keeps what the last check stored.
-    const capabilities = { ...checked };
+        // A capability whose probe failed keeps what the last check stored.
+        const capabilities = { ...checked };
 
-    for (const capability of failed)
-        capabilities[capability] = stored?.capabilities?.[capability] ?? false;
+        for (const capability of failed)
+            capabilities[capability] = stored?.capabilities?.[capability] ?? false;
 
-    await db
-        .update(kubernetesClusters)
-        .set({ distribution, capabilities })
-        .where(
-            and(
-                eq(kubernetesClusters.clusterId, clusterId),
-                or(
-                    sql`${kubernetesClusters.distribution} is distinct from ${distribution}`,
-                    sql`${kubernetesClusters.capabilities} is distinct from ${JSON.stringify(capabilities)}::jsonb`,
+        await tx
+            .update(kubernetesClusters)
+            .set({ distribution, capabilities })
+            .where(
+                and(
+                    eq(kubernetesClusters.clusterId, clusterId),
+                    or(
+                        sql`${kubernetesClusters.distribution} is distinct from ${distribution}`,
+                        sql`${kubernetesClusters.capabilities} is distinct from ${JSON.stringify(capabilities)}::jsonb`,
+                    ),
                 ),
-            ),
-        );
+            );
+    });
 }

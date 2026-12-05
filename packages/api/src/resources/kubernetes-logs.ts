@@ -148,7 +148,8 @@ export async function* kubernetesLogEvents(
                 push({ type: "status", serviceId: service.id, state: "connected" });
     };
 
-    // Each run of a container: a restarted one is read again, from the pod's start.
+    // Containers being read, by pod UID and name: one reader each, whichever run it serves, since
+    // the log API always serves the current run.
     const following = new Set<string>();
 
     // Runs whose stream ended, and each container's last line, so a dropped stream picks up there.
@@ -164,6 +165,9 @@ export async function* kubernetesLogEvents(
     ) => {
         const key = `${pod.metadata.uid}/${container}`;
         const since = lastRead.get(key);
+
+        // A reopened run clears its error once lines flow again, not before the request answers.
+        let recovering = ended.has(run);
 
         try {
             for await (const line of podLogLines(client, namespace, pod.metadata.name, {
@@ -182,6 +186,11 @@ export async function* kubernetesLogEvents(
                 if (since && logInstant(timestamp) <= logInstant(since)) continue;
 
                 lastRead.set(key, timestamp);
+
+                if (recovering) {
+                    recovering = false;
+                    push({ type: "status", serviceId: service, state: "connected" });
+                }
 
                 const log: ResourceLog = {
                     timestamp,
@@ -208,7 +217,7 @@ export async function* kubernetesLogEvents(
                 });
         } finally {
             if (!signal.aborted) {
-                following.delete(run);
+                following.delete(key);
                 ended.add(run);
 
                 // The next pod event or re-list may be an hour away, so look again after a backoff.
@@ -228,18 +237,20 @@ export async function* kubernetesLogEvents(
             for (const pod of service.pods.filter(started))
                 for (const { name } of pod.spec.containers) {
                     const status = pod.status.containerStatuses.find((item) => item.name === name);
-                    const run = `${pod.metadata.uid}/${name}/${status?.restartCount ?? 0}`;
+                    const key = `${pod.metadata.uid}/${name}`;
+                    const run = `${key}/${status?.restartCount ?? 0}`;
 
-                    if (following.has(run)) continue;
+                    if (following.has(key)) continue;
 
                     // An ended run reopens while its container runs: the API server or a proxy dropped it.
                     if (ended.has(run) && status?.state.running === undefined) continue;
 
-                    following.add(run);
-                    void readContainer(pod, service.name, name, run, tail);
-
                     // Clears an error a crashed run left on the service.
-                    if (!tail) push({ type: "status", serviceId: service.id, state: "connected" });
+                    if (!tail && !ended.has(run))
+                        push({ type: "status", serviceId: service.id, state: "connected" });
+
+                    following.add(key);
+                    void readContainer(pod, service.name, name, run, tail);
                 }
         }
     };
