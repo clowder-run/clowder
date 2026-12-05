@@ -559,6 +559,18 @@ spec:
             pathType: Prefix
             backend: { service: { name: web-svc, port: { number: 80 } } }
     - host: other.example.com
+    - host: api.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend: { service: { name: web-svc, port: { number: 80 } } }
+    - host: api.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: web-svc, port: { number: 80 } } }
 `;
 
         const spec = manifests
@@ -571,7 +583,7 @@ spec:
         expect(
             manifestServices(spec, "ns").map(({ name, domains }) => ({ name, domains })),
         ).toEqual([
-            { name: "web", domains: ["shop.example.com"] },
+            { name: "web", domains: ["shop.example.com", "api.example.com"] },
             { name: "db", domains: ["other.example.com"] },
         ]);
     });

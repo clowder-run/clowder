@@ -105,11 +105,17 @@ export function manifestServices(spec: string, namespace: string) {
 
         const { defaultBackend, rules = [] } = parsed.output.spec ?? {};
 
+        // A host can have several rules; any one with a catch-all keeps it from the default backend.
+        const caught = new Set(
+            rules.flatMap((rule) =>
+                rule.http?.paths.some(({ path, pathType }) => path === "/" && pathType === "Prefix")
+                    ? [rule.host]
+                    : [],
+            ),
+        );
+
         const hosts = rules.flatMap((rule) =>
-            rule.host &&
-            !rule.http?.paths.some(({ path, pathType }) => path === "/" && pathType === "Prefix")
-                ? [rule.host]
-                : [],
+            rule.host && !caught.has(rule.host) ? [rule.host] : [],
         );
 
         const fallback = defaultBackend?.service
