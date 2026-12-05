@@ -542,6 +542,40 @@ spec:
         ]);
     });
 
+    it("reads an Ingress's hosts as the domains of the workloads its Services select", () => {
+        const ingress = `
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+spec:
+  defaultBackend: { service: { name: db, port: { number: 5432 } } }
+  rules:
+    - host: shop.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: web-svc, port: { number: 80 } } }
+    - host: other.example.com
+`;
+
+        const spec = manifests
+            .replace(/---\napiVersion: gateway[\s\S]*?---\n/u, "---\n")
+            .concat(
+                ingress,
+                "---\napiVersion: v1\nkind: Service\nmetadata:\n  name: db\nspec:\n  selector: { app: db }\n",
+            );
+
+        expect(
+            manifestServices(spec, "ns").map(({ name, domains }) => ({ name, domains })),
+        ).toEqual([
+            { name: "web", domains: ["shop.example.com"] },
+            { name: "db", domains: ["shop.example.com", "other.example.com"] },
+        ]);
+    });
+
     it("draws workloads with their image, routed hostnames and Service DNS once deployed", () => {
         const input: GraphResourceInput = {
             id: api,
