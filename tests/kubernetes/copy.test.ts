@@ -290,7 +290,7 @@ subjects: []
         );
     });
 
-    it("renames affinity and spreading selectors with the pods, but never a claim's volume selector", () => {
+    it("renames affinity and spreading selectors in its namespace with the pods, never a claim's", () => {
         const spec = `apiVersion: apps/v1
 kind: StatefulSet
 metadata: { name: pg }
@@ -298,12 +298,15 @@ spec:
   serviceName: pg
   selector: { matchLabels: { app: pg } }
   template:
-    metadata: { labels: { app: pg } }
+    metadata: { labels: { app: pg, group: database } }
     spec:
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
-            - { topologyKey: kubernetes.io/hostname, labelSelector: { matchLabels: { app: pg } } }
+            - { topologyKey: kubernetes.io/hostname, labelSelector: { matchLabels: { group: database } } }
+            - topologyKey: kubernetes.io/hostname
+              namespaces: [shared]
+              labelSelector: { matchLabels: { app: pg } }
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: zone
@@ -324,11 +327,13 @@ spec:
         expect(statefulSet).toMatchObject({
             spec: {
                 template: {
+                    metadata: { labels: { app: "cp-pg", group: "cp-database" } },
                     spec: {
                         affinity: {
                             podAntiAffinity: {
                                 requiredDuringSchedulingIgnoredDuringExecution: [
-                                    { labelSelector: { matchLabels: { app: "cp-pg" } } },
+                                    { labelSelector: { matchLabels: { group: "cp-database" } } },
+                                    { labelSelector: { matchLabels: { app: "pg" } } },
                                 ],
                             },
                         },

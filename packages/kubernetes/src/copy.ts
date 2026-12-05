@@ -58,26 +58,19 @@ const MAX_NAME = new Map([
     ["CronJob", 52],
 ]);
 
-/** Where a pod spec picks other pods by label: (anti-)affinity terms and spreading. */
-const POD_LABEL_SELECTORS = [
+/** Where a pod spec picks other pods by `labelSelector`: (anti-)affinity terms and spreading. */
+const POD_SELECTOR_TERMS = [
     ...["podAffinity", "podAntiAffinity"].flatMap((affinity) => [
-        [
-            "affinity",
-            affinity,
-            "requiredDuringSchedulingIgnoredDuringExecution",
-            "*",
-            "labelSelector",
-        ],
+        ["affinity", affinity, "requiredDuringSchedulingIgnoredDuringExecution", "*"],
         [
             "affinity",
             affinity,
             "preferredDuringSchedulingIgnoredDuringExecution",
             "*",
             "podAffinityTerm",
-            "labelSelector",
         ],
     ]),
-    ["topologySpreadConstraints", "*", "labelSelector"],
+    ["topologySpreadConstraints", "*"],
 ];
 
 const MAX_LABEL = 63;
@@ -215,12 +208,22 @@ export function renameObjects(spec: string, prefix: string, namespace: string) {
 
     const selected = [...labelPairs(selectors), ...expressionPairs(expressions)];
 
-    // Renamed along with the pairs they share, so a copy spreads its own pods, not the original's.
+    // Terms that pick pods in this namespace only: another namespace's pods keep their labels.
+    const local = (term: Node) =>
+        isMap(term) &&
+        !term.has("namespaceSelector") &&
+        nodesAt(term, ["namespaces", "*"]).every(
+            (entry) => isScalar(entry) && entry.value === namespace,
+        );
+
+    // Scheduling labels tie too, so a copy spreads its own pods, not the original's.
     const scheduling = documents.flatMap(({ kind, document }) => {
         const pod = podSpecPath(kind);
 
         const labelSelectors = pod.length
-            ? POD_LABEL_SELECTORS.flatMap((path) => nodesAt(document.contents, [...pod, ...path]))
+            ? POD_SELECTOR_TERMS.flatMap((path) =>
+                  nodesAt(document.contents, [...pod, ...path]),
+              ).flatMap((term) => (local(term) ? nodesAt(term, ["labelSelector"]) : []))
             : [];
 
         return [
@@ -234,7 +237,9 @@ export function renameObjects(spec: string, prefix: string, namespace: string) {
     const templated = new Set(labelPairs(templates).map(({ id }) => id));
 
     // A pair counts once a selector picks a copied pod template with it.
-    const tied = new Set(selected.flatMap(({ id }) => (templated.has(id) ? [id] : [])));
+    const tied = new Set(
+        [...selected, ...scheduling].flatMap(({ id }) => (templated.has(id) ? [id] : [])),
+    );
 
     for (const { id, value } of [...labelPairs(templates), ...selected, ...scheduling])
         if (tied.has(id)) {
