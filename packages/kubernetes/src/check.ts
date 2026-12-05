@@ -2,6 +2,7 @@ import * as v from "valibot";
 import type { KubernetesCapability, KubernetesDistribution } from "@clowder/db/schema/index";
 import { storageClasses } from "./claims";
 import { KubernetesApiError, type KubernetesClient } from "./client";
+import { ingressClasses } from "./ingresses";
 
 // The kinds `service-account.yaml` lets Clowder deploy, by API group.
 const MANAGED_KINDS = [
@@ -59,6 +60,8 @@ const OPTIONAL_ACCESS: Record<KubernetesCapability, Access[]> = {
         { verb: "list", group: "gateway.networking.k8s.io", resource: "gateways" },
         { verb: "get", group: "", resource: "namespaces" },
     ],
+    // Listing them, so Ingresses name a class the cluster has.
+    ingress: [{ verb: "list", group: "networking.k8s.io", resource: "ingressclasses" }],
     // Reading the monitoring database: a Role in clowder-system, so it reaches nothing else.
     observability: [
         {
@@ -76,6 +79,7 @@ const PREREQUISITES: Record<KubernetesCapability, string | null> = {
     exec: null,
     volumes: "a default StorageClass",
     gateways: "the Gateway API",
+    ingress: "an Ingress controller with an IngressClass",
     observability: "Clowder's monitoring components running in clowder-system",
 };
 
@@ -211,11 +215,12 @@ export async function checkCluster(
         return accesses.flatMap((access, index) => (results[index] ? [] : [accessName(access)]));
     };
 
-    const [missing, exec, volumes, gateways, observability] = await Promise.all([
+    const [missing, exec, volumes, gateways, ingress, observability] = await Promise.all([
         lacking(REQUIRED_ACCESS),
         lacking(OPTIONAL_ACCESS.exec),
         lacking(OPTIONAL_ACCESS.volumes),
         lacking(OPTIONAL_ACCESS.gateways),
+        lacking(OPTIONAL_ACCESS.ingress),
         lacking(OPTIONAL_ACCESS.observability),
     ]);
 
@@ -237,6 +242,13 @@ export async function checkCluster(
                 () => exists(client, "/apis/gateway.networking.k8s.io/v1", signal),
                 signal,
             )),
+        ingress:
+            ingress.length === 0 &&
+            (await probe(
+                "ingress",
+                async () => (await ingressClasses(client, signal)).length > 0,
+                signal,
+            )),
         observability:
             observability.length === 0 &&
             (await probe("observability", () => collecting(client, signal), signal)),
@@ -247,6 +259,6 @@ export async function checkCluster(
         distribution: kubernetesDistribution(gitVersion),
         missing,
         capabilities,
-        missingOptional: [...exec, ...volumes, ...gateways, ...observability],
+        missingOptional: [...exec, ...volumes, ...gateways, ...ingress, ...observability],
     };
 }

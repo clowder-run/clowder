@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import { kubernetesClusters, projects } from "@clowder/db/schema/index";
+import { kubernetesClusters, projects, type KubernetesCapability } from "@clowder/db/schema/index";
 import { missingCapabilityMessage } from "@clowder/kubernetes/check";
 import { KubernetesApiError } from "@clowder/kubernetes/client";
 import {
@@ -8,6 +8,7 @@ import {
     namespaceLabels,
     resourceRoutes,
 } from "@clowder/kubernetes/gateways";
+import { ingressClasses, resourceIngresses } from "@clowder/kubernetes/ingresses";
 import { projectNamespace } from "@clowder/kubernetes/manifests";
 import { and, eq } from "drizzle-orm";
 import * as v from "valibot";
@@ -31,16 +32,19 @@ function kubernetesOnly(target: ClusterTarget) {
     return target;
 }
 
-function unreachable(error: Error): never {
-    // A token from before the gateways rule, on a cluster whose stored capabilities predate it.
-    if (error instanceof KubernetesApiError && error.status === 403)
-        throw new ORPCError("PRECONDITION_FAILED", {
-            message: missingCapabilityMessage("gateways"),
-        });
+/** Maps a failed request to an API error; a 403 means the token lacks `capability`'s rule. */
+function unreachable(capability: KubernetesCapability) {
+    return (error: Error): never => {
+        // A token from before the rule, on a cluster whose stored capabilities predate it.
+        if (error instanceof KubernetesApiError && error.status === 403)
+            throw new ORPCError("PRECONDITION_FAILED", {
+                message: missingCapabilityMessage(capability),
+            });
 
-    throw new ORPCError("BAD_GATEWAY", {
-        message: `Could not reach the Kubernetes cluster: ${error.message}`,
-    });
+        throw new ORPCError("BAD_GATEWAY", {
+            message: `Could not reach the Kubernetes cluster: ${error.message}`,
+        });
+    };
 }
 
 export const gatewaysRouter = {
@@ -77,7 +81,7 @@ export const gatewaysRouter = {
 
             const namespace = input.projectId ? projectNamespace(input.projectId) : null;
 
-            const gateways = await listGateways(kubernetes, signal).catch(unreachable);
+            const gateways = await listGateways(kubernetes, signal).catch(unreachable("gateways"));
 
             // Only a `Selector` listener reads the namespace's labels.
             const selects = gateways.some((gateway) =>
@@ -88,7 +92,9 @@ export const gatewaysRouter = {
 
             const labels: Record<string, string> =
                 namespace && selects
-                    ? await namespaceLabels(kubernetes, namespace, signal).catch(unreachable)
+                    ? await namespaceLabels(kubernetes, namespace, signal).catch(
+                          unreachable("gateways"),
+                      )
                     : {};
 
             return {
@@ -138,17 +144,35 @@ export const gatewaysRouter = {
                 .where(eq(kubernetesClusters.clusterId, input.clusterId));
         }),
 
-    /** What the Gateways' controllers report on the HTTPRoutes a resource deployed. */
+    /** The cluster's IngressClasses, for Ingresses when no Gateway takes a project's routes. */
+    listIngressClasses: organizationProcedure
+        .input(v.object({ clusterId: id }))
+        .use(clusterMiddleware)
+        .handler(({ context: { target }, signal }) => {
+            const { kubernetes, capabilities } = kubernetesOnly(target);
+
+            capabilityMissing(capabilities, "ingress");
+
+            return ingressClasses(kubernetes, signal).catch(unreachable("ingress"));
+        }),
+
+    /**
+     * What the Gateways' controllers report on the HTTPRoutes a resource deployed, and the hosts
+     * and published address of its Ingresses.
+     */
     getRouteStatus: organizationProcedure
         .input(v.object({ clusterId: id, projectId: id, resourceId: id }))
         .use(clusterMiddleware)
         .use(resourceReadMiddleware)
-        .handler(({ context: { resource, target }, signal }) =>
-            resourceRoutes(
-                kubernetesOnly(target).kubernetes,
-                projectNamespace(resource.projectId),
-                resource.id,
-                signal,
-            ).catch(unreachable),
-        ),
+        .handler(async ({ context: { resource, target }, signal }) => {
+            const { kubernetes } = kubernetesOnly(target);
+            const namespace = projectNamespace(resource.projectId);
+
+            const [routes, ingresses] = await Promise.all([
+                resourceRoutes(kubernetes, namespace, resource.id, signal),
+                resourceIngresses(kubernetes, namespace, resource.id, signal),
+            ]).catch(unreachable("gateways"));
+
+            return { routes, ingresses };
+        }),
 };

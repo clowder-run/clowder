@@ -30,6 +30,7 @@ describe("imageManifests", () => {
 
     it("routes a hostname through the given Gateway to the Service", () => {
         const text = imageManifests("traefik/whoami", "whoami", 80, {
+            kind: "HTTPRoute",
             hostname: "whoami.example.com",
             gateway: "gateways/public",
         });
@@ -45,5 +46,25 @@ describe("imageManifests", () => {
             hostnames: ["whoami.example.com"],
             rules: [{ backendRefs: [{ name: "whoami", port: 80 }] }],
         });
+    });
+
+    it("routes a hostname through an Ingress of the given class to the Service", () => {
+        const text = imageManifests("traefik/whoami", "whoami", 80, {
+            kind: "Ingress",
+            hostname: "whoami.example.com",
+            ingressClass: "traefik",
+        });
+
+        expect(kinds(text)).toEqual(["Deployment", "Service", "Ingress"]);
+
+        const ingress = parseAllDocuments(text)[2]?.toJS();
+
+        expect(ingress.spec.ingressClassName).toBe("traefik");
+        expect(ingress.spec.rules[0].host).toBe("whoami.example.com");
+        expect(ingress.spec.rules[0].http.paths[0].backend).toEqual({
+            service: { name: "whoami", port: { number: 80 } },
+        });
+        // HTTPS stays with the controller's default certificate.
+        expect(ingress.spec.tls).toBeUndefined();
     });
 });

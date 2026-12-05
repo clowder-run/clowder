@@ -6,12 +6,14 @@ import {
     storageBytes,
 } from "../../packages/kubernetes/src/documents";
 import {
+    addIngress,
     addManifestVolume,
     addRoute,
     preferredServicePort,
     workloadServicePorts,
     manifestEnvironment,
     manifestRoutes,
+    newRouteKind,
     removeManifestClaim,
     removeManifestMount,
     setClaimSize,
@@ -117,10 +119,13 @@ spec:
 describe("manifest routes", () => {
     it("reads and replaces hostnames", () => {
         expect(manifestRoutes(spec, "clowder-p")).toEqual([
-            { name: "web", hostnames: ["a.example.com"], gateways: [] },
+            { kind: "HTTPRoute", name: "web", hostnames: ["a.example.com"], gateways: [] },
         ]);
 
-        const next = setRouteHostnames(spec, "web", ["a.example.com", "b.example.com"]);
+        const next = setRouteHostnames(spec, "HTTPRoute", "web", [
+            "a.example.com",
+            "b.example.com",
+        ]);
 
         expect(manifestRoutes(next, "clowder-p")[0]?.hostnames).toEqual([
             "a.example.com",
@@ -144,7 +149,7 @@ spec:
     });
 
     it("refuses to leave a route answering every hostname", () => {
-        expect(() => setRouteHostnames(spec, "web", [])).toThrow("every hostname");
+        expect(() => setRouteHostnames(spec, "HTTPRoute", "web", [])).toThrow("every hostname");
     });
 });
 
@@ -201,7 +206,12 @@ spec:
             },
         });
         expect(manifestRoutes(next, "clowder-p")).toEqual([
-            { name: "app", hostnames: ["app.example.com"], gateways: ["gateways/public"] },
+            {
+                kind: "HTTPRoute",
+                name: "app",
+                hostnames: ["app.example.com"],
+                gateways: ["gateways/public"],
+            },
         ]);
         expect(() =>
             addRoute(manifests, "Deployment", "app", "a.example.com", "g/public", "other", 9000),
@@ -270,6 +280,163 @@ spec:
         expect(() =>
             addRoute(taken, "Deployment", "app", "b.example.com", "g/public", "app-svc", 80),
         ).toThrow("already exists");
+    });
+
+    it("adds an Ingress of the class to the Service port it is given", () => {
+        const manifests = `${app}---\n${other}---\n${service}`;
+
+        const next = addIngress(
+            manifests,
+            "Deployment",
+            "app",
+            "app.example.com",
+            "traefik",
+            "app-svc",
+            80,
+        );
+
+        expect(next.startsWith(manifests)).toBe(true);
+        expect(parseAllDocuments(next).at(-1)?.toJS()).toEqual({
+            apiVersion: "networking.k8s.io/v1",
+            kind: "Ingress",
+            metadata: { name: "app" },
+            spec: {
+                ingressClassName: "traefik",
+                rules: [
+                    {
+                        host: "app.example.com",
+                        http: {
+                            paths: [
+                                {
+                                    path: "/",
+                                    pathType: "Prefix",
+                                    backend: { service: { name: "app-svc", port: { number: 80 } } },
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+        });
+        expect(manifestRoutes(next, "clowder-p")).toEqual([
+            { kind: "Ingress", name: "app", hostnames: ["app.example.com"], gateways: [] },
+        ]);
+        expect(() =>
+            addIngress(manifests, "Deployment", "app", "a.example.com", "traefik", "app-svc", 81),
+        ).toThrow("has no port 81");
+        expect(() =>
+            addIngress(`${app}---\n${other}`, "Deployment", "app", "a.example.com", "t", "x", 80),
+        ).toThrow("Manifests tab");
+
+        // An HTTPRoute named after the workload doesn't take the Ingress's name, and vice versa.
+        const taken = `${manifests}---\n${route.replace("name: web", "name: app")}`;
+
+        expect(() =>
+            addIngress(next, "Deployment", "app", "b.example.com", "traefik", "app-svc", 80),
+        ).toThrow("Ingress app already exists");
+        expect(
+            addIngress(taken, "Deployment", "app", "b.example.com", "traefik", "app-svc", 80),
+        ).toContain("kind: Ingress");
+    });
+
+    it("adds and removes an Ingress's hosts, copying its paths", () => {
+        const ingress = `apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: web}
+spec:
+  rules:
+    - host: a.example.com
+      http:
+        paths: [{path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 80}}}}]
+    - http:
+        paths: [{path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 80}}}}]
+`;
+
+        const added = setRouteHostnames(ingress, "Ingress", "web", [
+            "a.example.com",
+            "b.example.com",
+        ]);
+
+        const rules = parseAllDocuments(added)[0]?.toJS().spec.rules;
+
+        expect(rules.map((rule: { host?: string }) => rule.host)).toEqual([
+            "a.example.com",
+            undefined,
+            "b.example.com",
+        ]);
+        expect(rules[2].http).toEqual(rules[0].http);
+
+        // The rule without a host isn't a domain, so it stays.
+        const removed = setRouteHostnames(added, "Ingress", "web", ["b.example.com"]);
+
+        expect(manifestRoutes(removed, "clowder-p")[0]?.hostnames).toEqual(["b.example.com"]);
+        expect(parseAllDocuments(removed)[0]?.toJS().spec.rules).toHaveLength(2);
+        expect(() => setRouteHostnames(removed, "Ingress", "web", [])).toThrow("needs a host");
+    });
+
+    it("keeps paths another rule aliases when their host is removed", () => {
+        const shared = `apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: web}
+spec:
+  rules:
+    - host: a.example.com
+      http: &paths
+        paths: [{path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 80}}}}]
+    - host: b.example.com
+      http: *paths
+`;
+
+        const removed = setRouteHostnames(shared, "Ingress", "web", ["b.example.com"]);
+        const rules = parseAllDocuments(removed)[0]?.toJS().spec.rules;
+
+        expect(rules).toEqual([
+            {
+                host: "b.example.com",
+                http: {
+                    paths: [
+                        {
+                            path: "/",
+                            pathType: "Prefix",
+                            backend: { service: { name: "web", port: { number: 80 } } },
+                        },
+                    ],
+                },
+            },
+        ]);
+    });
+
+    it("gives an Ingress with only a default backend its first host", () => {
+        const fallback = `apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: web}
+spec:
+  defaultBackend: {service: {name: web, port: {number: 80}}}
+`;
+
+        const added = setRouteHostnames(fallback, "Ingress", "web", ["a.example.com"]);
+
+        expect(parseAllDocuments(added)[0]?.toJS().spec.rules).toEqual([
+            {
+                host: "a.example.com",
+                http: {
+                    paths: [
+                        {
+                            path: "/",
+                            pathType: "Prefix",
+                            backend: { service: { name: "web", port: { number: 80 } } },
+                        },
+                    ],
+                },
+            },
+        ]);
+        expect(manifestRoutes(added, "clowder-p")[0]?.hostnames).toEqual(["a.example.com"]);
+    });
+
+    it("routes through a Gateway when one takes the project's routes, else an Ingress", () => {
+        expect(newRouteKind(1, 1)).toBe("HTTPRoute");
+        expect(newRouteKind(0, 1)).toBe("Ingress");
+        expect(newRouteKind(0, 0)).toBeNull();
     });
 });
 

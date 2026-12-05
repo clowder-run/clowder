@@ -21,8 +21,8 @@
     import { Input } from "$lib/components/ui/input";
     import { Label } from "$lib/components/ui/label";
     import { createMutation } from "@tanstack/svelte-query";
-    import { getCanvasCluster } from "../context";
-    import GatewaySelect from "../gateway-select.svelte";
+    import type { RouteKind } from "../panel/manifest-edits";
+    import RouteTargetSelect from "../route-target-select.svelte";
     import { imageManifests, imageObjectName } from "./docker-image";
 
     let {
@@ -45,9 +45,10 @@
 
     let hostname = $state("");
 
-    let gateway = $state("");
+    let routeKind = $state<RouteKind | null>(null);
 
-    const cluster = getCanvasCluster();
+    // The Gateway or the IngressClass, by `routeKind`.
+    let routeTarget = $state("");
 
     const portNumber = $derived(port.trim() ? Number(port) : null);
 
@@ -58,7 +59,7 @@
                 portNumber <= 65_535),
     );
 
-    // A hostname needs a Service to route to and a Gateway to attach to.
+    // A hostname needs a Service to route to and a Gateway or an IngressClass.
     const routed = $derived(Boolean(hostname.trim()));
 
     const createState = createMutation(() =>
@@ -72,7 +73,10 @@
     const canSubmit = $derived(
         /^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/u.test(name) &&
             validPort &&
-            (!routed || (portNumber !== null && Boolean(gateway))) &&
+            (!routed ||
+                (portNumber !== null &&
+                    routeKind !== null &&
+                    Boolean(routeTarget))) &&
             !createState.isPending,
     );
 
@@ -90,8 +94,18 @@
                 image,
                 name,
                 portNumber,
-                routed
-                    ? { hostname: hostname.trim(), gateway }
+                routed && routeKind
+                    ? routeKind === "HTTPRoute"
+                        ? {
+                              kind: routeKind,
+                              hostname: hostname.trim(),
+                              gateway: routeTarget,
+                          }
+                        : {
+                              kind: routeKind,
+                              hostname: hostname.trim(),
+                              ingressClass: routeTarget,
+                          }
                     : null,
             ),
         });
@@ -171,26 +185,18 @@
                     <FieldDescription
                         id="kubernetes-image-hostname-hint"
                     >
-                        Adds an HTTPRoute through one of the cluster's
-                        Gateways.
+                        Routes it to the Service through one of the
+                        cluster's Gateways or its Ingress controller.
                     </FieldDescription>
                 </Field>
                 {#if routed}
-                    <Field>
-                        <Label
-                            for="kubernetes-image-gateway"
-                            required
-                        >
-                            Gateway
-                        </Label>
-                        <GatewaySelect
-                            id="kubernetes-image-gateway"
-                            clusterId={cluster.id}
-                            {projectId}
-                            hostname={hostname.trim()}
-                            bind:value={gateway}
-                        />
-                    </Field>
+                    <RouteTargetSelect
+                        id="kubernetes-image-route-target"
+                        {projectId}
+                        hostname={hostname.trim()}
+                        bind:kind={routeKind}
+                        bind:value={routeTarget}
+                    />
                 {/if}
             </form>
         </DialogPanel>

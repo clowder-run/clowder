@@ -186,6 +186,7 @@ describe("cluster check", () => {
             exec: true,
             volumes: true,
             gateways: false,
+            ingress: false,
             observability: false,
         });
     });
@@ -203,7 +204,7 @@ describe("cluster check", () => {
         role.metadata.name = "clowder-before-capabilities";
         role.rules = role.rules.filter(
             (rule: { resources: string[] }) =>
-                !["pods/exec", "storageclasses", "gateways"].some((resource) =>
+                !["pods/exec", "storageclasses", "gateways", "ingressclasses"].some((resource) =>
                     rule.resources.includes(resource),
                 ),
         );
@@ -231,6 +232,7 @@ describe("cluster check", () => {
             "list storage.k8s.io/storageclasses",
             "get gateway.networking.k8s.io/gateways",
             "list gateway.networking.k8s.io/gateways",
+            "list networking.k8s.io/ingressclasses",
             "create services/proxy",
         ]);
         expect(check.capabilities).toMatchObject({ exec: false, volumes: false });
@@ -273,7 +275,13 @@ describe("cluster check", () => {
 
     it("turns off a feature, not the whole check, when its probe fails", async () => {
         const client = kubernetesClient(credentials);
-        const probes = ["/apis/storage.k8s.io/", "/apis/gateway.networking.k8s.io/", "/alloy"];
+
+        const probes = [
+            "/apis/storage.k8s.io/",
+            "/apis/gateway.networking.k8s.io/",
+            "/ingressclasses",
+            "/alloy",
+        ];
 
         const broken = (path: string) =>
             probes.some((probe) => path.includes(probe))
@@ -292,6 +300,7 @@ describe("cluster check", () => {
             exec: true,
             volumes: false,
             gateways: false,
+            ingress: false,
             observability: false,
         });
     });
@@ -847,7 +856,13 @@ describe("Kubernetes clusters in the API", () => {
         expect(cluster).toMatchObject({
             kind: "kubernetes",
             distribution: "k3s",
-            capabilities: { exec: true, volumes: true, gateways: false, observability: false },
+            capabilities: {
+                exec: true,
+                volumes: true,
+                gateways: false,
+                ingress: false,
+                observability: false,
+            },
         });
 
         // Clusters added before capabilities were checked fill them in on their next health check.
@@ -2166,14 +2181,115 @@ spec:
         expect(logs.map((log) => log.text)).toContain(
             "Warning: HTTPRoute/web has backends that don't resolve on gateways/public: Service missing not found",
         );
-        expect(await call(clusterRouter.getRouteStatus, scope, { context })).toEqual([
+        expect(await call(clusterRouter.getRouteStatus, scope, { context })).toEqual({
+            routes: [
+                {
+                    name: "web",
+                    problems: [
+                        "has backends that don't resolve on gateways/public: Service missing not found",
+                    ],
+                    waiting: [],
+                },
+            ],
+            ingresses: [],
+        });
+    }, 180_000);
+
+    it("lists IngressClasses and reports the address an Ingress controller publishes", async () => {
+        // What k3s's Traefik ships; the test cluster runs without Traefik.
+        await k3s.copyContentToContainer([
             {
-                name: "web",
-                problems: [
-                    "has backends that don't resolve on gateways/public: Service missing not found",
-                ],
-                waiting: [],
+                content: YAML.stringify({
+                    apiVersion: "networking.k8s.io/v1",
+                    kind: "IngressClass",
+                    metadata: {
+                        name: "traefik",
+                        annotations: { "ingressclass.kubernetes.io/is-default-class": "true" },
+                    },
+                    spec: { controller: "traefik.io/ingress-controller" },
+                }),
+                target: "/tmp/ingress-class.yaml",
             },
         ]);
+        await kubectl("apply", "-f", "/tmp/ingress-class.yaml");
+
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const clusterId = cluster!.id;
+
+        // The page's health check turns the capability on with the shipped role.
+        const overview = await call(clusterRouter.getCluster, { clusterId }, { context });
+
+        expect(overview.kubernetes?.capabilities.ingress).toBe(true);
+        expect(await call(clusterRouter.listIngressClasses, { clusterId }, { context })).toEqual([
+            { name: "traefik", controller: "traefik.io/ingress-controller", isDefault: true },
+        ]);
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "ingresses", clusterId },
+            { context },
+        );
+
+        const projectId = project.id!;
+
+        const resource = await call(
+            resourcesRouter.createResource,
+            {
+                projectId,
+                name: "ingress",
+                type: "manifests",
+                manifests: `apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: web.example.com
+      http:
+        paths: [{path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 80}}}}]
+`,
+            },
+            { context },
+        );
+
+        const scope = { clusterId, projectId, resourceId: resource!.id };
+
+        const { id } = await call(
+            resourcesRouter.deploy,
+            { projectId, resourceId: resource!.id },
+            { context },
+        );
+
+        await deployResource(db, id, AbortSignal.timeout(150_000));
+
+        // No controller runs, so nothing has published an address yet.
+        expect(await call(clusterRouter.getRouteStatus, scope, { context })).toEqual({
+            routes: [],
+            ingresses: [{ name: "web", hostnames: ["web.example.com"], address: null }],
+        });
+
+        // What Traefik writes from its LoadBalancer Service.
+        await kubectl(
+            "-n",
+            projectNamespace(projectId),
+            "patch",
+            "ingress",
+            "web",
+            "--subresource=status",
+            "--type=merge",
+            "-p",
+            JSON.stringify({ status: { loadBalancer: { ingress: [{ ip: "203.0.113.20" }] } } }),
+        );
+
+        expect(await call(clusterRouter.getRouteStatus, scope, { context })).toEqual({
+            routes: [],
+            ingresses: [{ name: "web", hostnames: ["web.example.com"], address: "203.0.113.20" }],
+        });
     }, 180_000);
 });

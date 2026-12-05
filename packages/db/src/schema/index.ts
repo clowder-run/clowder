@@ -75,7 +75,7 @@ export type ClusterKind = "uncloud" | "kubernetes";
 export type KubernetesDistribution = "k3s" | "rke2" | "gke" | "eks" | "kubernetes";
 
 /** Optional features a Kubernetes cluster may support, each gated on its own check. */
-export type KubernetesCapability = "exec" | "volumes" | "gateways" | "observability";
+export type KubernetesCapability = "exec" | "volumes" | "gateways" | "ingress" | "observability";
 
 export const clusters = t.pgTable(
     "clusters",

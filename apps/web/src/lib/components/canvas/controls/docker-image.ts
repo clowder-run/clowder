@@ -1,5 +1,5 @@
 import YAML from "yaml";
-import { httpRouteObject } from "../panel/manifest-edits";
+import { httpRouteObject, ingressObject } from "../panel/manifest-edits";
 
 /** The image's last path segment as a Compose service name: `ghcr.io/org/my_app:1` is `my_app`. */
 export function imageServiceName(image: string) {
@@ -34,12 +34,17 @@ export function imageObjectName(image: string) {
     return name || "app";
 }
 
-/** Where an HTTPRoute sends a public hostname: through an existing Gateway (`namespace/name`), since Clowder installs none. */
-export type ImageRoute = { hostname: string; gateway: string };
+/**
+ * How a public hostname reaches the Service, through what the cluster already runs since Clowder
+ * installs neither: an HTTPRoute through a Gateway (`namespace/name`), or an Ingress of a class.
+ */
+export type ImageRoute =
+    | { kind: "HTTPRoute"; hostname: string; gateway: string }
+    | { kind: "Ingress"; hostname: string; ingressClass: string };
 
 /**
  * Manifests running `image` as a Deployment named `name`, with a Service when it listens on `port`
- * and an HTTPRoute to that Service when it has a `route`.
+ * and an HTTPRoute or Ingress to that Service when it has a `route`.
  */
 export function imageManifests(
     image: string,
@@ -74,11 +79,15 @@ export function imageManifests(
         spec: { selector: labels, ports: [{ port, targetPort: port }] },
     };
 
-    const httpRoute =
-        port !== null && route && httpRouteObject(name, route.gateway, route.hostname, name, port);
+    const routeObject =
+        port !== null &&
+        route &&
+        (route.kind === "HTTPRoute"
+            ? httpRouteObject(name, route.gateway, route.hostname, name, port)
+            : ingressObject(name, route.ingressClass, route.hostname, name, port));
 
     return (
-        [deployment, service, httpRoute]
+        [deployment, service, routeObject]
             // Without aliasDuplicateObjects the shared `labels` would come out as `&a1` / `*a1`.
             .flatMap((object) =>
                 object ? [YAML.stringify(object, { aliasDuplicateObjects: false })] : [],

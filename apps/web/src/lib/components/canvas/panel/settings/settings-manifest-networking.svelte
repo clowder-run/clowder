@@ -1,4 +1,4 @@
-<!-- Domains of a manifests resource: the hostnames on its HTTPRoutes, edited in the draft. -->
+<!-- Domains of a manifests resource: the hostnames on its HTTPRoutes and Ingresses, edited in the draft. -->
 <script lang="ts">
     import { resourceHref } from "$lib/api/hrefs";
     import { orpc } from "$lib/api/orpc";
@@ -36,14 +36,16 @@
     import Plus from "phosphor-svelte/lib/PlusIcon";
     import Trash2 from "phosphor-svelte/lib/TrashIcon";
     import { getCanvasCluster } from "../../context";
-    import GatewaySelect from "../../gateway-select.svelte";
     import type { CanvasResource } from "../../graph";
+    import RouteTargetSelect from "../../route-target-select.svelte";
     import {
+        addIngress,
         addRoute,
         manifestRoutes,
         preferredServicePort,
         setRouteHostnames,
         workloadServicePorts,
+        type RouteKind,
         type ServicePort,
     } from "../manifest-edits";
     import SettingsTitle from "./settings-title.svelte";
@@ -92,6 +94,7 @@
     const domains = $derived(
         parsed.routes.flatMap((route) =>
             route.hostnames.map((hostname) => ({
+                kind: route.kind,
                 route: route.name,
                 hostname,
                 gateway: route.gateways[0],
@@ -123,18 +126,22 @@
                 projectId: resource.projectId,
                 resourceId: resource.id,
             },
-            // Until each Gateway has reported on the routes' current generation.
+            // Until each Gateway has reported on the routes' current generation and each
+            // Ingress controller has published an address.
             refetchInterval: (query) =>
-                query.state.data?.some(
+                query.state.data?.routes.some(
                     (route) => route.waiting.length > 0,
+                ) ||
+                query.state.data?.ingresses.some(
+                    (ingress) => ingress.address === null,
                 )
                     ? 5000
                     : false,
         }),
     );
 
-    // A finished deploy changes the routes, so ask their Gateways again. "unseen" until the
-    // first run, so opening the panel doesn't fetch twice.
+    // A finished deploy changes the routes, so ask their Gateways and controllers again.
+    // "unseen" until the first run, so opening the panel doesn't fetch twice.
     let finishedAt: number | null | "unseen" = "unseen";
 
     $effect(() => {
@@ -152,10 +159,25 @@
         )?.addresses[0]?.value;
     }
 
-    // What the deployed routes' Gateways report, by route name.
+    // Where the domain points: its Gateway's address, or its deployed Ingress's, which is null
+    // until the controller publishes one.
+    function routeAddress(
+        kind: RouteKind,
+        route: string,
+        gateway?: string,
+    ) {
+        if (kind === "HTTPRoute") return gatewayAddress(gateway);
+
+        return statusQuery.data?.ingresses.find(
+            (entry) => entry.name === route,
+        )?.address;
+    }
+
+    // What the deployed HTTPRoutes' Gateways report, by route name. Only HTTPRoute rows read it:
+    // an Ingress may share a name with an HTTPRoute.
     const routeWarnings = $derived(
         new Map(
-            (statusQuery.data ?? []).map((route) => [
+            (statusQuery.data?.routes ?? []).map((route) => [
                 route.name,
                 [
                     ...route.problems,
@@ -174,15 +196,21 @@
 
     let adding = $state(false);
 
-    // Can't be a route's name, which is a DNS label.
+    // Can't be a route's key, `kind/name`.
     const NEW_ROUTE = "+new";
 
-    // An existing route's name, or NEW_ROUTE.
+    const routeKey = (entry: { kind: RouteKind; name: string }) =>
+        `${entry.kind}/${entry.name}`;
+
+    // An existing route's key, or NEW_ROUTE.
     let route = $state(NEW_ROUTE);
 
     let workload = $state("");
 
-    let gateway = $state("");
+    // A new route's kind, and its Gateway or IngressClass.
+    let newKind = $state<RouteKind | null>(null);
+
+    let target = $state("");
 
     // The new route's backend, as `service:port`.
     let backend = $state("");
@@ -214,7 +242,7 @@
 
     let hostname = $state("");
 
-    // Gateway API hostnames take no trailing dot.
+    // Gateway API and Ingress hostnames take no trailing dot.
     const name = $derived(
         hostname.trim().toLowerCase().replace(/\.$/u, ""),
     );
@@ -222,7 +250,16 @@
     const nameError = $derived(name ? hostnameError(name) : null);
 
     const chosen = $derived(
-        parsed.routes.find((entry) => entry.name === route),
+        parsed.routes.find((entry) => routeKey(entry) === route),
+    );
+
+    const chosenAddress = $derived(
+        chosen &&
+            routeAddress(
+                chosen.kind,
+                chosen.name,
+                chosen.gateways[0],
+            ),
     );
 
     const duplicate = $derived(
@@ -234,7 +271,8 @@
             (route === NEW_ROUTE &&
                 Boolean(workload) &&
                 chosenPort !== undefined &&
-                Boolean(gateway))) &&
+                newKind !== null &&
+                Boolean(target))) &&
             Boolean(name) &&
             !nameError &&
             !duplicate &&
@@ -260,8 +298,8 @@
         error = "";
         hostname = "";
         route =
-            parsed.routes.length === 1
-                ? (parsed.routes[0]?.name ?? NEW_ROUTE)
+            parsed.routes.length === 1 && parsed.routes[0]
+                ? routeKey(parsed.routes[0])
                 : NEW_ROUTE;
         workload =
             parsed.workloads.length === 1
@@ -272,19 +310,21 @@
 
     function addDomain() {
         if (chosen)
-            return setRouteHostnames(draft, chosen.name, [
-                ...chosen.hostnames,
-                name,
-            ]);
+            return setRouteHostnames(
+                draft,
+                chosen.kind,
+                chosen.name,
+                [...chosen.hostnames, name],
+            );
 
         const [kind = "", workloadName = ""] = workload.split("/");
 
-        return addRoute(
+        return (newKind === "Ingress" ? addIngress : addRoute)(
             draft,
             kind,
             workloadName,
             name,
-            gateway,
+            target,
             chosenPort?.service ?? "",
             chosenPort?.port ?? 0,
         );
@@ -301,10 +341,16 @@
         </Alert>
     {:else}
         <div class="mt-3 space-y-2">
-            {#each domains as domain (`${domain.route}/${domain.hostname}`)}
-                {@const address = gatewayAddress(domain.gateway)}
+            {#each domains as domain (`${domain.kind}/${domain.route}/${domain.hostname}`)}
+                {@const address = routeAddress(
+                    domain.kind,
+                    domain.route,
+                    domain.gateway,
+                )}
                 {@const warnings =
-                    routeWarnings.get(domain.route) ?? []}
+                    domain.kind === "HTTPRoute"
+                        ? (routeWarnings.get(domain.route) ?? [])
+                        : []}
                 <div
                     class="flex items-center gap-4 rounded-md border px-4 py-3"
                 >
@@ -328,7 +374,8 @@
                         <p
                             class="mt-0.5 truncate text-xs text-muted-foreground"
                         >
-                            HTTPRoute {domain.route}
+                            {domain.kind}
+                            {domain.route}
                         </p>
                         {#if address}
                             <DnsRecord
@@ -337,8 +384,18 @@
                                     domain.hostname,
                                     address,
                                 )}
-                                title="Point the domain at its Gateway with this record."
+                                title={domain.kind === "HTTPRoute"
+                                    ? "Point the domain at its Gateway with this record."
+                                    : "Point the domain at its Ingress controller with this record."}
                             />
+                        {:else if domain.kind === "Ingress" && statusQuery.data}
+                            <p
+                                class="mt-0.5 text-xs text-muted-foreground"
+                            >
+                                {address === null
+                                    ? "Waiting for the Ingress controller to publish an address."
+                                    : "Its DNS record shows here once the Ingress is deployed."}
+                            </p>
                         {/if}
                         {#each warnings as warning, index (index)}
                             <p
@@ -375,13 +432,13 @@
                     class="rounded-md border border-dashed px-4 py-3 text-sm text-muted-foreground"
                 >
                     {#if parsed.routes.length}
-                        The HTTPRoutes answer every hostname on their
-                        Gateway. Add a domain to narrow them.
+                        The routes answer every hostname. Add a domain
+                        to narrow them.
                     {:else if parsed.workloads.length}
-                        No HTTPRoute yet. Add a domain to route one to
-                        a workload's Service.
+                        No domain yet. Add one to route it to a
+                        workload's Service.
                     {:else}
-                        No HTTPRoute yet. <a
+                        No HTTPRoute or Ingress yet. <a
                             href={manifestsHref}
                             class="underline hover:text-foreground"
                         >
@@ -422,13 +479,15 @@
             }
         }
         title="Remove {domain.hostname}?"
-        description="It is removed from HTTPRoute {domain.route} in the draft and stops being routed on the next deploy."
+        description="It is removed from {domain.kind} {domain.route} in the draft and stops being routed on the next deploy."
         confirmLabel="Remove"
         pending={savingDraft}
         {error}
         onconfirm={async () => {
             const route = parsed.routes.find(
-                (entry) => entry.name === domain.route,
+                (entry) =>
+                    entry.kind === domain.kind &&
+                    entry.name === domain.route,
             );
 
             if (
@@ -436,6 +495,7 @@
                 (await save(() =>
                     setRouteHostnames(
                         draft,
+                        route.kind,
                         route.name,
                         route.hostnames.filter(
                             (entry) => entry !== domain.hostname,
@@ -479,17 +539,17 @@
                 {#if parsed.routes.length}
                     <Field>
                         <Label for="manifest-domain-route" required>
-                            HTTPRoute
+                            Route
                         </Label>
                         <Select
                             bind:value={route}
                             items={[
                                 ...parsed.routes.map((entry) => ({
-                                    label: entry.name,
-                                    value: entry.name,
+                                    label: `${entry.kind} ${entry.name}`,
+                                    value: routeKey(entry),
                                 })),
                                 {
-                                    label: "New HTTPRoute",
+                                    label: "New route",
                                     value: NEW_ROUTE,
                                 },
                             ]}
@@ -497,24 +557,25 @@
                         >
                             <SelectTrigger
                                 id="manifest-domain-route"
-                                aria-label="HTTPRoute"
+                                aria-label="Route"
                             >
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                {#each parsed.routes as entry (entry.name)}
+                                {#each parsed.routes as entry (routeKey(entry))}
                                     <SelectItem
-                                        value={entry.name}
-                                        label={entry.name}
+                                        value={routeKey(entry)}
+                                        label="{entry.kind} {entry.name}"
                                     >
+                                        {entry.kind}
                                         {entry.name}
                                     </SelectItem>
                                 {/each}
                                 <SelectItem
                                     value={NEW_ROUTE}
-                                    label="New HTTPRoute"
+                                    label="New route"
                                 >
-                                    New HTTPRoute
+                                    New route
                                 </SelectItem>
                             </SelectContent>
                         </Select>
@@ -545,19 +606,18 @@
                         >
                             {chosen?.name} already answers {name}.
                         </p>
-                    {:else if chosen && gatewayAddress(chosen.gateways[0]) && name}
+                    {:else if chosen && chosenAddress && name}
                         <DnsRecord
-                            record={dnsRecord(
-                                name,
-                                gatewayAddress(chosen.gateways[0]) ??
-                                    "",
-                            )}
-                            title="Point the domain at the route's Gateway with this record."
+                            record={dnsRecord(name, chosenAddress)}
+                            title={chosen.kind === "HTTPRoute"
+                                ? "Point the domain at the route's Gateway with this record."
+                                : "Point the domain at the Ingress controller with this record."}
                         />
                     {:else if chosen}
                         <p class="text-xs text-muted-foreground">
-                            Point its DNS at your Gateway's load
-                            balancer.
+                            {chosen.kind === "HTTPRoute"
+                                ? "Point its DNS at your Gateway's load balancer."
+                                : "Networking shows its DNS record once the Ingress has an address."}
                         </p>
                     {/if}
                 </Field>
@@ -654,18 +714,13 @@
                             </Select>
                         </Field>
                     {/if}
-                    <Field>
-                        <Label for="manifest-domain-gateway" required>
-                            Gateway
-                        </Label>
-                        <GatewaySelect
-                            id="manifest-domain-gateway"
-                            clusterId={cluster.id}
-                            projectId={resource.projectId}
-                            hostname={name}
-                            bind:value={gateway}
-                        />
-                    </Field>
+                    <RouteTargetSelect
+                        id="manifest-domain-target"
+                        projectId={resource.projectId}
+                        hostname={name}
+                        bind:kind={newKind}
+                        bind:value={target}
+                    />
                 {/if}
             </form>
         </DialogPanel>

@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { isMap, isSeq, stringify, type Document } from "yaml";
+import { isMap, isNode, isSeq, stringify, visit, type Document } from "yaml";
 import {
     manifestDocuments,
     podSpecPath,
@@ -7,9 +7,9 @@ import {
     type ManifestWorkload,
 } from "@clowder/kubernetes/documents";
 
-// Guided edits of Kubernetes manifests: container env, HTTPRoutes and their hostnames, and PVC
-// mounts and sizes. Each edit rewrites only the document it touches, so other documents keep
-// their text and comments.
+// Guided edits of Kubernetes manifests: container env, HTTPRoutes and Ingresses and their
+// hostnames, and PVC mounts and sizes. Each edit rewrites only the document it touches, so other
+// documents keep their text and comments.
 
 const routeSchema = v.looseObject({
     spec: v.fallback(
@@ -23,6 +23,26 @@ const routeSchema = v.looseObject({
         { hostnames: [], parentRefs: [] },
     ),
 });
+
+const ingressSchema = v.looseObject({
+    spec: v.fallback(
+        v.looseObject({
+            rules: v.fallback(v.array(v.looseObject({ host: v.optional(v.string()) })), []),
+        }),
+        { rules: [] },
+    ),
+});
+
+/** How a domain reaches a workload: an HTTPRoute through a Gateway, or an Ingress. */
+export type RouteKind = "HTTPRoute" | "Ingress";
+
+export type ManifestRoute = {
+    kind: RouteKind;
+    name: string;
+    hostnames: string[];
+    /** An HTTPRoute's Gateways as `namespace/name`; none for an Ingress. */
+    gateways: string[];
+};
 
 /** A container, by its workload's kind and name and its own name. */
 export type ManifestContainer = { kind: string; workload: string; container: string };
@@ -124,17 +144,34 @@ export function setManifestEnvironment(
 }
 
 /**
- * The HTTPRoutes, the hostnames they answer (none means every hostname on their Gateway) and the
- * Gateways they attach to, as `namespace/name`; `namespace` is the route's own when it names none.
+ * The HTTPRoutes and Ingresses, the hostnames they answer and the Gateways an HTTPRoute attaches
+ * to, as `namespace/name`; `namespace` is the route's own when it names none. An HTTPRoute without
+ * hostnames answers every hostname on its Gateway; an Ingress's are the hosts of its rules.
  */
 export function manifestRoutes(spec: string, namespace: string) {
-    return manifestDocuments(spec).flatMap(({ kind, name, document }) => {
+    return manifestDocuments(spec).flatMap<ManifestRoute>(({ kind, name, document }) => {
+        if (kind === "Ingress") {
+            const { rules } = v.parse(ingressSchema, document.toJS()).spec;
+
+            return [
+                {
+                    kind: "Ingress",
+                    name,
+                    hostnames: [
+                        ...new Set(rules.flatMap((rule) => (rule.host ? [rule.host] : []))),
+                    ],
+                    gateways: [],
+                },
+            ];
+        }
+
         if (kind !== "HTTPRoute") return [];
 
         const route = v.parse(routeSchema, document.toJS()).spec;
 
         return [
             {
+                kind: "HTTPRoute",
                 name,
                 hostnames: route.hostnames,
                 gateways: route.parentRefs.map(
@@ -145,16 +182,91 @@ export function manifestRoutes(spec: string, namespace: string) {
     });
 }
 
-/** Replaces an HTTPRoute's hostnames. Refuses none, which would answer every hostname on the Gateway. */
-export function setRouteHostnames(spec: string, route: string, hostnames: string[]) {
+/**
+ * Replaces the hostnames of an HTTPRoute or an Ingress. An Ingress keeps its rules without a host,
+ * drops those for removed hosts and gets a copy of its first rule's paths for each new one.
+ * Refuses none: an HTTPRoute would answer every hostname on its Gateway.
+ */
+export function setRouteHostnames(
+    spec: string,
+    kind: RouteKind,
+    route: string,
+    hostnames: string[],
+) {
     if (hostnames.length === 0)
         throw new Error(
-            `Without hostnames, HTTPRoute ${route} would answer every hostname on its Gateway. Remove the route in the manifests instead.`,
+            kind === "HTTPRoute"
+                ? `Without hostnames, HTTPRoute ${route} would answer every hostname on its Gateway. Remove the route in the manifests instead.`
+                : `Ingress ${route} needs a host. Remove it in the manifests instead.`,
         );
 
-    return editDocument(spec, "HTTPRoute", route, (document) =>
-        document.setIn(["spec", "hostnames"], document.createNode(hostnames)),
-    );
+    if (kind === "HTTPRoute")
+        return editDocument(spec, kind, route, (document) =>
+            document.setIn(["spec", "hostnames"], document.createNode(hostnames)),
+        );
+
+    return editDocument(spec, kind, route, (document) => {
+        const found = document.getIn(["spec", "rules"], true);
+        const defaultBackend = document.getIn(["spec", "defaultBackend"], true);
+
+        if (!isSeq(found) && !isNode(defaultBackend))
+            throw new Error(`Ingress ${route} has no rules. Edit it in the manifests.`);
+
+        const rules = isSeq(found) ? found : document.createNode([]);
+
+        if (!isSeq(found)) document.setIn(["spec", "rules"], rules);
+
+        // New hosts copy the first rule's paths, or send everything to the default backend.
+        const template = rules.items.find((rule) => isMap(rule) && rule.has("http"));
+
+        const paths = isMap(template) ? template.get("http", true) : undefined;
+
+        // Plain copies: an anchor or alias in the original can't be duplicated or left dangling.
+        const http = isNode(paths)
+            ? document.createNode(paths.toJS(document))
+            : isNode(defaultBackend)
+              ? document.createNode({
+                    paths: [
+                        { path: "/", pathType: "Prefix", backend: defaultBackend.toJS(document) },
+                    ],
+                })
+              : undefined;
+
+        const removed = rules.items.filter(
+            (rule) =>
+                isMap(rule) && rule.has("host") && !hostnames.includes(String(rule.get("host"))),
+        );
+
+        // An alias whose anchor sits in a removed rule would dangle, so it gets its own copy.
+        const anchored = new Set<unknown>();
+
+        for (const rule of removed)
+            if (isNode(rule))
+                visit(rule, (_, node) => {
+                    if (isNode(node) && node.anchor) anchored.add(node);
+                });
+
+        // While the anchors still exist, so the aliases resolve.
+        visit(document, {
+            Alias(_, alias) {
+                const target = alias.resolve(document);
+
+                if (anchored.has(target) && isNode(target))
+                    return document.createNode(target.toJS(document));
+            },
+        });
+
+        rules.items = rules.items.filter((rule) => !removed.includes(rule));
+
+        const hosts = new Set(rules.items.map((rule) => (isMap(rule) ? rule.get("host") : null)));
+
+        for (const host of hostnames.filter((entry) => !hosts.has(entry))) {
+            if (!isNode(http))
+                throw new Error(`Ingress ${route} has no paths to copy. Edit it in the manifests.`);
+
+            rules.add(document.createNode({ host, http: http.clone() }));
+        }
+    });
 }
 
 /** An HTTPRoute named `name` sending `hostname` to port `port` of Service `service`, through `gateway` (`namespace/name`). */
@@ -175,6 +287,38 @@ export function httpRouteObject(
             parentRefs: [{ name: gatewayName, namespace }],
             hostnames: [hostname],
             rules: [{ backendRefs: [{ name: service, port }] }],
+        },
+    };
+}
+
+/** An Ingress named `name` of class `ingressClass` sending `hostname` to port `port` of Service `service`. */
+export function ingressObject(
+    name: string,
+    ingressClass: string,
+    hostname: string,
+    service: string,
+    port: number,
+) {
+    return {
+        apiVersion: "networking.k8s.io/v1",
+        kind: "Ingress",
+        metadata: { name },
+        spec: {
+            ingressClassName: ingressClass,
+            rules: [
+                {
+                    host: hostname,
+                    http: {
+                        paths: [
+                            {
+                                path: "/",
+                                pathType: "Prefix",
+                                backend: { service: { name: service, port: { number: port } } },
+                            },
+                        ],
+                    },
+                },
+            ],
         },
     };
 }
@@ -200,7 +344,7 @@ const serviceSchema = v.looseObject({
     ),
 });
 
-/** A port of a Service, for an HTTPRoute's backend. */
+/** A port of a Service, for the backend of an HTTPRoute or an Ingress. */
 export type ServicePort = { service: string; port: number; name: string | undefined };
 
 /** The ports of every Service selecting the workload's pods, in manifest order. */
@@ -246,17 +390,16 @@ export function preferredServicePort(ports: ServicePort[]) {
 }
 
 /**
- * Appends an HTTPRoute, named after the workload, that sends `hostname` through `gateway`
- * (`namespace/name`) to `port` of `service`, a Service selecting the workload's pods.
+ * Throws unless port `port` of Service `service` selects the workload's pods and no `route` is
+ * named after the workload yet, since a new one takes its name.
  */
-export function addRoute(
+function checkNewRoute(
     spec: string,
     kind: string,
     workload: string,
-    hostname: string,
-    gateway: string,
     service: string,
     port: number,
+    route: RouteKind,
 ) {
     const documents = manifestDocuments(spec);
 
@@ -273,12 +416,65 @@ export function addRoute(
     if (!ports.some((entry) => entry.service === service && entry.port === port))
         throw new Error(`Service ${service} has no port ${port} for ${workload}'s pods.`);
 
-    if (documents.some((entry) => entry.kind === "HTTPRoute" && entry.name === workload))
-        throw new Error(`HTTPRoute ${workload} already exists. Add the domain to it instead.`);
+    if (documents.some((entry) => entry.kind === route && entry.name === workload))
+        throw new Error(`${route} ${workload} already exists. Add the domain to it instead.`);
+}
 
-    const route = httpRouteObject(workload, gateway, hostname, service, port);
+function appendDocument(spec: string, document: string) {
+    return `${spec.replace(/\n*$/u, "\n")}---\n${document}`;
+}
 
-    return `${spec.replace(/\n*$/u, "\n")}---\n${stringify(route)}`;
+/**
+ * Appends an HTTPRoute, named after the workload, that sends `hostname` through `gateway`
+ * (`namespace/name`) to `port` of `service`, a Service selecting the workload's pods.
+ */
+export function addRoute(
+    spec: string,
+    kind: string,
+    workload: string,
+    hostname: string,
+    gateway: string,
+    service: string,
+    port: number,
+) {
+    checkNewRoute(spec, kind, workload, service, port, "HTTPRoute");
+
+    return appendDocument(
+        spec,
+        stringify(httpRouteObject(workload, gateway, hostname, service, port)),
+    );
+}
+
+/**
+ * Appends an Ingress of class `ingressClass`, named after the workload, that sends `hostname` to
+ * `port` of `service`, a Service selecting the workload's pods. No TLS block: HTTPS uses the
+ * controller's default certificate.
+ */
+export function addIngress(
+    spec: string,
+    kind: string,
+    workload: string,
+    hostname: string,
+    ingressClass: string,
+    service: string,
+    port: number,
+) {
+    checkNewRoute(spec, kind, workload, service, port, "Ingress");
+
+    return appendDocument(
+        spec,
+        stringify(ingressObject(workload, ingressClass, hostname, service, port)),
+    );
+}
+
+/**
+ * The kind of route a new domain gets: an HTTPRoute when some Gateway takes the project's routes,
+ * else an Ingress when the cluster has an IngressClass, else none.
+ */
+export function newRouteKind(gateways: number, ingressClasses: number): RouteKind | null {
+    if (gateways > 0) return "HTTPRoute";
+
+    return ingressClasses > 0 ? "Ingress" : null;
 }
 
 /**
