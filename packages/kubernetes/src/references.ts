@@ -102,11 +102,13 @@ export function applyReferences(
             valueFrom: { secretKeyRef: { name: string; key: string } };
         }[] = [];
 
+        const text = entry.value;
+
         // Each reference becomes `$(CLOWDER_REF_<n>)`, which Kubernetes expands from an entry
         // inserted before this one, so the user's own `$(NAME)` in the value keeps working.
-        const value = entry.value.replaceAll(
+        const value = text.replaceAll(
             VARIABLE_REFERENCE,
-            (reference, id: string, key: string) => {
+            (reference, id: string, key: string, offset: number) => {
                 const found = resolved[`${referenceResourceId(id)}.${key}`];
 
                 if (found === undefined)
@@ -122,7 +124,11 @@ export function applyReferences(
                     valueFrom: { secretKeyRef: { name, key: `ref-${index}` } },
                 });
 
-                return `$(${envName})`;
+                // Kubernetes reads `$$` as an escaped `$`, so an odd run of `$` right before
+                // the reference would swallow it: `$` + `$(X)` must become `$$` + `$(X)`.
+                const dollars = /\$*$/u.exec(text.slice(0, offset))?.[0].length ?? 0;
+
+                return `${dollars % 2 ? "$" : ""}$(${envName})`;
             },
         );
 
