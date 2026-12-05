@@ -1,4 +1,4 @@
-import { isMap, isNode, isScalar, isSeq, parseAllDocuments, type Node } from "yaml";
+import { isMap, isNode, isScalar, isSeq, parseAllDocuments, type Document, type Node } from "yaml";
 import { manifestDocuments, podSpecPath } from "./documents";
 import { ManifestError } from "./manifests";
 
@@ -36,13 +36,6 @@ const REFERENCES = new Map<string, Reference[]>([
         ],
     ],
     ["HTTPRoute", [[["Service"], ["spec", "rules", "*", "backendRefs", "*", "name"]]]],
-    [
-        "RoleBinding",
-        [
-            [["Role"], ["roleRef", "name"]],
-            [["ServiceAccount"], ["subjects", "*", "name"]],
-        ],
-    ],
     [
         "Ingress",
         [
@@ -84,6 +77,28 @@ function nodesAt(node: Node | null, path: string[]): Node[] {
     const child = isMap(node) ? node.get(step, true) : null;
 
     return isNode(child) ? nodesAt(child, rest) : [];
+}
+
+/**
+ * A RoleBinding's names of copied objects, by kind: its Role (never a ClusterRole of the same name)
+ * and its ServiceAccount subjects in `namespace` (never a User, a Group or another namespace's).
+ */
+function bindingReferences(document: Document, namespace: string) {
+    const roleRef = document.get("roleRef", true);
+    const subjects = document.get("subjects", true);
+
+    return [
+        ...(isMap(roleRef) && roleRef.get("kind") === "Role"
+            ? [{ kind: "Role", node: roleRef.get("name", true) }]
+            : []),
+        ...(isSeq(subjects) ? subjects.items : []).flatMap((subject) =>
+            isMap(subject) &&
+            subject.get("kind") === "ServiceAccount" &&
+            (subject.get("namespace") ?? namespace) === namespace
+                ? [{ kind: "ServiceAccount", node: subject.get("name", true) }]
+                : [],
+        ),
+    ];
 }
 
 /** Each `key: value` of the label maps, as `key=value` with the value's node. */
@@ -140,7 +155,7 @@ export function retargetNamespace(spec: string, from: string, to: string) {
  * shortcut: a NetworkPolicy's `podSelector` keeps its labels, so it also picks the original's pods;
  * add its path once someone copies one.
  */
-export function renameObjects(spec: string, prefix: string) {
+export function renameObjects(spec: string, prefix: string, namespace: string) {
     const documents = manifestDocuments(spec);
     const names = new Set(documents.map(({ kind, name }) => `${kind}/${name}`));
 
@@ -191,13 +206,21 @@ export function renameObjects(spec: string, prefix: string) {
                 : []),
         ];
 
-        for (const [kinds, path] of references)
-            for (const node of nodesAt(document.contents, path))
-                if (
-                    isScalar(node) &&
-                    kinds.some((named) => names.has(`${named}/${String(node.value)}`))
-                )
-                    node.value = `${prefix}-${String(node.value)}`;
+        const targets = [
+            ...references.flatMap(([kinds, path]) =>
+                nodesAt(document.contents, path).map((node) => ({ kinds, node })),
+            ),
+            ...(kind === "RoleBinding" ? bindingReferences(document, namespace) : []).map(
+                ({ kind: named, node }) => ({ kinds: [named], node }),
+            ),
+        ];
+
+        for (const { kinds, node } of targets)
+            if (
+                isScalar(node) &&
+                kinds.some((named) => names.has(`${named}/${String(node.value)}`))
+            )
+                node.value = `${prefix}-${String(node.value)}`;
 
         const renamed = `${prefix}-${name}`;
 

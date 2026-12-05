@@ -20,7 +20,7 @@ describe("renameObjects", () => {
             5432,
         );
 
-        const renamed = renameObjects(spec, "pg-k3f9x2");
+        const renamed = renameObjects(spec, "pg-k3f9x2", "clowder-p");
         const [service, statefulSet, external] = parseManifests(renamed);
 
         expect(renamed).toContain("# Credentials come from .env");
@@ -139,7 +139,7 @@ spec:
 `;
 
         const [deployment, configMap, claim, service, route, ingress] = parseManifests(
-            renameObjects(spec, "web-copy-ab12cd"),
+            renameObjects(spec, "web-copy-ab12cd", "clowder-p"),
         );
 
         expect(deployment).toMatchObject({
@@ -228,7 +228,7 @@ metadata: { name: regcred }
 type: kubernetes.io/dockerconfigjson
 `;
 
-        const [deployment] = parseManifests(renameObjects(spec, "copy"));
+        const [deployment] = parseManifests(renameObjects(spec, "copy", "clowder-p"));
 
         expect(deployment).toMatchObject({
             spec: {
@@ -241,7 +241,7 @@ type: kubernetes.io/dockerconfigjson
         });
     });
 
-    it("renames a RoleBinding's Role and ServiceAccount along with them", () => {
+    it("renames a RoleBinding's Role and its ServiceAccounts in the namespace, nothing else", () => {
         const spec = `apiVersion: v1
 kind: ServiceAccount
 metadata: { name: app }
@@ -255,14 +255,28 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: { name: app-reader }
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: reader }
-subjects: [{ kind: ServiceAccount, name: app }, { kind: ServiceAccount, name: other }]
+subjects:
+  - { kind: ServiceAccount, name: app }
+  - { kind: ServiceAccount, name: app, namespace: clowder-p }
+  - { kind: ServiceAccount, name: app, namespace: elsewhere }
+  - { kind: User, name: app }
+  - { kind: ServiceAccount, name: other }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: cluster-reader }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: reader }
+subjects: []
 `;
 
-        expect(parseManifests(renameObjects(spec, "copy"))[2]).toMatchObject({
+        const [, , binding, cluster] = parseManifests(renameObjects(spec, "copy", "clowder-p"));
+
+        expect(binding).toMatchObject({
             metadata: { name: "copy-app-reader" },
             roleRef: { name: "copy-reader" },
-            subjects: [{ name: "copy-app" }, { name: "other" }],
+            subjects: ["copy-app", "copy-app", "app", "app", "other"].map((name) => ({ name })),
         });
+        expect(cluster).toMatchObject({ roleRef: { kind: "ClusterRole", name: "reader" } });
     });
 
     it("points objects in the old namespace at the new one, and leaves other specs as they are", () => {
@@ -279,12 +293,16 @@ subjects: [{ kind: ServiceAccount, name: app }, { kind: ServiceAccount, name: ot
     it("refuses names Kubernetes would reject", () => {
         const service = "apiVersion: v1\nkind: Service\nmetadata: { name: game }\nspec: {}\n";
 
-        expect(() => renameObjects(service, "2048-copy-zm9m7f")).toThrow(ManifestError);
-        expect(() => renameObjects(service, `a${"b".repeat(60)}`)).toThrow(ManifestError);
-        expect(renameObjects(service, "copy")).toContain("name: copy-game");
+        expect(() => renameObjects(service, "2048-copy-zm9m7f", "clowder-p")).toThrow(
+            ManifestError,
+        );
+        expect(() => renameObjects(service, `a${"b".repeat(60)}`, "clowder-p")).toThrow(
+            ManifestError,
+        );
+        expect(renameObjects(service, "copy", "clowder-p")).toContain("name: copy-game");
     });
 
     it("refuses manifests Clowder can't deploy", () => {
-        expect(() => renameObjects("kind: Service\n", "copy")).toThrow(ManifestError);
+        expect(() => renameObjects("kind: Service\n", "copy", "clowder-p")).toThrow(ManifestError);
     });
 });

@@ -230,7 +230,7 @@ function copiedSpec(
     if (prefix === null) return retargetedSpec(resource, remapped, projectId);
 
     try {
-        return renameObjects(remapped, prefix);
+        return renameObjects(remapped, prefix, projectNamespace(projectId));
     } catch (error) {
         if (!(error instanceof ManifestError)) throw error;
 
