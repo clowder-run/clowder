@@ -303,7 +303,9 @@ spec:
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
-            - { topologyKey: kubernetes.io/hostname, labelSelector: { matchLabels: { group: database } } }
+            - topologyKey: kubernetes.io/hostname
+              namespaceSelector: null
+              labelSelector: { matchLabels: { group: database } }
             - topologyKey: kubernetes.io/hostname
               namespaces: [shared]
               labelSelector: { matchLabels: { app: pg } }

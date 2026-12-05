@@ -211,7 +211,8 @@ export function renameObjects(spec: string, prefix: string, namespace: string) {
     // Terms that pick pods in this namespace only: another namespace's pods keep their labels.
     const local = (term: Node) =>
         isMap(term) &&
-        !term.has("namespaceSelector") &&
+        // `namespaceSelector: null` is the same as leaving it out.
+        term.get("namespaceSelector") == null &&
         nodesAt(term, ["namespaces", "*"]).every(
             (entry) => isScalar(entry) && entry.value === namespace,
         );
