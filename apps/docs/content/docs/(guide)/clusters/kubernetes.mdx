@@ -8,17 +8,17 @@ Clowder deploys Kubernetes manifests into one namespace per project, `clowder-<p
 
 ## Connect
 
-On the Clusters page, open `Create cluster`, pick `Connect Kubernetes cluster` and copy the ServiceAccount. Save it as `clowder.yaml`, then:
+On the Clusters page, open `Create cluster` and pick `Connect Kubernetes cluster`. Copy the command it shows and run it in a shell where `kubectl` reaches the cluster. It applies Clowder's ServiceAccount, waits for its token and prints three lines:
 
-```bash
-kubectl apply -f clowder.yaml
-# The token
-kubectl -n clowder-system get secret clowder-token -o jsonpath='{.data.token}' | base64 -d
-# The API server's CA
-kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d
+```text
+server=https://…
+ca=…
+token=…
 ```
 
-The API server URL must be reachable from Clowder's worker. On k3s it's `https://<server IP>:6443`.
+Paste them into `Its output`, which fills in the API server, its CA and the token. To read the role before applying it, `Copy clowder.yaml` gives you the file on its own.
+
+The API server URL must be reachable from Clowder's worker. The command prints the one in your kubeconfig, which on k3s is `https://127.0.0.1:6443`: change it to `https://<server IP>:6443`.
 
 The role covers what Clowder deploys into project namespaces. Kubernetes can't limit a ClusterRole to a namespace prefix, so it applies cluster-wide. It can't delete namespaces: a deleted project leaves its empty namespace behind, which `kubectl delete namespace clowder-<project id>` removes.
 

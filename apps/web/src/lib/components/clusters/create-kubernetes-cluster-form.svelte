@@ -12,6 +12,12 @@
     import { Textarea } from "$lib/components/ui/textarea";
     import { toastManager } from "$lib/components/ui/toast";
     import { orpc, queryClient } from "$lib/api/orpc";
+    import serviceAccount from "@clowder/kubernetes/service-account.yaml?raw";
+    import {
+        connectCommand,
+        isLoopbackServer,
+        parseConnectOutput,
+    } from "$lib/kubernetes-connect";
     import { createMutation } from "@tanstack/svelte-query";
     import ConnectionField from "./connection-field.svelte";
     import CopyServiceAccountButton from "./copy-service-account-button.svelte";
@@ -36,6 +42,19 @@
     let certificate = $state("");
 
     let token = $state("");
+
+    const command = connectCommand(serviceAccount);
+
+    // Fills whatever the pasted output holds; each field stays editable.
+    function paste(text: string) {
+        const values = parseConnectOutput(text);
+
+        if (values.server) server = values.server;
+
+        if (values.certificate) certificate = values.certificate;
+
+        if (values.token) token = values.token;
+    }
 
     const createMutationState = createMutation(() =>
         orpc.cluster.createKubernetesCluster.mutationOptions({
@@ -98,29 +117,39 @@
     </Alert>
 {/if}
 <div class="mb-6 space-y-4">
-    <Field>
-        <Label>ServiceAccount</Label>
+    <!-- Stretched, so the command field takes the full width. -->
+    <Field class="items-stretch">
+        <ConnectionField
+            label="Run this where kubectl reaches the cluster"
+            value={command}
+        />
+        <FieldDescription>
+            It applies Clowder's ServiceAccount and prints what to
+            paste below. Its role covers what Clowder deploys into its
+            project namespaces, but can't delete them: remove a
+            deleted project's namespace with kubectl.
+        </FieldDescription>
         <div>
             <CopyServiceAccountButton />
         </div>
-        <FieldDescription>
-            Save it as clowder.yaml. Its role covers what Clowder
-            deploys into its project namespaces, but can't delete
-            them: remove a deleted project's namespace with kubectl.
+    </Field>
+    <Field>
+        <Label for="kubernetes-cluster-output">Its output</Label>
+        <Textarea
+            id="kubernetes-cluster-output"
+            placeholder={"server=https://…\nca=…\ntoken=…"}
+            rows={3}
+            class="max-h-24 font-mono text-xs"
+            autocomplete="off"
+            spellcheck={false}
+            disabled={createMutationState.isPending}
+            oninput={(event) => paste(event.currentTarget.value)}
+            aria-describedby="kubernetes-cluster-output-hint"
+        />
+        <FieldDescription id="kubernetes-cluster-output-hint">
+            Fills in the API server, its CA and the token.
         </FieldDescription>
     </Field>
-    <ConnectionField
-        label="Apply it"
-        value="kubectl apply -f clowder.yaml"
-    />
-    <ConnectionField
-        label="Read its token"
-        value={"kubectl -n clowder-system get secret clowder-token -o jsonpath='{.data.token}' | base64 -d"}
-    />
-    <ConnectionField
-        label="Read the API server's CA"
-        value={"kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d"}
-    />
 </div>
 <form
     id={formId}
@@ -157,7 +186,12 @@
             aria-describedby="kubernetes-cluster-server-hint"
         />
         <FieldDescription id="kubernetes-cluster-server-hint">
-            Clowder's worker must be able to reach it.
+            {#if isLoopbackServer(server)}
+                That's the address on the machine kubectl ran on. Use
+                one Clowder's worker can reach, like the node's IP.
+            {:else}
+                Clowder's worker must be able to reach it.
+            {/if}
         </FieldDescription>
     </Field>
     <Field>
