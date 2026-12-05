@@ -1079,6 +1079,152 @@
                 }
             }
         },
+        "/cluster/listGateways": {
+            "post": {
+                "operationId": "cluster.listGateways",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "clusterId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "projectId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    }
+                                },
+                                "required": [
+                                    "clusterId"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
+        "/cluster/setDefaultGateway": {
+            "post": {
+                "operationId": "cluster.setDefaultGateway",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "clusterId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "gateway": {
+                                        "anyOf": [
+                                            {
+                                                "type": "string",
+                                                "pattern": "^[a-z0-9.-]+\\/[a-z0-9.-]+$"
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    }
+                                },
+                                "required": [
+                                    "clusterId",
+                                    "gateway"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
+        "/cluster/listIngressClasses": {
+            "post": {
+                "operationId": "cluster.listIngressClasses",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "clusterId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    }
+                                },
+                                "required": [
+                                    "clusterId"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
+        "/cluster/getRouteStatus": {
+            "post": {
+                "operationId": "cluster.getRouteStatus",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "clusterId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "projectId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "resourceId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    }
+                                },
+                                "required": [
+                                    "clusterId",
+                                    "projectId",
+                                    "resourceId"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
         "/cluster/provisionCluster": {
             "post": {
                 "operationId": "cluster.provisionCluster",
@@ -1528,6 +1674,36 @@
                                     "name",
                                     "server",
                                     "token"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
+        "/cluster/getMonitoringComponents": {
+            "post": {
+                "operationId": "cluster.getMonitoringComponents",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "clusterId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    }
+                                },
+                                "required": [
+                                    "clusterId"
                                 ]
                             }
                         }
@@ -4434,6 +4610,9 @@
                                     "clusterId": {
                                         "type": "string",
                                         "format": "uuid"
+                                    },
+                                    "nodePort": {
+                                        "type": "boolean"
                                     }
                                 },
                                 "required": [
@@ -6780,6 +6959,36 @@
         "/volumes/listUnused": {
             "post": {
                 "operationId": "volumes.listUnused",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "clusterId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    }
+                                },
+                                "required": [
+                                    "clusterId"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
+        "/volumes/storageClasses": {
+            "post": {
+                "operationId": "volumes.storageClasses",
                 "requestBody": {
                     "required": true,
                     "content": {

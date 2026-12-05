@@ -1072,6 +1072,28 @@ data:
         ).toThrow("Container web defines CLOWDER_REF_0");
     });
 
+    it("keeps a literal $ before a reference from escaping it", () => {
+        const [, web] = applyReferences(
+            parseManifests(`${deployment}          env:
+            - name: ONE
+              value: "\${{ ${DB}.PASSWORD }}"
+            - name: TWO
+              value: "$$\${{ ${DB}.PASSWORD }}"
+`),
+            resolved,
+            RESOURCE,
+        );
+
+        const values = v
+            .parse(podSchema, web)
+            .spec.template.spec.containers[0]!.env?.flatMap((entry) =>
+                entry.value ? [entry.value] : [],
+            );
+
+        // Kubernetes reduces `$$` to `$`, so both read as one or two dollars and then the password.
+        expect(values).toEqual(["$$$(CLOWDER_REF_0)", "$$$$$(CLOWDER_REF_1)"]);
+    });
+
     it("restarts pods when a resolved value changes", () => {
         const annotation = (applied: KubernetesObject[]) =>
             v.parse(podSchema, applied[1]).spec.template.metadata?.annotations?.[

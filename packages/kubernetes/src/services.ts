@@ -36,10 +36,32 @@ const routeSchema = v.object({
     ),
 });
 
+const ingressBackendSchema = v.object({ service: v.optional(v.object({ name: v.string() })) });
+
+const ingressSchema = v.object({
+    spec: v.optional(
+        v.object({
+            defaultBackend: v.optional(ingressBackendSchema),
+            rules: v.optional(
+                v.array(
+                    v.object({
+                        host: v.optional(v.string()),
+                        http: v.optional(
+                            v.object({
+                                paths: v.array(v.object({ backend: ingressBackendSchema })),
+                            }),
+                        ),
+                    }),
+                ),
+            ),
+        }),
+    ),
+});
+
 /**
  * The workloads of Kubernetes manifests as canvas services: the first container's image, the
- * hostnames of HTTPRoutes whose backends are Services selecting it, and the first such Service's
- * DNS name in `namespace`. Throws on manifests Clowder can't deploy.
+ * hostnames of HTTPRoutes and Ingresses whose backends are Services selecting it, and the first
+ * such Service's DNS name in `namespace`. Throws on manifests Clowder can't deploy.
  */
 export function manifestServices(spec: string, namespace: string) {
     const objects = parseManifests(spec);
@@ -68,6 +90,31 @@ export function manifestServices(spec: string, namespace: string) {
         return [{ hostnames: parsed.output.spec?.hostnames ?? [], backends }];
     });
 
+    // Each Ingress rule is a route for its host; the default backend serves every host.
+    const ingressRoutes = objects.flatMap((object) => {
+        const parsed = object.kind === "Ingress" ? v.safeParse(ingressSchema, object) : null;
+
+        if (!parsed?.success) return [];
+
+        const { defaultBackend, rules = [] } = parsed.output.spec ?? {};
+
+        const hosts = rules.flatMap((rule) => (rule.host ? [rule.host] : []));
+
+        const fallback = defaultBackend?.service
+            ? [{ hostnames: hosts, backends: [defaultBackend.service.name] }]
+            : [];
+
+        return [
+            ...fallback,
+            ...rules.map((rule) => ({
+                hostnames: rule.host ? [rule.host] : [],
+                backends: (rule.http?.paths ?? []).flatMap((path) =>
+                    path.backend.service ? [path.backend.service.name] : [],
+                ),
+            })),
+        ];
+    });
+
     return objects.flatMap((object) => {
         const parsed = WORKLOAD_KINDS.has(object.kind) ? v.safeParse(workloadSchema, object) : null;
 
@@ -80,7 +127,7 @@ export function manifestServices(spec: string, namespace: string) {
             service.selector.every(([key, value]) => labels[key] === value) ? [service.name] : [],
         );
 
-        const domains = routes.flatMap((route) =>
+        const domains = [...routes, ...ingressRoutes].flatMap((route) =>
             route.backends.some((name) => selecting.includes(name)) ? route.hostnames : [],
         );
 

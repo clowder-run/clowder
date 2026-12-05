@@ -108,6 +108,22 @@
         items.find((item) => item.status === "ready"),
     );
 
+    // A deploy that goes live changes what runs, so the containers are fetched again. null: not loaded yet.
+    let seenLive: string | undefined | null = null;
+
+    $effect(() => {
+        if (!deploymentsQuery.isSuccess) return;
+
+        const id = live?.id;
+
+        if (seenLive !== null && id !== seenLive)
+            void queryClient.invalidateQueries({
+                queryKey: orpc.resources.getContainers.key(),
+            });
+
+        seenLive = id;
+    });
+
     // Like Railway: the live deployment, with anything still rolling out above it.
     const current = $derived.by(() => {
         const liveIndex = live ? items.indexOf(live) : items.length;
