@@ -72,12 +72,11 @@ async function kubernetesHealth(db: Database, clusterId: string, signal: AbortSi
 
     if (!credentials) return null;
 
-    const { missing, version, distribution, capabilities, missingOptional } = await checkCluster(
-        kubernetesClient(credentials),
-        signal,
-    );
+    const { missing, version, distribution, capabilities, missingOptional, guessed } =
+        await checkCluster(kubernetesClient(credentials), signal);
 
-    await setKubernetesClusterCheck(db, clusterId, distribution, capabilities);
+    // A probe that failed doesn't turn a stored feature off.
+    if (!guessed) await setKubernetesClusterCheck(db, clusterId, distribution, capabilities);
 
     return {
         diagnostics: kubernetesDiagnostics(missing),

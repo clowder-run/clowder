@@ -28,12 +28,13 @@ async function checkKubernetesClusters(db: Database, signal: AbortSignal, cluste
         signal.throwIfAborted();
 
         try {
-            const { distribution, capabilities } = await checkCluster(
+            const { distribution, capabilities, guessed } = await checkCluster(
                 kubernetesClient(credentials),
                 AbortSignal.any([signal, AbortSignal.timeout(CLUSTER_CHECK_TIMEOUT_MS)]),
             );
 
-            await setKubernetesClusterCheck(db, id, distribution, capabilities);
+            // A probe that failed keeps what the last check found, like an unreachable cluster.
+            if (!guessed) await setKubernetesClusterCheck(db, id, distribution, capabilities);
         } catch (error) {
             // An unreachable cluster keeps what the last check found.
             signal.throwIfAborted();

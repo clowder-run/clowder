@@ -77,6 +77,17 @@ export async function kubernetesLogServices(target: Target, signal?: AbortSignal
     return logServices(target.resource.spec, pods);
 }
 
+/**
+ * A log line's timestamp as a string that sorts by time. The kubelet writes RFC3339Nano in the
+ * node's offset and drops trailing zeros, so the timestamps themselves don't sort.
+ */
+export function logInstant(timestamp: string) {
+    const [, seconds = "", fraction = "", zone = ""] =
+        /^([^.]+?)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$/u.exec(timestamp) ?? [];
+
+    return `${String(Date.parse(seconds + zone)).padStart(16, "0")}.${fraction.padEnd(9, "0")}`;
+}
+
 // A pending pod's containers have no logs to read yet.
 const started = (pod: Pod) => pod.status.phase !== undefined && pod.status.phase !== "Pending";
 
@@ -140,19 +151,40 @@ export async function* kubernetesLogEvents(
     // Each run of a container: a restarted one is read again, from the pod's start.
     const following = new Set<string>();
 
-    const readContainer = async (pod: Pod, service: string, container: string, tail: boolean) => {
+    // Runs whose stream ended, and each container's last line, so a dropped stream picks up there.
+    const ended = new Set<string>();
+    const lastRead = new Map<string, string>();
+
+    const readContainer = async (
+        pod: Pod,
+        service: string,
+        container: string,
+        run: string,
+        tail: boolean,
+    ) => {
+        const key = `${pod.metadata.uid}/${container}`;
+        const since = lastRead.get(key);
+
         try {
             for await (const line of podLogLines(client, namespace, pod.metadata.name, {
                 container,
                 follow: true,
-                ...(tail ? { tailLines: TAIL_LINES } : { sinceTime: pod.status.startTime }),
+                ...(since || !tail
+                    ? { sinceTime: since ?? pod.status.startTime }
+                    : { tailLines: TAIL_LINES }),
                 timestamps: true,
                 signal,
             })) {
                 const space = line.indexOf(" ");
+                const timestamp = line.slice(0, space);
+
+                // `sinceTime` may round down, so a reopened stream repeats lines it already sent.
+                if (since && logInstant(timestamp) <= logInstant(since)) continue;
+
+                lastRead.set(key, timestamp);
 
                 const log: ResourceLog = {
-                    timestamp: line.slice(0, space),
+                    timestamp,
                     serviceId: pod.metadata.name,
                     serviceName: service,
                     message: line.slice(space + 1),
@@ -174,6 +206,11 @@ export async function* kubernetesLogEvents(
                     state: "error",
                     message: error instanceof Error ? error.message : undefined,
                 });
+        } finally {
+            if (!signal.aborted) {
+                following.delete(run);
+                ended.add(run);
+            }
         }
     };
 
@@ -189,8 +226,11 @@ export async function* kubernetesLogEvents(
 
                     if (following.has(run)) continue;
 
+                    // An ended run reopens while its container runs: the API server or a proxy dropped it.
+                    if (ended.has(run) && status?.state.running === undefined) continue;
+
                     following.add(run);
-                    void readContainer(pod, service.name, name, tail);
+                    void readContainer(pod, service.name, name, run, tail);
 
                     // Clears an error a crashed run left on the service.
                     if (!tail) push({ type: "status", serviceId: service.id, state: "connected" });

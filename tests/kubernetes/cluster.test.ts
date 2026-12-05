@@ -184,6 +184,7 @@ describe("cluster check", () => {
         expect(check.distribution).toBe("k3s");
         expect(check.missing).toEqual([]);
         expect(check.missingOptional).toEqual([]);
+        expect(check.guessed).toBe(false);
         // local-path is the default StorageClass; no Traefik, so no Gateway API, and no components.
         expect(check.capabilities).toEqual({
             exec: true,
@@ -299,6 +300,7 @@ describe("cluster check", () => {
         });
 
         expect(check.missing).toEqual([]);
+        expect(check.guessed).toBe(true);
         expect(check.capabilities).toEqual({
             exec: true,
             volumes: false,
