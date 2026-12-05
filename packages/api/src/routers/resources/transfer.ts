@@ -4,13 +4,14 @@ import type { Database } from "@clowder/db";
 import { deleteEmptyGroups } from "@clowder/db/groups";
 import {
     clusters,
+    type ClusterKind,
     deployments,
     projects,
     resourceGroups,
     resources,
 } from "@clowder/db/schema/index";
 import { resourceSlug } from "@clowder/db/slug";
-import { referencedResourceIds } from "@clowder/workflows/references";
+import { referencedResourceIds, referenceEnv } from "@clowder/workflows/references";
 import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import { and, asc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import * as v from "valibot";
@@ -18,6 +19,8 @@ import * as v from "valibot";
 import { organizationProcedure } from "../..";
 import { resourceEnv } from "@clowder/uncloud/compose";
 import { unpinVolumeNames } from "@clowder/uncloud/compose-move";
+import { renameObjects, retargetNamespace } from "@clowder/kubernetes/copy";
+import { ManifestError, projectNamespace } from "@clowder/kubernetes/manifests";
 import { composeResourceTypes } from "../../databases";
 
 type Executor = Pick<Database, "select">;
@@ -56,18 +59,32 @@ async function editableProject(db: Executor, organizationId: string, projectId: 
 
     if (!project) throw new ORPCError("NOT_FOUND", { message: "Project not found." });
 
-    // Only Compose resources move, and Kubernetes clusters run manifests.
-    if (project.kind === "kubernetes")
-        throw new ORPCError("BAD_REQUEST", {
-            message: "Resources can't be moved or copied to or from Kubernetes clusters.",
-        });
-
     return project;
 }
 
+// Compose only runs on Uncloud and manifests only on Kubernetes.
+async function transferProjects(
+    db: Executor,
+    organizationId: string,
+    projectId: string,
+    toProjectId: string,
+) {
+    const from = await editableProject(db, organizationId, projectId);
+    const to = await editableProject(db, organizationId, toProjectId);
+
+    if (from.kind !== to.kind)
+        throw new ORPCError("BAD_REQUEST", {
+            message: "Resources can't be moved or copied between Uncloud and Kubernetes clusters.",
+        });
+
+    return { from, to };
+}
+
+const transferableTypes = [...composeResourceTypes, "manifests"];
+
 // Buckets own provider keys, and sandboxes and volume cards hold data on their cluster; each has its own flow.
 function assertTransferable(resource: Resource) {
-    if (!composeResourceTypes.some((type) => type === resource.type))
+    if (!transferableTypes.some((type) => type === resource.type))
         throw new ORPCError("BAD_REQUEST", {
             message: `"${resource.name}" can't be moved or copied.`,
         });
@@ -115,10 +132,10 @@ async function lockedGroup(db: Executor, projectId: string, groupId: string) {
     return { group, members };
 }
 
-// An unreadable `.env` references nothing; the Variables page reports it.
-function referencedIds(resource: Pick<Resource, "settings">) {
+// An unreadable `.env` or manifest references nothing; the Variables page or a deploy reports it.
+function referencedIds(resource: Pick<Resource, "type" | "settings" | "spec" | "draftSpec">) {
     try {
-        return referencedResourceIds(resourceEnv(resource));
+        return referencedResourceIds(referenceEnv(resource, resource.draftSpec ?? resource.spec));
     } catch {
         return [];
     }
@@ -142,7 +159,13 @@ async function crossClusterIssue(
     if (!checkReaders) return null;
 
     const others = await db
-        .select({ name: resources.name, settings: resources.settings })
+        .select({
+            name: resources.name,
+            type: resources.type,
+            settings: resources.settings,
+            spec: resources.spec,
+            draftSpec: resources.draftSpec,
+        })
         .from(resources)
         .innerJoin(projects, eq(resources.projectId, projects.id))
         .where(and(eq(projects.clusterId, clusterId), notInArray(resources.id, travelling)));
@@ -154,24 +177,77 @@ async function crossClusterIssue(
         : null;
 }
 
-// Its services stay on the old cluster, and removal would only look on the new one.
-async function assertNotDeployed(db: Executor, resourceIds: string[]) {
-    if (!resourceIds.length) return;
+/**
+ * On Uncloud, its services stay on the old cluster and removal would only look on the new one. On
+ * Kubernetes, its objects stay in the old project's namespace, and its volumes' data can't follow.
+ * A deployed spec counts too: its deployment rows can be removed while it keeps running.
+ */
+async function assertNotDeployed(
+    db: Executor,
+    rows: { id: string; spec: string | null }[],
+    kind: ClusterKind,
+) {
+    if (!rows.length) return;
 
-    const [deployed] = await db
+    const [recorded] = await db
         .select({ id: deployments.id })
         .from(deployments)
-        .where(inArray(deployments.resourceId, resourceIds))
+        .where(
+            inArray(
+                deployments.resourceId,
+                rows.map((row) => row.id),
+            ),
+        )
         .limit(1);
 
-    if (deployed)
+    if (recorded || rows.some((row) => row.spec?.trim()))
         throw new ORPCError("CONFLICT", {
             message:
-                "It has been deployed on its current cluster. Copy it to the other project instead.",
+                kind === "kubernetes"
+                    ? "Copy it into the other project, deploy the copy, then delete this one."
+                    : "It has been deployed on its current cluster. Copy it to the other project instead.",
         });
 }
 
-// The configuration as a new draft, never volume data.
+const RESOURCE_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu;
+
+/**
+ * The spec a copy starts from. Manifests name resources by id in `{{ <id>.KEY }}` references and in
+ * a database's external Service selector, so those point at the copies. With `prefix`, the copy
+ * lands in its own project, whose namespace already holds the original's object names.
+ */
+function copiedSpec(
+    resource: Resource,
+    spec: string,
+    copies: Map<string, string>,
+    projectId: string,
+    prefix: string | null,
+) {
+    if (resource.type !== "manifests") return unpinVolumeNames(spec);
+
+    const remapped = spec.replaceAll(RESOURCE_ID, (id) => copies.get(id.toLowerCase()) ?? id);
+
+    if (prefix === null) return retargetedSpec(resource, remapped, projectId);
+
+    try {
+        return renameObjects(remapped, prefix, projectNamespace(projectId));
+    } catch (error) {
+        if (!(error instanceof ManifestError)) throw error;
+
+        throw new ORPCError("BAD_REQUEST", {
+            message: `"${resource.name}" can't be copied into its own project: ${error.message}`,
+        });
+    }
+}
+
+/** Manifests that name their project's namespace, pointed at `projectId`'s. */
+function retargetedSpec(resource: Resource, spec: string, projectId: string) {
+    return resource.type === "manifests"
+        ? retargetNamespace(spec, projectNamespace(resource.projectId), projectNamespace(projectId))
+        : spec;
+}
+
+/** The configuration as a new draft, never volume data. `copies` maps resource ids to their copies'. */
 async function copyRow(
     db: Pick<Database, "insert">,
     id: string,
@@ -179,12 +255,15 @@ async function copyRow(
     name: string,
     projectId: string,
     groupId: string | null,
-    settings: Resource["settings"],
+    copies: Map<string, string>,
 ) {
+    // Its own names on the cluster, so the copy never takes over the original.
+    const slug = resourceSlug(name);
     const spec = resource.draftSpec ?? resource.spec;
-    const draftSpec = spec === null ? null : unpinVolumeNames(spec);
+    const prefix = projectId === resource.projectId ? slug : null;
+    const draftSpec = spec === null ? null : copiedSpec(resource, spec, copies, projectId, prefix);
 
-    // Deploying the copy would push its own volume names into the original's Git file.
+    // Deploying the copy would push its own volume or object names into the original's Git file.
     const keepsGit = draftSpec === spec;
 
     const [copy] = await db
@@ -192,13 +271,12 @@ async function copyRow(
         .values({
             id,
             name,
-            // Its own names on the cluster, so the copy never takes over the original.
-            slug: resourceSlug(name),
+            slug,
             description: resource.description,
             icon: resource.icon,
             type: resource.type,
             draftSpec,
-            settings,
+            settings: remapReferences(resource.settings, copies),
             gitConnectionId: keepsGit ? resource.gitConnectionId : null,
             gitSource: keepsGit ? resource.gitSource : null,
             // Staged edits to its Git config files, which its deploy ships and commits.
@@ -211,7 +289,7 @@ async function copyRow(
     return copy!;
 }
 
-/** Points `{{ <id>.KEY }}` at the copies, so a copied group reads its own members. */
+/** Points `{{ <id>.KEY }}` at the copies, so a copy reads its own variables and a copied group its own members'. */
 function remapReferences(settings: Resource["settings"], copies: Map<string, string>) {
     const env = resourceEnv({ settings });
 
@@ -228,7 +306,7 @@ function remapReferences(settings: Resource["settings"], copies: Map<string, str
 }
 
 export const resourceTransferRouter = {
-    // Its names come from its slug, never its project, so it keeps running as it is.
+    // On Uncloud its names come from its slug, never its project, so it keeps running as it is.
     moveResource: organizationProcedure
         .input(v.object(transferInput))
         .handler(async ({ context: { db, organizationId }, input }) =>
@@ -238,13 +316,19 @@ export const resourceTransferRouter = {
                         message: "The resource is already in that project.",
                     });
 
-                const from = await editableProject(tx, organizationId, input.projectId);
-                const to = await editableProject(tx, organizationId, input.toProjectId);
+                const { from, to } = await transferProjects(
+                    tx,
+                    organizationId,
+                    input.projectId,
+                    input.toProjectId,
+                );
+
                 const resource = await lockedResource(tx, input.projectId, input.resourceId);
 
-                if (from.clusterId !== to.clusterId) {
-                    await assertNotDeployed(tx, [resource.id]);
+                if (from.kind === "kubernetes" || from.clusterId !== to.clusterId)
+                    await assertNotDeployed(tx, [resource], from.kind);
 
+                if (from.clusterId !== to.clusterId) {
                     const issue = await crossClusterIssue(
                         tx,
                         from.clusterId,
@@ -259,7 +343,13 @@ export const resourceTransferRouter = {
                 // Groups belong to a project, so it arrives ungrouped.
                 const [moved] = await tx
                     .update(resources)
-                    .set({ projectId: to.id, groupId: null })
+                    .set({
+                        projectId: to.id,
+                        groupId: null,
+                        draftSpec:
+                            resource.draftSpec &&
+                            retargetedSpec(resource, resource.draftSpec, to.id),
+                    })
                     .where(eq(resources.id, resource.id))
                     .returning();
 
@@ -274,8 +364,13 @@ export const resourceTransferRouter = {
         .input(v.object({ ...transferInput, name: copyName }))
         .handler(async ({ context: { db, organizationId }, input }) =>
             db.transaction(async (tx) => {
-                const from = await editableProject(tx, organizationId, input.projectId);
-                const to = await editableProject(tx, organizationId, input.toProjectId);
+                const { from, to } = await transferProjects(
+                    tx,
+                    organizationId,
+                    input.projectId,
+                    input.toProjectId,
+                );
+
                 const resource = await lockedResource(tx, input.projectId, input.resourceId);
 
                 const issue =
@@ -291,14 +386,16 @@ export const resourceTransferRouter = {
 
                 if (issue) throw new ORPCError("BAD_REQUEST", { message: issue });
 
+                const id = randomUUID();
+
                 return copyRow(
                     tx,
-                    randomUUID(),
+                    id,
                     resource,
                     input.name,
                     to.id,
                     null,
-                    resource.settings,
+                    new Map([[resource.id, id]]),
                 );
             }),
         ),
@@ -313,14 +410,20 @@ export const resourceTransferRouter = {
                         message: "The group is already in that project.",
                     });
 
-                const from = await editableProject(tx, organizationId, input.projectId);
-                const to = await editableProject(tx, organizationId, input.toProjectId);
+                const { from, to } = await transferProjects(
+                    tx,
+                    organizationId,
+                    input.projectId,
+                    input.toProjectId,
+                );
+
                 const { group, members } = await lockedGroup(tx, input.projectId, input.groupId);
                 const ids = members.map((member) => member.id);
 
-                if (from.clusterId !== to.clusterId) {
-                    await assertNotDeployed(tx, ids);
+                if (from.kind === "kubernetes" || from.clusterId !== to.clusterId)
+                    await assertNotDeployed(tx, members, from.kind);
 
+                if (from.clusterId !== to.clusterId) {
                     for (const member of members) {
                         const issue = await crossClusterIssue(
                             tx,
@@ -340,11 +443,15 @@ export const resourceTransferRouter = {
                     .where(eq(resourceGroups.id, group.id))
                     .returning();
 
-                if (ids.length)
+                for (const member of members)
                     await tx
                         .update(resources)
-                        .set({ projectId: to.id })
-                        .where(inArray(resources.id, ids));
+                        .set({
+                            projectId: to.id,
+                            draftSpec:
+                                member.draftSpec && retargetedSpec(member, member.draftSpec, to.id),
+                        })
+                        .where(eq(resources.id, member.id));
 
                 return moved!;
             }),
@@ -355,8 +462,13 @@ export const resourceTransferRouter = {
         .input(v.object({ ...groupTransferInput, name: copyName }))
         .handler(async ({ context: { db, organizationId }, input }) =>
             db.transaction(async (tx) => {
-                const from = await editableProject(tx, organizationId, input.projectId);
-                const to = await editableProject(tx, organizationId, input.toProjectId);
+                const { from, to } = await transferProjects(
+                    tx,
+                    organizationId,
+                    input.projectId,
+                    input.toProjectId,
+                );
+
                 const { group, members } = await lockedGroup(tx, input.projectId, input.groupId);
                 const ids = members.map((member) => member.id);
 
@@ -394,7 +506,7 @@ export const resourceTransferRouter = {
                         member.name,
                         to.id,
                         copy!.id,
-                        remapReferences(member.settings, copies),
+                        copies,
                     );
                 }
 

@@ -88,15 +88,20 @@
             .prefixNames,
     );
 
-    const projects = $derived(
-        (projectsQuery.data ?? []).filter(
-            (project) => mode === "copy" || project.id !== projectId,
-        ),
-    );
-
     const source = $derived(
         projectsQuery.data?.find(
             (project) => project.id === projectId,
+        ),
+    );
+
+    const kubernetes = $derived(source?.clusterKind === "kubernetes");
+
+    // Compose only runs on Uncloud and manifests only on Kubernetes.
+    const projects = $derived(
+        (projectsQuery.data ?? []).filter(
+            (project) =>
+                (mode === "copy" || project.id !== projectId) &&
+                project.clusterKind === source?.clusterKind,
         ),
     );
 
@@ -115,10 +120,11 @@
         ),
     );
 
-    // Its services keep running on this cluster, where nothing would manage them any more.
+    // Its services keep running on this cluster, where nothing would manage them any more. On
+    // Kubernetes its objects stay in this project's namespace.
     const blocked = $derived(
         mode === "move" &&
-            otherCluster &&
+            (otherCluster || kubernetes) &&
             (group ? members : resource ? [resource] : []).some(
                 (item) => item.deploymentId !== null,
             ),
@@ -218,8 +224,8 @@
                 {mode === "move"
                     ? "It leaves this canvas and lands on the other project's, as it is."
                     : group
-                      ? "Each resource's Compose, variables, icon and Git source become a new draft in a new group, reading each other's variables instead of the originals'."
-                      : "Its Compose, variables, icon and Git source become a new draft that deploys with the next apply."}
+                      ? `Each resource's ${kubernetes ? "manifests" : "Compose"}, variables, icon and Git source become a new draft in a new group, reading each other's variables instead of the originals'.`
+                      : `Its ${kubernetes ? "manifests" : "Compose"}, variables, icon and Git source become a new draft that deploys with the next apply.`}
             </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -281,7 +287,18 @@
                         />
                     </Field>
 
-                    {#if group}
+                    {#if kubernetes}
+                        <Alert variant="info">
+                            <AlertDescription>
+                                Volumes aren't copied.
+                                {targetId === projectId
+                                    ? "The copy's objects get a prefix from its name, so they don't clash with the original's."
+                                    : "The copy's objects keep their names in the other project's namespace."}
+                                Routes keep their hostnames, so change them
+                                before deploying the copy.
+                            </AlertDescription>
+                        </Alert>
+                    {:else if group}
                         <Alert variant="info">
                             <AlertDescription>
                                 Volumes aren't copied. A resource with
@@ -315,7 +332,16 @@
                     {/if}
                 {/if}
 
-                {#if blocked}
+                {#if blocked && kubernetes}
+                    <Alert variant="warning">
+                        <AlertDescription>
+                            {group ? "Its resources have" : "It has"} been
+                            deployed into this project's namespace. Copy
+                            it into the other project, deploy the copy,
+                            then delete this one.
+                        </AlertDescription>
+                    </Alert>
+                {:else if blocked}
                     <Alert variant="warning">
                         <AlertDescription>
                             That project is on another cluster, and

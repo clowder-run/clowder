@@ -1,0 +1,308 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vite-plus/test";
+import { renameObjects, retargetNamespace } from "../../packages/kubernetes/src/copy";
+import { manifestDatabase, withExternalService } from "../../packages/kubernetes/src/databases";
+import { ManifestError, parseManifests } from "../../packages/kubernetes/src/manifests";
+
+describe("renameObjects", () => {
+    it("renames a database's objects, its selectors and its external Service together", () => {
+        const template = readFileSync(
+            resolve(import.meta.dirname, "../../templates/postgresql/versions/18/k8s.yaml"),
+            "utf8",
+        );
+
+        const spec = withExternalService(
+            template,
+            manifestDatabase(template)!,
+            "resource-1",
+            "NodePort",
+            5432,
+        );
+
+        const renamed = renameObjects(spec, "pg-k3f9x2", "clowder-p");
+        const [service, statefulSet, external] = parseManifests(renamed);
+
+        expect(renamed).toContain("# Credentials come from .env");
+        expect(manifestDatabase(renamed)).toEqual({
+            name: "pg-k3f9x2-postgres",
+            selector: { "app.kubernetes.io/name": "pg-k3f9x2-postgres" },
+            external: "NodePort",
+        });
+        expect(service).toMatchObject({
+            metadata: { name: "pg-k3f9x2-postgres" },
+            spec: { selector: { "app.kubernetes.io/name": "pg-k3f9x2-postgres" } },
+        });
+        expect(statefulSet).toMatchObject({
+            metadata: { name: "pg-k3f9x2-postgres" },
+            spec: {
+                serviceName: "pg-k3f9x2-postgres",
+                template: {
+                    metadata: { labels: { "app.kubernetes.io/name": "pg-k3f9x2-postgres" } },
+                },
+                volumeClaimTemplates: [{ metadata: { name: "data" } }],
+            },
+        });
+        expect(external).toMatchObject({
+            metadata: { name: "pg-k3f9x2-postgres-external" },
+            spec: {
+                selector: {
+                    "app.kubernetes.io/name": "pg-k3f9x2-postgres",
+                    "clowder.run/resource": "resource-1",
+                },
+            },
+        });
+    });
+
+    it("renames only names and labels the manifests own", () => {
+        const spec = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+    name: web
+spec:
+    selector:
+        matchLabels:
+            app: web
+    template:
+        metadata:
+            labels:
+                app: web
+                tier: frontend
+        spec:
+            containers:
+                - name: web
+                  image: nginx
+                  envFrom:
+                      - configMapRef:
+                            name: web-config
+                      - secretRef:
+                            name: shared-secret
+            volumes:
+                - name: data
+                  persistentVolumeClaim:
+                      claimName: data
+                - name: shared
+                  persistentVolumeClaim:
+                      claimName: other-resource-data
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+    name: web-config
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+    name: data
+---
+apiVersion: v1
+kind: Service
+metadata:
+    name: web
+spec:
+    selector:
+        app: web
+        role: api
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+    name: web
+spec:
+    hostnames: [web.example.com]
+    rules:
+        - backendRefs:
+              - name: web
+                port: 80
+              - name: elsewhere
+                port: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+    name: web
+spec:
+    defaultBackend:
+        service:
+            name: web
+            port: { number: 80 }
+    rules:
+        - host: web.example.com
+          http:
+              paths:
+                  - path: /
+                    pathType: Prefix
+                    backend:
+                        service:
+                            name: web
+                            port: { number: 80 }
+`;
+
+        const [deployment, configMap, claim, service, route, ingress] = parseManifests(
+            renameObjects(spec, "web-copy-ab12cd", "clowder-p"),
+        );
+
+        expect(deployment).toMatchObject({
+            metadata: { name: "web-copy-ab12cd-web" },
+            spec: {
+                selector: { matchLabels: { app: "web-copy-ab12cd-web" } },
+                template: {
+                    // `tier` is selected by nothing, so it stays.
+                    metadata: { labels: { app: "web-copy-ab12cd-web", tier: "frontend" } },
+                    spec: {
+                        containers: [
+                            {
+                                name: "web",
+                                envFrom: [
+                                    { configMapRef: { name: "web-copy-ab12cd-web-config" } },
+                                    { secretRef: { name: "shared-secret" } },
+                                ],
+                            },
+                        ],
+                        volumes: [
+                            {
+                                name: "data",
+                                persistentVolumeClaim: { claimName: "web-copy-ab12cd-data" },
+                            },
+                            {
+                                name: "shared",
+                                persistentVolumeClaim: { claimName: "other-resource-data" },
+                            },
+                        ],
+                    },
+                },
+            },
+        });
+        expect(configMap?.metadata.name).toBe("web-copy-ab12cd-web-config");
+        expect(claim?.metadata.name).toBe("web-copy-ab12cd-data");
+        // `role: api` picks no pod of these manifests, so it isn't theirs to rename.
+        expect(service).toMatchObject({
+            metadata: { name: "web-copy-ab12cd-web" },
+            spec: { selector: { app: "web-copy-ab12cd-web", role: "api" } },
+        });
+        expect(route).toMatchObject({
+            metadata: { name: "web-copy-ab12cd-web" },
+            spec: {
+                hostnames: ["web.example.com"],
+                rules: [
+                    {
+                        backendRefs: [
+                            { name: "web-copy-ab12cd-web", port: 80 },
+                            { name: "elsewhere", port: 80 },
+                        ],
+                    },
+                ],
+            },
+        });
+        expect(ingress).toMatchObject({
+            metadata: { name: "web-copy-ab12cd-web" },
+            spec: {
+                defaultBackend: { service: { name: "web-copy-ab12cd-web" } },
+                rules: [
+                    {
+                        http: {
+                            paths: [{ backend: { service: { name: "web-copy-ab12cd-web" } } }],
+                        },
+                    },
+                ],
+            },
+        });
+    });
+
+    it("renames matchExpressions values and pull secrets the manifests own", () => {
+        const spec = `apiVersion: apps/v1
+kind: Deployment
+metadata: { name: web }
+spec:
+  selector:
+    matchExpressions: [{ key: app, operator: In, values: [web] }]
+  template:
+    metadata: { labels: { app: web } }
+    spec:
+      imagePullSecrets: [{ name: regcred }, { name: shared }]
+      containers: [{ name: web, image: nginx }]
+---
+apiVersion: v1
+kind: Secret
+metadata: { name: regcred }
+type: kubernetes.io/dockerconfigjson
+`;
+
+        const [deployment] = parseManifests(renameObjects(spec, "copy", "clowder-p"));
+
+        expect(deployment).toMatchObject({
+            spec: {
+                selector: { matchExpressions: [{ values: ["copy-web"] }] },
+                template: {
+                    metadata: { labels: { app: "copy-web" } },
+                    spec: { imagePullSecrets: [{ name: "copy-regcred" }, { name: "shared" }] },
+                },
+            },
+        });
+    });
+
+    it("renames a RoleBinding's Role and its ServiceAccounts in the namespace, nothing else", () => {
+        const spec = `apiVersion: v1
+kind: ServiceAccount
+metadata: { name: app }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: reader }
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: app-reader }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: reader }
+subjects:
+  - { kind: ServiceAccount, name: app }
+  - { kind: ServiceAccount, name: app, namespace: clowder-p }
+  - { kind: ServiceAccount, name: app, namespace: elsewhere }
+  - { kind: User, name: app }
+  - { kind: ServiceAccount, name: other }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: cluster-reader }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: reader }
+subjects: []
+`;
+
+        const [, , binding, cluster] = parseManifests(renameObjects(spec, "copy", "clowder-p"));
+
+        expect(binding).toMatchObject({
+            metadata: { name: "copy-app-reader" },
+            roleRef: { name: "copy-reader" },
+            subjects: ["copy-app", "copy-app", "app", "app", "other"].map((name) => ({ name })),
+        });
+        expect(cluster).toMatchObject({ roleRef: { kind: "ClusterRole", name: "reader" } });
+    });
+
+    it("points objects in the old namespace at the new one, and leaves other specs as they are", () => {
+        const spec = "kind: ConfigMap\nmetadata:\n  name: web\n  namespace: clowder-a # mine\n";
+
+        expect(retargetNamespace(spec, "clowder-a", "clowder-b")).toBe(
+            "kind: ConfigMap\nmetadata:\n  name: web\n  namespace: clowder-b # mine\n",
+        );
+        expect(retargetNamespace("kind: ConfigMap\n", "clowder-a", "clowder-b")).toBe(
+            "kind: ConfigMap\n",
+        );
+    });
+
+    it("refuses names Kubernetes would reject", () => {
+        const service = "apiVersion: v1\nkind: Service\nmetadata: { name: game }\nspec: {}\n";
+
+        expect(() => renameObjects(service, "2048-copy-zm9m7f", "clowder-p")).toThrow(
+            ManifestError,
+        );
+        expect(() => renameObjects(service, `a${"b".repeat(60)}`, "clowder-p")).toThrow(
+            ManifestError,
+        );
+        expect(renameObjects(service, "copy", "clowder-p")).toContain("name: copy-game");
+    });
+
+    it("refuses manifests Clowder can't deploy", () => {
+        expect(() => renameObjects("kind: Service\n", "copy", "clowder-p")).toThrow(ManifestError);
+    });
+});

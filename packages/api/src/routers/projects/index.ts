@@ -113,6 +113,7 @@ export const projectsRouter = {
                 name: projects.name,
                 description: projects.description,
                 clusterId: projects.clusterId,
+                clusterKind: clusters.kind,
                 createdAt: projects.createdAt,
                 updatedAt: projects.updatedAt,
                 resourceCount: sql<number>`count(${resources.id})::int`,
@@ -131,6 +132,7 @@ export const projectsRouter = {
                 projects.name,
                 projects.description,
                 projects.clusterId,
+                clusters.kind,
                 projects.createdAt,
                 projects.updatedAt,
             )
@@ -383,7 +385,11 @@ export const projectsRouter = {
         )
         .handler(async ({ context: { db, organizationId }, input }) => {
             const [cluster] = await db
-                .select({ id: clusters.id, provisioning: clusters.provisioning })
+                .select({
+                    id: clusters.id,
+                    kind: clusters.kind,
+                    provisioning: clusters.provisioning,
+                })
                 .from(clusters)
                 .where(
                     and(
@@ -421,7 +427,7 @@ export const projectsRouter = {
                     updatedAt: projects.updatedAt,
                 });
 
-            return { ...project, resourceCount: 0 };
+            return { ...project, clusterKind: cluster.kind, resourceCount: 0 };
         }),
 
     updateProject: organizationProcedure

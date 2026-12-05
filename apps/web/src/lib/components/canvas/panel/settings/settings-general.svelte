@@ -56,12 +56,12 @@
         </Button>
     </div>
 </div>
-<!-- Buckets, sandboxes and Kubernetes resources are tied to where they were created, so they never move. -->
-{#if !isBucket && resource.type !== "sandbox" && resource.type !== "manifests" && !isInternal && shows("project", "move", "copy", "duplicate")}
+<!-- Buckets and sandboxes are tied to where they were created, so they never move. -->
+{#if !isBucket && resource.type !== "sandbox" && !isInternal && shows("project", "move", "copy", "duplicate")}
     <div>
         <SettingsTitle
             text={"Project"}
-            description={"Move it to another project, or copy its configuration into one. A deployed resource can't move to another cluster."}
+            description={`Move it to another project, or copy its configuration into one. A deployed resource can't move ${resource.type === "manifests" ? "at all, since its namespace belongs to this project" : "to another cluster"}.`}
         />
         <div class="mt-3 flex flex-wrap gap-2">
             <Button
