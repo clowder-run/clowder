@@ -109,6 +109,33 @@ export function withExternalService(
     return `${spec.trimEnd()}\n---\n${YAML.stringify(service, { indent: 4 })}`;
 }
 
+/** `spec` without a database's `<name>-external` Service; `spec` itself when it has none. */
+export function withoutExternalService(spec: string) {
+    let database;
+
+    try {
+        database = manifestDatabase(spec);
+    } catch {
+        // Manifests Clowder can't deploy have no external Service it added.
+        return spec;
+    }
+
+    if (!database?.external) return spec;
+
+    const external = `${database.name}-external`;
+
+    return YAML.parseAllDocuments(spec)
+        .filter(
+            (document) =>
+                !(
+                    document.get("kind") === "Service" &&
+                    document.getIn(["metadata", "name"]) === external
+                ),
+        )
+        .map((document) => document.toString())
+        .join("");
+}
+
 /**
  * Whether LoadBalancer Services get an address: always on GKE and EKS, elsewhere only once one has
  * (k3s's ServiceLB, MetalLB, a cloud controller), since nothing else tells.

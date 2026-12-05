@@ -40,6 +40,10 @@ const statusSchema = v.object({
     ),
 });
 
+// The runtime's "OCI runtime exec failed: ... executable file not found in $PATH" doesn't say why.
+const NO_SHELL =
+    "This image has no shell, so there's nothing to open a terminal in. Images built FROM scratch or on distroless have none; use the Logs tab instead.";
+
 /** One message: the channel byte, then `payload` as UTF-8. */
 export function execFrame(channel: number, payload: string) {
     const bytes = new TextEncoder().encode(payload);
@@ -164,11 +168,15 @@ export function shellOutput(close: () => void) {
 
         if (channel !== STATUS) return;
 
-        // A command that never ran, e.g. an image without `sh`, says why on the terminal.
+        // A command that never ran says why on the terminal, in words for an image without `sh`.
         try {
             execExitCode(new TextDecoder().decode(payload));
         } catch (error) {
-            output.write(`\r\n${error instanceof Error ? error.message : String(error)}\r\n`);
+            const message = error instanceof Error ? error.message : String(error);
+
+            output.write(
+                `\r\n${message.includes("executable file not found") ? NO_SHELL : message}\r\n`,
+            );
         }
     };
 

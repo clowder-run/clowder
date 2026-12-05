@@ -15,4 +15,5 @@ export const sourceLabels = {
     ...gitProviderLabels,
     git: "Git",
     docker: "Docker",
+    manifests: "manifests",
 };

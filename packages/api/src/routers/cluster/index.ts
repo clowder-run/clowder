@@ -75,7 +75,7 @@ async function kubernetesHealth(db: Database, clusterId: string, signal: AbortSi
     const { missing, version, distribution, capabilities, missingOptional, failed } =
         await checkCluster(kubernetesClient(credentials), signal);
 
-    await setKubernetesClusterCheck(db, clusterId, distribution, capabilities, failed);
+    await setKubernetesClusterCheck(db, clusterId, distribution, capabilities, failed, missing);
 
     return {
         diagnostics: kubernetesDiagnostics(missing),
@@ -593,7 +593,7 @@ export const clusterRouter = {
             try {
                 // The cluster lists ask every minute, so only whether the API server takes the
                 // token. The full check's ~60 access reviews run on the cluster's page and in the
-                // worker's health check, which store what they find.
+                // worker's health check, which store the access the token lacks.
                 if (cluster.kind === "kubernetes") {
                     const credentials = await kubernetesCredentials(db, input.clusterId);
 
@@ -603,7 +603,12 @@ export const clusterRouter = {
                         signal: timeout,
                     });
 
-                    return kubernetesDiagnostics([]);
+                    const [stored] = await db
+                        .select({ missing: kubernetesClusters.missingAccess })
+                        .from(kubernetesClusters)
+                        .where(eq(kubernetesClusters.clusterId, input.clusterId));
+
+                    return kubernetesDiagnostics(stored?.missing ?? []);
                 }
 
                 return await unwrap(

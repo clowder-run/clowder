@@ -2410,6 +2410,22 @@ spec:
             status: "healthy",
         });
 
+        // Access the last check found missing shows in the lists too.
+        await db
+            .update(kubernetesClusters)
+            .set({ missingAccess: ["patch apps/deployments"] })
+            .where(eq(kubernetesClusters.clusterId, clusterId));
+
+        expect(await call(clusterRouter.healthz, { clusterId }, { context })).toMatchObject({
+            status: "degraded",
+            issues: ["The token can't patch apps/deployments."],
+        });
+
+        await db
+            .update(kubernetesClusters)
+            .set({ missingAccess: [] })
+            .where(eq(kubernetesClusters.clusterId, clusterId));
+
         // A revoked token reads as unknown in the lists.
         await db
             .update(kubernetesClusters)
@@ -2450,8 +2466,8 @@ spec:
             observability: false,
         };
 
-        await setKubernetesClusterCheck(db, clusterId, "k3s", all, []);
-        await setKubernetesClusterCheck(db, clusterId, "k3s", none, ["volumes"]);
+        await setKubernetesClusterCheck(db, clusterId, "k3s", all, [], []);
+        await setKubernetesClusterCheck(db, clusterId, "k3s", none, ["volumes"], []);
 
         const [row] = await db
             .select({ capabilities: kubernetesClusters.capabilities })

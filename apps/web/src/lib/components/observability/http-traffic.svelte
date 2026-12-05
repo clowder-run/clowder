@@ -109,6 +109,22 @@
 
     const clusters = $derived(list.data ?? []);
 
+    // Only Uncloud clusters are listed; any other cluster means the org runs Kubernetes only.
+    const anyCluster = createQuery(() =>
+        orpc.cluster.listClusters.queryOptions({
+            input: {
+                limit: 1,
+                includeDiagnostics: false,
+                includeSettingUp: false,
+            },
+            enabled: browser,
+        }),
+    );
+
+    const kubernetesOnly = $derived(
+        !clusters.length && !!anyCluster.data?.items.length,
+    );
+
     // Without an explicit selection, open on a cluster with monitoring when one exists.
     const defaultCluster = $derived(
         clusters.find((cluster) => cluster.monitored) ?? clusters[0],
@@ -925,11 +941,15 @@
                 <EmptyTitle>
                     {clusters.length
                         ? "Select a cluster"
-                        : "No clusters yet"}
+                        : kubernetesOnly
+                          ? "No Uncloud clusters"
+                          : "No clusters yet"}
                 </EmptyTitle><EmptyDescription>
                     {clusters.length
                         ? "Choose a cluster to inspect ingress traffic."
-                        : "Create a cluster and initialize monitoring to record ingress traffic."}
+                        : kubernetesOnly
+                          ? "Ingress traffic is recorded through Caddy on Uncloud clusters. A Kubernetes cluster's traffic goes through its own Gateway or Ingress controller."
+                          : "Create a cluster and initialize monitoring to record ingress traffic."}
                 </EmptyDescription>
             </EmptyHeader>
         </Empty>

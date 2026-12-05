@@ -11,7 +11,11 @@ import {
 import { resolveTypes, resourceKey } from "../../packages/kubernetes/src/apply";
 import { definesClaim, manifestsUseClaim } from "../../packages/kubernetes/src/claims";
 import { kubernetesDistribution } from "../../packages/kubernetes/src/check";
-import { manifestDatabase, withExternalService } from "../../packages/kubernetes/src/databases";
+import {
+    manifestDatabase,
+    withExternalService,
+    withoutExternalService,
+} from "../../packages/kubernetes/src/databases";
 import {
     execExitCode,
     execFrame,
@@ -1280,6 +1284,23 @@ describe("websocket exec frames", () => {
         );
     });
 
+    it("says when an image has no shell, instead of the runtime's error", async () => {
+        const { output, handle } = shellOutput(vi.fn());
+
+        const status = JSON.stringify({
+            status: "Failure",
+            message:
+                'OCI runtime exec failed: exec failed: unable to start container process: exec: "sh": executable file not found in $PATH: unknown',
+        });
+
+        handle(3, new TextEncoder().encode(status));
+        output.end();
+
+        expect(Buffer.concat(await output.toArray()).toString()).toContain(
+            "This image has no shell",
+        );
+    });
+
     it("keeps a shell open while its output is read", () => {
         const close = vi.fn();
         const { output, handle } = shellOutput(close);
@@ -1307,6 +1328,15 @@ describe("database manifests", () => {
             selector: { "app.kubernetes.io/name": "postgres" },
             external: null,
         });
+    });
+
+    it("takes the external Service out again, leaving the rest", () => {
+        const database = manifestDatabase(template)!;
+        const spec = withExternalService(template, database, "resource-1", "LoadBalancer", 5432);
+
+        expect(manifestDatabase(withoutExternalService(spec))?.external).toBeNull();
+        expect(parseManifests(withoutExternalService(spec))).toEqual(parseManifests(template));
+        expect(withoutExternalService(template)).toBe(template);
     });
 
     it("adds an external Service that selects only this resource's database pods", () => {

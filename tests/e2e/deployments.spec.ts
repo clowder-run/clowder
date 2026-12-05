@@ -190,7 +190,7 @@ test.describe("deleting", () => {
         await page.getByRole("button", { name: "Delete resource" }).click();
         await expect(page.getByText("Will be deleted")).toBeVisible();
         await deployButton(page).click();
-        await expect(confirmDialog(page)).toContainText("Volumes stay on the machines.");
+        await expect(confirmDialog(page)).toContainText("Volumes are kept.");
         await confirmDialog(page).getByRole("button", { name: "Deploy" }).click();
     }
 

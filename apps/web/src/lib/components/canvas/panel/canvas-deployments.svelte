@@ -160,7 +160,11 @@
     function via(deployment: Deployment) {
         const source =
             deployment.metadata?.source ??
-            (resource.gitBranch ? "git" : "docker");
+            (resource.gitBranch
+                ? "git"
+                : resource.type === "manifests"
+                  ? "manifests"
+                  : "docker");
 
         return sourceLabels[source];
     }

@@ -141,6 +141,9 @@ export const kubernetesClusters = t.pgTable("kubernetes_clusters", {
     distribution: t.text("distribution").$type<KubernetesDistribution>(),
     // Which optional features the last check found; null until the first one.
     capabilities: t.jsonb("capabilities").$type<Record<KubernetesCapability, boolean>>(),
+    // Required permissions the token lacked on the last check, e.g. `patch apps/deployments`, so
+    // the cluster lists show it degraded without the check's access reviews; null until the first.
+    missingAccess: t.text("missing_access").array(),
     // The components YAML's Greptime password, encrypted like `cluster_monitoring`'s; null until it's first shown.
     monitoringPassword: t.text("monitoring_password"),
     // The Gateway new HTTPRoutes attach to unless the user picks another, as `namespace/name`.
@@ -371,9 +374,10 @@ export const clusterMonitoring = t.pgTable("cluster_monitoring", {
 
 export type DeploymentStatus = "queued" | "running" | "ready" | "failed" | "cancelled";
 
-// Where a resource deployment came from. "docker" is a Compose edited in Clowder, without Git.
+// Where a resource deployment came from. "docker" is a Compose edited in Clowder, without Git;
+// "manifests" the same for Kubernetes manifests.
 export type DeploymentMetadata = {
-    source: Exclude<GitProvider, "generic"> | "git" | "docker";
+    source: Exclude<GitProvider, "generic"> | "git" | "docker" | "manifests";
     trigger: "manual" | "webhook" | "poll";
     commit?: { sha: string; message: string };
     /** Each service's image with Variables and references resolved, saved by the worker. */

@@ -203,6 +203,7 @@ export async function setKubernetesClusterCheck(
     distribution: KubernetesDistribution,
     checked: Record<KubernetesCapability, boolean>,
     failed: KubernetesCapability[],
+    missing: string[],
 ) {
     // Locked, so a check that overlaps this one can't save between the read and the write.
     await db.transaction(async (tx) => {
@@ -220,13 +221,14 @@ export async function setKubernetesClusterCheck(
 
         await tx
             .update(kubernetesClusters)
-            .set({ distribution, capabilities })
+            .set({ distribution, capabilities, missingAccess: missing })
             .where(
                 and(
                     eq(kubernetesClusters.clusterId, clusterId),
                     or(
                         sql`${kubernetesClusters.distribution} is distinct from ${distribution}`,
                         sql`${kubernetesClusters.capabilities} is distinct from ${JSON.stringify(capabilities)}::jsonb`,
+                        sql`to_jsonb(${kubernetesClusters.missingAccess}) is distinct from ${JSON.stringify(missing)}::jsonb`,
                     ),
                 ),
             );
