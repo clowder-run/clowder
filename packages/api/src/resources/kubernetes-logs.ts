@@ -191,6 +191,9 @@ export async function* kubernetesLogEvents(
 
                     following.add(run);
                     void readContainer(pod, service.name, name, tail);
+
+                    // Clears an error a crashed run left on the service.
+                    if (!tail) push({ type: "status", serviceId: service.id, state: "connected" });
                 }
         }
     };

@@ -129,7 +129,11 @@ export async function resourcePods(
     return (await listResourcePods(client, namespace, resourceIds, signal)).items;
 }
 
-const watchEventSchema = v.object({ type: v.string(), object: v.looseObject({}) });
+const watchEventSchema = v.object({
+    type: v.string(),
+    // An ERROR's object is a Status.
+    object: v.looseObject({ code: v.optional(v.number()), message: v.optional(v.string()) }),
+});
 
 type PodEvent = { type: "ADDED" | "MODIFIED" | "DELETED"; pod: Pod };
 
@@ -163,8 +167,14 @@ export async function* watchResourcePods(
 
         const event = v.parse(watchEventSchema, JSON.parse(line));
 
-        // An ERROR is the watch's end, usually a 410 Gone sent inside the stream.
-        if (event.type === "ERROR") return;
+        // An ERROR ends the watch, usually a 410 Gone sent inside the stream.
+        if (event.type === "ERROR") {
+            const { code = 500, message = "The pod watch failed." } = event.object;
+
+            if (code === 410) return;
+
+            throw new KubernetesApiError(code, message);
+        }
 
         if (event.type === "ADDED" || event.type === "MODIFIED" || event.type === "DELETED")
             yield { type: event.type, pod: v.parse(podSchema, event.object) };
