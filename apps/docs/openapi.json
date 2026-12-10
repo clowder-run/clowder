@@ -6845,8 +6845,15 @@
                                         "maxLength": 63
                                     },
                                     "imageId": {
-                                        "type": "string",
-                                        "format": "uuid"
+                                        "anyOf": [
+                                            {
+                                                "const": "debian"
+                                            },
+                                            {
+                                                "type": "string",
+                                                "format": "uuid"
+                                            }
+                                        ]
                                     },
                                     "volumeId": {
                                         "type": "string",
@@ -6862,10 +6869,10 @@
                                         "maxLength": 256,
                                         "pattern": "^[^\\p{Cc}]+$"
                                     },
-                                    "ttlSeconds": {
-                                        "type": "integer",
-                                        "minimum": 60,
-                                        "maximum": 9007199254740991
+                                    "runtime": {
+                                        "type": "string",
+                                        "maxLength": 128,
+                                        "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?$"
                                     }
                                 },
                                 "required": [

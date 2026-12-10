@@ -118,7 +118,7 @@ export const ReconcileBucket: Job.Job<
 const sandboxDefaults = {
     // No retries: the attempt's deployment shows why it failed, and Retry starts a new one.
     attempts: 1,
-    // Pulling a VM image to a new machine takes a while.
+    // Pulling an image and installing SSH on a new machine takes a while.
     timeout: "15 minutes",
     keep: {
         completed: { age: "1 day" },

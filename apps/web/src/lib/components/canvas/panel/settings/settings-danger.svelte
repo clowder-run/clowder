@@ -30,9 +30,9 @@
             Staged for deletion. Deploying the staged changes removes
             it.
         {:else if isSandbox}
-            Stops its VM and removes it from the project once you
-            apply the change. Its volume is kept, so a new sandbox can
-            reuse it.
+            Stops its container and removes it from the project once
+            you apply the change. Its volume is kept, so a new sandbox
+            can reuse it.
         {:else if isBucket}
             Revokes this bucket's keys and removes it from the project
             once you apply the change. A bucket that still holds

@@ -16,13 +16,6 @@
         DialogTitle,
     } from "$lib/components/ui/dialog";
     import {
-        Empty,
-        EmptyContent,
-        EmptyHeader,
-        EmptyMedia,
-        EmptyTitle,
-    } from "$lib/components/ui/empty";
-    import {
         Field,
         FieldDescription,
     } from "$lib/components/ui/field";
@@ -58,7 +51,6 @@
         useQueryStates,
     } from "nuqs-svelte";
     import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwiseIcon";
-    import Cube from "phosphor-svelte/lib/CubeIcon";
 
     let {
         projectId,
@@ -69,14 +61,6 @@
         oncreated: (resourceId: string) => void;
         onclose: () => void;
     } = $props();
-
-    const TTL_OPTIONS = [
-        { value: "none", label: "No limit", seconds: undefined },
-        { value: "1h", label: "1 hour", seconds: 3600 },
-        { value: "8h", label: "8 hours", seconds: 8 * 3600 },
-        { value: "1d", label: "1 day", seconds: 86_400 },
-        { value: "7d", label: "7 days", seconds: 7 * 86_400 },
-    ];
 
     // Select values can't be empty, so "let Uncloud decide" and "new volume" get a sentinel.
     const ANY = "any";
@@ -90,9 +74,7 @@
             cluster: parseAsString,
             machine: parseAsString.withDefault(ANY),
             volume: parseAsString.withDefault(ANY),
-            ttl: parseAsStringLiteral(
-                TTL_OPTIONS.map((option) => option.value),
-            ).withDefault("none"),
+            runtime: parseAsString.withDefault(""),
             access: parseAsStringLiteral([
                 "key",
                 "password",
@@ -109,7 +91,7 @@
                 cluster: "sandboxCluster",
                 machine: "sandboxMachine",
                 volume: "sandboxVolume",
-                ttl: "sandboxTtl",
+                runtime: "sandboxRuntime",
                 access: "sandboxAccess",
                 keys: "sandboxKeys",
             },
@@ -125,7 +107,7 @@
 
     const volume = $derived(fields.volume.current);
 
-    const ttl = $derived(fields.ttl.current);
+    const runtime = $derived(fields.runtime.current);
 
     const access = $derived(fields.access.current);
 
@@ -217,11 +199,6 @@
         })),
     ]);
 
-    const ttlItems = TTL_OPTIONS.map(({ value, label }) => ({
-        value,
-        label,
-    }));
-
     const createState = createMutation(() =>
         orpc.sandboxes.create.mutationOptions({
             onSuccess: ({ id }) => {
@@ -279,9 +256,7 @@
             volumeId: volume === ANY ? undefined : volume,
             authorizedKeys: access === "key" ? keys : undefined,
             password: access === "key" ? undefined : password,
-            ttlSeconds: TTL_OPTIONS.find(
-                (option) => option.value === ttl,
-            )?.seconds,
+            runtime: runtime.trim() || undefined,
         });
     }
 </script>
@@ -345,23 +320,6 @@
                         {/each}
                     </div>
                 </Skeleton>
-            {:else if images.length === 0}
-                <Empty>
-                    <EmptyHeader>
-                        <EmptyMedia variant="icon">
-                            <Cube aria-hidden="true" />
-                        </EmptyMedia>
-                        <EmptyTitle>No sandbox images</EmptyTitle>
-                    </EmptyHeader>
-                    <EmptyContent>
-                        <Button
-                            size="sm"
-                            href="/settings?section=sandbox-images"
-                        >
-                            Add an image
-                        </Button>
-                    </EmptyContent>
-                </Empty>
             {:else}
                 <form
                     id="canvas-sandbox-form"
@@ -449,11 +407,6 @@
                                         value ?? ANY),
                                 !clusterId,
                             )}
-                            <FieldDescription>
-                                KVM is required. Check that
-                                <code>/dev/kvm</code>
-                                exists on it.
-                            </FieldDescription>
                         </Field>
                         <Field>
                             <Label for="sandbox-volume">Volume</Label>
@@ -468,22 +421,35 @@
                             )}
                         </Field>
                         <Field>
-                            <Label for="sandbox-ttl">
-                                Time to live
+                            <Label for="sandbox-runtime">
+                                Runtime
                             </Label>
-                            {@render select(
-                                "sandbox-ttl",
-                                ttl,
-                                ttlItems,
-                                (value) =>
-                                    (fields.ttl.current =
-                                        TTL_OPTIONS.find(
-                                            (option) =>
-                                                option.value ===
-                                                value,
-                                        )?.value ?? "none"),
-                                false,
-                            )}
+                            <InputGroup>
+                                <InputGroupInput
+                                    id="sandbox-runtime"
+                                    bind:value={
+                                        fields.runtime.current
+                                    }
+                                    class="font-mono"
+                                    placeholder="Docker default"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                    maxlength={128}
+                                    disabled={createState.isPending}
+                                />
+                            </InputGroup>
+                            <FieldDescription>
+                                Needs Uncloud newer than 0.22 and the
+                                runtime on the machine, see
+                                <a
+                                    class="underline underline-offset-2"
+                                    href="https://docs.docker.com/engine/daemon/alternative-runtimes/"
+                                    target="_blank"
+                                    rel="noreferrer"
+                                >
+                                    alternative runtimes
+                                </a>
+                            </FieldDescription>
                         </Field>
                     </div>
                     <Field>

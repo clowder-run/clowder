@@ -162,7 +162,7 @@
                         );
                     });
 
-            // A sandbox's DestroySandbox job removes its VM, then the resource.
+            // A sandbox's DestroySandbox job removes its container, then the resource.
             for (const { resource } of deletions)
                 if (resource.type === "sandbox")
                     await client.sandboxes

@@ -7,7 +7,6 @@
     import { Button } from "$lib/components/ui/button";
     import { Skeleton } from "$lib/components/ui/skeleton";
     import { orpc, queryClient } from "$lib/api/orpc";
-    import { formatDurationMs } from "$lib/format";
     import {
         createMutation,
         createQuery,
@@ -70,14 +69,7 @@
                   ["Image", sandbox.image],
                   ["Cluster", sandbox.clusterName ?? "—"],
                   ["Machine", sandbox.machine ?? "Any"],
-                  [
-                      "Time to live",
-                      sandbox.ttlSeconds
-                          ? formatDurationMs(
-                                sandbox.ttlSeconds * 1000,
-                            )
-                          : "No limit",
-                  ],
+                  ["Runtime", sandbox.runtime ?? "Docker default"],
               ]
             : [],
     );
@@ -124,7 +116,7 @@
             {#if sandbox.status === "running" && sandbox.sshHost}
                 <ConnectionField
                     label="Command"
-                    value={`ssh -p ${sandbox.sshPort} dev@${sandbox.sshHost}`}
+                    value={`ssh -p ${sandbox.sshPort} root@${sandbox.sshHost}`}
                 />
             {:else}
                 <p

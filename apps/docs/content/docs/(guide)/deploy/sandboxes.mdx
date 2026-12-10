@@ -1,5 +1,17 @@
 ---
 title: Sandboxes
 icon: Cube
-description: Run isolated microVM sandboxes
+description: Run SSH-ready Debian sandboxes
 ---
+
+A sandbox is a container you SSH into as `root`. Clowder runs it as a generated Compose service: the image, a start script that installs and runs `sshd`, a volume on `/root` and a host port for SSH.
+
+## Images
+
+Every organization gets `debian:stable-slim`. Add your own under **Settings → Sandbox images**: any public Debian or Ubuntu image works, as does any image that already has `sshd`. SSH is installed once per container, so a restart starts right away.
+
+## Runtime
+
+By default a sandbox runs with the machine's Docker runtime. To isolate it in a microVM, install one such as [Kata Containers](https://katacontainers.io) on the machine, register it with Docker as described in [alternative runtimes](https://docs.docker.com/engine/daemon/alternative-runtimes/), and enter its name (for example `kata`) when you create the sandbox.
+
+The cluster must run an Uncloud release newer than 0.22; older ones ignore the runtime and use Docker's default.

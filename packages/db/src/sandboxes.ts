@@ -7,13 +7,13 @@ import { addVolumeCard } from "./volumes";
 // The prefix keeps a sandbox from ever taking over a resource's or Clowder's own service or volume.
 export const SANDBOX_PREFIX = "sandbox-";
 
-/** The Uncloud service a sandbox runs as; its volume adds `-data`. The VM's hostname is the bare slug. */
+/** The Uncloud service a sandbox runs as; its volume adds `-data`. */
 export function sandboxServiceName(slug: string) {
     return `${SANDBOX_PREFIX}${slug}`;
 }
 
-/** Where the VM's volume is mounted in its container. */
-export const SANDBOX_DATA = "/var/lib/sandbox";
+/** Where its volume is mounted: root's home, so files and SSH settings outlive the container. */
+export const SANDBOX_DATA = "/root";
 
 export type SandboxDeploymentName = "ProvisionSandbox" | "DestroySandbox";
 
