@@ -46,7 +46,7 @@ ssh-keygen -A
 echo 'PermitRootLogin yes' > /etc/ssh/sshd_config.d/clowder.conf
 echo 'Welcome to ${slug}, a Clowder sandbox.' > /etc/motd
 printf '%s\\n' "$\${SSH_AUTHORIZED_KEYS:-}" > /root/.ssh/authorized_keys
-if [ -n "$\${SANDBOX_PASSWORD:-}" ]; then echo "root:$$SANDBOX_PASSWORD" | chpasswd; fi
+if [ -n "$\${SANDBOX_PASSWORD:-}" ]; then printf '%s\\n' "root:$$SANDBOX_PASSWORD" | chpasswd; fi
 exec /usr/sbin/sshd -D -e
 `;
 }
