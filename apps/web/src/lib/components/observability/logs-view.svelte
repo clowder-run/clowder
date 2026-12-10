@@ -244,10 +244,13 @@
     // so each click zooms 24x into that slice of time.
     let bucket = $state<LogBucket | null>(null);
 
-    // Every new window starts at its newest line, as the live tail does; selecting a bar clears this in the viewer.
+    // Every new window clears the live time filter and starts at its newest line.
     $effect(() => {
         void range;
-        untrack(() => (view.logFollowing.current = true));
+        untrack(() => {
+            bucket = null;
+            view.logFollowing.current = true;
+        });
     });
 
     function selectBucket(next: LogBucket | null) {
