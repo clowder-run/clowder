@@ -18,7 +18,8 @@
     const fullPage = $derived(
         page.route.id === "/(app)/deployments/[deploymentId]" ||
             page.route.id === "/(app)/observability" ||
-            page.route.id === "/(app)/observability/services",
+            page.route.id === "/(app)/observability/services" ||
+            page.route.id === "/(app)/observability/logs",
     );
 </script>
 

@@ -6,6 +6,7 @@ export const observabilityViews = [
     { id: "dns", title: "DNS", href: "/observability/dns" },
     { id: "http", title: "HTTP traffic", href: "/observability/http" },
     { id: "services", title: "Services", href: "/observability/services" },
+    { id: "logs", title: "Logs", href: "/observability/logs" },
     { id: "health", title: "Collection health", href: "/observability/health" },
 ] as const;
 
@@ -63,8 +64,9 @@ export function observabilityMetrics(view: ObservabilityView): readonly MachineM
             return ["dnsQueries", "dnsErrors", "dnsAvailability"];
         case "health":
             return ["dnsAvailability"];
-        // HTTP traffic has its own page with service-scoped queries.
+        // HTTP traffic and logs have their own pages with resource-scoped queries.
         case "http":
+        case "logs":
             return [];
         case "services":
             // Machine capacity is what the services table's bars measure unlimited containers against.

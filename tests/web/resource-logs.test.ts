@@ -4,6 +4,8 @@ import {
     isHealthCheck,
     logActivity,
     logBucketIndex,
+    logBucketRange,
+    logSelection,
     logEntryKey,
     selectedLogServices,
     stripLogPrefix,
@@ -154,6 +156,14 @@ it("strips duplicated timestamps, thread IDs and levels from messages", () => {
     expect(stripLogPrefix("2026-09-25T10:00:00.123Z INFO: started")).toBe("started");
     expect(stripLogPrefix("[error] boom")).toBe("boom");
     expect(stripLogPrefix("2026-09-25 10:00:00 200 requests")).toBe("200 requests");
+    // Slash dates (restic, Go) and bare clock times (copyparty) repeat the time column too.
+    expect(stripLogPrefix("2026/12/06 03:00:03 plan Docker volumes: snapshot")).toBe(
+        "plan Docker volumes: snapshot",
+    );
+    expect(stripLogPrefix("02:31:31.298 up2k                  online")).toBe(
+        "up2k                  online",
+    );
+    expect(stripLogPrefix("10:00 standup")).toBe("10:00 standup");
     expect(stripLogPrefix("Error connecting")).toBe("Error connecting");
     expect(stripLogPrefix("    at foo()")).toBe("    at foo()");
     expect(stripLogPrefix('{"level":"warn"}')).toBe('{"level":"warn"}');
@@ -178,4 +188,31 @@ it("recognises health-check probes without hiding ordinary requests", () => {
         "POST /health 201",
     ])
         expect(isHealthCheck(message), message).toBe(false);
+});
+
+it("zooms into the window an activity bar covers", () => {
+    const start = Date.parse("2026-01-01T00:00:00.000Z");
+    const end = start + 24 * 60_000;
+
+    expect(logBucketRange({ index: 0, domainStart: start, domainEnd: end })).toEqual({
+        start: "2026-01-01T00:00:00.000Z",
+        end: "2026-01-01T00:01:00.000Z",
+    });
+
+    // Every log a bar counts falls inside the window it zooms into.
+    const bar = logBucketRange({ index: 23, domainStart: start, domainEnd: end });
+    expect(logBucketIndex(Date.parse(bar.start), start, end)).toBe(23);
+    expect(bar.end).toBe("2026-01-01T00:24:00.000Z");
+});
+
+it("keeps the still-offered part of a log scope and falls back only when nothing was chosen", () => {
+    const options = [{ id: "a" }, { id: "b" }];
+
+    expect(logSelection(null, options, "a")).toEqual(["a"]);
+    expect(logSelection(["b", "gone"], options, "a")).toEqual(["b"]);
+    // Every id is stale, e.g. projects of a cluster that was swapped out.
+    expect(logSelection(["gone"], options, "a")).toEqual(["a"]);
+    // The user removed every chip.
+    expect(logSelection([], options, "a")).toEqual([]);
+    expect(logSelection(null, [], undefined)).toEqual([]);
 });

@@ -123,6 +123,7 @@
         health: ["Uncloud scrape health"],
         // HTTP traffic renders its own page (http-traffic.svelte), never this view.
         http: [],
+        logs: [],
     } satisfies Record<ObservabilityView, string[]>;
 
     const list = createQuery(() =>
