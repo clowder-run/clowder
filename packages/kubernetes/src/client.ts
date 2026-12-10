@@ -50,13 +50,27 @@ export function kubernetesClient(credentials: KubernetesCredentials) {
 
         if (options.contentType) headers.set("content-type", options.contentType);
 
-        const response = await fetch(`${base}${path}`, {
-            method,
-            headers,
-            body: options.body,
-            signal: options.signal,
-            dispatcher: credentials.certificate ? pinnedAgent(credentials.certificate) : undefined,
-        });
+        let response: Awaited<ReturnType<typeof fetch>>;
+
+        try {
+            response = await fetch(`${base}${path}`, {
+                method,
+                headers,
+                body: options.body,
+                signal: options.signal,
+                dispatcher: credentials.certificate
+                    ? pinnedAgent(credentials.certificate)
+                    : undefined,
+            });
+        } catch (error) {
+            // undici reports every network failure as "fetch failed"; its cause says which.
+            if (options.signal?.aborted || !(error instanceof TypeError)) throw error;
+
+            throw new KubernetesApiError(
+                0,
+                `Can't reach the API server at ${server.host}: ${connectionFailure(error.cause)}.`,
+            );
+        }
 
         if (response.ok) return response;
 
@@ -102,6 +116,25 @@ export function kubernetesClient(credentials: KubernetesCredentials) {
 }
 
 export type KubernetesClient = ReturnType<typeof kubernetesClient>;
+
+const connectionFailures = new Map([
+    ["ECONNREFUSED", "nothing is listening there"],
+    ["ECONNRESET", "the connection was reset"],
+    ["EHOSTUNREACH", "no route to that address"],
+    ["ENETUNREACH", "no route to that network"],
+    ["ENOTFOUND", "the name doesn't resolve"],
+    ["ETIMEDOUT", "the connection timed out"],
+    ["UND_ERR_CONNECT_TIMEOUT", "the connection timed out"],
+]);
+
+/** Why a connection failed, from the error undici puts behind "fetch failed". */
+function connectionFailure(cause: Error["cause"]) {
+    if (!(cause instanceof Error)) return "the connection failed";
+
+    const code = "code" in cause ? String(cause.code) : "";
+
+    return connectionFailures.get(code) ?? cause.message;
+}
 
 function safeJson(text: string) {
     try {
