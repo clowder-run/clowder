@@ -11,6 +11,7 @@
         "uncloud/**/*.ts",
         "kubernetes/**/*.ts",
         "workflows/**/*.ts",
-        "e2e/**/*.ts"
+        "e2e/**/*.ts",
+        "oracles/**/*.ts"
     ]
 }

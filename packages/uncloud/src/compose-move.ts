@@ -6,6 +6,7 @@ import {
     rewriteComposeHostname,
     serviceVariable,
 } from "./compose";
+import { parseAllAssignments } from "@clowder/config/env-lines";
 import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import YAML, { isAlias, isMap, isScalar, isSeq } from "yaml";
 import type { Document, YAMLMap } from "yaml";
@@ -148,44 +149,11 @@ function dropDependency(service: YAMLMap, name: string) {
         service.delete("depends_on");
 }
 
-type EnvEntry = { key: string; start: number; end: number };
-
-/**
- * Each `.env` assignment with the lines it spans. Like Node's `parseEnv`, a quoted value runs
- * to its closing quote, across lines when needed.
- */
-function envEntries(lines: string[]) {
-    const entries: EnvEntry[] = [];
-
-    for (let index = 0; index < lines.length; index++) {
-        const match = /^\s*(?:export\s+)?([\w.-]+)\s*=\s*(.*)$/u.exec(lines[index] ?? "");
-
-        if (!match) continue;
-
-        const [, key = "", value = ""] = match;
-        const quote = value[0];
-        let end = index;
-
-        if (quote === '"' || quote === "'" || quote === "`") {
-            const closing = lines.findIndex((line, at) =>
-                at > index ? line.includes(quote) : at === index && value.slice(1).includes(quote),
-            );
-
-            if (closing !== -1) end = closing;
-        }
-
-        entries.push({ key, start: index, end });
-        index = end;
-    }
-
-    return entries;
-}
-
 /** Raw `.env` assignments for `keys`, so quoting copies exactly. */
 function envLines(envText: string, keys: Set<string>) {
     const lines = envText.split("\n");
 
-    return envEntries(lines).flatMap((entry) =>
+    return parseAllAssignments(envText).flatMap((entry) =>
         keys.has(entry.key) ? lines.slice(entry.start, entry.end + 1) : [],
     );
 }
@@ -197,7 +165,7 @@ function withoutEnvKeys(envText: string, keys: Set<string>) {
     const lines = envText.split("\n");
 
     const dropped = new Set(
-        envEntries(lines).flatMap((entry) =>
+        parseAllAssignments(envText).flatMap((entry) =>
             keys.has(entry.key)
                 ? Array.from({ length: entry.end - entry.start + 1 }, (_, at) => entry.start + at)
                 : [],
@@ -214,7 +182,7 @@ function withoutEnvKeys(envText: string, keys: Set<string>) {
 function mapEnvValues(envText: string, rewrite: (value: string) => string) {
     const lines = envText.split("\n");
 
-    for (const entry of envEntries(lines)) {
+    for (const entry of parseAllAssignments(envText)) {
         const line = lines[entry.start] ?? "";
         const value = parseEnv(line)[entry.key];
         const equals = line.indexOf("=");
@@ -882,7 +850,7 @@ export function moveComposeService(options: {
 function rewriteUsedEnv(envText: string, keys: Set<string>, rewrite: (text: string) => string) {
     const lines = envText.split("\n");
 
-    for (const entry of envEntries(lines))
+    for (const entry of parseAllAssignments(envText))
         if (keys.has(entry.key) && entry.start === entry.end)
             lines[entry.start] = rewrite(lines[entry.start] ?? "");
 

@@ -14,7 +14,9 @@ export type EnvVariable = {
     end: number;
 };
 
-const assignment = /^\s*(?:export\s+)?([\w.-]+)\s*=\s*(.*)$/u;
+// Like parseEnv, a key is whatever precedes the first `=`, trimmed, after any leading `=`; a `#`
+// line is a comment.
+const assignment = /^[\s=]*(?:export\s+)?([^\s=#][^=]*?)\s*=\s*(.*)$/u;
 
 const quotes = new Set(['"', "'", "`"]);
 
@@ -37,8 +39,8 @@ function unquote(raw: string, lines: string[], index: number) {
 
     const close = text.indexOf(quote);
 
-    // Without a closing quote anywhere, the quote is part of a plain one-line value.
-    if (close === -1) return { value: raw.trim(), end: index };
+    // Without a closing quote anywhere, the quote starts a plain one-line value, kept whole like parseEnv.
+    if (close === -1) return { value: raw, end: index };
 
     const value = text.slice(0, close);
 
@@ -49,16 +51,16 @@ function unquote(raw: string, lines: string[], index: number) {
 export function parseEnvLines(text: string) {
     const variables = new Map<string, EnvVariable>();
 
-    for (const entry of parseAllAssignments(text)) {
-        variables.delete(entry.key);
-        variables.set(entry.key, entry);
-    }
+    for (const entry of parseAllAssignments(text)) variables.set(entry.key, entry);
 
     return [...variables.values()].toSorted((left, right) => left.start - right.start);
 }
 
 /** Writes a value so `parseEnv` reads it back unchanged, or throws when no quoting can. */
 export function formatEnvValue(value: string) {
+    // parseEnv drops every carriage return, so no quoting reads one back.
+    if (value.includes("\r")) throw new Error("A .env value can't hold a carriage return.");
+
     if (/^[^\s#"'`\\]*$/u.test(value)) return value;
 
     if (!value.includes('"') && !value.includes("\\n")) return `"${value.replaceAll("\n", "\\n")}"`;
@@ -66,6 +68,10 @@ export function formatEnvValue(value: string) {
     if (!value.includes("'")) return `'${value}'`;
 
     if (!value.includes("`")) return `\`${value}\``;
+
+    // Quotes past the first character don't open a quoted value, and inner spaces stay, so such a
+    // value can stay bare.
+    if (/^[^\s#"'`](?:[^\n#]*[^\s#])?$/u.test(value)) return value;
 
     throw new Error("This value mixes \", ' and ` quotes in a way a .env file can't store.");
 }
@@ -100,7 +106,9 @@ export function setEnvVariable(text: string, key: string, value: string, previou
             "This value is single-quoted so its $ stays literal, so it can't also contain '.",
         );
 
-    const line = `${key}=${literal && !value.includes("'") ? `'${value}'` : formatEnvValue(value)}`;
+    const formatted = formatEnvValue(value);
+
+    const line = `${key}=${literal && !value.includes("'") ? `'${value}'` : formatted}`;
 
     // A rename must not leave a second assignment of the new key behind.
     const stale = all.filter(
@@ -112,7 +120,7 @@ export function setEnvVariable(text: string, key: string, value: string, previou
 
         const base = kept.length && !kept.endsWith("\n") ? `${kept}\n` : kept;
 
-        return `${base}${line}\n`;
+        return readsAsEdited(text, `${base}${line}\n`, [previousKey, key], [key, value]);
     }
 
     const lines = text.split("\n");
@@ -126,20 +134,47 @@ export function setEnvVariable(text: string, key: string, value: string, previou
         (entry) => (entry.key === previousKey || entry.key === key) && entry.start !== last.start,
     );
 
-    return withoutLines(updated, remaining);
+    return readsAsEdited(text, withoutLines(updated, remaining), [previousKey, key], [key, value]);
 }
 
 export function removeEnvVariable(text: string, key: string) {
-    return withoutLines(
+    const removed = withoutLines(
         text,
         parseAllAssignments(text).filter((entry) => entry.key === key),
     );
+
+    return readsAsEdited(text, removed, [key]);
+}
+
+/** `edited`, once it reads as `text` with `dropped` keys gone and `set` added; throws otherwise. */
+function readsAsEdited(text: string, edited: string, dropped: string[], set?: [string, string]) {
+    const expected = new Map(
+        parseEnvLines(text).flatMap(({ key, value }) =>
+            dropped.includes(key) ? [] : [[key, value] as const],
+        ),
+    );
+
+    if (set) expected.set(...set);
+
+    const actual = parseEnvLines(edited);
+
+    // An earlier value that opens a quote and never closes it can swallow lines up to a quote the edit wrote.
+    if (
+        actual.length !== expected.size ||
+        actual.some(({ key, value }) => expected.get(key) !== value)
+    )
+        throw new Error(
+            "An earlier value opens a quote it never closes, so this edit would change other variables. Close that quote first.",
+        );
+
+    return edited;
 }
 
 /** Every assignment in order, duplicates included; lines inside a quoted value are skipped. */
 export function parseAllAssignments(text: string) {
-    // Like parseEnv, accept CRLF; splitting on `\n` either way keeps line numbers aligned for edits.
-    const lines = text.split(/\r?\n/u);
+    // parseEnv drops every carriage return and trims the file's end; neither moves a line, so line
+    // numbers stay aligned with `text.split("\n")` for edits.
+    const lines = text.replaceAll("\r", "").trimEnd().split("\n");
 
     const entries: EnvVariable[] = [];
 

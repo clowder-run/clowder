@@ -92,7 +92,16 @@ describe("formatEnvValue", () => {
         },
     );
 
-    it.each(["a\"b'c`d", "a\\nb'c`d"])("rejects %j, which no quoting keeps", (value) => {
+    // Quotes past the first character don't open a quoted value, so these stay bare.
+    it.each(["a\"b'c`d", "a\\nb'c`d", "a\" b'c`d"])(
+        "keeps %j bare, as parseEnv reads it",
+        (value) => {
+            expect(formatEnvValue(value)).toBe(value);
+            expect(parseEnv(`K=${formatEnvValue(value)}`).K).toBe(value);
+        },
+    );
+
+    it.each(["\"b'c`d", "a\"b'c`d "])("rejects %j, which no quoting keeps", (value) => {
         expect(() => formatEnvValue(value)).toThrow();
     });
 });

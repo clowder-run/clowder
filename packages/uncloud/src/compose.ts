@@ -234,7 +234,8 @@ const prefixServiceVolumesFrom = (service: YAMLMap, rename: Rename): void => {
     }
 
     for (const item of volumesFrom.items) {
-        if (isScalar(item) && isString(item.value)) {
+        // `container:<name>` names a container, not a service of this file.
+        if (isScalar(item) && isString(item.value) && !item.value.startsWith("container:")) {
             item.value = prefixColonRef(item.value, rename);
         }
     }
@@ -375,6 +376,9 @@ const prefixMergedAnchors = (
 ): void => {
     const seen = new Set<string>();
 
+    // A service merged into another (`b: { <<: *a }`) was already renamed as a service.
+    const services = new Set(serviceMap.items.map((pair) => pair.value));
+
     const collectMergeAliases = (node: Node): void => {
         if (isAlias(node)) {
             if (seen.has(node.source)) {
@@ -385,7 +389,7 @@ const prefixMergedAnchors = (
             const target = node.resolve(doc);
 
             if (isMap(target)) {
-                prefixServiceFragment(target, rename, serviceNames);
+                if (!services.has(target)) prefixServiceFragment(target, rename, serviceNames);
                 const merged = target.get("<<", true);
 
                 if (isNode(merged)) collectMergeAliases(merged);
