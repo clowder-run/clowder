@@ -72,6 +72,21 @@ const password = v.pipe(
     v.regex(/^[^\p{Cc}]+$/u, "The password can't contain control characters."),
 );
 
+// A runtime registered with Docker on the machines, such as `kata` or `io.containerd.kata.v2`.
+const runtime = v.pipe(
+    v.string(),
+    v.trim(),
+    v.maxLength(128),
+    v.regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?$/u, "Enter a runtime name like kata or runsc."),
+);
+
+/** Offered to every organization before its own images; it has no row, so it can't be removed. */
+export const BUILT_IN_IMAGE = {
+    id: "debian",
+    provider: "uncloud",
+    image: "debian:stable-slim",
+} as const;
+
 // Outside the ports services usually take, like Kubernetes NodePorts.
 const SSH_PORTS = { first: 30000, last: 32767 };
 
@@ -95,7 +110,7 @@ const sandboxColumns = {
     status: sandboxes.status,
     authorizedKeys: sandboxes.authorizedKeys,
     hasPassword: sql<boolean>`${sandboxes.password} is not null`,
-    ttlSeconds: sandboxes.ttlSeconds,
+    runtime: sandboxes.runtime,
     createdAt: sandboxes.createdAt,
 };
 
@@ -235,8 +250,8 @@ async function request(
 }
 
 const imagesRouter = {
-    list: organizationProcedure.handler(({ context: { db, organizationId } }) =>
-        db
+    list: organizationProcedure.handler(async ({ context: { db, organizationId } }) => {
+        const added = await db
             .select({
                 id: sandboxImages.id,
                 provider: sandboxImages.provider,
@@ -244,8 +259,13 @@ const imagesRouter = {
             })
             .from(sandboxImages)
             .where(eq(sandboxImages.organizationId, organizationId))
-            .orderBy(asc(sandboxImages.provider), asc(sandboxImages.image)),
-    ),
+            .orderBy(asc(sandboxImages.provider), asc(sandboxImages.image));
+
+        return [
+            { ...BUILT_IN_IMAGE, builtIn: true },
+            ...added.map((image) => ({ ...image, builtIn: false })),
+        ];
+    }),
     create: organizationProcedure
         .input(v.object({ provider: v.picklist(["uncloud"]), image: imageReference }))
         .handler(async ({ context: { db, organizationId }, input }) => {
@@ -320,12 +340,12 @@ export const sandboxesRouter = {
                     machine: v.optional(
                         v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(63)),
                     ),
-                    imageId: id,
+                    imageId: v.union([v.literal(BUILT_IN_IMAGE.id), id]),
                     // A volume left by a destroyed sandbox; omitted creates a new one.
                     volumeId: v.optional(id),
                     authorizedKeys: v.optional(authorizedKeys),
                     password: v.optional(password),
-                    ttlSeconds: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(60))),
+                    runtime: v.optional(runtime),
                 }),
                 v.check(
                     (input) => Boolean(input.authorizedKeys || input.password),
@@ -339,17 +359,20 @@ export const sandboxesRouter = {
 
             if (!project) throw new ORPCError("NOT_FOUND", { message: "Project not found." });
 
-            const [chosen] = await db
-                .select({ image: sandboxImages.image })
-                .from(sandboxImages)
-                .where(
-                    and(
-                        eq(sandboxImages.id, input.imageId),
-                        eq(sandboxImages.organizationId, organizationId),
-                        eq(sandboxImages.provider, "uncloud"),
-                    ),
-                )
-                .limit(1);
+            const [chosen] =
+                input.imageId === BUILT_IN_IMAGE.id
+                    ? [BUILT_IN_IMAGE]
+                    : await db
+                          .select({ image: sandboxImages.image })
+                          .from(sandboxImages)
+                          .where(
+                              and(
+                                  eq(sandboxImages.id, input.imageId),
+                                  eq(sandboxImages.organizationId, organizationId),
+                                  eq(sandboxImages.provider, "uncloud"),
+                              ),
+                          )
+                          .limit(1);
 
             if (!chosen) throw new ORPCError("NOT_FOUND", { message: "Image not found." });
 
@@ -440,7 +463,7 @@ export const sandboxesRouter = {
                                 image,
                                 authorizedKeys: input.authorizedKeys || null,
                                 password: input.password ?? null,
-                                ttlSeconds: input.ttlSeconds ?? null,
+                                runtime: input.runtime || null,
                             })
                             .onConflictDoNothing()
                             .returning({ resourceId: sandboxes.resourceId });
@@ -468,7 +491,7 @@ export const sandboxesRouter = {
                 message: "Other sandboxes are taking this cluster's SSH ports. Try again.",
             });
         }),
-    // Applied from the canvas like a bucket's removal: the job removes the VM, then the resource.
+    // Applied from the canvas like a bucket's removal: the job removes the container, then the resource.
     destroy: organizationProcedure
         .input(v.object(resourceInput))
         .handler(({ context: { db, organizationId }, input }) =>

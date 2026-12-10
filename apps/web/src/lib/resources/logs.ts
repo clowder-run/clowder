@@ -69,7 +69,7 @@ const structuredLog = v.object({
     ),
 });
 
-const logTimestamp = String.raw`(?:\[[\d:.TZ +/-]+\]|\d{4}-\d{2}-\d{2}[T ]\s*\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?)`;
+const logTimestamp = String.raw`(?:\[[\d:.TZ +/-]+\]|\d{4}[-/]\d{2}[-/]\d{2}[T ]\s*\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?|\d{2}:\d{2}:\d{2}[.,]\d+)`;
 
 const logLevelWord = String.raw`(?:error|err|fatal|panic|crit(?:ical)?|warn(?:ing)?|notice|note|info|debug|trace|success|ok)`;
 
@@ -82,6 +82,9 @@ const logPrefix = new RegExp(
     String.raw`^(?:${logTimestamp}(?:\s+(?:\d+\s+)?\[?${logLevelWord}\]?(?=[\s:|-]|$))?|(?:\d+\s+)?\[${logLevelWord}\])[\s:|-]*`,
     "iu",
 );
+
+/** Compose prefixes names with `<projectId8>-<resourceId8>-`; the UI shows them without it. */
+export const COMPOSE_PREFIX = /^[0-9a-f]{8}-[0-9a-f]{8}-/u;
 
 /** Removes a leading timestamp, thread ID and level already shown in their own columns. */
 export function stripLogPrefix(message: string) {
@@ -143,6 +146,33 @@ export function logBucketIndex(time: number, start: number, end: number) {
     if (!Number.isFinite(time) || time < start || time > end) return -1;
 
     return Math.min(23, Math.floor((time - start) / (Math.max(1, end - start) / 24)));
+}
+
+/**
+ * The ids of a URL selection that are still on offer. No selection, or one that is wholly stale
+ * (say, projects of a cluster no longer chosen), falls back to `fallback`; an explicit empty list stays empty.
+ */
+export function logSelection(
+    selected: string[] | null,
+    options: { id: string }[],
+    fallback: string | undefined,
+) {
+    const valid = options.flatMap((option) => (selected?.includes(option.id) ? [option.id] : []));
+
+    if (valid.length || selected?.length === 0) return valid;
+
+    return fallback ? [fallback] : [];
+}
+
+/** The span one activity bar covers, as a stored log search window. */
+export function logBucketRange(bucket: LogBucket) {
+    const width = Math.max(1, bucket.domainEnd - bucket.domainStart) / 24;
+    const start = bucket.domainStart + bucket.index * width;
+
+    return {
+        start: new Date(start).toISOString(),
+        end: new Date(start + width).toISOString(),
+    };
 }
 
 export type LogSeriesItem = {

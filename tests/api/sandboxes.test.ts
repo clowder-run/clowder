@@ -9,7 +9,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import type { Context } from "../../packages/api/src/context";
 import { pinImageDigest, platformDigest, tokenUrl } from "../../packages/api/src/registry";
-import { sandboxesRouter } from "../../packages/api/src/routers/sandboxes";
+import { BUILT_IN_IMAGE, sandboxesRouter } from "../../packages/api/src/routers/sandboxes";
 import { volumesRouter } from "../../packages/api/src/routers/volumes";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
 import { projectsRouter } from "../../packages/api/src/routers/projects";
@@ -157,7 +157,7 @@ describe("sandboxes API", () => {
         }
     });
 
-    it("keeps images per organization and refuses duplicates", async () => {
+    it("offers the built-in image first, keeps added ones per organization and refuses duplicates", async () => {
         await expect(
             call(
                 sandboxesRouter.images.create,
@@ -165,9 +165,14 @@ describe("sandboxes API", () => {
                 { context: owner },
             ),
         ).rejects.toThrow("already added");
-        expect(await call(sandboxesRouter.images.list, undefined, { context: stranger })).toEqual(
-            [],
-        );
+        expect(await call(sandboxesRouter.images.list, undefined, { context: stranger })).toEqual([
+            { ...BUILT_IN_IMAGE, builtIn: true },
+        ]);
+        expect(
+            (await call(sandboxesRouter.images.list, undefined, { context: owner })).map(
+                (image) => image.image,
+            ),
+        ).toEqual([BUILT_IN_IMAGE.image, IMAGE]);
     });
 
     function sandboxInput(resourceId: string) {
@@ -200,9 +205,10 @@ describe("sandboxes API", () => {
         expect((await create("calm-fox", { password: randomUUID() })).sshPort).toBe(30001);
     });
 
-    it("refuses a taken slug, a dotted slug and a sandbox without a login", async () => {
+    it("refuses a taken slug, a dotted slug, a bad runtime and a sandbox without a login", async () => {
         await expect(create("brave-otter")).rejects.toThrow("That name is taken.");
         await expect(create("brave.otter")).rejects.toThrow();
+        await expect(create("odd-runtime", { runtime: "kata --privileged" })).rejects.toThrow();
         await expect(
             call(
                 sandboxesRouter.create,
@@ -214,7 +220,7 @@ describe("sandboxes API", () => {
 
     it("shows its Compose without the password", async () => {
         const password = randomUUID();
-        const { id } = await create("loud-crane", { password });
+        const { id } = await create("loud-crane", { password, runtime: " kata " });
 
         const { compose } = await call(sandboxesRouter.compose, sandboxInput(id), {
             context: owner,
@@ -222,6 +228,7 @@ describe("sandboxes API", () => {
 
         expect(compose).toContain("sandbox-loud-crane:");
         expect(compose).toContain('SANDBOX_PASSWORD: "********"');
+        expect(compose).toContain("runtime: kata\n");
         expect(compose).not.toContain(password);
     });
 

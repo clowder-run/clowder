@@ -148,7 +148,7 @@ describe("sandbox deployments", () => {
             status: name === "ProvisionSandbox" ? "provisioning" : "destroying",
             authorizedKeys: `ssh-ed25519 ${"A".repeat(68)} me@laptop`,
             password: PASSWORD,
-            ttlSeconds: 3600,
+            runtime: "kata",
         });
 
         const deploymentId = await queueSandboxDeployment(db, id, clusterId, name);
@@ -220,7 +220,7 @@ describe("sandbox deployments", () => {
         duringDeploy = async () => {};
     });
 
-    it("deploys the microVM as its deployment and records where to SSH", async () => {
+    it("deploys the sandbox as its deployment and records where to SSH", async () => {
         const { id, volumeId, deploymentId } = await insertSandbox("ProvisionSandbox", null);
 
         await provisionSandbox(db, deploymentId, signal);
@@ -232,26 +232,28 @@ describe("sandbox deployments", () => {
         expect(deployment).toMatchObject({ status: "ready", resourceId: id });
         expect(service).toMatchObject({
             image: sandbox.image,
+            runtime: "kata",
             environment: {
-                SANDBOX_HOSTNAME: sandbox.slug,
                 // Escaped, so Compose doesn't expand `$HOME`.
                 SANDBOX_PASSWORD: PASSWORD.replaceAll("$", "$$"),
-                SANDBOX_TTL_SECONDS: "3600",
             },
-            devices: ["/dev/kvm:/dev/kvm", "/dev/net/tun:/dev/net/tun"],
-            volumes: [`sandbox-${sandbox.slug}-data:/var/lib/sandbox`],
+            entrypoint: ["sh", "-c"],
+            volumes: [`sandbox-${sandbox.slug}-data:/root`],
             "x-ports": [`${sandbox.sshPort}:22/tcp@host`],
         });
         expect(service["x-machines"]).toBeUndefined();
+        expect(service.command[0]).toContain(`Welcome to ${sandbox.slug}, a Clowder sandbox.`);
+        expect(service.command[0]).toContain("exec /usr/sbin/sshd -D -e");
         // Every line, pull progress included, lands in the deployment's log for its timeline.
         expect(logs.map((log) => log.metadata.event)).toContain("progress");
         expect(logs.at(-1)?.text).toBe("SSH is open at 203.0.113.7:" + sandbox.sshPort + ".");
         expect(JSON.stringify(logs)).not.toContain("hunter2");
         expect(JSON.stringify(logs)).toContain("[REDACTED]");
         // The deployment keeps what it ran, minus the password.
-        expect(
-            parse(deployment.spec!).services[`sandbox-${sandbox.slug}`].environment,
-        ).toMatchObject({ SANDBOX_PASSWORD: "********", SANDBOX_TTL_SECONDS: "3600" });
+        expect(parse(deployment.spec!).services[`sandbox-${sandbox.slug}`].environment).toEqual({
+            SSH_AUTHORIZED_KEYS: sandbox.authorizedKeys,
+            SANDBOX_PASSWORD: "********",
+        });
 
         const [volume] = await db.select().from(volumes).where(eq(volumes.id, volumeId));
 
@@ -352,7 +354,7 @@ describe("sandbox deployments", () => {
         }
     });
 
-    it("removes the VM again when the sandbox is destroyed mid-deploy", async () => {
+    it("removes the container again when the sandbox is destroyed mid-deploy", async () => {
         const { id, deploymentId } = await insertSandbox("ProvisionSandbox", null);
 
         duringDeploy = async () => {

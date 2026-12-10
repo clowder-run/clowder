@@ -20,6 +20,7 @@
         LogStream,
     } from "$lib/resources/log-stream.svelte";
     import {
+        COMPOSE_PREFIX,
         isHealthCheck,
         rangeDurationMs,
         selectedLogServices,
@@ -54,9 +55,6 @@
         /** Whether this panel is the top layer, so `/` may focus its filter. */
         focused: boolean;
     } = $props();
-
-    // Compose prefixes names with `<projectId8>-<resourceId8>-`; the canvas shows them without it.
-    const COMPOSE_PREFIX = /^[0-9a-f]{8}-[0-9a-f]{8}-/u;
 
     const view = useQueryStates(
         {

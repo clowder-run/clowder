@@ -33,22 +33,38 @@ function literal(value: string) {
     return value.replaceAll("$", "$$");
 }
 
-/** The Compose file that runs a sandbox's microVM on Uncloud. */
+/**
+ * Starts SSH in a stock Debian or Ubuntu image. The install runs once per container: a restart
+ * keeps its filesystem. `$$` is Compose's escape, so the shell reads the variables at start.
+ */
+function startScript(slug: string) {
+    // The slug is only lowercase letters, digits and hyphens, so it's safe inside quotes.
+    return `set -e
+command -v sshd >/dev/null || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server; }
+mkdir -p /run/sshd /root/.ssh /etc/ssh/sshd_config.d
+ssh-keygen -A
+echo 'PermitRootLogin yes' > /etc/ssh/sshd_config.d/clowder.conf
+echo 'Welcome to ${slug}, a Clowder sandbox.' > /etc/motd
+printf '%s\\n' "$\${SSH_AUTHORIZED_KEYS:-}" > /root/.ssh/authorized_keys
+if [ -n "$\${SANDBOX_PASSWORD:-}" ]; then printf '%s\\n' "root:$$SANDBOX_PASSWORD" | chpasswd; fi
+exec /usr/sbin/sshd -D -e
+`;
+}
+
+/** The Compose file that runs a sandbox on Uncloud: an image with SSH, nothing more. */
 export function sandboxCompose(sandbox: SandboxRow, volume: string) {
     // `stringify` drops undefined values, so unset options leave no key behind.
     const service = {
         image: sandbox.image,
+        runtime: sandbox.runtime ?? undefined,
         environment: {
-            SANDBOX_HOSTNAME: sandbox.slug,
             SSH_AUTHORIZED_KEYS: sandbox.authorizedKeys
                 ? literal(sandbox.authorizedKeys)
                 : undefined,
             SANDBOX_PASSWORD: sandbox.password ? literal(sandbox.password) : undefined,
-            SANDBOX_TTL_SECONDS: sandbox.ttlSeconds ? String(sandbox.ttlSeconds) : undefined,
         },
-        devices: ["/dev/kvm:/dev/kvm", "/dev/net/tun:/dev/net/tun"],
-        cap_add: ["NET_ADMIN"],
-        sysctls: { "net.ipv4.ip_forward": "1" },
+        entrypoint: ["sh", "-c"],
+        command: [startScript(sandbox.slug)],
         volumes: [`${volume}:${SANDBOX_DATA}`],
         "x-ports": [`${sandbox.sshPort}:22/tcp@host`],
         "x-machines": sandbox.machine ?? undefined,
@@ -129,7 +145,7 @@ async function runAttempt(
         await tryLock();
 
         // A cancelled deploy keeps going until its worker's next heartbeat. A destroy waits it
-        // out: it could create the VM after the removal, or, once the name is free, remove a
+        // out: it could create the container after the removal, or, once the name is free, remove a
         // new sandbox that took it. Its own timeout bounds the wait.
         if (!acquired && name === "DestroySandbox") {
             await log("Waiting for the running deploy to stop.");
@@ -209,7 +225,7 @@ export function provisionSandbox(db: Database, deploymentId: string, signal: Abo
             },
         );
 
-        // The VM already runs, so a failed lookup only costs the SSH address, not the sandbox.
+        // The sandbox already runs, so a failed lookup only costs the SSH address, not the sandbox.
         // Its container's machine is where the volume is: a reused one may exist on several.
         const host = await unwrap(
             uc.GET("/api/v1/services/{id}", { params: { path: { id: service } }, signal }),
@@ -243,9 +259,9 @@ export function provisionSandbox(db: Database, deploymentId: string, signal: Abo
             return;
         }
 
-        // Destroyed while this deploy ran: its removal may have come first, so this VM is nobody's.
+        // Destroyed while this deploy ran: its removal may have come first, so this container is nobody's.
         await removeService(uc, service, signal);
-        await log("The sandbox was destroyed meanwhile, so its VM was removed again.");
+        await log("The sandbox was destroyed meanwhile, so its container was removed again.");
     });
 }
 

@@ -18,12 +18,6 @@
         DialogTitle,
     } from "$lib/components/ui/dialog";
     import {
-        Empty,
-        EmptyHeader,
-        EmptyMedia,
-        EmptyTitle,
-    } from "$lib/components/ui/empty";
-    import {
         Field,
         FieldDescription,
     } from "$lib/components/ui/field";
@@ -134,15 +128,6 @@
                 {imagesQuery.error.message}
             </AlertDescription>
         </Alert>
-    {:else if imagesQuery.isSuccess && imagesQuery.data.length === 0}
-        <Empty class="rounded-xl border border-dashed border-border">
-            <EmptyHeader>
-                <EmptyMedia variant="icon">
-                    <Cube aria-hidden="true" />
-                </EmptyMedia>
-                <EmptyTitle>No sandbox images yet</EmptyTitle>
-            </EmptyHeader>
-        </Empty>
     {:else}
         <Card>
             <CardPanel class="p-0">
@@ -158,7 +143,7 @@
                                 class="size-10 shrink-0 rounded-full"
                             ></span>
                             <span class="text-sm">
-                                pkg.bar/sandbox:latest
+                                debian:stable-slim
                             </span>
                         </div>
                     </Skeleton>
@@ -188,37 +173,44 @@
                                         <p
                                             class="mt-1 text-xs capitalize leading-5 text-muted-foreground"
                                         >
-                                            {item.provider}
+                                            {item.builtIn
+                                                ? "Built in"
+                                                : item.provider}
                                         </p>
                                     </div>
-                                    <Menu>
-                                        <MenuTrigger
-                                            class={buttonVariants({
-                                                variant: "ghost",
-                                                size: "icon-sm",
-                                            })}
-                                            aria-label={`Actions for ${item.image}`}
-                                        >
-                                            <Ellipsis
-                                                class="size-4"
-                                                aria-hidden="true"
-                                            />
-                                        </MenuTrigger>
-                                        <MenuPopup align="end">
-                                            <MenuItem
-                                                variant="destructive"
-                                                onclick={() =>
-                                                    askRemove(
-                                                        item.id,
-                                                    )}
+                                    {#if !item.builtIn}
+                                        <Menu>
+                                            <MenuTrigger
+                                                class={buttonVariants(
+                                                    {
+                                                        variant:
+                                                            "ghost",
+                                                        size: "icon-sm",
+                                                    },
+                                                )}
+                                                aria-label={`Actions for ${item.image}`}
                                             >
-                                                <Trash2
+                                                <Ellipsis
+                                                    class="size-4"
                                                     aria-hidden="true"
                                                 />
-                                                Remove
-                                            </MenuItem>
-                                        </MenuPopup>
-                                    </Menu>
+                                            </MenuTrigger>
+                                            <MenuPopup align="end">
+                                                <MenuItem
+                                                    variant="destructive"
+                                                    onclick={() =>
+                                                        askRemove(
+                                                            item.id,
+                                                        )}
+                                                >
+                                                    <Trash2
+                                                        aria-hidden="true"
+                                                    />
+                                                    Remove
+                                                </MenuItem>
+                                            </MenuPopup>
+                                        </Menu>
+                                    {/if}
                                 </div>
                             </li>
                         {/each}
@@ -234,8 +226,9 @@
         <DialogHeader>
             <DialogTitle>Add sandbox image</DialogTitle>
             <DialogDescription>
-                A public image for Uncloud clusters. Sandboxes pin it
-                to its digest when they're created.
+                Sandboxes pin it to its digest when they're created.
+                Debian and Ubuntu images work, as does any image with
+                <code>sshd</code>
             </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -259,7 +252,7 @@
                         id="sandbox-image-reference"
                         bind:value={image}
                         class="font-mono"
-                        placeholder="pkg.bar/sandbox:latest"
+                        placeholder="ubuntu:24.04"
                         autocomplete="off"
                         maxlength={255}
                         disabled={createState.isPending}

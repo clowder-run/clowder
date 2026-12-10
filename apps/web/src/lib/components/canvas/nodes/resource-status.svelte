@@ -108,7 +108,7 @@
             : ` via ${sourceLabels[source]}`;
     });
 
-    // A sandbox is a running VM, so it reads like a service; a bucket keeps its plain job text.
+    // A sandbox is a running container, so it reads like a service; a bucket keeps its plain job text.
     const sandboxStates = {
         running: "online",
         provisioning: "provisioning",

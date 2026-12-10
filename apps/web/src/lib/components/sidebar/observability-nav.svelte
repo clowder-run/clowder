@@ -25,6 +25,7 @@
     import Globe from "phosphor-svelte/lib/GlobeIcon";
     import HardDrives from "phosphor-svelte/lib/HardDrivesIcon";
     import Heartbeat from "phosphor-svelte/lib/HeartbeatIcon";
+    import Article from "phosphor-svelte/lib/ArticleIcon";
     import Activity from "phosphor-svelte/lib/PulseIcon";
     import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
     import SquaresFour from "phosphor-svelte/lib/SquaresFourIcon";
@@ -37,6 +38,7 @@
         dns: Globe,
         http: ArrowsLeftRight,
         services: Cube,
+        logs: Article,
         health: Heartbeat,
     };
 

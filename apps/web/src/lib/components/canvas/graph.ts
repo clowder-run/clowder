@@ -1093,7 +1093,7 @@ export type VolumeTarget = {
 
 /**
  * Every service of the Compose resources whose spec can be read; buckets and broken specs have none,
- * and a sandbox's VM only ever mounts its own volume.
+ * and a sandbox only ever mounts its own volume.
  */
 export function volumeTargets(
     resources: CanvasResource[],
