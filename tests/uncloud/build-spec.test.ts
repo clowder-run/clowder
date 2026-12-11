@@ -157,6 +157,17 @@ services:
         });
     });
 
+    it("leaves the rest of a file without aliases as written", () => {
+        const compose = withBuiltImages(
+            "# shop\nservices:\n  web:\n    build: .\n    environment: { VERSION: 1.10 }\n  db: { image: postgres }\n",
+            { web: "clowder.internal/a/web:1" },
+        );
+
+        expect(compose).toBe(
+            "# shop\nservices:\n  web:\n    environment: { VERSION: 1.10 }\n    image: clowder.internal/a/web:1\n    pull_policy: never\n  db: { image: postgres }\n",
+        );
+    });
+
     it("records the build with its variables unresolved, beside the builder's own Compose", () => {
         const spec = buildSpec(
             "services:\n  web:\n    build: { context: ., args: { TOKEN: $TOKEN } }\n  db: { image: postgres }\n",
