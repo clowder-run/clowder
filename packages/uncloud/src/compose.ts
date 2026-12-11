@@ -364,8 +364,8 @@ const prefixServiceFragment = (
 };
 
 /**
- * Prefix service-style references inside YAML anchors merged into services
- * (e.g. `x-base: &base` + `<<: *base`). Anchors are resolved
+ * Prefix service-style references inside YAML anchors and maps merged into services
+ * (e.g. `x-base: &base` + `<<: *base`, or `<<: { ... }`). Anchors are resolved
  * precisely through their aliases so unrelated `x-*` extensions are untouched.
  */
 const prefixMergedAnchors = (
@@ -374,35 +374,31 @@ const prefixMergedAnchors = (
     rename: Rename,
     serviceNames: ReadonlySet<string>,
 ): void => {
-    const seen = new Set<string>();
+    // Maps, not anchor names: a map can be reached through an alias and written inline under `<<`.
+    const seen = new Set<Node>();
 
     // A service merged into another (`b: { <<: *a }`) was already renamed as a service.
     const services = new Set(serviceMap.items.map((pair) => pair.value));
 
     const collectMergeAliases = (node: Node): void => {
-        if (isAlias(node)) {
-            if (seen.has(node.source)) {
-                return;
-            }
+        const target = isAlias(node) ? node.resolve(doc) : node;
 
-            seen.add(node.source);
-            const target = node.resolve(doc);
-
-            if (isMap(target)) {
-                if (!services.has(target)) prefixServiceFragment(target, rename, serviceNames);
-                const merged = target.get("<<", true);
-
-                if (isNode(merged)) collectMergeAliases(merged);
+        if (isSeq(target)) {
+            for (const item of target.items) {
+                if (isNode(item)) collectMergeAliases(item);
             }
 
             return;
         }
 
-        if (isSeq(node)) {
-            for (const item of node.items) {
-                if (isNode(item)) collectMergeAliases(item);
-            }
-        }
+        if (!isMap(target) || seen.has(target)) return;
+
+        seen.add(target);
+
+        if (!services.has(target)) prefixServiceFragment(target, rename, serviceNames);
+        const merged = target.get("<<", true);
+
+        if (isNode(merged)) collectMergeAliases(merged);
     };
 
     for (const pair of serviceMap.items) {
