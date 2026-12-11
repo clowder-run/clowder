@@ -165,7 +165,7 @@ async function checkRegistries(
 }
 
 /** `path` inside the checkout, refusing symlinks that lead out of it. */
-async function checkoutPath(root: string, build: ImageBuild, path: string) {
+export async function checkoutPath(root: string, build: ImageBuild, path: string) {
     const resolved = await realpath(join(root, path)).catch(() => null);
 
     if (!resolved)
