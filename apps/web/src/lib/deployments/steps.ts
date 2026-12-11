@@ -9,7 +9,7 @@ export type DeploymentStep = {
     kind: "note" | "plan" | "resource" | "pull" | "build";
     state: StepState;
     title: string;
-    /** Non-container resource kind, e.g. "Volume". */
+    /** Non-container resource kind, e.g. "Volume", or a build step's stage and position, e.g. "build 2/7". */
     label?: string;
     machine?: string;
     detail?: string;
@@ -35,6 +35,15 @@ const layerPart = /^[0-9a-f]{12} on \S+$/u;
 
 // BuildKit's plain progress: "#5 [build 2/4] RUN npm ci", its output, then "#5 DONE 3.2s".
 const buildLine = /^#(\d+) (.+)$/u;
+
+// "[build 2/7] FROM docker.io/library/node:26-slim@sha256:d1bc…" opens a step: its stage and position, then the instruction.
+const buildStep = /^\[(.+?)\] (.+)$/u;
+
+// Docker Hub prefixes and full digests only make the instruction wrap; the raw logs keep them.
+const shortImages = (text: string) =>
+    text
+        .replace(/docker\.io\/(?:library\/)?/gu, "")
+        .replace(/@sha256:([0-9a-f]{6})[0-9a-f]+/gu, "@$1");
 
 const suffix = /(?: \(\d+%\))?(?: \[(\d+)\/(\d+)\])?$/u;
 
@@ -115,6 +124,9 @@ export function deploymentSteps(lines: DeploymentLine[], running: boolean) {
     // BuildKit counts its steps from #1 again for each image.
     let imageBuild = 0;
 
+    // The machines the image being built goes to, for the row of BuildKit's push.
+    let pushTo = "the machines";
+
     for (const [index, line] of lines.entries()) {
         const text = line.message
             .trim()
@@ -153,13 +165,35 @@ export function deploymentSteps(lines: DeploymentLine[], running: boolean) {
 
         const event = line.event ?? inferEvent(text, planLeft > 0);
 
+        if (event === "push") {
+            pushTo = text.match(/^Pushing to (.+) once built/u)?.[1] ?? pushTo;
+            continue;
+        }
+
         if (event === "build") {
             const [, number, rest = ""] = text.match(buildLine) ?? [];
             const key = `build:${imageBuild}:${number}`;
 
             // A step opens with its instruction; what it prints stays in the raw logs.
-            if (/^\[(?!internal\])/u.test(rest) && !byKey.has(key))
-                upsert(key, { kind: "build", state: "active", title: rest, time: line.time });
+            if (rest === "exporting to image" && !byKey.has(key))
+                upsert(key, {
+                    kind: "build",
+                    state: "active",
+                    label: "push",
+                    title: pushTo,
+                    time: line.time,
+                });
+            else if (/^\[(?!internal\])/u.test(rest) && !byKey.has(key)) {
+                const [, label, instruction = rest] = rest.match(buildStep) ?? [];
+
+                upsert(key, {
+                    kind: "build",
+                    state: "active",
+                    label,
+                    title: shortImages(instruction),
+                    time: line.time,
+                });
+            }
 
             const step = byKey.get(key);
             const [, outcome, detail] = rest.match(/^(DONE|CACHED|ERROR:)(?: (.+))?$/u) ?? [];

@@ -286,13 +286,21 @@ it("condenses the uc CLI output of a cluster setup", () => {
 it("folds BuildKit's output into one step per instruction, for each image", () => {
     const build = lines([
         [0, "Building web on Fast.", "step"],
+        [0, "Pushing to luna, sol once built.", "push"],
         [0, "#1 [internal] load build definition from Dockerfile", "build"],
         [0, "#1 DONE 0.0s", "build"],
-        [1000, "#5 [1/2] FROM docker.io/library/alpine", "build"],
+        [
+            1000,
+            "#5 [build 1/2] FROM docker.io/library/node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818",
+            "build",
+        ],
         [1000, "#5 CACHED", "build"],
-        [1000, "#6 [2/2] RUN npm ci", "build"],
+        [1000, "#6 [build 2/2] RUN npm ci", "build"],
         [2000, "#6 0.412 [notice] not a step", "build"],
         [3000, "#6 DONE 2.1s", "build"],
+        [3000, "#7 exporting to image", "build"],
+        [3000, "#7 pushing layers 0.8s done", "build"],
+        [3000, "#7 DONE 0.9s", "build"],
         [3000, "Built web as clowder.internal/shop/web:1.", "step"],
         [3000, "Building api on Fast.", "step"],
         [4000, "#5 [1/1] RUN exit 1", "build"],
@@ -304,17 +312,19 @@ it("folds BuildKit's output into one step per instruction, for each image", () =
     expect(
         deploymentSteps(build, false).map((step) => [
             step.kind,
+            step.label,
             step.title,
             step.state,
             step.detail,
         ]),
     ).toEqual([
-        ["note", "Building web on Fast", "done", undefined],
-        ["build", "[1/2] FROM docker.io/library/alpine", "done", "cached"],
-        ["build", "[2/2] RUN npm ci", "done", "2.1s"],
-        ["note", "Built web as clowder.internal/shop/web:1", "done", undefined],
-        ["note", "Building api on Fast", "done", undefined],
-        ["build", "[1/1] RUN exit 1", "error", 'process "/bin/sh -c exit 1" did not complete'],
-        ["note", "failed to solve: exit code: 1", "error", undefined],
+        ["note", undefined, "Building web on Fast", "done", undefined],
+        ["build", "build 1/2", "FROM node:26-slim@d1bc49", "done", "cached"],
+        ["build", "build 2/2", "RUN npm ci", "done", "2.1s"],
+        ["build", "push", "luna, sol", "done", "0.9s"],
+        ["note", undefined, "Built web as clowder.internal/shop/web:1", "done", undefined],
+        ["note", undefined, "Building api on Fast", "done", undefined],
+        ["build", "1/1", "RUN exit 1", "error", 'process "/bin/sh -c exit 1" did not complete'],
+        ["note", undefined, "failed to solve: exit code: 1", "error", undefined],
     ]);
 });

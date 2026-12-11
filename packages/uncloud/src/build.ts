@@ -314,6 +314,11 @@ export async function buildImages(
                 for (const { build, machines, context, dockerfile, image } of plans) {
                     setStep(`Building ${build.service}.`);
                     log(`Building ${build.service} on ${builder.name}.`);
+                    // BuildKit only knows the registry addresses, so this names the machines for the timeline.
+                    log(
+                        `Pushing to ${machines.map(({ name }) => name).join(", ")} once built.`,
+                        "push",
+                    );
 
                     const file = await checkoutPath(source, build, dockerfile);
 

@@ -10,6 +10,7 @@
     } from "$lib/deployments/steps";
     import ChevronRight from "phosphor-svelte/lib/CaretRightIcon";
     import CornerDownRight from "phosphor-svelte/lib/ArrowElbowDownRightIcon";
+    import Lightning from "phosphor-svelte/lib/LightningIcon";
     import Minus from "phosphor-svelte/lib/MinusIcon";
     import Plus from "phosphor-svelte/lib/PlusIcon";
     import Server from "phosphor-svelte/lib/HardDrivesIcon";
@@ -34,9 +35,11 @@
             .slice(ms >= 3_600_000 ? 11 : 14, 19);
     }
 
-    // Both are one line with their detail beside the title.
-    const isNote = $derived(
-        step.kind === "note" || step.kind === "build",
+    // One line with its detail beside the title.
+    const isNote = $derived(step.kind === "note");
+
+    const cached = $derived(
+        step.kind === "build" && step.detail === "cached",
     );
 
     const monitorElapsed = $derived(
@@ -149,7 +152,15 @@
         {offset(step.time)}
     </time>
     <span class="flex h-5 items-center justify-center">
-        <StepNode state={step.state} />
+        {#if cached}
+            <Lightning
+                class="size-3.5 text-warning-foreground"
+                weight="fill"
+                aria-hidden="true"
+            />
+        {:else}
+            <StepNode state={step.state} />
+        {/if}
     </span>
     <div class="min-w-0 wrap-anywhere">
         <span class="sr-only">{stateLabel}</span>
@@ -161,6 +172,31 @@
                 {step.title}
                 {#if step.detail}<span
                         class="ml-1.5 text-muted-foreground"
+                    >
+                        {step.detail}
+                    </span>{/if}
+            </p>
+        {:else if step.kind === "build"}
+            <!-- Stage, instruction and duration in columns, so the instructions line up. -->
+            <p
+                class="flex gap-3"
+                class:text-destructive-foreground={step.state ===
+                    "error"}
+            >
+                {#if step.label}<span
+                        class="w-[12ch] shrink-0 truncate text-muted-foreground"
+                        title={step.label}
+                    >
+                        {step.label}
+                    </span>{/if}
+                <span
+                    class="min-w-0 flex-1"
+                    class:text-muted-foreground={cached}
+                >
+                    {step.title}
+                </span>
+                {#if step.state === "done"}<span
+                        class="shrink-0 text-muted-foreground tabular-nums"
                     >
                         {step.detail}
                     </span>{/if}
