@@ -1517,6 +1517,205 @@
                 }
             }
         },
+        "/cluster/listBuilders": {
+            "post": {
+                "operationId": "cluster.listBuilders",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "clusterId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    }
+                                },
+                                "required": [
+                                    "clusterId"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
+        "/cluster/createBuilder": {
+            "post": {
+                "operationId": "cluster.createBuilder",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "clusterId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 100
+                                    },
+                                    "machine": {
+                                        "type": "string"
+                                    },
+                                    "runtime": {
+                                        "type": "string",
+                                        "maxLength": 128,
+                                        "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?$",
+                                        "default": ""
+                                    },
+                                    "cacheGb": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 1000,
+                                        "default": 10
+                                    }
+                                },
+                                "required": [
+                                    "clusterId",
+                                    "name",
+                                    "machine"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
+        "/cluster/updateBuilder": {
+            "post": {
+                "operationId": "cluster.updateBuilder",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "clusterId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "builderId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "runtime": {
+                                        "type": "string",
+                                        "maxLength": 128,
+                                        "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?$",
+                                        "default": ""
+                                    },
+                                    "cacheGb": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 1000,
+                                        "default": 10
+                                    }
+                                },
+                                "required": [
+                                    "clusterId",
+                                    "builderId"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
+        "/cluster/setDefaultBuilder": {
+            "post": {
+                "operationId": "cluster.setDefaultBuilder",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "clusterId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "builderId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    }
+                                },
+                                "required": [
+                                    "clusterId",
+                                    "builderId"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
+        "/cluster/removeBuilder": {
+            "post": {
+                "operationId": "cluster.removeBuilder",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "clusterId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "builderId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    }
+                                },
+                                "required": [
+                                    "clusterId",
+                                    "builderId"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
         "/cluster/listClusters": {
             "post": {
                 "operationId": "cluster.listClusters",
@@ -4836,6 +5035,53 @@
                                     "projectId",
                                     "resourceId",
                                     "prefixNames"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {}
+                    }
+                }
+            }
+        },
+        "/resources/setBuilder": {
+            "post": {
+                "operationId": "resources.setBuilder",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "projectId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "resourceId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "builderId": {
+                                        "anyOf": [
+                                            {
+                                                "type": "string",
+                                                "format": "uuid"
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    }
+                                },
+                                "required": [
+                                    "projectId",
+                                    "resourceId",
+                                    "builderId"
                                 ]
                             }
                         }

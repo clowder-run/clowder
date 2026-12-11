@@ -3,6 +3,7 @@
     "pages": [
         "images",
         "git",
+        "builds",
         "compose",
         "databases",
         "buckets",

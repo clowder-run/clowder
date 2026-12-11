@@ -91,6 +91,10 @@ describe("builders API", () => {
                           path: "compose.yaml",
                           revision: "a".repeat(40),
                           blob: "b".repeat(40),
+                          message: "Build the shop",
+                          tree: "c".repeat(40),
+                          autoDeploy: false,
+                          watchPath: ".",
                       }
                     : null,
             })
