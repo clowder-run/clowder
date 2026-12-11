@@ -148,6 +148,17 @@ describe("public API v1 (PostgreSQL)", () => {
         });
 
         expect((await request(stranger, "GET", `/resources/${resourceId}`)).status).toBe(404);
+        const provisioning = randomUUID();
+
+        await db.insert(deployments).values({
+            id: provisioning,
+            clusterId,
+            name: "ProvisionCluster",
+            jobId: provisioning,
+        });
+
+        // Cluster setup runs aren't resource deploys, and their errors can hold SSH output.
+        expect((await request(owner, "GET", `/deployments/${provisioning}`)).status).toBe(404);
         expect((await request(stranger, "GET", `/deployments/${deployment.body.id}`)).status).toBe(
             404,
         );
@@ -202,7 +213,7 @@ describe("public API v1 (PostgreSQL)", () => {
                     message: "Initial",
                     blob: "b".repeat(40),
                     tree: "c".repeat(40),
-                    autoDeploy: false,
+                    autoDeploy: true,
                     watchPath: ".",
                 },
             },
@@ -211,17 +222,42 @@ describe("public API v1 (PostgreSQL)", () => {
 
         expect(
             await request(owner, "PATCH", `/resources/${gitResourceId}`, {
-                spec: "services: {}\n",
+                spec: "services:\n  app:\n    image: nginx\n",
             }),
         ).toMatchObject({ status: 400, body: { message: expect.stringContaining("from Git") } });
 
-        expect(await request(owner, "GET", `/resources/${gitResourceId}`)).toMatchObject({
-            body: { git: { connectionId, branch: "main", path: "compose.yaml" } },
+        const read = await request(owner, "GET", `/resources/${gitResourceId}`);
+
+        expect(read.body).toMatchObject({
+            git: { connectionId, branch: "main", path: "compose.yaml" },
         });
+
+        // A provider sends its whole state back. Re-importing would reach the (fake) Git host and
+        // reset auto-deploy, so unchanged values must be no-ops.
+        const { revision: _revision, ...git } = read.body.git;
+
+        expect(
+            await request(owner, "PATCH", `/resources/${gitResourceId}`, {
+                name: "renamed",
+                spec: read.body.spec,
+                git,
+            }),
+        ).toMatchObject({ status: 200, body: { name: "renamed" } });
+
+        const [row] = await db.select().from(resources).where(eq(resources.id, gitResourceId));
+
+        expect(row?.gitSource?.autoDeploy).toBe(true);
 
         expect(
             await request(owner, "PATCH", `/resources/${manifestsId}`, { variables: { A: "1" } }),
         ).toMatchObject({ status: 400 });
+
+        expect(
+            await request(owner, "PATCH", `/resources/${manifestsId}`, {
+                name: "k8s",
+                variables: {},
+            }),
+        ).toMatchObject({ status: 200 });
 
         expect(
             (await request(owner, "PATCH", `/resources/${randomUUID()}`, { name: "x" })).status,
@@ -270,6 +306,59 @@ describe("public API v1 (PostgreSQL)", () => {
             }),
         ).toMatchObject({ status: 400 });
         expect((await request(owner, "GET", `/resources/${resourceId}`)).body.name).toBe("app");
+    });
+
+    it("refuses sessions and invalid keys: only API keys reach /api/v1", async () => {
+        // SAFETY: the gate only checks that no API key is present.
+        const cookie = {
+            db,
+            session: {
+                user: { id: "owner" },
+                session: { activeOrganizationId: owner.apiKey!.organizationId },
+            },
+        } as Context;
+
+        expect((await request(cookie, "GET", "/projects")).status).toBe(401);
+        expect(
+            (await request(cookie, "POST", "/projects", { name: "Sneaky", clusterId })).status,
+        ).toBe(401);
+        expect(
+            (await request({ db, session: null, apiKey: null }, "GET", "/projects")).status,
+        ).toBe(401);
+    });
+
+    it("refuses a broken spec, or Variables its environment can't take, before saving anything", async () => {
+        const project = await request(owner, "POST", "/projects", { name: "Checks", clusterId });
+
+        const before = (await request(owner, "GET", `/projects/${project.body.id}/resources`)).body;
+
+        // Moved out of the spec, the value is single-quoted, so it can't later hold both ' and $.
+        expect(
+            await request(owner, "POST", `/projects/${project.body.id}/resources`, {
+                name: "quoted",
+                spec: "services:\n  app:\n    image: nginx\n    environment:\n      QUOTED: 'say \"hi\"'\n",
+                variables: { QUOTED: "it's $HOME" },
+            }),
+        ).toMatchObject({ status: 400 });
+        expect(
+            (await request(owner, "GET", `/projects/${project.body.id}/resources`)).body,
+        ).toEqual(before);
+
+        const created = await request(owner, "POST", `/projects/${project.body.id}/resources`, {
+            name: "app",
+            spec: "services:\n  app:\n    image: nginx\n",
+        });
+
+        expect(
+            await request(owner, "PATCH", `/resources/${created.body.id}`, {
+                name: "renamed",
+                spec: "services: [not, a, map\n",
+            }),
+        ).toMatchObject({ status: 400 });
+        expect((await request(owner, "GET", `/resources/${created.body.id}`)).body).toMatchObject({
+            name: "app",
+            spec: created.body.spec,
+        });
     });
 
     // Providers are generated from this. Regenerate with `pnpm exec vp test run tests/api/public-api.test.ts -u`

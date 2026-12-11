@@ -18,17 +18,12 @@ const apiHandler = new OpenAPIHandler(publicRouter, {
     ],
 });
 
-// API keys only: a session cookie is ambient, so accepting one here would invite CSRF.
+// Every route refuses requests without a valid API key; see public-api.ts.
 const handle: RequestHandler = async (event) => {
-    const context = await createContext(event);
-
-    if (!context.apiKey)
-        return Response.json(
-            { code: "UNAUTHORIZED", message: "Send a valid API key in the x-api-key header." },
-            { status: 401 },
-        );
-
-    const { response } = await apiHandler.handle(event.request, { prefix: "/api/v1", context });
+    const { response } = await apiHandler.handle(event.request, {
+        prefix: "/api/v1",
+        context: await createContext(event),
+    });
 
     return response ?? Response.json({ code: "NOT_FOUND", message: "Not found." }, { status: 404 });
 };

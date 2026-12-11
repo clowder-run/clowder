@@ -899,7 +899,8 @@
                                         },
                                         "additionalProperties": {
                                             "type": "string"
-                                        }
+                                        },
+                                        "description": "Every Variable of the resource. Values interpolate like Compose at deploy: `${NAME}` reads another Variable and `$$` is a literal `$`."
                                     }
                                 },
                                 "required": [
@@ -1337,7 +1338,8 @@
                                         },
                                         "additionalProperties": {
                                             "type": "string"
-                                        }
+                                        },
+                                        "description": "Every Variable of the resource. Values interpolate like Compose at deploy: `${NAME}` reads another Variable and `$$` is a literal `$`."
                                     }
                                 }
                             }

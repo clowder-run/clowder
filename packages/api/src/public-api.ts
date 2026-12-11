@@ -12,17 +12,18 @@ import {
     type DeploymentStatus,
 } from "@clowder/db/schema/index";
 import { resourceEnv } from "@clowder/uncloud/compose";
+import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 import { s3ConnectionInput, s3BucketName } from "@clowder/s3";
 
-import { organizationProcedure } from "./index";
+import { organizationProcedure as organizationScoped } from "./index";
 import type { Context } from "./context";
 import { bucketsRouter } from "./routers/buckets";
 import { projectsRouter } from "./routers/projects";
 import { resourcesRouter } from "./routers/resources";
 import { editableResource } from "./routers/resources/access";
-import { gitSourceInput } from "./routers/resources/git";
+import { gitSourceInput, validateSpec } from "./routers/resources/git";
 import { gitText } from "./routers/connections";
 import { s3Router } from "./routers/s3";
 
@@ -32,6 +33,16 @@ import { s3Router } from "./routers/s3";
  * Each route wraps the procedure the app uses and maps its result to an explicit schema, so a new
  * column never leaks into a response.
  */
+
+// API keys only: a session cookie is ambient, so accepting one would invite CSRF.
+const organizationProcedure = organizationScoped.use(({ context, next }) => {
+    if (!context.apiKey)
+        throw new ORPCError("UNAUTHORIZED", {
+            message: "Send a valid API key in the x-api-key header.",
+        });
+
+    return next();
+});
 
 const id = v.pipe(v.string(), v.uuid());
 
@@ -48,7 +59,14 @@ const variableName = v.pipe(
     ),
 );
 
-const variables = v.optional(v.record(variableName, v.string()));
+const variables = v.optional(
+    v.pipe(
+        v.record(variableName, v.string()),
+        v.description(
+            "Every Variable of the resource. Values interpolate like Compose at deploy: `${NAME}` reads another Variable and `$$` is a literal `$`.",
+        ),
+    ),
+);
 
 const deploymentStatus = v.picklist(["queued", "running", "ready", "failed", "cancelled"]);
 
@@ -230,6 +248,18 @@ function snapshot(resource: Resource) {
                   }
                 : null,
     };
+}
+
+/** Whether `git` names the repository file the resource already reads. */
+function sameGitSource(resource: Resource, git: v.InferOutput<typeof gitSourceInput>) {
+    const source = resource.gitSource;
+
+    return (
+        resource.gitConnectionId === git.connectionId &&
+        source?.repositoryUrl === git.repositoryUrl &&
+        source.branch === git.branch &&
+        source.path === git.path
+    );
 }
 
 async function publicResources(db: Database, rows: Resource[]) {
@@ -500,12 +530,21 @@ export const publicRouter = {
                 const manifests = project.clusterKind === "kubernetes";
 
                 // Checked before creating, so a refused request leaves nothing behind.
-                if (manifests && input.variables)
+                if (manifests && Object.keys(input.variables ?? {}).length)
                     throw new ORPCError("BAD_REQUEST", {
                         message: "Manifests resources have no Variables.",
                     });
 
-                if (input.variables) withVariables("", input.variables);
+                if (input.spec !== undefined) validateSpec(input.spec, manifests);
+
+                // The Variables a pasted Compose file starts with: its `environment`, moved there.
+                const env =
+                    input.variables && !manifests
+                        ? withVariables(
+                              input.spec ? moveComposeEnvironment(input.spec, "").env : "",
+                              input.variables,
+                          )
+                        : undefined;
 
                 const created = await call(
                     resourcesRouter.createResource,
@@ -520,15 +559,10 @@ export const publicRouter = {
                     { context },
                 );
 
-                // Replaces the Variables a pasted Compose file's `environment` moved there.
-                if (input.variables)
+                if (env !== undefined)
                     await call(
                         resourcesRouter.updateVariables,
-                        {
-                            projectId: project.id,
-                            resourceId: created!.id,
-                            env: withVariables(resourceEnv(created!), input.variables),
-                        },
+                        { projectId: project.id, resourceId: created!.id, env },
                         { context },
                     );
 
@@ -575,62 +609,86 @@ export const publicRouter = {
 
                 const manifests = resource.type === "manifests";
 
+                // Providers send their whole configuration, so values equal to the saved ones
+                // are no changes. Re-setting the same Git source would re-import it and reset its
+                // draft and auto-deploy.
+                const newName = input.name === resource.name ? undefined : input.name;
+
+                const newDescription =
+                    input.description === undefined ||
+                    (input.description || null) === resource.description
+                        ? undefined
+                        : input.description;
+
+                const newSpec = input.spec === resource.draftSpec ? undefined : input.spec;
+
+                const newGit =
+                    input.git === null
+                        ? resource.gitSource
+                            ? null
+                            : undefined
+                        : input.git && sameGitSource(resource, input.git)
+                          ? undefined
+                          : input.git;
+
                 const fromGit =
-                    input.git === undefined ? Boolean(resource.gitSource) : Boolean(input.git);
+                    newGit === undefined ? Boolean(resource.gitSource) : Boolean(newGit);
 
                 // API keys can't commit a draft to Git, so it could never be deployed.
-                if (input.spec !== undefined && fromGit)
+                if (newSpec !== undefined && fromGit)
                     throw new ORPCError("BAD_REQUEST", {
                         message:
                             "This resource's spec comes from Git. Commit to its branch, or send git: null to detach it.",
                     });
 
+                // Checked before any part saves. Like updateComposeSpec, a Compose spec without Git
+                // moves its `environment` into the Variables that `variables` then replaces.
+                if (newSpec !== undefined) validateSpec(newSpec, manifests);
+
+                const baseEnv =
+                    newSpec !== undefined && !manifests
+                        ? moveComposeEnvironment(newSpec, resourceEnv(resource)).env
+                        : resourceEnv(resource);
+
+                const env = input.variables && withVariables(baseEnv, input.variables);
+                const newEnv = env === baseEnv ? undefined : env;
+
                 // Their details and Variables have no editor yet; see composeResourceTypes.
                 if (
                     manifests &&
-                    (input.variables !== undefined ||
-                        input.name !== undefined ||
-                        input.description !== undefined)
+                    (newEnv !== undefined || newName !== undefined || newDescription !== undefined)
                 )
                     throw new ORPCError("BAD_REQUEST", {
                         message: "Manifests resources only take spec and git changes.",
                     });
 
-                // Checked before any part saves.
-                if (input.variables) withVariables(resourceEnv(resource), input.variables);
-
-                if (input.git === null && resource.gitSource)
+                if (newGit === null)
                     resource = await call(resourcesRouter.detachGitSource, snapshot(resource), {
                         context,
                     });
 
-                if (input.git)
+                if (newGit)
                     resource = await call(
                         resourcesRouter.setGitSource,
-                        { ...snapshot(resource), ...input.git },
+                        { ...snapshot(resource), ...newGit },
                         { context },
                     );
 
-                if (input.spec !== undefined)
+                if (newSpec !== undefined)
                     resource = await call(
                         resourcesRouter.updateComposeSpec,
-                        { ...snapshot(resource), spec: input.spec },
+                        { ...snapshot(resource), spec: newSpec },
                         { context },
                     );
 
-                // After the spec, whose `environment` moves into the Variables this replaces.
-                if (input.variables)
+                if (newEnv !== undefined)
                     await call(
                         resourcesRouter.updateVariables,
-                        {
-                            projectId: resource.projectId,
-                            resourceId: resource.id,
-                            env: withVariables(resourceEnv(resource), input.variables),
-                        },
+                        { projectId: resource.projectId, resourceId: resource.id, env: newEnv },
                         { context },
                     );
 
-                if (input.name !== undefined || input.description !== undefined)
+                if (newName !== undefined || newDescription !== undefined)
                     await call(
                         resourcesRouter.updateDetails,
                         {
@@ -728,10 +786,15 @@ export const publicRouter = {
                         finishedAt: deployments.finishedAt,
                     })
                     .from(deployments)
-                    .innerJoin(clusters, eq(deployments.clusterId, clusters.id))
+                    // Resource deploys outside internal projects; cluster setup runs stay private.
+                    .innerJoin(resources, eq(deployments.resourceId, resources.id))
+                    .innerJoin(projects, eq(resources.projectId, projects.id))
+                    .innerJoin(clusters, eq(projects.clusterId, clusters.id))
                     .where(
                         and(
                             eq(deployments.id, input.deploymentId),
+                            eq(deployments.name, "DeployResource"),
+                            sql`${projects.isInternal} is not true`,
                             eq(clusters.organizationId, organizationId),
                         ),
                     )
