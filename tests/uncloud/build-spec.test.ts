@@ -12,7 +12,7 @@ import {
     withBuiltImages,
 } from "../../packages/uncloud/src/build-spec";
 import { builderCompose } from "../../packages/uncloud/src/builder";
-import { interpolateCompose } from "../../packages/uncloud/src/compose";
+import { formatComposeFile, interpolateCompose } from "../../packages/uncloud/src/compose";
 
 describe("composeBuilds", () => {
     it("builds services without an image, and those told to with pull_policy", () => {
@@ -195,6 +195,40 @@ services:
             },
             worker: { build: ".", environment: { VERSION: 1.1 }, image: "worker" },
         });
+    });
+
+    it.each([
+        ["with no alias", ""],
+        ["merged elsewhere", "\n  worker: { <<: *web, image: worker }"],
+    ])("keeps an overridden anchored service's names prefixed, %s", (_, worker) => {
+        const built = withBuiltImages(
+            `
+services:
+  web: &web { build: ., volumes: [data:/data], depends_on: [db] }${worker}
+  db: { image: postgres }
+volumes:
+  data: {}
+`,
+            { web: "clowder.internal/a/web:1" },
+        );
+
+        const { services, volumes } = parse(formatComposeFile(built, "shop").yaml, {
+            merge: true,
+        });
+
+        expect(volumes).toEqual({ "shop-data": {} });
+        expect(services["shop-web"]).toMatchObject({
+            volumes: ["shop-data:/data"],
+            depends_on: ["shop-db"],
+            image: "clowder.internal/a/web:1",
+        });
+
+        if (worker)
+            expect(services["shop-worker"]).toMatchObject({
+                volumes: ["shop-data:/data"],
+                depends_on: ["shop-db"],
+                image: "worker",
+            });
     });
 
     it("records the build with its variables unresolved, beside the builder's own Compose", () => {
