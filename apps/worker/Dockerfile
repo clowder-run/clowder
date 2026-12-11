@@ -40,6 +40,8 @@ FROM alpine:3.24 AS runtime
 RUN apk add --no-cache nodejs git openssh-client ca-certificates
 
 COPY --from=uc /usr/local/bin/uc /usr/local/bin/uc
+# Talks to the builders, which run the same release (packages/uncloud/src/builder.ts).
+COPY --from=moby/buildkit:v0.35.2 /usr/bin/buildctl /usr/local/bin/buildctl
 COPY --from=build /app/apps/worker/dist/worker.mjs /app/worker.mjs
 
 ENV NODE_ENV=production
