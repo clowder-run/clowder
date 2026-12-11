@@ -159,22 +159,19 @@ export function builtImage(slug: string, commit: string, build: ImageBuild) {
 /** The Compose file with each built service running its image instead of building it. */
 export function withBuiltImages(compose: string, images: Record<string, string>) {
     const doc = YAML.parseDocument(compose);
-    let aliased = false;
-
-    YAML.visit(doc, {
-        Alias() {
-            aliased = true;
-
-            return YAML.visit.BREAK;
-        },
-    });
 
     for (const [name, image] of Object.entries(images)) {
-        const service = doc.getIn(["services", name], true);
+        const node = doc.getIn(["services", name], true);
 
-        // An aliased or merged service shares its map with others, so only a plain one is edited in place.
-        if (aliased || !YAML.isMap(service)) return withResolvedImages(compose, images);
+        // A service other services alias or merge keeps its map; this one only overrides it.
+        const service = YAML.isMap(node) && !node.anchor ? node : new YAML.YAMLMap(doc.schema);
 
+        if (service !== node) {
+            service.set("<<", node);
+            doc.setIn(["services", name], service);
+        }
+
+        // Left in place when merged in, where Uncloud ignores it next to an image.
         service.delete("build");
         // The image is only on the machines, so pulling it could never work.
         service.set("image", image);
@@ -182,20 +179,6 @@ export function withBuiltImages(compose: string, images: Record<string, string>)
     }
 
     return String(doc);
-}
-
-/** `withBuiltImages` for files with aliases: resolves them, which rewrites the whole file. */
-function withResolvedImages(compose: string, images: Record<string, string>) {
-    const config = composeConfig(compose);
-    const services = isObject(config.services) ? config.services : {};
-
-    for (const [name, image] of Object.entries(images)) {
-        const { build: _, ...service } = isObject(services[name]) ? services[name] : {};
-
-        services[name] = { ...service, image, pull_policy: "never" };
-    }
-
-    return YAML.stringify({ ...config, services }, { aliasDuplicateObjects: false });
 }
 
 /**

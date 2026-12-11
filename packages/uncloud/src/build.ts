@@ -1,6 +1,7 @@
 import type { Database } from "@clowder/db";
 import { resourceBuilder } from "@clowder/db/builders";
 import { DeploymentError, type DeploymentAttempt } from "@clowder/db/deployments";
+import type { DeploymentMetadata } from "@clowder/db/schema/index";
 import { mkdir, realpath, rm, stat } from "node:fs/promises";
 import { join, posix, sep } from "node:path";
 import * as v from "valibot";
@@ -24,6 +25,9 @@ import { serveUncloudSocket, UcApiError, unwrap, type Machine, type UcClient } f
 import { bounded } from "./initialize-cluster";
 import { connectUc, createWorkspace } from "./ssh-setup";
 
+/** Where a deployment that builds checks out its commit, saved when it was queued. */
+export type GitCheckout = NonNullable<DeploymentMetadata["git"]>;
+
 /**
  * Writes the files of a resource's Git commit to an empty directory. It lives in `@clowder/api`,
  * which has the Git credentials, so the worker passes it in.
@@ -31,6 +35,7 @@ import { connectUc, createWorkspace } from "./ssh-setup";
 export type CheckoutSource = (
     db: Database,
     resourceId: string,
+    source: GitCheckout,
     commit: string,
     directory: string,
 ) => Promise<void>;
@@ -119,6 +124,7 @@ async function checkRegistries(
     uc: UcClient,
     service: string,
     container: { Id: string; machineId: string },
+    builder: Machine | undefined,
     machines: Machine[],
     signal: AbortSignal,
 ) {
@@ -128,8 +134,6 @@ async function checkRegistries(
             signal: bounded(signal, 60_000),
         }),
     );
-
-    const builder = machines.find(({ id }) => id === container.machineId);
 
     for (const { id, name, arch, network } of machines) {
         const group = groups.items.find(({ metadata }) => metadata?.machineId === id);
@@ -222,7 +226,7 @@ export async function buildImages(
     const [builder, resource, deployment] = await Promise.all([
         resourceBuilder(db, attempt.clusterId, resourceId),
         db.query.resources.findFirst({
-            columns: { slug: true, gitSource: true },
+            columns: { slug: true },
             where: { id: resourceId },
         }),
         db.query.deployments.findFirst({
@@ -231,16 +235,18 @@ export async function buildImages(
         }),
     ]);
 
-    // Sources synced before commit messages were recorded have no commit on the deployment.
-    const commit = deployment?.metadata?.commit?.sha ?? resource?.gitSource?.revision;
+    const git = deployment?.metadata?.git;
 
-    if (!resource?.gitSource || !commit)
+    if (!resource || !git)
         throw new DeploymentError("Connect this resource to a Git repository to build its images.");
+
+    // Sources synced before commit messages were recorded have no commit on the deployment.
+    const commit = deployment.metadata?.commit?.sha ?? git.revision;
 
     if (!builder) throw new DeploymentError("Add a builder on the cluster page to build images.");
 
     const service = prefixName(BUILDER_SERVICE, resourceComposePrefix(builder));
-    const composeDirectory = posix.dirname(resource.gitSource.path);
+    const composeDirectory = posix.dirname(git.path);
 
     const { items } = await unwrap(uc.GET("/api/v1/machines", { signal: bounded(signal, 30_000) }));
 
@@ -265,7 +271,8 @@ export async function buildImages(
 
     const container = await builderContainer(uc, service, builder, signal);
     const used = new Set(plans.flatMap(({ machines }) => machines));
-    await checkRegistries(uc, service, container, [...used], signal);
+    const builderMachine = items.find(({ id }) => id === container.machineId);
+    await checkRegistries(uc, service, container, builderMachine, [...used], signal);
 
     const images = Object.fromEntries(plans.map(({ build, image }) => [build.service, image]));
 
@@ -287,7 +294,7 @@ export async function buildImages(
 
         setStep("Checking out the commit.");
         log(`Checking out ${commit.slice(0, 12)}.`);
-        await checkout(db, resourceId, commit, source);
+        await checkout(db, resourceId, git, commit, source);
         signal.throwIfAborted();
 
         setStep("Connecting to the builder.");

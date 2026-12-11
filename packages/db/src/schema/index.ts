@@ -409,6 +409,14 @@ export type DeploymentMetadata = {
     source: Exclude<GitProvider, "generic"> | "git" | "docker" | "manifests";
     trigger: "manual" | "webhook" | "poll";
     commit?: { sha: string; message: string };
+    /** Where a deployment that builds images checks out its commit, as the resource had it when queued. */
+    git?: {
+        connectionId: string;
+        repositoryUrl: string;
+        branch: string;
+        path: string;
+        revision: string;
+    };
     /** Each service's image with Variables and references resolved, saved by the worker. */
     images?: Record<string, string>;
 };
