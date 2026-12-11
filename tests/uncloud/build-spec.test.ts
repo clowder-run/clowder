@@ -1,6 +1,9 @@
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { parse } from "yaml";
-import { registryAddress, serviceMachines } from "../../packages/uncloud/src/build";
+import { checkoutPath, registryAddress, serviceMachines } from "../../packages/uncloud/src/build";
 import {
     buildSpec,
     builtImage,
@@ -85,6 +88,34 @@ describe("repositoryPath", () => {
             expect(() => repositoryPath("web", ".", path)).toThrow("Service web builds from");
         },
     );
+});
+
+describe("checkoutPath", () => {
+    it("follows links inside the checkout and refuses ones that leave it", async () => {
+        const directory = await realpath(await mkdtemp(join(tmpdir(), "clowder-build-test-")));
+        const [build] = composeBuilds("services:\n  web:\n    build: .\n");
+
+        try {
+            const root = join(directory, "source");
+            await mkdir(join(root, "app"), { recursive: true });
+            // Shares the root's prefix without being inside it.
+            await mkdir(join(directory, "source-secrets"));
+            await writeFile(join(root, "app/Dockerfile"), "FROM scratch\n");
+            await symlink("app", join(root, "inside"));
+            await symlink("../source-secrets", join(root, "outside"));
+            await symlink("/etc/passwd", join(root, "Dockerfile"));
+
+            expect(await checkoutPath(root, build!, ".")).toBe(root);
+            expect(await checkoutPath(root, build!, "inside/Dockerfile")).toBe(
+                join(root, "app/Dockerfile"),
+            );
+            await expect(checkoutPath(root, build!, "outside")).rejects.toThrow("outside");
+            await expect(checkoutPath(root, build!, "Dockerfile")).rejects.toThrow("outside");
+            await expect(checkoutPath(root, build!, "missing")).rejects.toThrow("isn't in");
+        } finally {
+            await rm(directory, { recursive: true, force: true });
+        }
+    });
 });
 
 describe("built images", () => {
