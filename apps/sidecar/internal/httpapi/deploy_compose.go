@@ -11,7 +11,7 @@ import (
 	"github.com/docker/compose/v2/pkg/progress"
 	"github.com/psviderski/uncloud/pkg/client/compose"
 	"github.com/psviderski/uncloud/pkg/client/deploy"
-	deployop "github.com/psviderski/uncloud/pkg/client/deploy/operation"
+	deployop "github.com/psviderski/uncloud/pkg/client/operation"
 )
 
 type deployProgressWriter struct {
@@ -243,6 +243,14 @@ func planOperationsFromOperations(ops []deployop.Operation) []DeployComposePlanO
 				Image:       o.Spec.Container.Image,
 				ContainerID: o.OldContainer.ShortID(),
 				Order:       o.Order,
+			})
+		case *deployop.UpdateContainerOperation:
+			operations = append(operations, DeployComposePlanOperation{
+				Action:      "update",
+				Resource:    "container",
+				Service:     o.Container.ServiceSpec.Name,
+				ContainerID: o.Container.ShortID(),
+				Machine:     o.MachineName,
 			})
 		case *deployop.StopContainerOperation:
 			operations = append(operations, DeployComposePlanOperation{

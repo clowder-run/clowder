@@ -210,5 +210,8 @@ export async function ucVersion(workspace: Workspace, signal: AbortSignal) {
 
     const version = output.trim();
 
+    // Uncloud's install script only knows nightlies by their channel, not by build.
+    if (/^v?\d+\.\d+\.\d+-nightly-/.test(version)) return "nightly";
+
     return /^v?\d+\.\d+\.\d+$/.test(version) ? version : null;
 }

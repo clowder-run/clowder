@@ -42,7 +42,7 @@ config=$2
 shift 2
 echo "$* home=$HOME database=$(env | grep -c '^DATABASE_URL=')" >> "$dir/calls"
 case "$1" in
-    version) printf '0.21.0' ;;
+    version) cat "$dir/version" ;;
     machine)
         while [ "$#" -gt 0 ]; do
             if [ "$1" = "--ssh-key" ]; then head -n 1 "$2" > "$dir/key"; fi
@@ -185,6 +185,7 @@ describe("cluster provisioning (PostgreSQL)", () => {
             await rm(join(bin, file), { force: true });
 
         await writeFile(join(bin, "mode"), "ok");
+        await writeFile(join(bin, "version"), "0.22.0");
         await writeFile(join(bin, "ssh-mode"), "fresh");
     });
 
@@ -260,6 +261,15 @@ describe("cluster provisioning (PostgreSQL)", () => {
             .orderBy(deploymentLogs.id);
     }
 
+    it("installs the nightly daemon when the bundled uc is a nightly", async () => {
+        await writeFile(join(bin, "version"), "0.23.0-nightly-e8f2e37");
+        await attempt(await create());
+
+        const init = (await lines("calls")).find((line) => line.startsWith("machine init"));
+
+        expect(init).toContain("--version nightly ");
+    });
+
     it("creates the cluster first, sets it up in a job, and forgets its keys", async () => {
         const clusterId = await create();
         const [created] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
@@ -301,7 +311,7 @@ describe("cluster provisioning (PostgreSQL)", () => {
         const home = init.match(/home=(\S+)/)![1]!;
 
         expect(init).toContain("ssh+go://root@93.184.216.34:22");
-        expect(init).toContain("--version 0.21.0");
+        expect(init).toContain("--version 0.22.0");
         expect(init).not.toContain("--yes");
         // The cluster still gets an uncld.dev domain for its apps.
         expect(init).not.toContain("--no-dns");

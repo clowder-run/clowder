@@ -20,8 +20,8 @@ import (
 	"github.com/psviderski/uncloud/pkg/client"
 	"github.com/psviderski/uncloud/pkg/client/compose"
 	"github.com/psviderski/uncloud/pkg/client/deploy"
-	deployop "github.com/psviderski/uncloud/pkg/client/deploy/operation"
 	"github.com/psviderski/uncloud/pkg/client/deploy/scheduler"
+	deployop "github.com/psviderski/uncloud/pkg/client/operation"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -902,10 +902,10 @@ func (b *clientBackend) DeployCompose(
 		return nil, redactedDeployError{err, redact("resolve secrets: " + err.Error())}
 	}
 
-	strategy := &deploy.RollingStrategy{
+	strategy := &compatibleStrategy{deploy.RollingStrategy{
 		ForceRecreate:     deployment.Options.Recreate,
 		SkipHealthMonitor: deployment.Options.SkipHealth,
-	}
+	}}
 
 	composeDeploy, err := compose.NewDeploymentWithStrategy(ctx, b.Client, project, strategy)
 	if err != nil {
