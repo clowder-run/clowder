@@ -1,0 +1,56 @@
+---
+title: Image builds
+icon: Hammer
+description: Build images from the Dockerfiles in your Git repository
+---
+
+A [Git resource](/docs/deploy/git) can build its images instead of pulling them. Builds run in [BuildKit](https://github.com/moby/buildkit) on your own cluster, and the images go straight to the machines that run them, so you need no registry.
+
+## Add a builder
+
+Open the cluster and click **Add builder**. Pick the machine it runs on; the first builder is the cluster's default. Add more to spread the work, and choose one for a resource under **Settings → Deploy → Builder**.
+
+- **Runtime** is the Docker runtime the builder runs with, such as `runsc` for [gVisor](https://gvisor.dev). Install it on the machine and register it with Docker as described in [alternative runtimes](https://docs.docker.com/engine/daemon/alternative-runtimes/). The cluster must run an Uncloud release newer than 0.22.
+- **Cache limit** is how much build cache the builder keeps. It deletes the oldest first.
+
+<Callout type="warn">
+    The builder's container is privileged, because BuildKit starts containers itself. Only build
+    repositories you trust, or give the builder a runtime that isolates it.
+</Callout>
+
+## Build a service
+
+Give the service a `build` section and no `image`:
+
+```yaml title="compose.yaml"
+services:
+    web:
+        build:
+            context: .
+            dockerfile: Dockerfile
+            target: production
+            args:
+                VERSION: "2"
+        x-ports:
+            - example.com:3000/https
+```
+
+Paths are relative to the Compose file and must stay inside the repository. `context`, `dockerfile`, `target` and `args` are supported; anything else stops the deployment with an error.
+
+A service with both `build` and `image` pulls its image. Set `pull_policy: build` to build it instead.
+
+Arguments can use the resource's variables, as in `TOKEN: ${TOKEN}`. They end up in the image's history, so don't pass secrets the image's users shouldn't see.
+
+## Deploy
+
+Every deployment builds the resource's commit and shows the build in its logs. **View build spec** in the deployment's menu shows what was built, from which commit and on which builder. Clowder keeps the images of the last three deployments.
+
+With `Deploy on push`, Clowder watches the Compose file's directory. If the code is elsewhere, as with `context: ../..`, change the watched directory under **Settings → Source**, or pushes to it won't deploy.
+
+## Requirements
+
+- Docker on the machines uses the containerd image store, the default since Docker 29 and on machines Uncloud set up.
+- Machines reach each other on TCP port `51500` over Uncloud's network. If the deployment says it can't reach a machine, allow that port from `10.210.0.0/16` in its firewall.
+- The builder and the machines it builds for have the same CPU architecture.
+
+Private base images, Git submodules, Git LFS and Kubernetes clusters aren't supported yet.
