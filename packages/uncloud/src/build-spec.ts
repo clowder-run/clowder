@@ -158,13 +158,40 @@ export function builtImage(slug: string, commit: string, build: ImageBuild) {
 
 /** The Compose file with each built service running its image instead of building it. */
 export function withBuiltImages(compose: string, images: Record<string, string>) {
+    const doc = YAML.parseDocument(compose);
+    let aliased = false;
+
+    YAML.visit(doc, {
+        Alias() {
+            aliased = true;
+
+            return YAML.visit.BREAK;
+        },
+    });
+
+    for (const [name, image] of Object.entries(images)) {
+        const service = doc.getIn(["services", name], true);
+
+        // An aliased or merged service shares its map with others, so only a plain one is edited in place.
+        if (aliased || !YAML.isMap(service)) return withResolvedImages(compose, images);
+
+        service.delete("build");
+        // The image is only on the machines, so pulling it could never work.
+        service.set("image", image);
+        service.set("pull_policy", "never");
+    }
+
+    return String(doc);
+}
+
+/** `withBuiltImages` for files with aliases: resolves them, which rewrites the whole file. */
+function withResolvedImages(compose: string, images: Record<string, string>) {
     const config = composeConfig(compose);
     const services = isObject(config.services) ? config.services : {};
 
     for (const [name, image] of Object.entries(images)) {
         const { build: _, ...service } = isObject(services[name]) ? services[name] : {};
 
-        // The image is only on the machines, so pulling it could never work.
         services[name] = { ...service, image, pull_policy: "never" };
     }
 
