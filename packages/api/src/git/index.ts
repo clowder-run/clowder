@@ -33,6 +33,8 @@ const maxFiles = 10_000;
 
 const maxRepositoryBytes = 128 * 1024 * 1024;
 
+const maxCheckoutBytes = 1024 * 1024 * 1024;
+
 const control = /[\x00-\x1f\x7f]/u;
 
 const oidPattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
@@ -236,7 +238,7 @@ async function repositorySize(directory: string): Promise<void> {
 }
 
 async function withRepository<T>(
-    repo: Omit<GitRepository, "branch"> & { branch?: string },
+    repo: Omit<GitRepository, "branch"> & { branch?: string; commit?: string },
     action: (run: Run, revision: string, url: string, branch: string) => Promise<T>,
     fetchSnapshot = true,
 ): Promise<T> {
@@ -481,7 +483,7 @@ async function withRepository<T>(
             "--no-recurse-submodules",
             "--no-auto-maintenance",
             remoteUrl,
-            `refs/heads/${branch}:refs/heads/snapshot`,
+            `${repo.commit ?? `refs/heads/${branch}`}:refs/heads/snapshot`,
         ]);
 
         const revision = (await run(["rev-parse", "--verify", "refs/heads/snapshot^{commit}"]))
@@ -596,6 +598,24 @@ export async function listGitFiles(
             entry.mode === "100644" || entry.mode === "100755" ? [entry.path] : [],
         ),
     }));
+}
+
+/** Writes a commit's files to `directory`, which must be empty and stays the caller's to remove. */
+export async function checkoutGitCommit(repo: GitRepository, commit: string, directory: string) {
+    if (!oidPattern.test(commit)) invalid("Invalid Git commit");
+
+    await withRepository({ ...repo, commit }, async (run, revision) => {
+        const bytes = (await entries(run, revision)).reduce(
+            (total, { size }) => total + (size || 0),
+            0,
+        );
+
+        if (bytes > maxCheckoutBytes)
+            invalid("The repository's files are larger than 1 GiB, too large to build from");
+
+        // Git never writes through a symlink, so every file lands inside the directory.
+        await run(["--work-tree", directory, "checkout", "--force", "--quiet", revision]);
+    });
 }
 
 // Git's object id for this content, so a draft can be compared with a committed blob.

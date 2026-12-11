@@ -2,7 +2,7 @@ import childProcess, { execFileSync } from "node:child_process";
 import type { LookupAddress, LookupAllOptions } from "node:dns";
 import dns from "node:dns/promises";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 
@@ -152,6 +152,7 @@ afterAll(() => {
 });
 
 import {
+    checkoutGitCommit,
     inspectGitRemote,
     listGitFiles,
     gitBlobId,
@@ -186,6 +187,7 @@ afterEach(() => {
 describe("Git validation", () => {
     it("exports only the requested runtime adapter and encryption functions", async () => {
         expect(Object.keys(await import("../../packages/api/src/git")).sort()).toEqual([
+            "checkoutGitCommit",
             "gitBlobId",
             "inspectGitRemote",
             "isBlockedAddress",
@@ -498,6 +500,34 @@ describe("Git plumbing and transport isolation", () => {
         for (const call of network.calls) expect(existsSync(call.env.HOME!)).toBe(false);
         network.fixture = "";
         await rm(directory, { recursive: true, force: true });
+    });
+
+    it("checks out one commit's files, without running filters or following links", async () => {
+        const checkout = await mkdtemp("/tmp/clowder-checkout-test-");
+
+        try {
+            addFixture("compose.yaml", "services: {}\n");
+            commitFixture(initial);
+            await checkoutGitCommit(repo, initial, checkout);
+
+            // The branch has moved on since; the checkout is of the commit asked for.
+            expect(await readFile(join(checkout, "compose.yaml"), "utf8")).toContain("nginx");
+            expect(await readlink(join(checkout, "link"))).toBe("compose.yaml");
+            expect(await readFile(join(checkout, "binary"))).toEqual(Buffer.from([0xff, 0xfe]));
+            expect(statSync(join(checkout, "bin/run.sh")).mode & 0o111).not.toBe(0);
+            // Submodules stay empty, and no Git data or credentials end up beside the files.
+            expect(await readdir(join(checkout, "module"))).toEqual([]);
+            expect(await readdir(checkout)).not.toContain(".git");
+
+            await expect(checkoutGitCommit(repo, "main", checkout)).rejects.toThrow(
+                "Invalid Git commit",
+            );
+            await expect(checkoutGitCommit(repo, "0".repeat(40), checkout)).rejects.toThrow(
+                "Git operation failed",
+            );
+        } finally {
+            await rm(checkout, { recursive: true, force: true });
+        }
     });
 
     it.each(["master", "release/production"])(

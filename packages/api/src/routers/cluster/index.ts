@@ -25,6 +25,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import * as v from "valibot";
 import { queueClusterHealthCheck } from "@clowder/workflows/runtime";
 import { clusterUc, organizationProcedure, uncloudClient } from "../..";
+import { buildersRouter } from "./builders";
 import { caddyRouter } from "./caddy";
 import { deploymentsRouter } from "./deployments";
 import { domainRouter } from "./domain";
@@ -100,6 +101,7 @@ export const clusterRouter = {
     ...gatewaysRouter,
     ...provisioningRouter,
     ...machinesRouter,
+    ...buildersRouter,
     listClusters: organizationProcedure
         .input(
             v.optional(

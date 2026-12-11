@@ -27,6 +27,26 @@ export function environmentCredentials(key: string, value: string): string[] {
     return SECRET_KEY.test(key) ? [value] : urlPassword(value);
 }
 
+/** Strips terminal colors from log text and masks `values` in it, longest first. */
+export function redactor(values: Iterable<string>) {
+    const masked = [...new Set(values)].filter((value) => /[\p{L}\p{N}]/u.test(value));
+
+    const secrets = new RegExp(
+        masked
+            .sort((a, b) => b.length - a.length)
+            .map(RegExp.escape)
+            .join("|"),
+        "g",
+    );
+
+    return (text: string) => {
+        const plain = stripVTControlCharacters(text);
+
+        // The sidecar also masks values resolved from secret:// and its own token.
+        return masked.length ? plain.replace(secrets, "[REDACTED]") : plain;
+    };
+}
+
 /**
  * Deploys Compose through the sidecar, masking `credentials`, `secrets.*.content`, URL passwords
  * and environment values under credential-like keys in every log line and error.
@@ -94,31 +114,15 @@ export async function deployCompose(
         }
     }
 
-    values.delete("");
-
-    // Service names are already public in logs, and a value like "/" is no secret.
+    // Service names are already public in logs.
     const serviceNames =
         isObject(config) && isObject(config.services) ? Object.keys(config.services) : [];
 
     for (const value of values) {
-        if (!/[\p{L}\p{N}]/u.test(value) || serviceNames.some((name) => name.includes(value)))
-            values.delete(value);
+        if (serviceNames.some((name) => name.includes(value))) values.delete(value);
     }
 
-    const secrets = new RegExp(
-        [...values]
-            .sort((a, b) => b.length - a.length)
-            .map(RegExp.escape)
-            .join("|"),
-        "g",
-    );
-
-    const redact = (text: string) => {
-        const plain = stripVTControlCharacters(text);
-
-        // The sidecar also masks values resolved from secret:// and its own token.
-        return values.size ? plain.replace(secrets, "[REDACTED]") : plain;
-    };
+    const redact = redactor(values);
 
     await followDeployment(
         uc.stream.deployCompose(

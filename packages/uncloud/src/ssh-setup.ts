@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { lookup } from "node:dns/promises";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
+import { stringify } from "yaml";
 import { isAllowedServerAddress } from "./server-address";
 
 export type Log = (text: string, level?: "info" | "error", event?: string) => void;
@@ -22,6 +23,18 @@ export async function createWorkspace(prefix: string): Promise<Workspace> {
     const dir = await mkdtemp(join(tmpdir(), prefix));
 
     return { dir, config: join(dir, "config.yaml"), key: join(dir, "id_ed25519") };
+}
+
+/** Points the workspace's uc at a cluster through the Unix socket `serveUncloudSocket` serves. */
+export async function connectUc(workspace: Workspace, socketPath: string) {
+    await writeFile(
+        workspace.config,
+        stringify({
+            current_context: "default",
+            contexts: { default: { connections: [{ unix: socketPath }] } },
+        }),
+        { mode: 0o600 },
+    );
 }
 
 /** `user@host:port`, with IPv6 hosts in brackets. */

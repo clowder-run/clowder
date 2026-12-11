@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
     applyComposeSections,
+    composeHasBuilds,
     composeEnvironmentSections,
     setComposeEnvironment,
     splitRawEnvironment,
@@ -80,5 +81,17 @@ describe("raw editor sections", () => {
         expect(() => splitRawEnvironment("# [db]\nA=1\n# [db]\nB=2\n", services)).toThrow(
             "appears twice",
         );
+    });
+});
+
+describe("composeHasBuilds", () => {
+    it("finds builds the deploy runs, in any YAML style", () => {
+        expect(composeHasBuilds("services:\n  web: { build: . }\n")).toBe(true);
+        expect(
+            composeHasBuilds("services:\n  web: { build: ., image: x, pull_policy: build }\n"),
+        ).toBe(true);
+        expect(composeHasBuilds("services:\n  web: { build: ., image: nginx }\n")).toBe(false);
+        expect(composeHasBuilds("services:\n  web: { image: nginx }\n")).toBe(false);
+        expect(composeHasBuilds("services: [")).toBe(false);
     });
 });

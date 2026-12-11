@@ -188,9 +188,17 @@ describe("resource deployment worker", () => {
         await db
             .insert(resources)
             .values({ id: resourceId, projectId, name: "Resource", draftSpec: spec });
-        worker = Effect.runPromise(Layer.launch(monitoringWorkerLive(async () => {})), {
-            signal: controller.signal,
-        }).then(
+        worker = Effect.runPromise(
+            Layer.launch(
+                monitoringWorkerLive(
+                    async () => {},
+                    async () => {},
+                ),
+            ),
+            {
+                signal: controller.signal,
+            },
+        ).then(
             () => {},
             (error) => {
                 if (!controller.signal.aborted) throw error;
@@ -404,7 +412,7 @@ describe("resource deployment worker", () => {
         async (cancelled) => {
             mode = "pause";
             const id = await snapshot();
-            const attempt = deployResource(db, id, new AbortController().signal);
+            const attempt = deployResource(db, id, new AbortController().signal, async () => {});
 
             try {
                 await received.promise;
@@ -440,9 +448,9 @@ describe("resource deployment worker", () => {
         );
 
         try {
-            await expect(deployResource(db, id, new AbortController().signal)).rejects.toThrow(
-                RESOURCE_FAILURE_MESSAGE,
-            );
+            await expect(
+                deployResource(db, id, new AbortController().signal, async () => {}),
+            ).rejects.toThrow(RESOURCE_FAILURE_MESSAGE);
             const result = await getDeploymentWithLogs(db, id);
             expect(result?.status).toBe("running");
             expect(result?.logs.some((log) => log.metadata.event === "ready")).toBe(false);
@@ -453,7 +461,7 @@ describe("resource deployment worker", () => {
             await db.$client.query("ALTER TABLE resources DROP CONSTRAINT reject_spec");
         }
 
-        await deployResource(db, id, new AbortController().signal);
+        await deployResource(db, id, new AbortController().signal, async () => {});
         expect((await getDeploymentWithLogs(db, id))?.status).toBe("ready");
         expect(await db.query.resources.findFirst({ where: { id: resourceId } })).toMatchObject({
             spec,
@@ -553,7 +561,7 @@ describe("resource deployment worker", () => {
         await cancelDeployment(other, id);
         await cancelDeploymentJob(id, "DeployResource");
         await closed.promise;
-        await deployResource(other, id, new AbortController().signal);
+        await deployResource(other, id, new AbortController().signal, async () => {});
         expect((await getDeploymentWithLogs(db, id))?.status).toBe("cancelled");
         expect(await db.query.resources.findFirst({ where: { id: resourceId } })).toMatchObject({
             spec: null,
@@ -564,12 +572,12 @@ describe("resource deployment worker", () => {
     it("does not pick up cancelled deployments or issue requests after an early abort", async () => {
         const id = await snapshot();
         const count = requestCount;
-        await expect(deployResource(db, id, AbortSignal.abort())).rejects.toThrow(
+        await expect(deployResource(db, id, AbortSignal.abort(), async () => {})).rejects.toThrow(
             RESOURCE_FAILURE_MESSAGE,
         );
         expect(await getDeploymentWithLogs(db, id)).toMatchObject({ status: "queued", logs: [] });
         await cancelDeployment(db, id);
-        await deployResource(db, id, new AbortController().signal);
+        await deployResource(db, id, new AbortController().signal, async () => {});
         expect(await getDeploymentWithLogs(db, id)).toMatchObject({
             status: "cancelled",
             logs: [],
@@ -584,7 +592,7 @@ describe("resource deployment worker", () => {
             const first = await snapshot();
             const second = await snapshot();
             const abort = new AbortController();
-            const running = deployResource(db, first, abort.signal);
+            const running = deployResource(db, first, abort.signal, async () => {});
             const rejected = expect(running).rejects.toThrow(RESOURCE_FAILURE_MESSAGE);
 
             try {
@@ -711,7 +719,7 @@ describe("resource deployment worker", () => {
             held = true;
 
             const id = await snapshot();
-            const deploying = deployResource(db, id, new AbortController().signal);
+            const deploying = deployResource(db, id, new AbortController().signal, async () => {});
             void deploying.catch(() => {});
 
             await expect
@@ -749,7 +757,7 @@ describe("resource deployment worker", () => {
 
         try {
             const deploying = [first, second].map((id) =>
-                deployResource(db, id, new AbortController().signal),
+                deployResource(db, id, new AbortController().signal, async () => {}),
             );
 
             // Both reach the sidecar while each is still paused there.
@@ -771,9 +779,21 @@ describe("resource deployment worker", () => {
         const count = requestCount;
 
         try {
-            const deployingFirst = deployResource(db, first, new AbortController().signal);
+            const deployingFirst = deployResource(
+                db,
+                first,
+                new AbortController().signal,
+                async () => {},
+            );
+
             await received.promise;
-            const deployingSecond = deployResource(db, second, new AbortController().signal);
+
+            const deployingSecond = deployResource(
+                db,
+                second,
+                new AbortController().signal,
+                async () => {},
+            );
 
             // Inspect the native lock wait, never poll deployment logs.
             await expect

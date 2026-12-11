@@ -8,6 +8,8 @@ import {
     resourceDeploymentInputs,
     resources,
 } from "@clowder/db/schema/index";
+import { resourceBuilder } from "@clowder/db/builders";
+import { composeBuilds } from "@clowder/uncloud/build-spec";
 import { ComposeVariableError } from "@clowder/uncloud/compose";
 import { ManifestError, parseManifests } from "@clowder/kubernetes/manifests";
 import { checkManifestReferences, checkVariableReferences } from "@clowder/workflows/references";
@@ -131,14 +133,42 @@ export async function insertResourceDeployment(
         }
     }
 
+    let builds = false;
+
     // Fail fast on broken references; the worker resolves them again at deploy time.
     try {
         if (manifests) await checkManifestReferences(db, clusterId, resource.id, spec);
-        else await checkVariableReferences(db, clusterId, resource.id, spec, env);
+        else {
+            await checkVariableReferences(db, clusterId, resource.id, spec, env);
+            builds = composeBuilds(spec).length > 0;
+        }
     } catch (error) {
         if (!(error instanceof ComposeVariableError || error instanceof ManifestError)) throw error;
         throw new ORPCError("BAD_REQUEST", { message: error.message });
     }
+
+    if (builds && !(resource.gitSource && resource.gitConnectionId))
+        throw new ORPCError("BAD_REQUEST", {
+            message:
+                "Services with `build` need the resource connected to a Git repository. Connect one in its settings, or set `image` instead.",
+        });
+
+    if (builds && !(await resourceBuilder(tx, clusterId, resource.id)))
+        throw new ORPCError("BAD_REQUEST", {
+            message: "Add a builder on the cluster page to build this resource's images.",
+        });
+
+    // The source may change before the worker gets to it.
+    const git =
+        builds && resource.gitSource && resource.gitConnectionId
+            ? {
+                  connectionId: resource.gitConnectionId,
+                  repositoryUrl: resource.gitSource.repositoryUrl,
+                  branch: resource.gitSource.branch,
+                  path: resource.gitSource.path,
+                  revision: resource.gitSource.revision,
+              }
+            : undefined;
 
     const [active] = await tx
         .select({ id: deployments.id })
@@ -165,7 +195,7 @@ export async function insertResourceDeployment(
         name: "DeployResource",
         status: "queued",
         spec,
-        metadata,
+        metadata: git ? { ...metadata, git } : metadata,
     });
     await tx
         .insert(resourceDeploymentInputs)

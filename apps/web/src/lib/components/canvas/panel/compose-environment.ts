@@ -28,6 +28,36 @@ export function composeServiceNames(compose: string) {
     }
 }
 
+const buildsSchema = v.object({
+    services: v.fallback(
+        v.record(
+            v.string(),
+            v.fallback(
+                v.object({
+                    build: v.optional(v.any()),
+                    image: v.optional(v.any()),
+                    pull_policy: v.optional(v.any()),
+                }),
+                {},
+            ),
+        ),
+        {},
+    ),
+});
+
+/** Whether a deploy builds any image: a service with `build` and no `image`, or `pull_policy: build`. */
+export function composeHasBuilds(compose: string) {
+    try {
+        const { services } = v.parse(buildsSchema, parse(compose, { merge: true }));
+
+        return Object.values(services).some(
+            ({ build, image, pull_policy }) => !!build && (!image || pull_policy === "build"),
+        );
+    } catch {
+        return false;
+    }
+}
+
 /** The `environment` entries each Compose service sets itself; pass-through keys without a value are left out. */
 export function composeEnvironment(compose: string) {
     let services: v.InferOutput<typeof composeSchema>["services"] = {};

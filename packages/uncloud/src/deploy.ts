@@ -12,9 +12,11 @@ import {
     type ResourceIdentity,
     type VariableReferences,
 } from "./compose";
+import { buildImages, pruneBuiltImages, type CheckoutSource } from "./build";
 import { composeDatabaseService } from "./database-engines";
 import { deployCompose, environmentCredentials } from "./deploy-compose";
 import { hasSidecar, ucClient, unwrap } from "./index";
+import { bounded } from "./initialize-cluster";
 import { deployedServiceNames, staleServices } from "./stale-services";
 
 /** `{{ id.KEY }}` references: the deploy job resolves them once Uncloud supplies the cluster domain. */
@@ -23,6 +25,9 @@ export type UncloudReferences = {
     sources: string[];
     resolve: (domain: string | undefined) => VariableReferences;
 };
+
+// How long Uncloud gets to deploy; the job's own limit leaves room for building images first.
+const DEPLOY_TIMEOUT = 15 * 60_000;
 
 // A built-in variable from before the rename, used unescaped (`$$` is a literal `$`).
 const LEGACY_VARIABLE =
@@ -46,8 +51,8 @@ export function usesLegacyNames(compose: string) {
 }
 
 /**
- * Deploys a resource's Compose to its Uncloud cluster: removes the services it no longer has,
- * then deploys the rest through the sidecar. Returns the database engine the Compose declares.
+ * Deploys a resource's Compose to its Uncloud cluster: builds its images, removes the services it
+ * no longer has, then deploys the rest through the sidecar. Returns the database engine the Compose declares.
  */
 export async function deployToUncloud(
     db: Database,
@@ -55,6 +60,7 @@ export async function deployToUncloud(
     input: typeof resourceDeploymentInputs.$inferSelect,
     identity: ResourceIdentity | undefined,
     references: UncloudReferences,
+    checkout: CheckoutSource,
 ) {
     const { clusterId, resourceId, spec: deployedSpec, signal, log } = attempt;
 
@@ -111,11 +117,35 @@ export async function deployToUncloud(
         throw new DeploymentError(error.message);
     }
 
+    // `.env` and referenced values may not appear in the Compose environment,
+    // e.g. `image: app:${TAG}`, so they get the same key-based masking here.
+    const credentials = [
+        cluster.sidecarToken,
+        ...Object.entries(parseEnv(input.env)).flatMap(([key, value = ""]) =>
+            environmentCredentials(key, value),
+        ),
+        // Reference keys are `<resourceId>.<KEY>`.
+        ...Object.entries(resolved).flatMap(([reference, value]) =>
+            environmentCredentials(reference.slice(reference.lastIndexOf(".") + 1), value),
+        ),
+    ];
+
+    try {
+        spec = await buildImages(db, attempt, cluster, uc, spec, credentials, checkout);
+    } catch (error) {
+        if (!(error instanceof DeploymentError || error instanceof ComposeVariableError))
+            throw error;
+        await log(error.message, "error", "attempt-failed");
+        throw new DeploymentError(error.message);
+    }
+
+    const images = composeImages(spec);
+
     // History shows what shipped; Variables and referenced resources may change later.
     await db.$client.query(
         `UPDATE deployments SET metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('images', $2::jsonb)
          WHERE id = $1`,
-        [attempt.deploymentId, JSON.stringify(composeImages(spec))],
+        [attempt.deploymentId, JSON.stringify(images)],
     );
 
     const compose = formatComposeFile(
@@ -199,23 +229,17 @@ export async function deployToUncloud(
     await deployCompose(
         uc,
         compose.yaml,
-        signal,
+        bounded(signal, DEPLOY_TIMEOUT),
         log,
         undefined,
-        // `.env` and referenced values may not appear in the Compose environment,
-        // e.g. `image: app:${TAG}`, so they get the same key-based masking here.
-        [
-            cluster.sidecarToken,
-            ...Object.entries(parseEnv(input.env)).flatMap(([key, value = ""]) =>
-                environmentCredentials(key, value),
-            ),
-            // Reference keys are `<resourceId>.<KEY>`.
-            ...Object.entries(resolved).flatMap(([reference, value]) =>
-                environmentCredentials(reference.slice(reference.lastIndexOf(".") + 1), value),
-            ),
-        ],
+        credentials,
         attempt.setProgress,
         input.recreate,
+    );
+
+    // The new images run either way, so a machine that can't clean up doesn't fail the deploy.
+    await pruneBuiltImages(db, attempt, uc, images).catch(() =>
+        log("Could not remove older built images from the machines."),
     );
 
     return { engine };

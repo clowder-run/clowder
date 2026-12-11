@@ -21,6 +21,8 @@
     import type { Component } from "svelte";
     import * as v from "valibot";
     import type { CanvasResource, CanvasService } from "../graph";
+    import { composeHasBuilds } from "./compose-environment";
+    import SettingsBuilder from "./settings/settings-builder.svelte";
     import SettingsDanger from "./settings/settings-danger.svelte";
     import SettingsDeploy from "./settings/settings-deploy.svelte";
     import SettingsGeneral from "./settings/settings-general.svelte";
@@ -93,6 +95,10 @@
 
     // Networking and Deploy both edit the Compose draft; the next deploy publishes it.
     const draftCompose = $derived(details?.draftSpec ?? "");
+
+    const builds = $derived(
+        !!details?.gitSource && composeHasBuilds(draftCompose),
+    );
 
     const env = $derived(v.parse(envSchema, details?.settings).env);
 
@@ -230,6 +236,7 @@
                     "start first",
                     "replicas",
                     "scale",
+                    "builder",
                 ),
         },
         {
@@ -332,6 +339,15 @@
             {savingDraft}
             {saveDraft}
         />
+        {#if builds && projectQuery.data}
+            <SettingsBuilder
+                clusterId={projectQuery.data.clusterId}
+                projectId={resource.projectId}
+                resourceId={resource.id}
+                settings={details?.settings}
+                {readOnly}
+            />
+        {/if}
     {:else if id === "general"}
         <SettingsGeneral {resource} {isBucket} {isInternal} {shows} />
     {:else if id === "storage"}

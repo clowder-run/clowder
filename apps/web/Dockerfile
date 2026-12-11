@@ -59,6 +59,8 @@ RUN apk add --no-cache ca-certificates git openssh-client \
     && npm install --global pnpm@12.4.2
 
 COPY --from=uc /usr/local/bin/uc /usr/local/bin/uc
+# Talks to the builders, which run the same release (packages/uncloud/src/builder.ts).
+COPY --from=moby/buildkit:v0.35.2 /usr/bin/buildctl /usr/local/bin/buildctl
 
 WORKDIR /app
 ENV NODE_ENV=production \

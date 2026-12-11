@@ -17,13 +17,13 @@ import {
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { stringify } from "yaml";
 import { followDeployment } from "./deploy-compose";
 import { bounded, machinesWithoutGeoip } from "./initialize-cluster";
 import { CADDY_SERVICE } from "./caddy";
 import { ALLOY_SERVICE } from "./monitoring-compose";
 import { isPrivateServerAddress } from "./server-address";
 import {
+    connectUc,
     createWorkspace,
     machineState,
     runUc,
@@ -210,14 +210,7 @@ async function joinCluster(
     });
 
     try {
-        await writeFile(
-            workspace.config,
-            stringify({
-                current_context: "default",
-                contexts: { default: { connections: [{ unix: socketPath }] } },
-            }),
-            { mode: 0o600 },
-        );
+        await connectUc(workspace, socketPath);
         log(
             `Installing Uncloud ${version ?? "(latest)"} on ${server.host} and adding it to the cluster...`,
         );

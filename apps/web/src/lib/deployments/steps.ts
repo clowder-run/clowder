@@ -6,7 +6,7 @@ export type StepState = "active" | "done" | "error" | "stopped";
 
 export type DeploymentStep = {
     key: string;
-    kind: "note" | "plan" | "resource" | "pull";
+    kind: "note" | "plan" | "resource" | "pull" | "build";
     state: StepState;
     title: string;
     /** Non-container resource kind, e.g. "Volume". */
@@ -32,6 +32,9 @@ const resourcePart = /^(Container|Volume|Pre-deploy hook|Old pre-deploy hook) (.
 const imagePart = /^Image (.+) on (\S+)$/u;
 
 const layerPart = /^[0-9a-f]{12} on \S+$/u;
+
+// BuildKit's plain progress: "#5 [build 2/4] RUN npm ci", its output, then "#5 DONE 3.2s".
+const buildLine = /^#(\d+) (.+)$/u;
 
 const suffix = /(?: \(\d+%\))?(?: \[(\d+)\/(\d+)\])?$/u;
 
@@ -109,6 +112,9 @@ export function deploymentSteps(lines: DeploymentLine[], running: boolean) {
     let inCliPlan = false;
     let inDocker = false;
 
+    // BuildKit counts its steps from #1 again for each image.
+    let imageBuild = 0;
+
     for (const [index, line] of lines.entries()) {
         const text = line.message
             .trim()
@@ -146,6 +152,28 @@ export function deploymentSteps(lines: DeploymentLine[], running: boolean) {
         inCliPlan = false;
 
         const event = line.event ?? inferEvent(text, planLeft > 0);
+
+        if (event === "build") {
+            const [, number, rest = ""] = text.match(buildLine) ?? [];
+            const key = `build:${imageBuild}:${number}`;
+
+            // A step opens with its instruction; what it prints stays in the raw logs.
+            if (/^\[(?!internal\])/u.test(rest) && !byKey.has(key))
+                upsert(key, { kind: "build", state: "active", title: rest, time: line.time });
+
+            const step = byKey.get(key);
+            const [, outcome, detail] = rest.match(/^(DONE|CACHED|ERROR:)(?: (.+))?$/u) ?? [];
+
+            if (step && outcome)
+                Object.assign(step, {
+                    state: outcome === "ERROR:" ? "error" : "done",
+                    detail: detail ?? "cached",
+                });
+
+            continue;
+        }
+
+        imageBuild = index;
         const header = text.match(planHeader);
 
         if (event !== "plan") planLeft = 0;

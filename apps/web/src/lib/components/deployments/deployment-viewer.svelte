@@ -74,7 +74,11 @@
             deploymentDebug: parseAsBoolean.withDefault(false),
             deploymentWrap: parseAsBoolean.withDefault(true),
             deploymentFollowing: parseAsBoolean.withDefault(true),
-            dialog: parseAsStringLiteral(["spec", "delete"]),
+            dialog: parseAsStringLiteral([
+                "spec",
+                "build-spec",
+                "delete",
+            ]),
         },
         { shallow: true, scroll: false, history: "replace" },
     );
@@ -88,6 +92,23 @@
     );
 
     const deployment = $derived(stream.deployment);
+
+    // The same dialog shows what was deployed, or how its images were built.
+    const spec = $derived(
+        view.dialog.current === "build-spec"
+            ? {
+                  title: "Build spec",
+                  description:
+                      "Read-only Compose spec of the images this deployment built and the builder it used.",
+                  value: deployment?.buildSpec ?? "",
+              }
+            : {
+                  title: "Deployment spec",
+                  description:
+                      "Read-only Compose spec captured when this deployment was created.",
+                  value: deployment?.spec ?? "",
+              },
+    );
 
     let copied = $state(false);
 
@@ -303,6 +324,14 @@
                         onclick={() => (view.dialog.current = "spec")}
                     >
                         View spec
+                    </MenuItem>
+                {/if}
+                {#if deployment?.buildSpec}
+                    <MenuItem
+                        onclick={() =>
+                            (view.dialog.current = "build-spec")}
+                    >
+                        View build spec
                     </MenuItem>
                 {/if}
                 {#if stream.canDelete}
@@ -524,7 +553,9 @@
 
 <Dialog
     bind:open={
-        () => view.dialog.current === "spec",
+        () =>
+            view.dialog.current === "spec" ||
+            view.dialog.current === "build-spec",
         (open) => {
             if (!open) closeDialog();
         }
@@ -532,17 +563,14 @@
 >
     <DialogContent class="max-w-4xl">
         <DialogHeader>
-            <DialogTitle>Deployment spec</DialogTitle>
-            <DialogDescription>
-                Read-only Compose spec captured when this deployment
-                was created.
-            </DialogDescription>
+            <DialogTitle>{spec.title}</DialogTitle>
+            <DialogDescription>{spec.description}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
             <div class="h-[55vh] min-h-48 overflow-hidden rounded-xl">
                 <CodeEditor
-                    value={deployment?.spec ?? ""}
-                    label="Deployment spec"
+                    value={spec.value}
+                    label={spec.title}
                     fill
                     readOnly
                 />

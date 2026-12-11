@@ -349,6 +349,35 @@ export const resources = t.pgTable(
     ],
 );
 
+// A BuildKit service that builds images, deployed as a resource in the cluster's internal project.
+// A resource picks one with `settings.builderId`; see `resourceBuilder` for what it gets otherwise.
+export const builders = t.pgTable(
+    "builders",
+    {
+        resourceId: t
+            .uuid("resource_id")
+            .primaryKey()
+            .references(() => resources.id, { onDelete: "cascade" }),
+        clusterId: t
+            .uuid("cluster_id")
+            .notNull()
+            .references(() => clusters.id, { onDelete: "cascade" }),
+        machine: t.text("machine").notNull(),
+        // A Docker alternative runtime, such as runsc or kata. Null uses Docker's default.
+        runtime: t.text("runtime"),
+        // How much build cache to keep.
+        cacheGb: t.integer("cache_gb").notNull().default(10),
+        isDefault: t.boolean("is_default").notNull().default(false),
+    },
+    (table) => [
+        t.index("builders_cluster_idx").on(table.clusterId),
+        t
+            .uniqueIndex("builders_default_idx")
+            .on(table.clusterId)
+            .where(sql`${table.isDefault}`),
+    ],
+);
+
 // Private provisioning state. Never return this table through resource/project APIs.
 export const clusterMonitoring = t.pgTable("cluster_monitoring", {
     clusterId: t
@@ -380,6 +409,14 @@ export type DeploymentMetadata = {
     source: Exclude<GitProvider, "generic"> | "git" | "docker" | "manifests";
     trigger: "manual" | "webhook" | "poll";
     commit?: { sha: string; message: string };
+    /** Where a deployment that builds images checks out its commit, as the resource had it when queued. */
+    git?: {
+        connectionId: string;
+        repositoryUrl: string;
+        branch: string;
+        path: string;
+        revision: string;
+    };
     /** Each service's image with Variables and references resolved, saved by the worker. */
     images?: Record<string, string>;
 };
@@ -400,6 +437,8 @@ export const deployments = t.pgTable(
         jobId: t.text("job_id").notNull().unique(),
         // Compose spec captured at deploy time. Null for cluster initialization.
         spec: t.text("spec"),
+        // The images this deployment built and the builder it used, as Compose. Null when it built none.
+        buildSpec: t.text("build_spec"),
         // Null for cluster initialization.
         metadata: t.jsonb("metadata").$type<DeploymentMetadata>(),
         configuration: t.jsonb("configuration").$type<ClusterInitializationConfiguration>(),

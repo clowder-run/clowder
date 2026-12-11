@@ -26,7 +26,7 @@ import { capabilityMissing, organizationProcedure, uncloudClient, uncloudMiddlew
 const id = v.pipe(v.string(), v.uuid());
 
 /** Deletes a Docker volume from every machine that has one by its name. */
-async function deleteDockerVolume(volume: SidecarColumns & { name: string }) {
+export async function deleteDockerVolume(volume: SidecarColumns & { name: string }) {
     const uc = uncloudClient(volume);
 
     const signal = AbortSignal.timeout(30_000);

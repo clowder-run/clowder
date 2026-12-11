@@ -79,7 +79,8 @@ export const DeployResource: Job.Job<
     defaults: {
         // No retries: a failed deployment stays failed until the user redeploys.
         attempts: 1,
-        timeout: "15 minutes",
+        // Building images comes first; the deploy itself is limited to 15 minutes.
+        timeout: "60 minutes",
         keep: {
             completed: { age: "1 day" },
             failed: { age: "30 days" },

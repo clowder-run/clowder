@@ -24,6 +24,7 @@ Clowder allows you to manage multiple [Uncloud](https://uncloud.run) clusters fr
 - **Projects & Resources** - Group your services into projects and deploy them from Compose files.
 - **Templates** - One-click deploys for common apps and databases.
 - **Git** - Connect Forgejo, GitHub (incl. Enterprise) or any Git server via token, SSH or OAuth, then deploy and push Compose files straight from your repos.
+- **Image builds** - Build images from your repo's Dockerfiles with BuildKit on your own cluster, no registry needed.
 - **Variables** - Per-resource environment variables.
 - **Deployments** - Deployment history with live build/deploy logs.
 - **Logs** - Live log tailing and historical search per resource.
