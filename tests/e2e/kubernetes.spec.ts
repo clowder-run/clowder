@@ -102,7 +102,9 @@ test("a Kubernetes cluster is connected in a dialog, runs an image and streams i
 
     // Its overview shows what the API server reports; this k3s has no Gateway API.
     await page.goto(`/clusters/${cluster!.id}`);
-    await expect(page.getByText("Missing", { exact: true })).toBeVisible();
+    await expect(
+        page.getByRole("listitem").filter({ hasText: "Domains: Needs the Gateway API" }),
+    ).toBeVisible();
 
     const project = await rpc(page, "projects/createProject", {
         name: `Kubernetes project ${Date.now()}`,
