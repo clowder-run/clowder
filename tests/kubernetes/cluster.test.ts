@@ -953,7 +953,7 @@ describe("Kubernetes clusters in the API", () => {
             { context },
         );
 
-        await deployResource(db, id, AbortSignal.timeout(150_000));
+        await deployResource(db, id, AbortSignal.timeout(150_000), async () => {});
 
         const { rows: deployed } = await db.$client.query<{ status: string }>(
             "SELECT status FROM deployments WHERE id = $1",
@@ -1044,7 +1044,7 @@ describe("Kubernetes clusters in the API", () => {
                 { context },
             );
 
-            await deployResource(db, id, AbortSignal.timeout(150_000));
+            await deployResource(db, id, AbortSignal.timeout(150_000), async () => {});
 
             const { rows } = await db.$client.query<{ status: string }>(
                 "SELECT status FROM deployments WHERE id = $1",
@@ -1156,7 +1156,7 @@ describe("Kubernetes clusters in the API", () => {
             );
 
             // Pulling postgres:18-alpine can take a while on a cold node.
-            await deployResource(db, id, AbortSignal.timeout(240_000));
+            await deployResource(db, id, AbortSignal.timeout(240_000), async () => {});
 
             const { rows } = await db.$client.query<{ status: string; error: string | null }>(
                 "SELECT status, error FROM deployments WHERE id = $1",
@@ -1426,7 +1426,7 @@ spec:
             );
 
             // A failed attempt throws once it has recorded why; the job's failure hook ends it.
-            await deployResource(db, id, AbortSignal.timeout(150_000)).catch(() =>
+            await deployResource(db, id, AbortSignal.timeout(150_000), async () => {}).catch(() =>
                 db.$client.query(
                     "UPDATE deployments SET status = 'failed', finished_at = now() WHERE id = $1",
                     [id],
@@ -1597,7 +1597,7 @@ spec:
                 { context },
             );
 
-            await deployResource(db, id, AbortSignal.timeout(150_000));
+            await deployResource(db, id, AbortSignal.timeout(150_000), async () => {});
         };
 
         const cards = async () =>
@@ -1691,7 +1691,7 @@ spec:
                 { context },
             );
 
-            await deployResource(db, id, AbortSignal.timeout(150_000));
+            await deployResource(db, id, AbortSignal.timeout(150_000), async () => {});
         };
 
         const containerSchema = v.object({
@@ -1842,7 +1842,7 @@ spec:
         const resourceId = resource!.id;
         const { id } = await call(resourcesRouter.deploy, { projectId, resourceId }, { context });
 
-        await deployResource(db, id, AbortSignal.timeout(150_000));
+        await deployResource(db, id, AbortSignal.timeout(150_000), async () => {});
 
         const scope = { projectId, resourceId };
 
@@ -2116,7 +2116,7 @@ spec:
             { context },
         );
 
-        const deploying = deployResource(db, id, AbortSignal.timeout(150_000));
+        const deploying = deployResource(db, id, AbortSignal.timeout(150_000), async () => {});
         const namespace = projectNamespace(projectId);
 
         // What a controller would write once it finds the Service missing.
@@ -2271,7 +2271,7 @@ spec:
             { context },
         );
 
-        await deployResource(db, id, AbortSignal.timeout(150_000));
+        await deployResource(db, id, AbortSignal.timeout(150_000), async () => {});
 
         // No controller runs, so nothing has published an address yet.
         expect(await call(clusterRouter.getRouteStatus, scope, { context })).toEqual({
@@ -2334,7 +2334,7 @@ spec:
                 { context },
             );
 
-            await deployResource(db, id, AbortSignal.timeout(150_000));
+            await deployResource(db, id, AbortSignal.timeout(150_000), async () => {});
         };
 
         await deploy(busybox("web"));

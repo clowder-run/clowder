@@ -12,6 +12,7 @@ import {
     type ResourceIdentity,
     type VariableReferences,
 } from "@clowder/uncloud/compose";
+import type { CheckoutSource } from "@clowder/uncloud/build";
 import { deployToUncloud } from "@clowder/uncloud/deploy";
 import { dropClaimCards, keepClaims } from "@clowder/db/volumes";
 import { kubernetesClient } from "@clowder/kubernetes/client";
@@ -28,7 +29,12 @@ import {
 export const RESOURCE_FAILURE_MESSAGE =
     "Resource deployment failed. Check its configuration and that Clowder can reach the cluster, then retry.";
 
-export async function deployResource(db: Database, deploymentId: string, signal: AbortSignal) {
+export async function deployResource(
+    db: Database,
+    deploymentId: string,
+    signal: AbortSignal,
+    checkout: CheckoutSource,
+) {
     let step = "Loading deployment input.";
 
     const log = (text: string, level: "info" | "debug" | "error" = "info", event = "step") =>
@@ -157,17 +163,24 @@ export async function deployResource(db: Database, deploymentId: string, signal:
 
             switch (cluster.kind) {
                 case "uncloud":
-                    ({ engine } = await deployToUncloud(db, attempt, input, identity, {
-                        sources: [deployedSpec, input.env].concat(
-                            // Drafts too: a reference can resolve from a service only the draft has yet.
-                            targets.map(
-                                (target) =>
-                                    `${target.spec}\n${target.draftSpec ?? ""}\n${resourceEnv(target)}`,
+                    ({ engine } = await deployToUncloud(
+                        db,
+                        attempt,
+                        input,
+                        identity,
+                        {
+                            sources: [deployedSpec, input.env].concat(
+                                // Drafts too: a reference can resolve from a service only the draft has yet.
+                                targets.map(
+                                    (target) =>
+                                        `${target.spec}\n${target.draftSpec ?? ""}\n${resourceEnv(target)}`,
+                                ),
                             ),
-                        ),
-                        resolve: (domain) =>
-                            resolveReferences(input.env, targets, domain, resourceId),
-                    }));
+                            resolve: (domain) =>
+                                resolveReferences(input.env, targets, domain, resourceId),
+                        },
+                        checkout,
+                    ));
                     break;
                 case "kubernetes": {
                     const credentials = await kubernetesCredentials(db, deployment.clusterId);

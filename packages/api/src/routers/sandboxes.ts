@@ -73,7 +73,7 @@ const password = v.pipe(
 );
 
 // A runtime registered with Docker on the machines, such as `kata` or `io.containerd.kata.v2`.
-const runtime = v.pipe(
+export const runtimeName = v.pipe(
     v.string(),
     v.trim(),
     v.maxLength(128),
@@ -345,7 +345,7 @@ export const sandboxesRouter = {
                     volumeId: v.optional(id),
                     authorizedKeys: v.optional(authorizedKeys),
                     password: v.optional(password),
-                    runtime: v.optional(runtime),
+                    runtime: v.optional(runtimeName),
                 }),
                 v.check(
                     (input) => Boolean(input.authorizedKeys || input.password),
