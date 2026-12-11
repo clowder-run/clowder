@@ -213,8 +213,8 @@ export async function buildImages(
     let pending = Promise.resolve();
 
     // Lines are written in order without holding up the build.
-    const log = (text: string) => {
-        pending = pending.then(() => attempt.log(redact(text), "info", "build").catch(() => {}));
+    const log = (text: string, event = "step") => {
+        pending = pending.then(() => attempt.log(redact(text), "info", event).catch(() => {}));
     };
 
     setStep("Preparing the builder.");
@@ -334,7 +334,8 @@ export async function buildImages(
                                     `${registryAddress(network?.subnet ?? "")}/${image}`,
                             ),
                         },
-                        log,
+                        // Tagged, so the timeline can fold BuildKit's output into its steps.
+                        (line) => log(line, "build"),
                         signal,
                     );
                     log(`Built ${build.service} as ${image}.`);

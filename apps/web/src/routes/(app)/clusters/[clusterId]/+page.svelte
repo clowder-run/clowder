@@ -2,6 +2,7 @@
     import { goto } from "$app/navigation";
     import { page } from "$app/state";
     import AddMachineDialog from "$lib/components/clusters/add-machine-dialog.svelte";
+    import ClusterBuildersCard from "$lib/components/clusters/cluster-builders-card.svelte";
     import ClusterCaddyCard from "$lib/components/clusters/cluster-caddy-card.svelte";
     import ClusterConnectionsMatrix from "$lib/components/clusters/cluster-connections-matrix.svelte";
     import ClusterDomainCard from "$lib/components/clusters/cluster-domain-card.svelte";
@@ -552,6 +553,14 @@
                           })
                     : undefined}
             />
+
+            {#if cluster.canInitialize}
+                <!-- TODO: builders for Kubernetes clusters. -->
+                <ClusterBuildersCard
+                    clusterId={cluster.id}
+                    {machines}
+                />
+            {/if}
 
             <!-- Connections are paths between machines, so a single machine has none to show. -->
             {#if machines.length > 1}

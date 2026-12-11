@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
+import { builderCompose } from "../../packages/uncloud/src/builder";
 
 /** The uc release a Dockerfile downloads, and the hashes it checks it against. */
 function pinnedUc(dockerfile: string) {
@@ -22,4 +23,20 @@ describe("bundled uc", () => {
         expect(web.amd64).toMatch(/^[0-9a-f]{64}$/u);
         expect(pinnedUc("apps/worker/Dockerfile")).toEqual(web);
     });
+});
+
+describe("bundled buildctl", () => {
+    it.each(["apps/web/Dockerfile", "apps/worker/Dockerfile"])(
+        "is the builders' BuildKit release in %s",
+        (dockerfile) => {
+            const image = readFileSync(dockerfile, "utf8").match(
+                /^COPY --from=(moby\/buildkit:\S+) /mu,
+            )?.[1];
+
+            expect(image).toBeTruthy();
+            expect(builderCompose({ machine: "a", runtime: null, cacheGb: 1 })).toContain(
+                `image: ${image}\n`,
+            );
+        },
+    );
 });

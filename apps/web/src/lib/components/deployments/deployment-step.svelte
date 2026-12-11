@@ -34,6 +34,11 @@
             .slice(ms >= 3_600_000 ? 11 : 14, 19);
     }
 
+    // Both are one line with their detail beside the title.
+    const isNote = $derived(
+        step.kind === "note" || step.kind === "build",
+    );
+
     const monitorElapsed = $derived(
         step.monitor
             ? Math.min(
@@ -148,7 +153,7 @@
     </span>
     <div class="min-w-0 wrap-anywhere">
         <span class="sr-only">{stateLabel}</span>
-        {#if step.kind === "note"}
+        {#if isNote}
             <p
                 class:text-destructive-foreground={step.state ===
                     "error"}
@@ -258,7 +263,7 @@
                 </div>
             {/if}
         {/if}
-        {#if step.kind !== "note" && step.state === "error" && step.detail}
+        {#if !isNote && step.state === "error" && step.detail}
             <p
                 class="flex items-baseline gap-1.5 text-destructive-foreground"
             >
