@@ -10,7 +10,6 @@
 
 /* Adapted from UptimeKit apps/dash/src/styles/base.css; see DESIGN.MD. */
 html {
-    scrollbar-gutter: stable;
     color-scheme: light;
 }
 html.dark {
@@ -50,9 +49,9 @@ html.dark {
     --brand-foreground: oklch(0.2 0.04 240);
 }
 :root[data-accent="teal"] {
-    --brand-h: 180;
-    --brand-l: 0.7;
-    --brand-c: 0.12;
+    --brand-h: 206.38;
+    --brand-l: 0.9134;
+    --brand-c: 0.502;
     --brand-foreground: oklch(0.2 0.03 180);
 }
 :root[data-accent="orange"] {

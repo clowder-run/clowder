@@ -1,5 +1,4 @@
 <script lang="ts">
-    import ClowderLogo from "$lib/components/clowder-logo.svelte";
     import { page } from "$app/state";
     import {
         Sidebar,
@@ -10,7 +9,6 @@
         SidebarGroupLabel,
         SidebarHeader,
         SidebarMenu,
-        SidebarMenuButton,
         SidebarMenuItem,
         SidebarRail,
         SidebarSeparator,
@@ -18,6 +16,7 @@
     import { useSidebar } from "$lib/components/ui/sidebar/context.svelte";
     import ChartColumn from "phosphor-svelte/lib/ChartBarIcon";
     import Shield from "phosphor-svelte/lib/ShieldIcon";
+    import BackToApp from "./back-to-app.svelte";
     import SidebarNavLink from "./sidebar-nav-link.svelte";
     import UserMenu from "./user-menu.svelte";
 
@@ -45,36 +44,10 @@
 
 <Sidebar variant="inset" collapsible="icon">
     <SidebarHeader>
-        <SidebarMenu>
-            <SidebarMenuItem>
-                <SidebarMenuButton
-                    size="lg"
-                    tooltipContent="Back to app"
-                >
-                    {#snippet child({ props })}
-                        <a
-                            {...props}
-                            href="/"
-                            onclick={closeNavigation}
-                        >
-                            <ClowderLogo
-                                class="size-8 shrink-0 rounded-lg group-data-[collapsible=icon]:size-6 text-primary"
-                            />
-                            <span
-                                class="grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:hidden"
-                            >
-                                <span class="font-semibold">
-                                    Back to app
-                                </span>
-                                <span class="text-xs">
-                                    Exit admin area
-                                </span>
-                            </span>
-                        </a>
-                    {/snippet}
-                </SidebarMenuButton>
-            </SidebarMenuItem>
-        </SidebarMenu>
+        <BackToApp
+            subtitle="Exit admin area"
+            onNavigate={closeNavigation}
+        />
     </SidebarHeader>
     <SidebarContent>
         <SidebarGroup>

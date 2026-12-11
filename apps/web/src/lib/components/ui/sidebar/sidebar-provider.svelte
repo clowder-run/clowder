@@ -13,6 +13,7 @@
     let {
         ref = $bindable(null),
         open = $bindable(true),
+        persist = true,
         onOpenChange = () => {},
         class: className,
         style,
@@ -20,6 +21,8 @@
         ...restProps
     }: WithElementRef<HTMLAttributes<HTMLDivElement>> & {
         open?: boolean;
+        /** Whether toggling is remembered across page loads. */
+        persist?: boolean;
         onOpenChange?: (open: boolean) => void;
     } = $props();
 
@@ -28,6 +31,8 @@
         setOpen: (value: boolean) => {
             open = value;
             onOpenChange(value);
+
+            if (!persist) return;
 
             // This sets the cookie to keep the sidebar state.
             document.cookie = `${SIDEBAR_COOKIE_NAME}=${open}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;

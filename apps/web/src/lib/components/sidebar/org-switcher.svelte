@@ -120,7 +120,7 @@
                     "Select organization"}
             >
                 <span
-                    class="flex size-8 shrink-0 items-center justify-center rounded-lg group-data-[collapsible=icon]:size-6"
+                    class="flex size-8 shrink-0 items-center justify-center rounded-lg"
                 >
                     <ClowderLogo
                         class="size-full object-contain text-primary"

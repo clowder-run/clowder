@@ -14,7 +14,7 @@
     bind:this={ref}
     data-slot="sidebar-inset"
     class={cn(
-        "relative flex w-full flex-1 flex-col bg-background md:peer-data-[variant=inset]:m-4 md:peer-data-[variant=inset]:ms-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm/5 md:peer-data-[variant=inset]:peer-data-[state=collapsed]:m-2",
+        "relative flex w-full min-w-0 flex-1 flex-col bg-foreground/5 md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ms-0 md:peer-data-[variant=inset]:rounded-2xl md:peer-data-[variant=inset]:p-1",
         className,
     )}
     {...restProps}

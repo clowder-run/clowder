@@ -1036,7 +1036,7 @@
         {#if changes.length}
             <!-- Centered in the header on wide screens; narrow ones keep it inline. -->
             <div
-                class="border-e pe-2 md:absolute md:left-1/2 md:-translate-x-1/2 md:border-none md:pe-0"
+                class="border-e pe-2 @3xl:absolute @3xl:left-1/2 @3xl:-translate-x-1/2 @3xl:border-none @3xl:pe-0"
             >
                 <ApplyBar {projectId} {changes} />
             </div>

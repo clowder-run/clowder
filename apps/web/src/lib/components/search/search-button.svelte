@@ -1,4 +1,4 @@
-<!-- Opens the search palette; the rail and the regular sidebar both show one. -->
+<!-- Opens the search palette. -->
 <script lang="ts">
     import { Kbd, KbdGroup } from "$lib/components/ui/kbd";
     import {
@@ -8,8 +8,6 @@
     import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
     import { parseAsBoolean, useQueryState } from "nuqs-svelte";
     import { useModKey } from "$lib/hooks/use-mod-key.svelte";
-
-    let { class: className = "" }: { class?: string } = $props();
 
     const modKey = useModKey();
 
@@ -21,7 +19,7 @@
 
 <SidebarMenuItem>
     <SidebarMenuButton
-        class={className}
+        aria-label="Search"
         tooltipContent="Search ({modKey.current} K)"
         onclick={() => void open.set(true)}
     >

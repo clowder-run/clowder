@@ -28,6 +28,14 @@ export function isSectionActive(url: string, pathname: string) {
     return url === "/" ? pathname === "/" : pathname.startsWith(url);
 }
 
+/** A project's own views, which get the project sidebar and switcher. */
+export function isProjectView(routeId: string | null) {
+    return (
+        routeId === "/(app)/projects/[projectId]/canvas" ||
+        routeId === "/(app)/projects/[projectId]/metrics"
+    );
+}
+
 export function sectionTitle(pathname: string) {
     return (
         [...mainSections, ...configSections, settingsSection].find((section) =>
