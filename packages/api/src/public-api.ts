@@ -620,8 +620,6 @@ export const publicRouter = {
                         ? undefined
                         : input.description;
 
-                const newSpec = input.spec === resource.draftSpec ? undefined : input.spec;
-
                 const newGit =
                     input.git === null
                         ? resource.gitSource
@@ -630,6 +628,10 @@ export const publicRouter = {
                         : input.git && sameGitSource(resource, input.git)
                           ? undefined
                           : input.git;
+
+                // Detaching keeps the spec saved, so a Compose `environment` moves into Variables.
+                const newSpec =
+                    input.spec === resource.draftSpec && newGit !== null ? undefined : input.spec;
 
                 const fromGit =
                     newGit === undefined ? Boolean(resource.gitSource) : Boolean(newGit);
