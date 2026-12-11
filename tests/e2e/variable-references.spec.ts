@@ -84,7 +84,10 @@ test.describe("picking a reference", () => {
         await expect(page.getByLabel("Search resources in Shop")).toBeFocused();
         await expect(groupLabels(page)).toHaveText(["Shop"]);
         // Never itself.
-        await expect(items(page)).toHaveText([/^postgres\s+11 variables/u]);
+        await expect(items(page)).toHaveText([
+            /^postgres\s+11 variables/u,
+            /^assets\s+6 variables/u,
+        ]);
     });
 
     test("Back lists the projects, and another project's resources can be picked", async ({
@@ -95,9 +98,9 @@ test.describe("picking a reference", () => {
         await popup(page).getByRole("button", { name: "Back" }).click();
 
         await expect(page.getByLabel("Search projects")).toBeFocused();
-        // Never buckets, other clusters, or internal projects.
+        // Never other clusters or internal projects.
         await expect(items(page)).toHaveText([
-            /^Shop \(this project\)\s+1 resource/u,
+            /^Shop \(this project\)\s+2 resources/u,
             /^Jobs\s+1 resource/u,
         ]);
 
@@ -240,7 +243,10 @@ test.describe("picking a reference", () => {
         await expect(popup(page)).toContainText("Loading resources...");
 
         release();
-        await expect(items(page)).toHaveText([/^postgres\s+11 variables/u]);
+        await expect(items(page)).toHaveText([
+            /^postgres\s+11 variables/u,
+            /^assets\s+6 variables/u,
+        ]);
     });
 
     test("explains a failure to load the resources", async ({ page }) => {

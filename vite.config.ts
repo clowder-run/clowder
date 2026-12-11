@@ -7,7 +7,7 @@ export default defineConfig({
         // https://viteplus.dev/guide/vitest-v5#remove-unneeded-compatibility-settings
         // https://vitest.dev/guide/migration/#clearmocks-is-enabled-by-default
         clearMocks: false,
-        include: ["tests/{api,uncloud,kubernetes,workflows,cache}/**/*.test.ts"],
+        include: ["tests/{api,uncloud,kubernetes,workflows,cache,lint}/**/*.test.ts"],
         globalSetup: ["./tests/global-setup.ts"],
         setupFiles: ["./tests/setup.ts"],
     },

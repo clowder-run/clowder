@@ -18,11 +18,12 @@ catalog:
     yaml: ^2.9.1
     better-auth: 1.7.15
     "@better-auth/api-key": 1.7.15
-    vite: npm:@voidzero-dev/vite-plus-core@1.6.0
-    vite-plus: 1.6.0
+    vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
+    vite-plus: 1.10.0
     ofetch: ^1.5.1
     drizzle-orm: 1.0.0-rc.5-5935859
     drizzle-kit: 1.0.0-rc.5-5935859
+    vitest: 5.1.2
 minimumReleaseAgeExclude:
     - "@effect/sql-pg@4.0.0-rc.116"
     - effect@4.0.0-rc.116
@@ -34,11 +35,7 @@ overrides:
     "@esbuild-kit/core-utils>esbuild": ^0.28.2
     "@sveltejs/kit>cookie": ^0.7.2
     drizzle-kit: "catalog:"
+    vitest@*: "catalog:"
 patchedDependencies:
     effect-mq@0.7.0: patches/effect-mq@0.7.0.patch
     nuqs-svelte@1.2.2: patches/nuqs-svelte@1.2.2.patch
-peerDependencyRules:
-    allowAny:
-        - vite
-    allowedVersions:
-        vite: "*"

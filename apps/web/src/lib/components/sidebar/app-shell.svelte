@@ -3,7 +3,6 @@
     import { projectHref } from "$lib/api/hrefs";
     import { orpc } from "$lib/api/orpc";
     import EditProjectDialog from "$lib/components/projects/edit-project-dialog.svelte";
-    import { Button } from "$lib/components/ui/button";
     import { Separator } from "$lib/components/ui/separator";
     import {
         SidebarInset,
@@ -16,26 +15,31 @@
     } from "$lib/observability/navigation";
     import { createQuery } from "@tanstack/svelte-query";
     import { parseAsBoolean, useQueryState } from "nuqs-svelte";
-    import Pencil from "phosphor-svelte/lib/PencilSimpleIcon";
     import { onMount } from "svelte";
     import BreadcrumbTrail, {
         type Crumb,
     } from "./breadcrumb-trail.svelte";
     import { setHeaderActions } from "./header-actions";
-    import { sectionTitle } from "./nav-sections";
+    import ProjectSwitcher from "./project-switcher.svelte";
+    import { isProjectView, sectionTitle } from "./nav-sections";
 
     import type { Snippet } from "svelte";
 
-    const {
+    let {
         children,
         sidebar,
         fullWidth = false,
         fullHeight = false,
+        bleed = false,
+        scroller = $bindable(),
     }: {
         children: Snippet;
         sidebar: Snippet;
         fullWidth?: boolean;
         fullHeight?: boolean;
+        /** The page fills the card edge to edge and scrolls itself. */
+        bleed?: boolean;
+        scroller?: HTMLElement;
     } = $props();
 
     const headerActions = $state<{ content?: Snippet }>({});
@@ -113,20 +117,6 @@
         );
     });
 
-    const projectTab = $derived(
-        page.url.pathname === `/projects/${projectId}/metrics`
-            ? {
-                  label: "Metrics",
-                  href: `/projects/${projectId}/metrics`,
-              }
-            : isCreate
-              ? {
-                    label: "New resource",
-                    href: `/projects/${projectId}/create`,
-                }
-              : undefined,
-    );
-
     const clusterId = $derived(page.params.clusterId);
 
     const isClusterDetail = $derived(
@@ -187,7 +177,10 @@
                     href: projectHref(projectId ?? ""),
                     title: project?.description ?? undefined,
                 },
-                ...(projectTab ? [projectTab] : []),
+                {
+                    label: "New resource",
+                    href: `/projects/${projectId}/create`,
+                },
                 ...(createSourceLabel
                     ? [{ label: createSourceLabel }]
                     : []),
@@ -214,6 +207,13 @@
         return [{ label: pageTitle }];
     });
 
+    const projectView = $derived(isProjectView(page.route.id));
+
+    let sidebarOpen = $state(page.data.sidebarOpen ?? true);
+
+    // Starts collapsed to leave the canvas the room; opening it there isn't remembered.
+    let projectSidebarOpen = $state(false);
+
     // The toggle is client-only; keep it disabled until hydration so a fast
     // click can't land on an inert button.
     let ready = $state(false);
@@ -221,37 +221,24 @@
     onMount(() => {
         ready = true;
     });
-
-    let isTheHeaderPinned = $state(false);
-
-    function observePinned(node: HTMLElement) {
-        const observer = new IntersectionObserver(
-            ([e]) => (isTheHeaderPinned = e.intersectionRatio < 1),
-            { threshold: [1] },
-        );
-
-        observer.observe(node);
-
-        return () => observer.disconnect();
-    }
 </script>
 
 <SidebarProvider
-    open={page.data.sidebarOpen ?? true}
-    class={fullHeight ? "xl:h-dvh xl:min-h-0" : undefined}
+    bind:open={
+        () => (projectView ? projectSidebarOpen : sidebarOpen),
+        (open) => {
+            if (projectView) projectSidebarOpen = open;
+            else sidebarOpen = open;
+        }
+    }
+    persist={!projectView}
+    class="h-dvh min-h-0"
 >
     {@render sidebar()}
-    <SidebarInset
-        class={fullHeight
-            ? "min-h-0 overflow-visible border"
-            : "overflow-visible border"}
-    >
+    <SidebarInset class="min-h-0">
+        <!-- A container, so centred actions adapt to the room the sidebar leaves. -->
         <header
-            {@attach observePinned}
-            class={[
-                "sticky -top-px z-40 flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-popover/80 px-4 py-2 backdrop-blur-lg",
-                isTheHeaderPinned ? "rounded-t-none" : "rounded-t-xl",
-            ]}
+            class="@container relative flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2"
         >
             <!-- The trail takes the spare room and truncates first; actions only drop to their own row when even a short trail would not fit. -->
             <div
@@ -262,25 +249,11 @@
                     orientation="vertical"
                     class="mx-2 h-4 max-sm:hidden"
                 />
-                <BreadcrumbTrail {trail}>
-                    {#snippet trailing()}
-                        {#if page.route.id === "/(app)/projects/[projectId]" && project && !project.isInternal}
-                            <Button
-                                variant="ghost"
-                                size="icon-xs"
-                                class="text-muted-foreground"
-                                aria-label="Edit project"
-                                onclick={() =>
-                                    (editProjectOpen.current = true)}
-                            >
-                                <Pencil
-                                    class="size-3.5"
-                                    aria-hidden="true"
-                                />
-                            </Button>
-                        {/if}
-                    {/snippet}
-                </BreadcrumbTrail>
+                {#if projectView}
+                    <ProjectSwitcher />
+                {:else}
+                    <BreadcrumbTrail {trail} />
+                {/if}
             </div>
             {#if headerActions.content}
                 <!-- Grows to the full width once it wraps onto its own row. -->
@@ -291,19 +264,31 @@
                 </div>
             {/if}
         </header>
-        <div
-            class={[
-                fullWidth
-                    ? "w-full px-4 pb-4"
-                    : "mx-auto w-full max-w-7xl px-4 pb-4",
-                fullHeight &&
-                    "xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:overflow-y-auto",
-            ]}
-        >
-            {#key page.url.pathname}
-                {@render children?.()}
-            {/key}
-        </div>
+        <!--
+            The shell is a Frame: the inset is its surround, the header its FrameHeader and this its
+            panel. Keyed so every page starts at the top. The end padding leaves room for the 6px
+            scrollbar gutter.
+        -->
+        {#key page.url.pathname}
+            <div
+                bind:this={scroller}
+                class={[
+                    "relative min-h-0 flex-1 rounded-t-xl border-t bg-background bg-clip-padding shadow-xs/5 md:rounded-xl md:border",
+                    bleed
+                        ? "flex flex-col overflow-hidden"
+                        : "overflow-y-auto ps-4 pe-2.5 pb-4 [scrollbar-gutter:stable]",
+                    fullHeight && "xl:flex xl:flex-col",
+                ]}
+            >
+                <div
+                    class={fullWidth || bleed
+                        ? "contents"
+                        : "mx-auto w-full max-w-312"}
+                >
+                    {@render children?.()}
+                </div>
+            </div>
+        {/key}
     </SidebarInset>
 </SidebarProvider>
 {#if project}

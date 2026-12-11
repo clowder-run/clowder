@@ -143,7 +143,7 @@
     </title>
 </svelte:head>
 
-<!-- Fills the canvas shell's card. -->
+<!-- Fills the shell's card. -->
 <div class="flex min-h-0 flex-1 flex-col">
     {#if error}
         <Alert variant="error" class="mx-3 mt-3 w-auto">

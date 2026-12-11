@@ -275,7 +275,7 @@
     </Button>
     {#if error && !confirming}
         <span
-            class="max-w-60 truncate text-destructive-foreground max-md:hidden"
+            class="max-w-60 truncate text-destructive-foreground @max-3xl:hidden"
             title={error}
         >
             {error}
@@ -286,7 +286,7 @@
     <Button
         size="sm"
         variant="ghost"
-        class="text-muted-foreground max-md:hidden"
+        class="text-muted-foreground @max-3xl:hidden"
         disabled={deploying || discarding}
         onclick={startDiscard}
     >

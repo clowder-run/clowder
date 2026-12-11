@@ -1,19 +1,24 @@
 <script lang="ts">
     import { page } from "$app/state";
-    import CanvasShell from "$lib/components/canvas/canvas-shell.svelte";
-    import CanvasSidebar from "$lib/components/canvas/canvas-sidebar.svelte";
     import AppShell from "$lib/components/sidebar/app-shell.svelte";
     import AppSidebar from "$lib/components/sidebar/sidebar.svelte";
     import AdminSidebar from "$lib/components/sidebar/admin-sidebar.svelte";
+    import ProjectSidebar from "$lib/components/sidebar/project-sidebar.svelte";
+    import { isProjectView } from "$lib/components/sidebar/nav-sections";
+    import { restoreScroll } from "$lib/components/sidebar/restore-scroll";
     import SearchPalette from "$lib/components/search/search-palette.svelte";
 
     const { children, data } = $props();
 
-    // The canvas and the project's other rail pages keep Railway's frame.
-    const canvasShell = $derived(
-        page.route.id === "/(app)/projects/[projectId]/canvas" ||
-            page.route.id === "/(app)/projects/[projectId]/metrics",
-    );
+    let scroller = $state<HTMLElement>();
+
+    // The shell scrolls instead of the window, so SvelteKit can't restore its position on back.
+    export const snapshot = {
+        capture: () => scroller?.scrollTop ?? 0,
+        restore: (top: number) => {
+            if (scroller) restoreScroll(scroller, top);
+        },
+    };
 
     const fullPage = $derived(
         page.route.id === "/(app)/deployments/[deploymentId]" ||
@@ -23,38 +28,31 @@
     );
 </script>
 
-{#if canvasShell}
-    <CanvasShell {children}>
-        {#snippet sidebar()}
-            <CanvasSidebar
+<AppShell
+    {children}
+    bind:scroller
+    fullWidth={fullPage ||
+        page.url.pathname === "/" ||
+        page.url.pathname === "/deployments" ||
+        page.url.pathname === "/observability" ||
+        page.url.pathname.startsWith("/observability/") ||
+        page.route.id === "/(app)/projects/[projectId]/metrics"}
+    fullHeight={fullPage}
+    bleed={page.route.id === "/(app)/projects/[projectId]/canvas"}
+>
+    {#snippet sidebar()}
+        {#if page.url.pathname === "/admin" || page.url.pathname.startsWith("/admin/")}
+            <AdminSidebar user={data.user} />
+        {:else if isProjectView(page.route.id)}
+            <ProjectSidebar user={data.user} />
+        {:else}
+            <AppSidebar
                 user={data.user}
                 organizations={data.organizations}
                 activeOrganizationId={data.activeOrganizationId}
             />
-        {/snippet}
-    </CanvasShell>
-{:else}
-    <AppShell
-        {children}
-        fullWidth={fullPage ||
-            page.url.pathname === "/" ||
-            page.url.pathname === "/deployments" ||
-            page.url.pathname === "/observability" ||
-            page.url.pathname.startsWith("/observability/")}
-        fullHeight={fullPage}
-    >
-        {#snippet sidebar()}
-            {#if page.url.pathname === "/admin" || page.url.pathname.startsWith("/admin/")}
-                <AdminSidebar user={data.user} />
-            {:else}
-                <AppSidebar
-                    user={data.user}
-                    organizations={data.organizations}
-                    activeOrganizationId={data.activeOrganizationId}
-                />
-            {/if}
-        {/snippet}
-    </AppShell>
-{/if}
+        {/if}
+    {/snippet}
+</AppShell>
 
 <SearchPalette />

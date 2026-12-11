@@ -94,13 +94,17 @@ test("a Kubernetes cluster is connected in a dialog, runs an image and streams i
     await connect.getByRole("button", { name: "Connect Cluster" }).click();
     await expect(connect).toHaveCount(0);
 
+    // Clusters left by other specs can push the new one off the first page.
+    await page.getByLabel("Search clusters").fill(name);
     await expect(page.getByRole("row").filter({ hasText: name })).toContainText("Healthy");
 
     const [cluster] = await sql<{ id: string }>("SELECT id FROM clusters WHERE name = $1", [name]);
 
     // Its overview shows what the API server reports; this k3s has no Gateway API.
     await page.goto(`/clusters/${cluster!.id}`);
-    await expect(page.getByText("Missing", { exact: true })).toBeVisible();
+    await expect(
+        page.getByRole("listitem").filter({ hasText: "Domains: Needs the Gateway API" }),
+    ).toBeVisible();
 
     const project = await rpc(page, "projects/createProject", {
         name: `Kubernetes project ${Date.now()}`,

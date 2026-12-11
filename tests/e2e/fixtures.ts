@@ -85,6 +85,11 @@ export async function sql<Row extends Record<string, string | null>>(
 /** Puts every seeded resource back the way global setup left it. */
 export async function resetData() {
     await sql("DELETE FROM deployments");
+    // Other specs leave the resources they create in Shop.
+    await sql(
+        "DELETE FROM resources WHERE project_id = $1 AND name NOT IN ('api', 'postgres', 'assets')",
+        [ids.shop],
+    );
     await sql(
         `UPDATE resources SET settings = '{"env":"PORT=3000"}', draft_spec = $2, spec = NULL WHERE id = $1`,
         [ids.api, apiSpec],

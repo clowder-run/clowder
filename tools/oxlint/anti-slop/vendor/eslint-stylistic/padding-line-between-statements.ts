@@ -170,6 +170,13 @@ function isBlockLikeStatement(
   if (isIIFEStatement(node))
     return true
 
+  // shortcut: oxlint 1.97's getNodeByRangeIndex crashes inside module declarations (`declare global`),
+  // so blocks there don't count as block-like. Drop this once oxlint fixes it.
+  for (let current: ASTNode | null = node; current; current = current.parent) {
+    if (current.type === 'TSModuleDeclaration')
+      return false
+  }
+
   // Checks the last token is a closing brace of blocks.
   const lastToken = sourceCode.getLastToken(node, isNotSemicolonToken)
   const belongingNode
