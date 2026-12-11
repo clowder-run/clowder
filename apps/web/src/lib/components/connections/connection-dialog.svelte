@@ -574,13 +574,11 @@
             return;
 
         for (const field of formElement.elements) {
-            if (
-                !(
-                    field instanceof HTMLInputElement ||
-                    field instanceof HTMLTextAreaElement ||
-                    field instanceof HTMLSelectElement
-                )
-            )
+            if (!(
+                field instanceof HTMLInputElement ||
+                field instanceof HTMLTextAreaElement ||
+                field instanceof HTMLSelectElement
+            ))
                 continue;
 
             if (action === "test" && field.id === `${id}-name`)

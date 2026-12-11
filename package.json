@@ -64,7 +64,7 @@
         "varlock": "catalog:",
         "vite": "catalog:",
         "vite-plus": "catalog:",
-        "vitest": "5.1.0",
+        "vitest": "catalog:",
         "yaml": "catalog:"
     },
     "overrides": {
