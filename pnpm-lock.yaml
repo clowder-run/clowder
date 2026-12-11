@@ -258,6 +258,9 @@ importers:
       '@orpc/client':
         specifier: 'catalog:'
         version: 2.0.0-beta.35
+      '@orpc/openapi':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.35(crossws@0.3.5)
       '@orpc/server':
         specifier: 'catalog:'
         version: 2.0.0-beta.35(crossws@0.3.5)
