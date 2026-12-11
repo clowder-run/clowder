@@ -147,7 +147,7 @@ export async function insertResourceDeployment(
         throw new ORPCError("BAD_REQUEST", { message: error.message });
     }
 
-    if (builds && !resource.gitSource)
+    if (builds && !(resource.gitSource && resource.gitConnectionId))
         throw new ORPCError("BAD_REQUEST", {
             message:
                 "Services with `build` need the resource connected to a Git repository. Connect one in its settings, or set `image` instead.",
@@ -157,6 +157,18 @@ export async function insertResourceDeployment(
         throw new ORPCError("BAD_REQUEST", {
             message: "Add a builder on the cluster page to build this resource's images.",
         });
+
+    // The source may change before the worker gets to it.
+    const git =
+        builds && resource.gitSource && resource.gitConnectionId
+            ? {
+                  connectionId: resource.gitConnectionId,
+                  repositoryUrl: resource.gitSource.repositoryUrl,
+                  branch: resource.gitSource.branch,
+                  path: resource.gitSource.path,
+                  revision: resource.gitSource.revision,
+              }
+            : undefined;
 
     const [active] = await tx
         .select({ id: deployments.id })
@@ -183,7 +195,7 @@ export async function insertResourceDeployment(
         name: "DeployResource",
         status: "queued",
         spec,
-        metadata,
+        metadata: git ? { ...metadata, git } : metadata,
     });
     await tx
         .insert(resourceDeploymentInputs)

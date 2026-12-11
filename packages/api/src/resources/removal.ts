@@ -23,7 +23,7 @@ import { prefixName, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { referencedResourceIds, referenceEnv } from "@clowder/workflows/references";
 import { removeBuiltImages } from "@clowder/uncloud/build";
 import { snapshotServices } from "@clowder/uncloud/stale-services";
-import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
 
 type Resource = typeof resources.$inferSelect;
 
@@ -35,7 +35,6 @@ async function lastDeploy(tx: Transaction, resource: Resource) {
         .select({
             spec: deployments.spec,
             prefix: resourceDeploymentInputs.prefix,
-            buildSpec: deployments.buildSpec,
         })
         .from(deployments)
         .leftJoin(
@@ -52,11 +51,18 @@ async function lastDeploy(tx: Transaction, resource: Resource) {
         .orderBy(desc(deployments.finishedAt), desc(deployments.createdAt))
         .limit(1);
 
+    // Any attempt that got as far as building may have left images, even a failed one.
+    const [built] = await tx
+        .select({ id: deployments.id })
+        .from(deployments)
+        .where(and(eq(deployments.resourceId, resource.id), isNotNull(deployments.buildSpec)))
+        .limit(1);
+
     // Resources deployed before snapshots were kept still know their last published spec.
     return {
         spec: snapshot?.spec ?? resource.spec,
         prefix: snapshot?.prefix ?? resourceComposePrefix(resource) ?? "",
-        builtImages: Boolean(snapshot?.buildSpec),
+        builtImages: built !== undefined,
     };
 }
 

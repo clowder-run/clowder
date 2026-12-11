@@ -168,6 +168,35 @@ services:
         );
     });
 
+    it("overrides an aliased or anchored service without changing the services sharing it", () => {
+        const compose = withBuiltImages(
+            `
+services:
+  web: &web { build: ., environment: { VERSION: 1.10 } }
+  copy: *web
+  worker: { <<: *web, image: worker }
+`,
+            { web: "clowder.internal/a/web:1", copy: "clowder.internal/a/copy:1" },
+        );
+
+        expect(compose).toContain("VERSION: 1.10");
+        expect(parse(compose, { merge: true }).services).toEqual({
+            web: {
+                build: ".",
+                environment: { VERSION: 1.1 },
+                image: "clowder.internal/a/web:1",
+                pull_policy: "never",
+            },
+            copy: {
+                build: ".",
+                environment: { VERSION: 1.1 },
+                image: "clowder.internal/a/copy:1",
+                pull_policy: "never",
+            },
+            worker: { build: ".", environment: { VERSION: 1.1 }, image: "worker" },
+        });
+    });
+
     it("records the build with its variables unresolved, beside the builder's own Compose", () => {
         const spec = buildSpec(
             "services:\n  web:\n    build: { context: ., args: { TOKEN: $TOKEN } }\n  db: { image: postgres }\n",

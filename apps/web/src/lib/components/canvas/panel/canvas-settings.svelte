@@ -21,6 +21,7 @@
     import type { Component } from "svelte";
     import * as v from "valibot";
     import type { CanvasResource, CanvasService } from "../graph";
+    import { composeHasBuilds } from "./compose-environment";
     import SettingsBuilder from "./settings/settings-builder.svelte";
     import SettingsDanger from "./settings/settings-danger.svelte";
     import SettingsDeploy from "./settings/settings-deploy.svelte";
@@ -95,9 +96,8 @@
     // Networking and Deploy both edit the Compose draft; the next deploy publishes it.
     const draftCompose = $derived(details?.draftSpec ?? "");
 
-    // Only decides whether to offer a builder; the deploy reads the Compose file properly.
     const builds = $derived(
-        !!details?.gitSource && /^\s+build:/mu.test(draftCompose),
+        !!details?.gitSource && composeHasBuilds(draftCompose),
     );
 
     const env = $derived(v.parse(envSchema, details?.settings).env);

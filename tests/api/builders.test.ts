@@ -5,7 +5,14 @@ import { resolve } from "node:path";
 import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
 import { resourceBuilder } from "@clowder/db/builders";
-import { builders, clusters, deployments, projects, resources } from "@clowder/db/schema/index";
+import {
+    builders,
+    clusters,
+    deployments,
+    gitConnections,
+    projects,
+    resources,
+} from "@clowder/db/schema/index";
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
@@ -24,6 +31,7 @@ describe("builders API", () => {
     const otherClusterId = randomUUID();
     const projectId = randomUUID();
     const resourceId = randomUUID();
+    const gitConnectionId = randomUUID();
     let admin: ReturnType<typeof createDb>;
     let db: ReturnType<typeof createDb>;
     let owner: Context;
@@ -84,6 +92,7 @@ describe("builders API", () => {
             .update(resources)
             .set({
                 draftSpec,
+                gitConnectionId: git ? gitConnectionId : null,
                 gitSource: git
                     ? {
                           repositoryUrl: "https://github.com/acme/shop.git",
@@ -131,6 +140,13 @@ describe("builders API", () => {
         if (!address || isString(address)) throw new Error("No test sidecar address");
         const sidecarUrl = `http://127.0.0.1:${address.port}`;
 
+        await db.insert(gitConnections).values({
+            id: gitConnectionId,
+            name: "Shop",
+            organizationId,
+            provider: "github",
+            serverUrl: "https://github.com",
+        });
         await db.insert(clusters).values([
             { id: clusterId, name: "Garden", sidecarUrl, sidecarToken: "secret", organizationId },
             {
@@ -255,7 +271,18 @@ describe("builders API", () => {
             ),
         ).rejects.toThrow("Project not found.");
 
-        await expect(queueDeploy("services:\n  web:\n    build: .\n")).resolves.toBeTruthy();
+        const queued = await queueDeploy("services:\n  web:\n    build: .\n");
+
+        // The worker checks out from what the resource had when the deployment was queued.
+        expect(
+            (await db.query.deployments.findFirst({ where: { id: queued } }))?.metadata?.git,
+        ).toEqual({
+            connectionId: gitConnectionId,
+            repositoryUrl: "https://github.com/acme/shop.git",
+            branch: "main",
+            path: "compose.yaml",
+            revision: "a".repeat(40),
+        });
     });
 
     it("redeploys a changed builder, and removes one with its services and cache", async () => {
