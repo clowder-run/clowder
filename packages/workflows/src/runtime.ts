@@ -14,6 +14,7 @@ import { Cause, Effect, Layer } from "effect";
 import { addMachine } from "@clowder/uncloud/add-machine";
 import { createInitializeClusterHandler } from "@clowder/uncloud/initialize-cluster";
 import { MONITORING_VERSION } from "@clowder/uncloud/monitoring-compose";
+import type { CheckoutSource } from "@clowder/uncloud/build";
 import { deployResource, RESOURCE_FAILURE_MESSAGE } from "./deploy-resource";
 import { runHealthCheck } from "./health-check";
 import {
@@ -138,9 +139,9 @@ function attempt(run: (signal: AbortSignal) => Promise<void>, failure: (error: E
 
 type GitWatcher = (db: Database, signal: AbortSignal, connectionId?: string) => Promise<void>;
 
-// The Git watcher lives in @clowder/api (it needs Git and deploy logic), which depends on this
+// The Git code lives in @clowder/api (it needs Git and deploy logic), which depends on this
 // package, so the worker bootstrap passes it in.
-function jobHandlersLive(db: Database, watchGitSources: GitWatcher) {
+function jobHandlersLive(db: Database, watchGitSources: GitWatcher, checkout: CheckoutSource) {
     return Layer.mergeAll(
         InitializeCluster.toLayer(
             (payload) => runAttempt(db, payload.clusterId, payload.requestId),
@@ -152,7 +153,7 @@ function jobHandlersLive(db: Database, watchGitSources: GitWatcher) {
             ({ deploymentId }) =>
                 attempt(
                     (signal) =>
-                        deployResource(db, deploymentId, signal).then(() =>
+                        deployResource(db, deploymentId, signal, checkout).then(() =>
                             notifyDeploymentSettled(db, deploymentId),
                         ),
                     // Keep the redacted failure (and its unrecoverable mark), never a raw cause.
@@ -441,10 +442,10 @@ function workerLive(db: Database) {
     });
 }
 
-export function monitoringWorkerLive(watchGitSources: GitWatcher) {
+export function monitoringWorkerLive(watchGitSources: GitWatcher, checkout: CheckoutSource) {
     return Layer.unwrap(
         Effect.map(WorkerDb, (db) =>
-            Layer.mergeAll(jobHandlersLive(db, watchGitSources), SchedulesLive).pipe(
+            Layer.mergeAll(jobHandlersLive(db, watchGitSources, checkout), SchedulesLive).pipe(
                 Layer.provideMerge(workerLive(db)),
                 Layer.provideMerge(JobStoreLive),
             ),

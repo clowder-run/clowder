@@ -1,6 +1,7 @@
 import { appSecret } from "@clowder/config/env";
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
+import { clusterBuilders } from "@clowder/db/builders";
 import {
     clusterMonitoring,
     clusters,
@@ -291,6 +292,51 @@ export const resourcesRouter = {
             if (!resource) {
                 throw new ORPCError("NOT_FOUND", { message: "Compose resource not found." });
             }
+
+            return resource;
+        }),
+
+    /** Picks the builder for the resource's images; null goes back to the cluster's default. */
+    setBuilder: organizationProcedure
+        .input(
+            v.object({
+                projectId: v.pipe(v.string(), v.uuid()),
+                resourceId: v.pipe(v.string(), v.uuid()),
+                builderId: v.nullable(v.pipe(v.string(), v.uuid())),
+            }),
+        )
+        .handler(async ({ context: { db, organizationId }, input }) => {
+            const project = await assertProjectVisible(db, organizationId, input.projectId);
+
+            if (
+                input.builderId &&
+                !(await clusterBuilders(db, project.clusterId)).some(
+                    ({ id }) => id === input.builderId,
+                )
+            )
+                throw new ORPCError("NOT_FOUND", { message: "Builder not found." });
+
+            const settings = sql`coalesce(${resources.settings}, '{}'::jsonb) - 'builderId'`;
+
+            const [resource] = await db
+                .update(resources)
+                .set({
+                    settings: input.builderId
+                        ? sql`${settings} || jsonb_build_object('builderId', ${input.builderId}::text)`
+                        : settings,
+                })
+                .where(
+                    and(
+                        eq(resources.id, input.resourceId),
+                        eq(resources.projectId, input.projectId),
+                        inArray(resources.type, composeResourceTypes),
+                        editableResource,
+                    ),
+                )
+                .returning();
+
+            if (!resource)
+                throw new ORPCError("NOT_FOUND", { message: "Compose resource not found." });
 
             return resource;
         }),

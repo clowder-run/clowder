@@ -21,6 +21,7 @@ import * as v from "valibot";
 import YAML from "yaml";
 import { prefixName, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { referencedResourceIds, referenceEnv } from "@clowder/workflows/references";
+import { removeBuiltImages } from "@clowder/uncloud/build";
 import { snapshotServices } from "@clowder/uncloud/stale-services";
 import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 
@@ -31,7 +32,11 @@ type Transaction = Pick<Database, "select" | "selectDistinct" | "delete" | "inse
 /** What a resource last put on the cluster: the Compose and prefix of its last deploy. */
 async function lastDeploy(tx: Transaction, resource: Resource) {
     const [snapshot] = await tx
-        .select({ spec: deployments.spec, prefix: resourceDeploymentInputs.prefix })
+        .select({
+            spec: deployments.spec,
+            prefix: resourceDeploymentInputs.prefix,
+            buildSpec: deployments.buildSpec,
+        })
         .from(deployments)
         .leftJoin(
             resourceDeploymentInputs,
@@ -51,6 +56,7 @@ async function lastDeploy(tx: Transaction, resource: Resource) {
     return {
         spec: snapshot?.spec ?? resource.spec,
         prefix: snapshot?.prefix ?? resourceComposePrefix(resource) ?? "",
+        builtImages: Boolean(snapshot?.buildSpec),
     };
 }
 
@@ -326,6 +332,15 @@ export async function removeResources(
                 message: `Could not remove service "${service}" from the cluster: ${reason}`,
             });
         }
+
+        // Leftover images only take up disk space, so they never keep a resource from going.
+        if (snapshot.builtImages)
+            await removeBuiltImages(
+                uc,
+                snapshot.resource.slug,
+                new Set(),
+                AbortSignal.timeout(30_000),
+            ).catch(() => {});
     }
 
     await tx.delete(resources).where(inArray(resources.id, ids));

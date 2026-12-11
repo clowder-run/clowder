@@ -193,7 +193,7 @@ describe("deploying resources that reference other resources (PostgreSQL)", () =
         let failure: unknown;
 
         try {
-            await deployResource(db, id, new AbortController().signal);
+            await deployResource(db, id, new AbortController().signal, async () => {});
         } catch (error) {
             failure = error;
         }
