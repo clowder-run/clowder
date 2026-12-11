@@ -5,6 +5,7 @@
     import AdminSidebar from "$lib/components/sidebar/admin-sidebar.svelte";
     import ProjectSidebar from "$lib/components/sidebar/project-sidebar.svelte";
     import { isProjectView } from "$lib/components/sidebar/nav-sections";
+    import { restoreScroll } from "$lib/components/sidebar/restore-scroll";
     import SearchPalette from "$lib/components/search/search-palette.svelte";
 
     const { children, data } = $props();
@@ -14,7 +15,9 @@
     // The shell scrolls instead of the window, so SvelteKit can't restore its position on back.
     export const snapshot = {
         capture: () => scroller?.scrollTop ?? 0,
-        restore: (top: number) => scroller?.scrollTo({ top }),
+        restore: (top: number) => {
+            if (scroller) restoreScroll(scroller, top);
+        },
     };
 
     const fullPage = $derived(
