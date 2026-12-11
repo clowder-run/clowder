@@ -1,7 +1,9 @@
 {
     "extends": "@clowder/config/tsconfig.base.json",
     "compilerOptions": {
-        "noEmit": true
+        "noEmit": true,
+        // The lint rules under tools/ import each other with their .ts extension.
+        "allowImportingTsExtensions": true
     },
     // tests/web is type-checked by svelte-check in apps/web.
     "include": [
@@ -10,6 +12,7 @@
         "cache/**/*.ts",
         "uncloud/**/*.ts",
         "kubernetes/**/*.ts",
+        "lint/**/*.ts",
         "workflows/**/*.ts",
         "e2e/**/*.ts",
         "oracles/**/*.ts"
