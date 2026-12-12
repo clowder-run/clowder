@@ -577,7 +577,7 @@ test.provider(
                     projectId: project.projectId,
                     name: "web",
                     image: "nginx",
-                    variables: { DATABASE_HOST: db.internalHosts.db! },
+                    variables: { DATABASE_HOST: db.builtins.DB_INTERNAL_HOST! },
                 });
 
                 return { db, web };
@@ -587,7 +587,16 @@ test.provider(
             const { slug } = (yield* resourceRow(db.resourceId))!;
 
             // What `{{ <db id>.DB_INTERNAL_HOST }}` resolves to: the prefixed service name.
-            expect(db.internalHosts).toEqual({ db: `${slug}-db.internal` });
+            // No CLOWDER_DOMAIN: the stub sidecar doesn't answer.
+            expect(db.builtins).toEqual({
+                CLOWDER_PREFIX: slug,
+                CLOWDER_PROJECT_NAME: "App",
+                CLOWDER_PROJECT_ID: db.projectId,
+                CLOWDER_RESOURCE_NAME: "db",
+                CLOWDER_RESOURCE_ID: db.resourceId,
+                DB_SERVICE_NAME: `${slug}-db`,
+                DB_INTERNAL_HOST: `${slug}-db.internal`,
+            });
             expect(web.variables).toEqual({ DATABASE_HOST: `${slug}-db.internal` });
 
             yield* stack.destroy();

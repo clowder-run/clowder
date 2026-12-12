@@ -722,7 +722,7 @@
                                                     "type": "string"
                                                 }
                                             },
-                                            "internalHosts": {
+                                            "builtins": {
                                                 "type": "object",
                                                 "propertyNames": {
                                                     "type": "string"
@@ -816,7 +816,7 @@
                                             "spec",
                                             "deployedSpec",
                                             "variables",
-                                            "internalHosts",
+                                            "builtins",
                                             "git",
                                             "latestDeployment",
                                             "createdAt",
@@ -986,7 +986,7 @@
                                                 "type": "string"
                                             }
                                         },
-                                        "internalHosts": {
+                                        "builtins": {
                                             "type": "object",
                                             "propertyNames": {
                                                 "type": "string"
@@ -1080,7 +1080,7 @@
                                         "spec",
                                         "deployedSpec",
                                         "variables",
-                                        "internalHosts",
+                                        "builtins",
                                         "git",
                                         "latestDeployment",
                                         "createdAt",
@@ -1176,7 +1176,7 @@
                                                 "type": "string"
                                             }
                                         },
-                                        "internalHosts": {
+                                        "builtins": {
                                             "type": "object",
                                             "propertyNames": {
                                                 "type": "string"
@@ -1270,7 +1270,7 @@
                                         "spec",
                                         "deployedSpec",
                                         "variables",
-                                        "internalHosts",
+                                        "builtins",
                                         "git",
                                         "latestDeployment",
                                         "createdAt",
@@ -1442,7 +1442,7 @@
                                                 "type": "string"
                                             }
                                         },
-                                        "internalHosts": {
+                                        "builtins": {
                                             "type": "object",
                                             "propertyNames": {
                                                 "type": "string"
@@ -1536,7 +1536,7 @@
                                         "spec",
                                         "deployedSpec",
                                         "variables",
-                                        "internalHosts",
+                                        "builtins",
                                         "git",
                                         "latestDeployment",
                                         "createdAt",

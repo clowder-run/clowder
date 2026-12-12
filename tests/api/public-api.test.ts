@@ -128,7 +128,12 @@ describe("public API v1 (PostgreSQL)", () => {
             .where(eq(resources.id, resourceId));
 
         // Not deployed yet, so read from the saved spec.
-        expect(created.body.internalHosts).toEqual({ app: `${row!.slug}-app.internal` });
+        expect(created.body.builtins).toMatchObject({
+            CLOWDER_PROJECT_NAME: "Shop",
+            CLOWDER_RESOURCE_NAME: "api",
+            APP_INTERNAL_HOST: `${row!.slug}-app.internal`,
+        });
+        expect(created.body.builtins).not.toHaveProperty("CLOWDER_DOMAIN");
 
         const updated = await request(owner, "PATCH", `/resources/${resourceId}`, {
             name: "web",
@@ -272,7 +277,7 @@ describe("public API v1 (PostgreSQL)", () => {
         ).toBe(404);
     });
 
-    it("names a manifests workload by the Service that selects it", async () => {
+    it("has no built-ins for manifests, whose Compose variables don't apply", async () => {
         const projectId = randomUUID();
         const resourceId = randomUUID();
 
@@ -299,7 +304,7 @@ describe("public API v1 (PostgreSQL)", () => {
             .values({ id: resourceId, projectId, name: "api", type: "manifests", draftSpec });
 
         expect((await request(owner, "GET", `/resources/${resourceId}`)).body).toMatchObject({
-            internalHosts: { api: `api-svc.clowder-${projectId}.svc.cluster.local` },
+            builtins: {},
         });
     });
 
