@@ -246,7 +246,7 @@ export async function removeResources(
 
         if (!rows[0]?.free)
             throw new ORPCError("CONFLICT", {
-                message: `"${names.get(id)}" is building images for another resource. Wait for its deployment to finish first.`,
+                message: `"${names.get(id)}" is still deploying or building images. Try again once it's done.`,
             });
     }
 

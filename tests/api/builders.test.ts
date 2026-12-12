@@ -335,8 +335,10 @@ describe("builders API", () => {
         await build.query("SELECT pg_advisory_lock_shared(hashtextextended($1, 0))", [key]);
 
         try {
-            await expect(remove()).rejects.toThrow("is building images");
+            await expect(remove()).rejects.toThrow("is still deploying or building images");
         } finally {
+            // Unlocked first: a pooled session keeps its advisory locks.
+            await build.query("SELECT pg_advisory_unlock_shared(hashtextextended($1, 0))", [key]);
             build.release();
         }
 

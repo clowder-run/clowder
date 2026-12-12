@@ -168,7 +168,8 @@ export const ResourceProvider = () =>
     Provider.succeed(
         ClowderResource,
         ClowderResource.Provider.of({
-            stables: ["resourceId", "projectId", "type"],
+            // Not `type`: a deploy turns a Compose file with `x-clowder.engine` into a database.
+            stables: ["resourceId", "projectId"],
             diff: ({ news, output }) =>
                 Effect.sync(() => {
                     if (!isResolved(news)) return undefined;
@@ -208,7 +209,10 @@ export const ResourceProvider = () =>
                     git: fields.git ?? null,
                 });
 
-                const changed = saved(patched) !== saved(observed);
+                // Also against the last apply's output, in case that apply saved this config but
+                // failed to start its deployment.
+                const changed =
+                    saved(patched) !== saved(observed) || saved(patched) !== saved(output);
 
                 const latest = observed.latestDeployment;
                 const inFlight = latest && !settled(latest);
