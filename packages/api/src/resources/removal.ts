@@ -27,7 +27,10 @@ import { and, desc, eq, inArray, isNotNull, notInArray, sql } from "drizzle-orm"
 
 type Resource = typeof resources.$inferSelect;
 
-type Transaction = Pick<Database, "select" | "selectDistinct" | "delete" | "insert" | "update">;
+type Transaction = Pick<
+    Database,
+    "select" | "selectDistinct" | "delete" | "insert" | "update" | "execute"
+>;
 
 /** What a resource last put on the cluster: the Compose and prefix of its last deploy. */
 async function lastDeploy(tx: Transaction, resource: Resource) {
@@ -231,6 +234,21 @@ export async function removeResources(
         throw new ORPCError("CONFLICT", {
             message: `"${names.get(active.resourceId!)}" is deploying. Cancel or wait for the deployment first.`,
         });
+
+    // Builds hold their builder's deploy lock shared, so a builder isn't removed underneath
+    // another resource's build. Held until commit, so none starts meanwhile either.
+    for (const id of ids) {
+        const key = `stoat:resource-deploy:${clusterId}:resource:${id}`;
+
+        const { rows } = await tx.execute<{ free: boolean }>(
+            sql`SELECT pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) AS free`,
+        );
+
+        if (!rows[0]?.free)
+            throw new ORPCError("CONFLICT", {
+                message: `"${names.get(id)}" is building images for another resource. Wait for its deployment to finish first.`,
+            });
+    }
 
     // Every other resource on the cluster that would be left with a dangling reference.
     const others = await tx

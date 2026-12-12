@@ -1,0 +1,53 @@
+{
+    "name": "@clowder-run/alchemy",
+    "version": "0.1.0",
+    "description": "Alchemy provider for Clowder: projects, containers, Compose apps and buckets from TypeScript.",
+    "license": "Apache-2.0",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/clowder-run/clowder.git",
+        "directory": "packages/alchemy"
+    },
+    "type": "module",
+    "files": [
+        "lib"
+    ],
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        },
+        "./*": {
+            "types": "./src/*.ts",
+            "default": "./src/*.ts"
+        }
+    },
+    "publishConfig": {
+        "access": "public",
+        "exports": {
+            ".": {
+                "types": "./lib/index.d.mts",
+                "default": "./lib/index.mjs"
+            }
+        }
+    },
+    "scripts": {
+        "build": "tsc -b",
+        "check-types": "tsc -b",
+        "prepack": "vp pack src/index.ts --dts --out-dir lib --no-config"
+    },
+    "dependencies": {
+        "yaml": "catalog:"
+    },
+    "devDependencies": {
+        "@clowder/config": "workspace:*",
+        "@effect/platform-node": "4.2.1",
+        "alchemy": "2.0.0-beta.88",
+        "effect": "4.2.1",
+        "typescript": "catalog:"
+    },
+    "peerDependencies": {
+        "alchemy": "2.0.0-beta.88",
+        "effect": "~4.2.0"
+    }
+}

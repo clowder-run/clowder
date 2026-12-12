@@ -158,9 +158,10 @@ export async function insertResourceDeployment(
             message: "Add a builder on the cluster page to build this resource's images.",
         });
 
-    // The source may change before the worker gets to it.
+    // The source may change before the worker gets to it. Saved even when `builds` is false: the
+    // worker decides after interpolation, where `pull_policy: ${POLICY}` may still turn on a build.
     const git =
-        builds && resource.gitSource && resource.gitConnectionId
+        resource.gitSource && resource.gitConnectionId
             ? {
                   connectionId: resource.gitConnectionId,
                   repositoryUrl: resource.gitSource.repositoryUrl,

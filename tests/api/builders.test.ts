@@ -283,6 +283,18 @@ describe("builders API", () => {
             path: "compose.yaml",
             revision: "a".repeat(40),
         });
+
+        await finish(queued);
+
+        // Only interpolation tells whether this one builds, so the worker still needs the source.
+        const interpolated = await queueDeploy(
+            "services:\n  web:\n    build: .\n    image: app\n    pull_policy: ${POLICY:-build}\n",
+        );
+
+        expect(
+            (await db.query.deployments.findFirst({ where: { id: interpolated } }))?.metadata?.git,
+        ).toMatchObject({ connectionId: gitConnectionId });
+        await finish(interpolated);
     });
 
     it("redeploys a changed builder, and removes one with its services and cache", async () => {
@@ -316,6 +328,17 @@ describe("builders API", () => {
 
         await expect(remove()).rejects.toThrow("is deploying");
         await finish(deploymentId);
+
+        // Another resource's build holds the builder's deploy lock shared.
+        const build = await db.$client.connect();
+        const key = `stoat:resource-deploy:${clusterId}:resource:${builder!.id}`;
+        await build.query("SELECT pg_advisory_lock_shared(hashtextextended($1, 0))", [key]);
+
+        try {
+            await expect(remove()).rejects.toThrow("is building images");
+        } finally {
+            build.release();
+        }
 
         const [resource] = await db
             .select({ slug: resources.slug })

@@ -3,7 +3,7 @@ import { DrizzleJobStore } from "effect-mq/drizzle-postgres";
 import type { JobStore } from "effect-mq";
 import { PgClient } from "@effect/sql-pg";
 import { Layer, Redacted } from "effect";
-import type { SqlError } from "effect/unstable/sql/SqlError";
+import type { SqlError } from "effect/sql/SqlError";
 import {
     jobAttempts,
     jobDedupe,

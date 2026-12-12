@@ -22,10 +22,10 @@
         "@clowder/kubernetes": "workspace:*",
         "@clowder/s3": "workspace:*",
         "@clowder/uncloud": "workspace:*",
-        "@effect/sql-pg": "4.0.0-rc.116",
+        "@effect/sql-pg": "4.2.1",
         "drizzle-orm": "catalog:",
-        "effect": "4.0.0-rc.116",
-        "effect-mq": "0.7.0",
+        "effect": "4.2.1",
+        "effect-mq": "0.8.0",
         "yaml": "^2.8.1"
     },
     "devDependencies": {
