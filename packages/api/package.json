@@ -28,7 +28,7 @@
         "@orpc/server": "catalog:",
         "@orpc/valibot": "catalog:",
         "drizzle-orm": "catalog:",
-        "effect": "4.0.0-rc.116",
+        "effect": "4.2.1",
         "forges": "0.4.1",
         "ofetch": "catalog:",
         "ssh2": "^1.17.0",

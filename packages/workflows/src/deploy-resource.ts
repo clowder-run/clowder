@@ -61,7 +61,7 @@ export async function deployResource(
 
             // Session advisory locks, held until the session closes. Keys are taken in sorted order,
             // so two deploys waiting on overlapping keys can never deadlock.
-            const acquire = async (keys: string[]) => {
+            const acquire = async (keys: string[], shared = false) => {
                 let cancelling: Promise<void> | undefined;
 
                 const cancel = () => {
@@ -83,9 +83,10 @@ export async function deployResource(
                     ]);
 
                     for (const key of [...new Set(keys)].toSorted())
-                        await lock.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [
-                            `stoat:resource-deploy:${deployment.clusterId}:${key}`,
-                        ]);
+                        await lock.query(
+                            `SELECT pg_advisory_lock${shared ? "_shared" : ""}(hashtextextended($1, 0))`,
+                            [`stoat:resource-deploy:${deployment.clusterId}:${key}`],
+                        );
                 } finally {
                     // Once acquired, keep the lock until the sidecar stream has drained on abort.
                     signal.removeEventListener("abort", cancel);

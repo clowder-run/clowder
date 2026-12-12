@@ -25,8 +25,6 @@ catalog:
     drizzle-kit: 1.0.0-rc.5-5935859
     vitest: 5.1.2
 minimumReleaseAgeExclude:
-    - "@effect/sql-pg@4.0.0-rc.116"
-    - effect@4.0.0-rc.116
     - skullet@0.0.3
     - "@regular-ppl/hitbox@0.1.0"
     - forges@0.4.1
@@ -37,5 +35,4 @@ overrides:
     drizzle-kit: "catalog:"
     vitest@*: "catalog:"
 patchedDependencies:
-    effect-mq@0.7.0: patches/effect-mq@0.7.0.patch
     nuqs-svelte@1.2.2: patches/nuqs-svelte@1.2.2.patch

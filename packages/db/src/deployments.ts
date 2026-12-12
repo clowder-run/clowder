@@ -37,8 +37,11 @@ export type DeploymentAttempt = {
     log: (text: string, level?: DeploymentLogLevel, event?: string) => Promise<void>;
     /** Names the current step for the failure message, without logging it. */
     setStep: (step: string) => void;
-    /** Waits for cluster advisory locks on these keys; they are held until the attempt ends. */
-    acquire: (keys: string[]) => Promise<void>;
+    /**
+     * Waits for cluster advisory locks on these keys, exclusive unless `shared`; they are held
+     * until the attempt ends.
+     */
+    acquire: (keys: string[], shared?: boolean) => Promise<void>;
     setProgress: (percent: number) => Promise<void>;
 };
 

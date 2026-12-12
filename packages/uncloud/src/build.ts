@@ -223,7 +223,7 @@ export async function buildImages(
 
     setStep("Preparing the builder.");
 
-    const [builder, resource, deployment] = await Promise.all([
+    const [picked, resource, deployment] = await Promise.all([
         resourceBuilder(db, attempt.clusterId, resourceId),
         db.query.resources.findFirst({
             columns: { slug: true },
@@ -243,7 +243,20 @@ export async function buildImages(
     // Sources synced before commit messages were recorded have no commit on the deployment.
     const commit = deployment.metadata?.commit?.sha ?? git.revision;
 
-    if (!builder) throw new DeploymentError("Add a builder on the cluster page to build images.");
+    if (!picked) throw new DeploymentError("Add a builder on the cluster page to build images.");
+
+    // Its deploy lock, shared until this attempt ends: builds on one builder run side by side,
+    // while its own redeploys wait for them and removing it is refused.
+    setStep(`Waiting for ${picked.name} to finish deploying.`);
+    await attempt.acquire([`resource:${picked.id}`], true);
+
+    // Read again, with the settings it now runs with; it may have been removed while we waited.
+    const builder = await resourceBuilder(db, attempt.clusterId, resourceId);
+
+    if (builder?.id !== picked.id)
+        throw new DeploymentError(
+            `The builder ${picked.name} was removed while this deployment waited for it. Deploy again.`,
+        );
 
     const service = prefixName(BUILDER_SERVICE, resourceComposePrefix(builder));
     const composeDirectory = posix.dirname(git.path);
@@ -373,8 +386,8 @@ export async function buildImages(
 }
 
 /**
- * Removes a resource's built images from the machines, except `keep`. Docker refuses to remove
- * one a container still uses. Best effort: leftovers only take up disk space.
+ * Removes a resource's built images from the machines, except `keep`. Throws when Docker refuses
+ * one, say a container still uses it; callers ignore that, as leftovers only take up disk space.
  */
 export async function removeBuiltImages(
     uc: UcClient,
@@ -397,13 +410,16 @@ export async function removeBuiltImages(
 
             if (!stale.length || !metadata?.machineId) return;
 
-            await unwrap(
+            const { exitCode, stderr } = await unwrap(
                 uc.POST("/api/v1/machines/{id}/exec", {
                     params: { path: { id: metadata.machineId } },
                     body: { command: ["docker", "image", "rm", ...stale] },
                     signal,
                 }),
             );
+
+            if (exitCode !== 0)
+                throw new Error(`docker image rm exited with ${exitCode}: ${stderr.trim()}`);
         }),
     );
 }

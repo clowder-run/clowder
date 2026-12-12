@@ -1,0 +1,124 @@
+---
+title: Alchemy
+icon: Flask
+description: Manage projects, resources and buckets from code with Alchemy
+---
+
+[Alchemy](https://alchemy.run) describes infrastructure in TypeScript. The Clowder provider manages projects, resources, S3 connections and buckets through its API, `/api/v1`, so an apply saves your changes and deploys them like the dashboard does.
+
+## Install
+
+```bash
+npm install @clowder-run/alchemy alchemy effect @effect/platform-node
+```
+
+## Connect
+
+Create an [API key](/docs/organization/api-keys), then store it with your Clowder URL:
+
+```bash
+alchemy profile edit --add Clowder
+```
+
+In CI, set `CLOWDER_URL` and `CLOWDER_API_KEY` instead.
+
+## Example
+
+```ts title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Clowder from "@clowder-run/alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+    "shop",
+    { providers: Clowder.providers(), state: Alchemy.localState() },
+    Effect.gen(function* () {
+        const project = yield* Clowder.Project("shop", {
+            name: "Shop",
+            clusterId: "<cluster id from the dashboard>",
+        });
+
+        const web = yield* Clowder.Resource("web", {
+            projectId: project.projectId,
+            name: "web",
+            image: "nginx",
+            ports: [{ internal: 80, hostname: "shop.example.com" }],
+            variables: { GREETING: "hello" },
+        });
+
+        return { resourceId: web.resourceId };
+    }),
+);
+```
+
+Run `alchemy deploy` to apply it and `alchemy destroy` to remove it.
+
+## Resources
+
+### Project
+
+| Prop          | Description                                         |
+| ------------- | --------------------------------------------------- |
+| `name`        | The project's name.                                 |
+| `description` | Optional.                                           |
+| `clusterId`   | The cluster it deploys to. Changing it replaces it. |
+
+Destroying a project removes all of its resources from the cluster.
+
+### Resource
+
+A container or a Compose file on an Uncloud cluster, or manifests on a Kubernetes cluster. Every apply that changes it deploys it and waits until the deployment is ready. A failed deployment fails the apply.
+
+Describe it in one of three ways: a single container with `image` and the container props below, your own `spec`, or a `git` source.
+
+| Prop          | Description                                                                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `projectId`   | The project it belongs to. Changing it replaces it.                                                                                             |
+| `name`        | The resource's name.                                                                                                                            |
+| `description` | Optional.                                                                                                                                       |
+| `image`       | Run one container from this image. Clowder writes its Compose file, with one service named after the resource's logical id. Uncloud only.       |
+| `spec`        | The Compose file or manifests.                                                                                                                  |
+| `git`         | Read the spec from a repository: `connectionId`, `repositoryUrl`, `branch` and `path`.                                                          |
+| `variables`   | Every Variable of the resource. A container gets them all as its environment, and a Compose file's `environment` moves here. Not for manifests. |
+
+The container props, like Docker's:
+
+| Prop                    | Description                                                                                                                                                                        |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `command`, `entrypoint` | A string or a list.                                                                                                                                                                |
+| `user`                  | Like `1000:1000`.                                                                                                                                                                  |
+| `ports`                 | `{ internal, hostname?, protocol? }` serves HTTP(S) through Caddy, at `hostname` or the cluster's domain. `{ internal, external, protocol? }` binds a TCP or UDP port on the host. |
+| `volumes`               | Named volumes: `{ name, containerPath, readOnly? }`.                                                                                                                               |
+| `healthcheck`           | `{ cmd, interval?, timeout?, startPeriod?, retries? }`, with durations like `10s`.                                                                                                 |
+| `replicas`              | How many containers to run.                                                                                                                                                        |
+| `cpus`, `memory`        | Limits, like `0.5` and `512m`.                                                                                                                                                     |
+
+Like any Compose file, the generated one is interpolated at deploy: `${NAME}` in a prop reads a Variable, and a literal `$` is written `$$`.
+
+Destroying a resource removes its services from the cluster. Volumes stay.
+
+### S3Connection
+
+| Prop         | Description                                                                                                                                        |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`       | The connection's name.                                                                                                                             |
+| `connection` | The provider settings, as in [S3 connections](/docs/connections/s3). Pass secrets with `Redacted.make(...)` so Alchemy encrypts them in its state. |
+
+A connection can't be destroyed while it still has buckets.
+
+### Bucket
+
+| Prop           | Description                                                       |
+| -------------- | ----------------------------------------------------------------- |
+| `projectId`    | The project it belongs to. Changing it replaces it.               |
+| `connectionId` | The S3 connection it's provisioned from. Changing it replaces it. |
+| `bucket`       | The bucket's name at the provider. Changing it replaces it.       |
+| `name`         | The name shown in the dashboard. Set only when it's created.      |
+| `description`  | Optional. Set only when it's created.                             |
+| `quota`        | Optional size limit in bytes.                                     |
+
+An apply waits until the bucket is ready. Replacing or destroying a bucket deletes it at its provider if it's empty; a bucket with objects stays there, with its objects.
+
+## Drift
+
+A deploy with unchanged code changes nothing. To find and undo edits made in the dashboard, run `alchemy drift`.
