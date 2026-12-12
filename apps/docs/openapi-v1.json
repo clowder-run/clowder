@@ -1,0 +1,2795 @@
+{
+    "info": {
+        "title": "Clowder API",
+        "version": "1.0.0"
+    },
+    "servers": [
+        {
+            "url": "{origin}/api/v1",
+            "variables": {
+                "origin": {
+                    "default": "https://clowder.example.com"
+                }
+            }
+        }
+    ],
+    "security": [
+        {
+            "apiKey": []
+        }
+    ],
+    "components": {
+        "securitySchemes": {
+            "apiKey": {
+                "type": "apiKey",
+                "in": "header",
+                "name": "x-api-key"
+            }
+        }
+    },
+    "openapi": "3.1.1",
+    "paths": {
+        "/clusters": {
+            "get": {
+                "operationId": "clusters.list",
+                "tags": [
+                    "Clusters"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "id": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                            },
+                                            "name": {
+                                                "type": "string"
+                                            },
+                                            "kind": {
+                                                "enum": [
+                                                    "uncloud",
+                                                    "kubernetes"
+                                                ],
+                                                "type": "string"
+                                            },
+                                            "distribution": {
+                                                "anyOf": [
+                                                    {
+                                                        "type": "string"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "settingUp": {
+                                                "type": "boolean"
+                                            },
+                                            "initializedAt": {
+                                                "anyOf": [
+                                                    {
+                                                        "type": "string",
+                                                        "format": "date-time",
+                                                        "x-native-type": "date"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "createdAt": {
+                                                "type": "string",
+                                                "format": "date-time",
+                                                "x-native-type": "date"
+                                            },
+                                            "updatedAt": {
+                                                "type": "string",
+                                                "format": "date-time",
+                                                "x-native-type": "date"
+                                            }
+                                        },
+                                        "required": [
+                                            "id",
+                                            "name",
+                                            "kind",
+                                            "distribution",
+                                            "settingUp",
+                                            "initializedAt",
+                                            "createdAt",
+                                            "updatedAt"
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/clusters/{clusterId}": {
+            "get": {
+                "operationId": "clusters.get",
+                "tags": [
+                    "Clusters"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "clusterId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "kind": {
+                                            "enum": [
+                                                "uncloud",
+                                                "kubernetes"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "distribution": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "settingUp": {
+                                            "type": "boolean"
+                                        },
+                                        "initializedAt": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string",
+                                                    "format": "date-time",
+                                                    "x-native-type": "date"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "createdAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        },
+                                        "updatedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "name",
+                                        "kind",
+                                        "distribution",
+                                        "settingUp",
+                                        "initializedAt",
+                                        "createdAt",
+                                        "updatedAt"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/git-connections": {
+            "get": {
+                "operationId": "gitConnections.list",
+                "tags": [
+                    "Git connections"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "id": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                            },
+                                            "name": {
+                                                "type": "string"
+                                            },
+                                            "provider": {
+                                                "type": "string"
+                                            },
+                                            "serverUrl": {
+                                                "type": "string"
+                                            },
+                                            "createdAt": {
+                                                "type": "string",
+                                                "format": "date-time",
+                                                "x-native-type": "date"
+                                            },
+                                            "updatedAt": {
+                                                "type": "string",
+                                                "format": "date-time",
+                                                "x-native-type": "date"
+                                            }
+                                        },
+                                        "required": [
+                                            "id",
+                                            "name",
+                                            "provider",
+                                            "serverUrl",
+                                            "createdAt",
+                                            "updatedAt"
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/projects": {
+            "get": {
+                "operationId": "projects.list",
+                "tags": [
+                    "Projects"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "id": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                            },
+                                            "name": {
+                                                "type": "string"
+                                            },
+                                            "description": {
+                                                "anyOf": [
+                                                    {
+                                                        "type": "string"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "clusterId": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                            },
+                                            "createdAt": {
+                                                "type": "string",
+                                                "format": "date-time",
+                                                "x-native-type": "date"
+                                            },
+                                            "updatedAt": {
+                                                "type": "string",
+                                                "format": "date-time",
+                                                "x-native-type": "date"
+                                            }
+                                        },
+                                        "required": [
+                                            "id",
+                                            "name",
+                                            "description",
+                                            "clusterId",
+                                            "createdAt",
+                                            "updatedAt"
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "projects.create",
+                "tags": [
+                    "Projects"
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 100
+                                    },
+                                    "description": {
+                                        "anyOf": [
+                                            {
+                                                "type": "string",
+                                                "maxLength": 500
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    },
+                                    "clusterId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    }
+                                },
+                                "required": [
+                                    "name",
+                                    "clusterId"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "clusterId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "createdAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        },
+                                        "updatedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "name",
+                                        "description",
+                                        "clusterId",
+                                        "createdAt",
+                                        "updatedAt"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{projectId}": {
+            "get": {
+                "operationId": "projects.get",
+                "tags": [
+                    "Projects"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "projectId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "clusterId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "createdAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        },
+                                        "updatedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "name",
+                                        "description",
+                                        "clusterId",
+                                        "createdAt",
+                                        "updatedAt"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "operationId": "projects.update",
+                "tags": [
+                    "Projects"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "projectId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 100
+                                    },
+                                    "description": {
+                                        "anyOf": [
+                                            {
+                                                "type": "string",
+                                                "maxLength": 500
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "clusterId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "createdAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        },
+                                        "updatedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "name",
+                                        "description",
+                                        "clusterId",
+                                        "createdAt",
+                                        "updatedAt"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "operationId": "projects.delete",
+                "tags": [
+                    "Projects"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "projectId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {}
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        }
+                                    },
+                                    "required": [
+                                        "id"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{projectId}/resources": {
+            "get": {
+                "operationId": "resources.list",
+                "tags": [
+                    "Resources"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "projectId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "id": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                            },
+                                            "projectId": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                            },
+                                            "name": {
+                                                "type": "string"
+                                            },
+                                            "description": {
+                                                "anyOf": [
+                                                    {
+                                                        "type": "string"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "type": {
+                                                "enum": [
+                                                    "compose",
+                                                    "database",
+                                                    "manifests"
+                                                ],
+                                                "type": "string"
+                                            },
+                                            "spec": {
+                                                "anyOf": [
+                                                    {
+                                                        "type": "string"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "deployedSpec": {
+                                                "anyOf": [
+                                                    {
+                                                        "type": "string"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "variables": {
+                                                "type": "object",
+                                                "propertyNames": {
+                                                    "type": "string"
+                                                },
+                                                "additionalProperties": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "git": {
+                                                "anyOf": [
+                                                    {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "connectionId": {
+                                                                "type": "string",
+                                                                "format": "uuid"
+                                                            },
+                                                            "repositoryUrl": {
+                                                                "type": "string"
+                                                            },
+                                                            "branch": {
+                                                                "type": "string"
+                                                            },
+                                                            "path": {
+                                                                "type": "string"
+                                                            },
+                                                            "revision": {
+                                                                "type": "string"
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "connectionId",
+                                                            "repositoryUrl",
+                                                            "branch",
+                                                            "path",
+                                                            "revision"
+                                                        ]
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "latestDeployment": {
+                                                "anyOf": [
+                                                    {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "id": {
+                                                                "type": "string",
+                                                                "format": "uuid"
+                                                            },
+                                                            "status": {
+                                                                "enum": [
+                                                                    "queued",
+                                                                    "running",
+                                                                    "ready",
+                                                                    "failed",
+                                                                    "cancelled"
+                                                                ],
+                                                                "type": "string"
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "id",
+                                                            "status"
+                                                        ]
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "createdAt": {
+                                                "type": "string",
+                                                "format": "date-time",
+                                                "x-native-type": "date"
+                                            },
+                                            "updatedAt": {
+                                                "type": "string",
+                                                "format": "date-time",
+                                                "x-native-type": "date"
+                                            }
+                                        },
+                                        "required": [
+                                            "id",
+                                            "projectId",
+                                            "name",
+                                            "description",
+                                            "type",
+                                            "spec",
+                                            "deployedSpec",
+                                            "variables",
+                                            "git",
+                                            "latestDeployment",
+                                            "createdAt",
+                                            "updatedAt"
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "resources.create",
+                "description": "`spec` is a Compose file, or manifests on a Kubernetes cluster; `git` reads it from a repository instead. Nothing runs until a deployment is created. A Compose `spec` without a Git source has its `environment` entries moved into `variables`, so the saved spec can differ from the one sent.",
+                "tags": [
+                    "Resources"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "projectId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 100
+                                    },
+                                    "description": {
+                                        "anyOf": [
+                                            {
+                                                "type": "string",
+                                                "maxLength": 500
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    },
+                                    "spec": {
+                                        "type": "string",
+                                        "maxLength": 1048576
+                                    },
+                                    "git": {
+                                        "type": "object",
+                                        "properties": {
+                                            "connectionId": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                            },
+                                            "repositoryUrl": {
+                                                "type": "string",
+                                                "maxLength": 4096
+                                            },
+                                            "branch": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 255
+                                            },
+                                            "path": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 4096
+                                            }
+                                        },
+                                        "required": [
+                                            "connectionId",
+                                            "repositoryUrl",
+                                            "branch",
+                                            "path"
+                                        ]
+                                    },
+                                    "variables": {
+                                        "type": "object",
+                                        "propertyNames": {
+                                            "type": "string"
+                                        },
+                                        "additionalProperties": {
+                                            "type": "string"
+                                        },
+                                        "description": "Every Variable of the resource. Values interpolate like Compose at deploy: `${NAME}` reads another Variable and `$$` is a literal `$`."
+                                    }
+                                },
+                                "required": [
+                                    "name"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "projectId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "compose",
+                                                "database",
+                                                "manifests"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "spec": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "deployedSpec": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "variables": {
+                                            "type": "object",
+                                            "propertyNames": {
+                                                "type": "string"
+                                            },
+                                            "additionalProperties": {
+                                                "type": "string"
+                                            }
+                                        },
+                                        "git": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "connectionId": {
+                                                            "type": "string",
+                                                            "format": "uuid"
+                                                        },
+                                                        "repositoryUrl": {
+                                                            "type": "string"
+                                                        },
+                                                        "branch": {
+                                                            "type": "string"
+                                                        },
+                                                        "path": {
+                                                            "type": "string"
+                                                        },
+                                                        "revision": {
+                                                            "type": "string"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "connectionId",
+                                                        "repositoryUrl",
+                                                        "branch",
+                                                        "path",
+                                                        "revision"
+                                                    ]
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "latestDeployment": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "id": {
+                                                            "type": "string",
+                                                            "format": "uuid"
+                                                        },
+                                                        "status": {
+                                                            "enum": [
+                                                                "queued",
+                                                                "running",
+                                                                "ready",
+                                                                "failed",
+                                                                "cancelled"
+                                                            ],
+                                                            "type": "string"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "id",
+                                                        "status"
+                                                    ]
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "createdAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        },
+                                        "updatedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "projectId",
+                                        "name",
+                                        "description",
+                                        "type",
+                                        "spec",
+                                        "deployedSpec",
+                                        "variables",
+                                        "git",
+                                        "latestDeployment",
+                                        "createdAt",
+                                        "updatedAt"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/resources/{resourceId}": {
+            "get": {
+                "operationId": "resources.get",
+                "tags": [
+                    "Resources"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "resourceId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "projectId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "compose",
+                                                "database",
+                                                "manifests"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "spec": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "deployedSpec": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "variables": {
+                                            "type": "object",
+                                            "propertyNames": {
+                                                "type": "string"
+                                            },
+                                            "additionalProperties": {
+                                                "type": "string"
+                                            }
+                                        },
+                                        "git": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "connectionId": {
+                                                            "type": "string",
+                                                            "format": "uuid"
+                                                        },
+                                                        "repositoryUrl": {
+                                                            "type": "string"
+                                                        },
+                                                        "branch": {
+                                                            "type": "string"
+                                                        },
+                                                        "path": {
+                                                            "type": "string"
+                                                        },
+                                                        "revision": {
+                                                            "type": "string"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "connectionId",
+                                                        "repositoryUrl",
+                                                        "branch",
+                                                        "path",
+                                                        "revision"
+                                                    ]
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "latestDeployment": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "id": {
+                                                            "type": "string",
+                                                            "format": "uuid"
+                                                        },
+                                                        "status": {
+                                                            "enum": [
+                                                                "queued",
+                                                                "running",
+                                                                "ready",
+                                                                "failed",
+                                                                "cancelled"
+                                                            ],
+                                                            "type": "string"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "id",
+                                                        "status"
+                                                    ]
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "createdAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        },
+                                        "updatedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "projectId",
+                                        "name",
+                                        "description",
+                                        "type",
+                                        "spec",
+                                        "deployedSpec",
+                                        "variables",
+                                        "git",
+                                        "latestDeployment",
+                                        "createdAt",
+                                        "updatedAt"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "operationId": "resources.update",
+                "description": "Saves changes for the next deployment. Fields left out keep their value; `git: null` detaches the Git source, and `variables` replaces every Variable. Each part saves on its own, so a failed part leaves the ones before it saved. A Compose `spec` without a Git source has its `environment` entries moved into `variables`, so the saved spec can differ from the one sent.",
+                "tags": [
+                    "Resources"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "resourceId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 100
+                                    },
+                                    "description": {
+                                        "anyOf": [
+                                            {
+                                                "type": "string",
+                                                "maxLength": 500
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    },
+                                    "spec": {
+                                        "type": "string",
+                                        "maxLength": 1048576
+                                    },
+                                    "git": {
+                                        "anyOf": [
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "connectionId": {
+                                                        "type": "string",
+                                                        "format": "uuid"
+                                                    },
+                                                    "repositoryUrl": {
+                                                        "type": "string",
+                                                        "maxLength": 4096
+                                                    },
+                                                    "branch": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 255
+                                                    },
+                                                    "path": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 4096
+                                                    }
+                                                },
+                                                "required": [
+                                                    "connectionId",
+                                                    "repositoryUrl",
+                                                    "branch",
+                                                    "path"
+                                                ]
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    },
+                                    "variables": {
+                                        "type": "object",
+                                        "propertyNames": {
+                                            "type": "string"
+                                        },
+                                        "additionalProperties": {
+                                            "type": "string"
+                                        },
+                                        "description": "Every Variable of the resource. Values interpolate like Compose at deploy: `${NAME}` reads another Variable and `$$` is a literal `$`."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "projectId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "compose",
+                                                "database",
+                                                "manifests"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "spec": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "deployedSpec": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "variables": {
+                                            "type": "object",
+                                            "propertyNames": {
+                                                "type": "string"
+                                            },
+                                            "additionalProperties": {
+                                                "type": "string"
+                                            }
+                                        },
+                                        "git": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "connectionId": {
+                                                            "type": "string",
+                                                            "format": "uuid"
+                                                        },
+                                                        "repositoryUrl": {
+                                                            "type": "string"
+                                                        },
+                                                        "branch": {
+                                                            "type": "string"
+                                                        },
+                                                        "path": {
+                                                            "type": "string"
+                                                        },
+                                                        "revision": {
+                                                            "type": "string"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "connectionId",
+                                                        "repositoryUrl",
+                                                        "branch",
+                                                        "path",
+                                                        "revision"
+                                                    ]
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "latestDeployment": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "id": {
+                                                            "type": "string",
+                                                            "format": "uuid"
+                                                        },
+                                                        "status": {
+                                                            "enum": [
+                                                                "queued",
+                                                                "running",
+                                                                "ready",
+                                                                "failed",
+                                                                "cancelled"
+                                                            ],
+                                                            "type": "string"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "id",
+                                                        "status"
+                                                    ]
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "createdAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        },
+                                        "updatedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "projectId",
+                                        "name",
+                                        "description",
+                                        "type",
+                                        "spec",
+                                        "deployedSpec",
+                                        "variables",
+                                        "git",
+                                        "latestDeployment",
+                                        "createdAt",
+                                        "updatedAt"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "operationId": "resources.delete",
+                "tags": [
+                    "Resources"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "resourceId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {}
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        }
+                                    },
+                                    "required": [
+                                        "id"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/resources/{resourceId}/deployments": {
+            "post": {
+                "operationId": "resources.deploy",
+                "tags": [
+                    "Deployments"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "resourceId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "recreate": {
+                                        "type": "boolean",
+                                        "default": false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                "queued",
+                                                "running",
+                                                "ready",
+                                                "failed",
+                                                "cancelled"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "status"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/deployments/{deploymentId}": {
+            "get": {
+                "operationId": "deployments.get",
+                "tags": [
+                    "Deployments"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "deploymentId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "resourceId": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string",
+                                                    "format": "uuid"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                "queued",
+                                                "running",
+                                                "ready",
+                                                "failed",
+                                                "cancelled"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "progress": {
+                                            "type": "number"
+                                        },
+                                        "error": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "createdAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        },
+                                        "finishedAt": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string",
+                                                    "format": "date-time",
+                                                    "x-native-type": "date"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "resourceId",
+                                        "status",
+                                        "progress",
+                                        "error",
+                                        "createdAt",
+                                        "finishedAt"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/s3-connections": {
+            "get": {
+                "operationId": "s3Connections.list",
+                "tags": [
+                    "S3 connections"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "id": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                            },
+                                            "name": {
+                                                "type": "string"
+                                            },
+                                            "provider": {
+                                                "enum": [
+                                                    "generic",
+                                                    "rustfs",
+                                                    "r2"
+                                                ],
+                                                "type": "string"
+                                            },
+                                            "endpoint": {
+                                                "type": "string"
+                                            },
+                                            "region": {
+                                                "type": "string"
+                                            },
+                                            "forcePathStyle": {
+                                                "type": "boolean"
+                                            },
+                                            "accountId": {
+                                                "anyOf": [
+                                                    {
+                                                        "type": "string"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "updatedAt": {
+                                                "type": "string",
+                                                "format": "date-time",
+                                                "x-native-type": "date"
+                                            }
+                                        },
+                                        "required": [
+                                            "id",
+                                            "name",
+                                            "provider",
+                                            "endpoint",
+                                            "region",
+                                            "forcePathStyle",
+                                            "accountId",
+                                            "updatedAt"
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "s3Connections.create",
+                "tags": [
+                    "S3 connections"
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 100
+                                    },
+                                    "connection": {
+                                        "oneOf": [
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "provider": {
+                                                        "const": "generic"
+                                                    },
+                                                    "endpoint": {
+                                                        "type": "string",
+                                                        "format": "uri",
+                                                        "maxLength": 2048
+                                                    },
+                                                    "region": {
+                                                        "type": "string",
+                                                        "pattern": "^[a-z0-9-]{1,32}$"
+                                                    },
+                                                    "forcePathStyle": {
+                                                        "type": "boolean"
+                                                    },
+                                                    "accessKey": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 1024
+                                                    },
+                                                    "secretKey": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 4096
+                                                    }
+                                                },
+                                                "required": [
+                                                    "provider",
+                                                    "endpoint",
+                                                    "region",
+                                                    "forcePathStyle"
+                                                ]
+                                            },
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "provider": {
+                                                        "const": "rustfs"
+                                                    },
+                                                    "endpoint": {
+                                                        "type": "string",
+                                                        "format": "uri",
+                                                        "maxLength": 2048
+                                                    },
+                                                    "accessKey": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 1024
+                                                    },
+                                                    "secretKey": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 4096
+                                                    }
+                                                },
+                                                "required": [
+                                                    "provider",
+                                                    "endpoint"
+                                                ]
+                                            },
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "provider": {
+                                                        "const": "r2"
+                                                    },
+                                                    "accountId": {
+                                                        "type": "string",
+                                                        "pattern": "^[a-f0-9]{32}$"
+                                                    },
+                                                    "apiToken": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 4096
+                                                    }
+                                                },
+                                                "required": [
+                                                    "provider",
+                                                    "accountId"
+                                                ]
+                                            }
+                                        ]
+                                    }
+                                },
+                                "required": [
+                                    "name",
+                                    "connection"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "provider": {
+                                            "enum": [
+                                                "generic",
+                                                "rustfs",
+                                                "r2"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "endpoint": {
+                                            "type": "string"
+                                        },
+                                        "region": {
+                                            "type": "string"
+                                        },
+                                        "forcePathStyle": {
+                                            "type": "boolean"
+                                        },
+                                        "accountId": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "updatedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "name",
+                                        "provider",
+                                        "endpoint",
+                                        "region",
+                                        "forcePathStyle",
+                                        "accountId",
+                                        "updatedAt"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/s3-connections/{connectionId}": {
+            "get": {
+                "operationId": "s3Connections.get",
+                "tags": [
+                    "S3 connections"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "connectionId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "provider": {
+                                            "enum": [
+                                                "generic",
+                                                "rustfs",
+                                                "r2"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "endpoint": {
+                                            "type": "string"
+                                        },
+                                        "region": {
+                                            "type": "string"
+                                        },
+                                        "forcePathStyle": {
+                                            "type": "boolean"
+                                        },
+                                        "accountId": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "updatedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "name",
+                                        "provider",
+                                        "endpoint",
+                                        "region",
+                                        "forcePathStyle",
+                                        "accountId",
+                                        "updatedAt"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "s3Connections.replace",
+                "tags": [
+                    "S3 connections"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "connectionId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 100
+                                    },
+                                    "connection": {
+                                        "oneOf": [
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "provider": {
+                                                        "const": "generic"
+                                                    },
+                                                    "endpoint": {
+                                                        "type": "string",
+                                                        "format": "uri",
+                                                        "maxLength": 2048
+                                                    },
+                                                    "region": {
+                                                        "type": "string",
+                                                        "pattern": "^[a-z0-9-]{1,32}$"
+                                                    },
+                                                    "forcePathStyle": {
+                                                        "type": "boolean"
+                                                    },
+                                                    "accessKey": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 1024
+                                                    },
+                                                    "secretKey": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 4096
+                                                    }
+                                                },
+                                                "required": [
+                                                    "provider",
+                                                    "endpoint",
+                                                    "region",
+                                                    "forcePathStyle"
+                                                ]
+                                            },
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "provider": {
+                                                        "const": "rustfs"
+                                                    },
+                                                    "endpoint": {
+                                                        "type": "string",
+                                                        "format": "uri",
+                                                        "maxLength": 2048
+                                                    },
+                                                    "accessKey": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 1024
+                                                    },
+                                                    "secretKey": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 4096
+                                                    }
+                                                },
+                                                "required": [
+                                                    "provider",
+                                                    "endpoint"
+                                                ]
+                                            },
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "provider": {
+                                                        "const": "r2"
+                                                    },
+                                                    "accountId": {
+                                                        "type": "string",
+                                                        "pattern": "^[a-f0-9]{32}$"
+                                                    },
+                                                    "apiToken": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 4096
+                                                    }
+                                                },
+                                                "required": [
+                                                    "provider",
+                                                    "accountId"
+                                                ]
+                                            }
+                                        ]
+                                    }
+                                },
+                                "required": [
+                                    "name",
+                                    "connection"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "provider": {
+                                            "enum": [
+                                                "generic",
+                                                "rustfs",
+                                                "r2"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "endpoint": {
+                                            "type": "string"
+                                        },
+                                        "region": {
+                                            "type": "string"
+                                        },
+                                        "forcePathStyle": {
+                                            "type": "boolean"
+                                        },
+                                        "accountId": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "updatedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "x-native-type": "date"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "name",
+                                        "provider",
+                                        "endpoint",
+                                        "region",
+                                        "forcePathStyle",
+                                        "accountId",
+                                        "updatedAt"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "operationId": "s3Connections.delete",
+                "tags": [
+                    "S3 connections"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "connectionId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {}
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        }
+                                    },
+                                    "required": [
+                                        "id"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{projectId}/buckets": {
+            "post": {
+                "operationId": "buckets.create",
+                "tags": [
+                    "Buckets"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "projectId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "connectionId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 100
+                                    },
+                                    "bucket": {
+                                        "type": "string",
+                                        "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+                                    },
+                                    "description": {
+                                        "anyOf": [
+                                            {
+                                                "type": "string",
+                                                "maxLength": 500
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    }
+                                },
+                                "required": [
+                                    "connectionId",
+                                    "name",
+                                    "bucket"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "projectId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "connectionId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "bucket": {
+                                            "type": "string"
+                                        },
+                                        "endpoint": {
+                                            "type": "string"
+                                        },
+                                        "region": {
+                                            "type": "string"
+                                        },
+                                        "forcePathStyle": {
+                                            "type": "boolean"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                "provisioning",
+                                                "ready",
+                                                "failed",
+                                                "deleting"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "error": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "quota": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "number"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "projectId",
+                                        "name",
+                                        "description",
+                                        "connectionId",
+                                        "bucket",
+                                        "endpoint",
+                                        "region",
+                                        "forcePathStyle",
+                                        "status",
+                                        "error",
+                                        "quota"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/buckets/{bucketId}": {
+            "get": {
+                "operationId": "buckets.get",
+                "tags": [
+                    "Buckets"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "bucketId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "projectId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "connectionId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "bucket": {
+                                            "type": "string"
+                                        },
+                                        "endpoint": {
+                                            "type": "string"
+                                        },
+                                        "region": {
+                                            "type": "string"
+                                        },
+                                        "forcePathStyle": {
+                                            "type": "boolean"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                "provisioning",
+                                                "ready",
+                                                "failed",
+                                                "deleting"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "error": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "quota": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "number"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "projectId",
+                                        "name",
+                                        "description",
+                                        "connectionId",
+                                        "bucket",
+                                        "endpoint",
+                                        "region",
+                                        "forcePathStyle",
+                                        "status",
+                                        "error",
+                                        "quota"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "operationId": "buckets.update",
+                "tags": [
+                    "Buckets"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "bucketId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "quota": {
+                                        "anyOf": [
+                                            {
+                                                "type": "integer",
+                                                "minimum": 1,
+                                                "maximum": 9007199254740991
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    }
+                                },
+                                "required": [
+                                    "quota"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "projectId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "connectionId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "bucket": {
+                                            "type": "string"
+                                        },
+                                        "endpoint": {
+                                            "type": "string"
+                                        },
+                                        "region": {
+                                            "type": "string"
+                                        },
+                                        "forcePathStyle": {
+                                            "type": "boolean"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                "provisioning",
+                                                "ready",
+                                                "failed",
+                                                "deleting"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "error": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "quota": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "number"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "projectId",
+                                        "name",
+                                        "description",
+                                        "connectionId",
+                                        "bucket",
+                                        "endpoint",
+                                        "region",
+                                        "forcePathStyle",
+                                        "status",
+                                        "error",
+                                        "quota"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "operationId": "buckets.delete",
+                "tags": [
+                    "Buckets"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "bucketId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {}
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "status": {
+                                            "const": "deleting"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "status"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/buckets/{bucketId}/credentials": {
+            "get": {
+                "operationId": "buckets.credentials",
+                "tags": [
+                    "Buckets"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "bucketId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "accessKey": {
+                                            "type": "string"
+                                        },
+                                        "secretKey": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "accessKey",
+                                        "secretKey"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

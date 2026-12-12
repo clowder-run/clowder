@@ -1,0 +1,376 @@
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { OpenAPIHandler } from "@orpc/openapi/fetch";
+import { createDb } from "@clowder/db";
+import {
+    clusters,
+    deployments,
+    gitConnections,
+    projects,
+    resources,
+} from "@clowder/db/schema/index";
+import { eq } from "drizzle-orm";
+import * as runtime from "@clowder/workflows/runtime";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import type { Context } from "../../packages/api/src/context";
+import { publicOpenapiSpec } from "../../packages/api/src/openapi";
+import { publicRouter } from "../../packages/api/src/public-api";
+import { dropTestDatabase } from "../database";
+import { insertUserWithOrganization } from "../users";
+
+type RequestBody = Record<string, string | Record<string, string>>;
+
+describe("public API v1 (PostgreSQL)", () => {
+    const databaseName = `clowder_public_api_${randomUUID().replaceAll("-", "")}`;
+    const clusterId = randomUUID();
+    const internalProjectId = randomUUID();
+    const handler = new OpenAPIHandler(publicRouter);
+    const enqueue = vi.spyOn(runtime, "queueResourceDeployment").mockResolvedValue();
+
+    let admin: ReturnType<typeof createDb>;
+    let db: ReturnType<typeof createDb>;
+    let owner: Context;
+    let stranger: Context;
+
+    // Like apps/web/src/routes/api/v1/[...rest]: an API key's context, served under /api/v1.
+    async function request(context: Context, method: string, path: string, body?: RequestBody) {
+        const { response } = await handler.handle(
+            new Request(`http://clowder.test/api/v1${path}`, {
+                method,
+                headers: body ? { "content-type": "application/json" } : {},
+                body: body && JSON.stringify(body),
+            }),
+            { prefix: "/api/v1", context },
+        );
+
+        return { status: response?.status, body: await response?.json() };
+    }
+
+    beforeAll(async () => {
+        admin = createDb({ DATABASE_URL: process.env.DATABASE_URL! });
+        await admin.$client.query(`CREATE DATABASE "${databaseName}"`);
+        const url = new URL(process.env.DATABASE_URL!);
+        url.pathname = `/${databaseName}`;
+        db = createDb({ DATABASE_URL: url.toString() });
+        await migrate(db, { migrationsFolder: resolve("packages/db/src/migrations") });
+
+        const organizationId = await insertUserWithOrganization(
+            db,
+            "owner",
+            "Owner",
+            "owner@example.test",
+        );
+
+        const strangerOrganizationId = await insertUserWithOrganization(
+            db,
+            "stranger",
+            "Stranger",
+            "stranger@example.test",
+        );
+
+        owner = { db, session: null, apiKey: { id: "owner-key", organizationId } };
+        stranger = {
+            db,
+            session: null,
+            apiKey: { id: "stranger-key", organizationId: strangerOrganizationId },
+        };
+
+        await db.insert(clusters).values({
+            id: clusterId,
+            name: "Main",
+            organizationId,
+            sidecarUrl: "http://127.0.0.1:9",
+            sidecarToken: "t",
+        });
+        await db
+            .insert(projects)
+            .values({ id: internalProjectId, clusterId, name: "Internal", isInternal: true });
+    });
+
+    afterAll(async () => {
+        enqueue.mockRestore();
+        await db?.$client.end();
+
+        if (admin) await dropTestDatabase(admin, databaseName);
+        await admin?.$client.end();
+    });
+
+    it("creates, edits and deploys a resource, scoped to the key's organization", async () => {
+        const project = await request(owner, "POST", "/projects", { name: "Shop", clusterId });
+
+        expect(project).toMatchObject({ status: 201, body: { name: "Shop", clusterId } });
+        expect(project.body).not.toHaveProperty("canvasLayout");
+
+        const created = await request(owner, "POST", `/projects/${project.body.id}/resources`, {
+            name: "api",
+            spec: "services:\n  app:\n    image: nginx\n    environment:\n      FROM_SPEC: x\n",
+            variables: { GREETING: "hello world" },
+        });
+
+        // `variables` replaces the ones the spec's `environment` moved there.
+        expect(created).toMatchObject({
+            status: 201,
+            body: {
+                type: "compose",
+                variables: { GREETING: "hello world" },
+                git: null,
+                deployedSpec: null,
+                latestDeployment: null,
+            },
+        });
+
+        const resourceId: string = created.body.id;
+
+        const updated = await request(owner, "PATCH", `/resources/${resourceId}`, {
+            name: "web",
+            description: "Storefront",
+        });
+
+        expect(updated.body).toMatchObject({
+            name: "web",
+            description: "Storefront",
+            variables: { GREETING: "hello world" },
+        });
+
+        const deployment = await request(owner, "POST", `/resources/${resourceId}/deployments`);
+
+        expect(deployment).toMatchObject({ status: 201, body: { status: "queued" } });
+        expect(enqueue).toHaveBeenCalledWith(deployment.body.id);
+
+        expect(await request(owner, "GET", `/deployments/${deployment.body.id}`)).toMatchObject({
+            status: 200,
+            body: { id: deployment.body.id, resourceId, status: "queued", error: null },
+        });
+
+        expect(await request(owner, "GET", `/resources/${resourceId}`)).toMatchObject({
+            body: { latestDeployment: { id: deployment.body.id, status: "queued" } },
+        });
+
+        expect((await request(stranger, "GET", `/resources/${resourceId}`)).status).toBe(404);
+        const provisioning = randomUUID();
+
+        await db.insert(deployments).values({
+            id: provisioning,
+            clusterId,
+            name: "ProvisionCluster",
+            jobId: provisioning,
+        });
+
+        // Cluster setup runs aren't resource deploys, and their errors can hold SSH output.
+        expect((await request(owner, "GET", `/deployments/${provisioning}`)).status).toBe(404);
+        expect((await request(stranger, "GET", `/deployments/${deployment.body.id}`)).status).toBe(
+            404,
+        );
+        expect((await request(stranger, "GET", "/projects")).body).toEqual([]);
+
+        // A queued deployment blocks deletes until the worker finishes it.
+        await db
+            .update(deployments)
+            .set({ status: "failed" })
+            .where(eq(deployments.id, deployment.body.id));
+
+        expect(await request(owner, "DELETE", `/resources/${resourceId}`)).toMatchObject({
+            status: 200,
+            body: { id: resourceId },
+        });
+        expect((await request(owner, "GET", `/resources/${resourceId}`)).status).toBe(404);
+    });
+
+    it("hides internal projects", async () => {
+        expect((await request(owner, "GET", `/projects/${internalProjectId}`)).status).toBe(404);
+        expect(
+            (await request(owner, "GET", "/projects")).body.map(({ id }: { id: string }) => id),
+        ).not.toContain(internalProjectId);
+    });
+
+    it("refuses a spec edit on a Git-sourced resource and Variables on manifests", async () => {
+        const projectId = randomUUID();
+        const gitResourceId = randomUUID();
+        const manifestsId = randomUUID();
+        const connectionId = randomUUID();
+
+        await db.insert(projects).values({ id: projectId, clusterId, name: "Sources" });
+        await db.insert(gitConnections).values({
+            id: connectionId,
+            organizationId: owner.apiKey!.organizationId,
+            name: "Forge",
+            provider: "generic",
+            serverUrl: "https://git.example.test",
+        });
+        await db.insert(resources).values([
+            {
+                id: gitResourceId,
+                projectId,
+                name: "from-git",
+                draftSpec: "services: {}\n",
+                gitConnectionId: connectionId,
+                gitSource: {
+                    repositoryUrl: "https://git.example.test/shop.git",
+                    branch: "main",
+                    path: "compose.yaml",
+                    revision: "a".repeat(40),
+                    message: "Initial",
+                    blob: "b".repeat(40),
+                    tree: "c".repeat(40),
+                    autoDeploy: true,
+                    watchPath: ".",
+                },
+            },
+            { id: manifestsId, projectId, name: "k8s", type: "manifests", draftSpec: "" },
+        ]);
+
+        expect(
+            await request(owner, "PATCH", `/resources/${gitResourceId}`, {
+                spec: "services:\n  app:\n    image: nginx\n",
+            }),
+        ).toMatchObject({ status: 400, body: { message: expect.stringContaining("from Git") } });
+
+        const read = await request(owner, "GET", `/resources/${gitResourceId}`);
+
+        expect(read.body).toMatchObject({
+            git: { connectionId, branch: "main", path: "compose.yaml" },
+        });
+
+        // A provider sends its whole state back. Re-importing would reach the (fake) Git host and
+        // reset auto-deploy, so unchanged values must be no-ops.
+        const { revision: _revision, ...git } = read.body.git;
+
+        expect(
+            await request(owner, "PATCH", `/resources/${gitResourceId}`, {
+                name: "renamed",
+                spec: read.body.spec,
+                git,
+            }),
+        ).toMatchObject({ status: 200, body: { name: "renamed" } });
+
+        const [row] = await db.select().from(resources).where(eq(resources.id, gitResourceId));
+
+        expect(row?.gitSource?.autoDeploy).toBe(true);
+
+        expect(
+            await request(owner, "PATCH", `/resources/${manifestsId}`, { variables: { A: "1" } }),
+        ).toMatchObject({ status: 400 });
+
+        expect(
+            await request(owner, "PATCH", `/resources/${manifestsId}`, {
+                name: "k8s",
+                variables: {},
+            }),
+        ).toMatchObject({ status: 200 });
+
+        expect(
+            (await request(owner, "PATCH", `/resources/${randomUUID()}`, { name: "x" })).status,
+        ).toBe(404);
+    });
+
+    it("keeps comments and literal quoting when the same Variables are sent back", async () => {
+        const projectId = randomUUID();
+        const resourceId = randomUUID();
+
+        await db.insert(projects).values({ id: projectId, clusterId, name: "Env" });
+        await db.insert(resources).values({
+            id: resourceId,
+            projectId,
+            name: "app",
+            draftSpec: "services:\n  app:\n    image: nginx\n",
+            settings: { env: "# keep me\nKEEP='a$b'\nspring.datasource.url=jdbc\nDROP=1\n" },
+        });
+
+        const read = await request(owner, "GET", `/resources/${resourceId}`);
+
+        expect(read.body.variables).toEqual({
+            KEEP: "a$b",
+            "spring.datasource.url": "jdbc",
+            DROP: "1",
+        });
+
+        const { DROP: _dropped, ...kept } = read.body.variables;
+
+        expect(
+            await request(owner, "PATCH", `/resources/${resourceId}`, {
+                variables: { ...kept, NEW: "x y" },
+            }),
+        ).toMatchObject({ status: 200, body: { variables: { ...kept, NEW: "x y" } } });
+
+        const [row] = await db.select().from(resources).where(eq(resources.id, resourceId));
+
+        expect(row?.settings).toEqual({
+            env: "# keep me\nKEEP='a$b'\nspring.datasource.url=jdbc\nNEW=\"x y\"\n",
+        });
+
+        expect(
+            await request(owner, "PATCH", `/resources/${resourceId}`, {
+                name: "renamed",
+                variables: { "A=B": "1" },
+            }),
+        ).toMatchObject({ status: 400 });
+        expect((await request(owner, "GET", `/resources/${resourceId}`)).body.name).toBe("app");
+    });
+
+    it("refuses sessions and invalid keys: only API keys reach /api/v1", async () => {
+        // SAFETY: the gate only checks that no API key is present.
+        const cookie = {
+            db,
+            session: {
+                user: { id: "owner" },
+                session: { activeOrganizationId: owner.apiKey!.organizationId },
+            },
+        } as Context;
+
+        expect((await request(cookie, "GET", "/projects")).status).toBe(401);
+        expect(
+            (await request(cookie, "POST", "/projects", { name: "Sneaky", clusterId })).status,
+        ).toBe(401);
+        expect(
+            (await request({ db, session: null, apiKey: null }, "GET", "/projects")).status,
+        ).toBe(401);
+    });
+
+    it("refuses a broken spec, or Variables its environment can't take, before saving anything", async () => {
+        const project = await request(owner, "POST", "/projects", { name: "Checks", clusterId });
+
+        const before = (await request(owner, "GET", `/projects/${project.body.id}/resources`)).body;
+
+        // Moved out of the spec, the value is single-quoted, so it can't later hold both ' and $.
+        expect(
+            await request(owner, "POST", `/projects/${project.body.id}/resources`, {
+                name: "quoted",
+                spec: "services:\n  app:\n    image: nginx\n    environment:\n      QUOTED: 'say \"hi\"'\n",
+                variables: { QUOTED: "it's $HOME" },
+            }),
+        ).toMatchObject({ status: 400 });
+        expect(
+            (await request(owner, "GET", `/projects/${project.body.id}/resources`)).body,
+        ).toEqual(before);
+
+        const created = await request(owner, "POST", `/projects/${project.body.id}/resources`, {
+            name: "app",
+            spec: "services:\n  app:\n    image: nginx\n",
+        });
+
+        expect(
+            await request(owner, "PATCH", `/resources/${created.body.id}`, {
+                name: "renamed",
+                spec: "services: [not, a, map\n",
+            }),
+        ).toMatchObject({ status: 400 });
+        expect((await request(owner, "GET", `/resources/${created.body.id}`)).body).toMatchObject({
+            name: "app",
+            spec: created.body.spec,
+        });
+    });
+
+    // Providers are generated from this. Regenerate with `pnpm exec vp test run tests/api/public-api.test.ts -u`
+    // and review the diff: a removed or renamed field breaks every Terraform and Alchemy user.
+    it("matches the committed v1 contract", async () => {
+        const spec = await publicOpenapiSpec({
+            url: "{origin}/api/v1",
+            variables: { origin: { default: "https://clowder.example.com" } },
+        });
+
+        await expect(`${JSON.stringify(spec, null, 4)}\n`).toMatchFileSnapshot(
+            "../../apps/docs/openapi-v1.json",
+        );
+    });
+});
