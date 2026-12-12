@@ -48,6 +48,11 @@ export interface ResourceAttributes {
     spec: string | null;
     git: (GitSource & { revision: string }) | null;
     variables: Record<string, string>;
+    /**
+     * Each service's private DNS name, by Compose service key (an `image` resource's one service is
+     * its logical id) or Kubernetes workload name. Pass one to another resource to connect them.
+     */
+    internalHosts: Record<string, string>;
     /** The deployment that shipped the current configuration. */
     deploymentId: string | null;
 }
@@ -71,6 +76,19 @@ type ApiDeployment = { id: string; status: DeploymentStatus; error: string | nul
  *     name: "web",
  *     image: "nginx",
  *     ports: [{ internal: 80, hostname: "shop.example.com" }],
+ * });
+ * ```
+ *
+ * Services reach each other by `internalHosts`:
+ *
+ * ```typescript
+ * const db = yield* Clowder.Resource("db", { projectId, name: "db", image: "postgres:18" });
+ *
+ * yield* Clowder.Resource("app", {
+ *     projectId,
+ *     name: "app",
+ *     image: "ghcr.io/acme/app",
+ *     variables: { DATABASE_HOST: db.internalHosts.db! },
  * });
  * ```
  */

@@ -11,7 +11,9 @@ import {
     resources,
     type DeploymentStatus,
 } from "@clowder/db/schema/index";
-import { resourceEnv } from "@clowder/uncloud/compose";
+import { manifestServices } from "@clowder/kubernetes/services";
+import { projectNamespace } from "@clowder/kubernetes/manifests";
+import { internalHostname, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
@@ -20,6 +22,7 @@ import { s3ConnectionInput, s3BucketName } from "@clowder/s3";
 import { organizationProcedure as organizationScoped } from "./index";
 import type { Context } from "./context";
 import { bucketsRouter } from "./routers/buckets";
+import { composeServices } from "./project-graph";
 import { projectsRouter } from "./routers/projects";
 import { resourcesRouter } from "./routers/resources";
 import { editableResource } from "./routers/resources/access";
@@ -126,6 +129,12 @@ const resourceSchema = v.object({
     /** What the last successful deployment shipped. */
     deployedSpec: v.nullable(v.string()),
     variables: v.record(v.string(), v.string()),
+    /**
+     * Each service's private DNS name, by Compose service key or workload name: what
+     * `{{ <resourceId>.<SERVICE>_INTERNAL_HOST }}` resolves to. Read from the deployed spec, else the
+     * saved one; empty when it doesn't parse.
+     */
+    internalHosts: v.record(v.string(), v.string()),
     git: v.nullable(gitSourceSchema),
     latestDeployment: v.nullable(v.object({ id, status: deploymentStatus })),
     createdAt: v.date(),
@@ -262,6 +271,30 @@ function sameGitSource(resource: Resource, git: v.InferOutput<typeof gitSourceIn
     );
 }
 
+/** Like the reference resolver's built-in hosts, so both name the same thing. */
+function internalHosts(row: Resource): Record<string, string> {
+    const spec = row.spec ?? row.draftSpec ?? "";
+
+    try {
+        if (row.type === "manifests")
+            return Object.fromEntries(
+                manifestServices(spec, projectNamespace(row.projectId)).flatMap(
+                    ({ name, internalHostname: host }): [string, string][] =>
+                        host ? [[name, host]] : [],
+                ),
+            );
+
+        const prefix = resourceComposePrefix(row);
+
+        return Object.fromEntries(
+            composeServices(spec).map(({ name }) => [name, internalHostname(name, prefix)]),
+        );
+    } catch {
+        // An unfinished draft has no services yet; deploying it reports why.
+        return {};
+    }
+}
+
 async function publicResources(db: Database, rows: Resource[]) {
     const latest = rows.length
         ? await db
@@ -295,6 +328,7 @@ async function publicResources(db: Database, rows: Resource[]) {
         spec: row.draftSpec,
         deployedSpec: row.spec,
         variables: variablesOf(row),
+        internalHosts: internalHosts(row),
         git: snapshot(row).expectedSource,
         latestDeployment: deployment.get(row.id) ?? null,
         createdAt: row.createdAt,

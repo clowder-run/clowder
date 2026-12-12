@@ -122,6 +122,14 @@ describe("public API v1 (PostgreSQL)", () => {
 
         const resourceId: string = created.body.id;
 
+        const [row] = await db
+            .select({ slug: resources.slug })
+            .from(resources)
+            .where(eq(resources.id, resourceId));
+
+        // Not deployed yet, so read from the saved spec.
+        expect(created.body.internalHosts).toEqual({ app: `${row!.slug}-app.internal` });
+
         const updated = await request(owner, "PATCH", `/resources/${resourceId}`, {
             name: "web",
             description: "Storefront",
@@ -262,6 +270,37 @@ describe("public API v1 (PostgreSQL)", () => {
         expect(
             (await request(owner, "PATCH", `/resources/${randomUUID()}`, { name: "x" })).status,
         ).toBe(404);
+    });
+
+    it("names a manifests workload by the Service that selects it", async () => {
+        const projectId = randomUUID();
+        const resourceId = randomUUID();
+
+        const draftSpec = [
+            "apiVersion: apps/v1",
+            "kind: Deployment",
+            "metadata: { name: api }",
+            "spec:",
+            "  selector: { matchLabels: { app: api } }",
+            "  template:",
+            "    metadata: { labels: { app: api } }",
+            "    spec: { containers: [{ name: api, image: nginx }] }",
+            "---",
+            "apiVersion: v1",
+            "kind: Service",
+            "metadata: { name: api-svc }",
+            "spec: { selector: { app: api }, ports: [{ port: 80 }] }",
+            "",
+        ].join("\n");
+
+        await db.insert(projects).values({ id: projectId, clusterId, name: "Kube" });
+        await db
+            .insert(resources)
+            .values({ id: resourceId, projectId, name: "api", type: "manifests", draftSpec });
+
+        expect((await request(owner, "GET", `/resources/${resourceId}`)).body).toMatchObject({
+            internalHosts: { api: `api-svc.clowder-${projectId}.svc.cluster.local` },
+        });
     });
 
     it("keeps comments and literal quoting when the same Variables are sent back", async () => {

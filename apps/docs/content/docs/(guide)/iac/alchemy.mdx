@@ -95,6 +95,29 @@ The container props, like Docker's:
 
 Like any Compose file, the generated one is interpolated at deploy: `${NAME}` in a prop reads a Variable, and a literal `$` is written `$$`.
 
+Each service gets a private DNS name with a prefix fixed when the resource is created. `internalHosts` maps each Compose service (or Kubernetes workload) to it, so one resource can reach another:
+
+```ts
+Effect.gen(function* () {
+    const db = yield* Clowder.Resource("db", {
+        projectId: project.projectId,
+        name: "db",
+        image: "postgres:18-alpine",
+        variables: { POSTGRES_PASSWORD: "…" },
+    });
+
+    yield* Clowder.Resource("web", {
+        projectId: project.projectId,
+        name: "web",
+        image: "ghcr.io/acme/web",
+        // An `image` resource's one service is named after its logical id.
+        variables: { DATABASE_HOST: db.internalHosts.db! },
+    });
+});
+```
+
+The value is what `{{ <resourceId>.DB_INTERNAL_HOST }}` resolves to at deploy. Use that reference instead to have the dashboard track the link.
+
 Destroying a resource removes its services from the cluster. Volumes stay.
 
 ### S3Connection
