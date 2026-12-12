@@ -8,10 +8,10 @@
         "url": "git+https://github.com/clowder-run/clowder.git",
         "directory": "packages/alchemy"
     },
-    "type": "module",
     "files": [
         "lib"
     ],
+    "type": "module",
     "exports": {
         ".": {
             "types": "./src/index.ts",
@@ -23,13 +23,13 @@
         }
     },
     "publishConfig": {
-        "access": "public",
         "exports": {
             ".": {
                 "types": "./lib/index.d.mts",
                 "default": "./lib/index.mjs"
             }
-        }
+        },
+        "access": "public"
     },
     "scripts": {
         "build": "tsc -b",

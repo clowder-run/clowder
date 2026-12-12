@@ -1,3 +1,4 @@
+import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
@@ -77,6 +78,13 @@ export const S3ConnectionProvider = () =>
         S3Connection,
         S3Connection.Provider.of({
             stables: ["connectionId"],
+            // The API refuses to change a connection's provider.
+            diff: ({ news, output }) =>
+                Effect.sync(() =>
+                    isResolved(news) && output && news.connection.provider !== output.provider
+                        ? ({ action: "replace" } as const)
+                        : undefined,
+                ),
             reconcile: Effect.fn(function* ({ news, output }) {
                 const observed = output && (yield* get(output.connectionId));
                 const body = { name: news.name, connection: reveal(news.connection) };

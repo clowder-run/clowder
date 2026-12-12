@@ -54,6 +54,8 @@ export interface ResourceAttributes {
 
 type ApiResource = Omit<ResourceAttributes, "resourceId" | "deploymentId"> & {
     id: string;
+    /** What the last successful deployment shipped. */
+    deployedSpec: string | null;
     latestDeployment: { id: string; status: DeploymentStatus } | null;
 };
 
@@ -120,7 +122,8 @@ const body = Effect.fn(function* (props: ResourceProps, service: string) {
                 ? props.spec
                 : composeSpec(service, { ...props, image: props.image }),
         git: props.git,
-        variables: props.variables,
+        // An image resource has no Compose `environment` to keep, so a removed prop clears its Variables.
+        variables: props.image === undefined ? props.variables : (props.variables ?? {}),
     };
 });
 
@@ -208,16 +211,21 @@ export const ResourceProvider = () =>
                 const changed = saved(patched) !== saved(observed);
 
                 const latest = observed.latestDeployment;
+                const inFlight = latest && !settled(latest);
 
                 // One already in flight (a dashboard deploy, a Git push) may ship this very config.
+                if (inFlight) yield* finished(latest.id);
+                const current = (inFlight && (yield* get(observed.id))) || patched;
+
+                // Saved isn't running: the dashboard may have saved this config without deploying it.
+                // shortcut: Variables saved in the dashboard without a deploy aren't caught; compare them once /api/v1 returns the deployed ones.
                 const deployed =
-                    latest && !settled(latest)
-                        ? (yield* finished(latest.id)).status === "ready"
-                        : latest?.status === "ready";
+                    current.latestDeployment?.status === "ready" &&
+                    current.spec === current.deployedSpec;
 
                 if (changed || !deployed) return yield* deploy(observed.id);
 
-                return attributes(observed);
+                return attributes(current);
             }),
             // Removes the resource's services from its cluster, then the resource. Volumes stay.
             delete: Effect.fn(function* ({ output }) {

@@ -7,7 +7,7 @@ import { ClowderCredentials } from "@clowder-run/alchemy/Client";
 import { composeSpec } from "@clowder-run/alchemy/Container";
 import { clusters, deployments, projects, resources } from "@clowder/db/schema/index";
 import * as runtime from "@clowder/workflows/runtime";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -47,6 +47,11 @@ async function finish(deploymentId: string, status: "ready" | "failed") {
             error: status === "failed" ? "image not found" : null,
         })
         .where(eq(deployments.id, deploymentId));
+
+    if (status === "ready")
+        await api.db.execute(
+            sql`UPDATE resources SET spec = d.spec FROM deployments d WHERE d.id = ${deploymentId} AND resources.id = d.resource_id`,
+        );
 }
 
 beforeAll(async () => {
@@ -500,7 +505,7 @@ test.provider(
     { timeout: 60_000 },
 );
 
-const container = (memory: string) =>
+const container = (memory: string, variables?: Record<string, string>) =>
     Effect.gen(function* () {
         const project = yield* Clowder.Project("app", { name: "App", clusterId });
 
@@ -514,7 +519,7 @@ const container = (memory: string) =>
             ],
             healthcheck: { cmd: "pg_isready", retries: 5 },
             memory,
-            variables: { POSTGRES_PASSWORD: "secret" },
+            variables,
         });
     });
 
@@ -522,7 +527,7 @@ test.provider(
     "an image resource gets its Compose file written for it, and redeploys only when it changes",
     (stack) =>
         Effect.gen(function* () {
-            const db = yield* stack.deploy(container("512m"));
+            const db = yield* stack.deploy(container("512m", { POSTGRES_PASSWORD: "secret" }));
 
             expect(db.spec).toBe(
                 [
@@ -541,11 +546,13 @@ test.provider(
             );
             expect(db.variables).toEqual({ POSTGRES_PASSWORD: "secret" });
 
-            yield* stack.deploy(container("512m"));
+            yield* stack.deploy(container("512m", { POSTGRES_PASSWORD: "secret" }));
             expect(yield* deploymentsOf(db.resourceId)).toHaveLength(1);
 
+            // Leaving `variables` out clears them, since the container has no other environment.
             const resized = yield* stack.deploy(container("1g"));
             expect(resized.spec).toContain("mem_limit: 1g");
+            expect(resized.variables).toEqual({});
             expect(yield* deploymentsOf(db.resourceId)).toHaveLength(2);
 
             yield* stack.destroy();
@@ -564,3 +571,23 @@ plainTest("named volumes are declared at the top level", () => {
         "services:\n  db:\n    image: postgres\n    volumes:\n      - data:/data:ro\nvolumes:\n  data: {}\n",
     );
 });
+
+test.provider(
+    "a config saved in the dashboard but never deployed is deployed by an apply that sets it",
+    (stack) =>
+        Effect.gen(function* () {
+            const created = yield* stack.deploy(app());
+            const { resourceId } = created.web;
+            const edited = "services:\n  web:\n    image: caddy\n";
+
+            yield* Effect.promise(() =>
+                dashboard("PATCH", `/resources/${resourceId}`, { spec: edited }),
+            );
+
+            yield* stack.deploy(app({ spec: edited }));
+            expect(yield* deploymentsOf(resourceId)).toHaveLength(2);
+
+            yield* stack.destroy();
+        }),
+    { timeout: 60_000 },
+);

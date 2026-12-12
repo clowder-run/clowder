@@ -102,6 +102,12 @@ const remove = Effect.fn(function* (bucketId: string) {
         });
 });
 
+const setQuota = Effect.fn(function* (bucket: ApiBucket, quota: number | null) {
+    if (bucket.quota === quota) return bucket;
+
+    return yield* request<ApiBucket>("PATCH", `/buckets/${bucket.id}`, { quota });
+});
+
 const create = Effect.fn(function* (props: BucketProps) {
     const { id } = yield* request<ApiBucket>("POST", `/projects/${props.projectId}/buckets`, {
         connectionId: props.connectionId,
@@ -113,7 +119,10 @@ const create = Effect.fn(function* (props: BucketProps) {
     // Alchemy keeps no state for a create that fails, so a bucket that fails to provision is
     // removed rather than left behind for the retry to trip over.
     // shortcut: when it failed on the connection's credentials, deleting fails on them too, so it stays `failed` and blocks deleting the connection; delete it in the dashboard, and retry here once /api/v1 can.
-    return yield* waitUntilReady(id).pipe(Effect.onError(() => remove(id).pipe(Effect.ignore)));
+    return yield* waitUntilReady(id).pipe(
+        Effect.flatMap((bucket) => setQuota(bucket, props.quota ?? null)),
+        Effect.onError(() => remove(id).pipe(Effect.ignore)),
+    );
 });
 
 export const BucketProvider = () =>
@@ -137,14 +146,10 @@ export const BucketProvider = () =>
             reconcile: Effect.fn(function* ({ news, output }) {
                 const observed = output && (yield* get(output.bucketId));
 
-                const bucket = observed ? yield* waitUntilReady(observed.id) : yield* create(news);
-
-                const quota = news.quota ?? null;
-
-                if (bucket.quota === quota) return attributes(bucket);
+                if (!observed) return attributes(yield* create(news));
 
                 return attributes(
-                    yield* request<ApiBucket>("PATCH", `/buckets/${bucket.id}`, { quota }),
+                    yield* setQuota(yield* waitUntilReady(observed.id), news.quota ?? null),
                 );
             }),
             delete: ({ output }) => remove(output.bucketId),

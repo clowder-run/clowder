@@ -117,7 +117,7 @@ A connection can't be destroyed while it still has buckets.
 | `description`  | Optional. Set only when it's created.                             |
 | `quota`        | Optional size limit in bytes.                                     |
 
-An apply waits until the bucket is ready. Replacing or destroying a bucket deletes it at its provider.
+An apply waits until the bucket is ready. Replacing or destroying a bucket deletes it at its provider if it's empty; a bucket with objects stays there, with its objects.
 
 ## Drift
 
