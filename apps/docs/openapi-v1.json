@@ -722,6 +722,15 @@
                                                     "type": "string"
                                                 }
                                             },
+                                            "builtins": {
+                                                "type": "object",
+                                                "propertyNames": {
+                                                    "type": "string"
+                                                },
+                                                "additionalProperties": {
+                                                    "type": "string"
+                                                }
+                                            },
                                             "git": {
                                                 "anyOf": [
                                                     {
@@ -807,6 +816,7 @@
                                             "spec",
                                             "deployedSpec",
                                             "variables",
+                                            "builtins",
                                             "git",
                                             "latestDeployment",
                                             "createdAt",
@@ -976,6 +986,15 @@
                                                 "type": "string"
                                             }
                                         },
+                                        "builtins": {
+                                            "type": "object",
+                                            "propertyNames": {
+                                                "type": "string"
+                                            },
+                                            "additionalProperties": {
+                                                "type": "string"
+                                            }
+                                        },
                                         "git": {
                                             "anyOf": [
                                                 {
@@ -1061,6 +1080,7 @@
                                         "spec",
                                         "deployedSpec",
                                         "variables",
+                                        "builtins",
                                         "git",
                                         "latestDeployment",
                                         "createdAt",
@@ -1156,6 +1176,15 @@
                                                 "type": "string"
                                             }
                                         },
+                                        "builtins": {
+                                            "type": "object",
+                                            "propertyNames": {
+                                                "type": "string"
+                                            },
+                                            "additionalProperties": {
+                                                "type": "string"
+                                            }
+                                        },
                                         "git": {
                                             "anyOf": [
                                                 {
@@ -1241,6 +1270,7 @@
                                         "spec",
                                         "deployedSpec",
                                         "variables",
+                                        "builtins",
                                         "git",
                                         "latestDeployment",
                                         "createdAt",
@@ -1412,6 +1442,15 @@
                                                 "type": "string"
                                             }
                                         },
+                                        "builtins": {
+                                            "type": "object",
+                                            "propertyNames": {
+                                                "type": "string"
+                                            },
+                                            "additionalProperties": {
+                                                "type": "string"
+                                            }
+                                        },
                                         "git": {
                                             "anyOf": [
                                                 {
@@ -1497,6 +1536,7 @@
                                         "spec",
                                         "deployedSpec",
                                         "variables",
+                                        "builtins",
                                         "git",
                                         "latestDeployment",
                                         "createdAt",

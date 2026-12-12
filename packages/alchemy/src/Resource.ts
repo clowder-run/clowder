@@ -48,6 +48,13 @@ export interface ResourceAttributes {
     spec: string | null;
     git: (GitSource & { revision: string }) | null;
     variables: Record<string, string>;
+    /**
+     * The variables Clowder adds, as the dashboard lists them: `<SERVICE>_INTERNAL_HOST`,
+     * `<SERVICE>_SERVICE_NAME`, `<SERVICE>_PUBLIC_DOMAIN`, `CLOWDER_DOMAIN`, ... `<SERVICE>` is the
+     * service key uppercased with `_` for anything else; an `image` resource's one service is its
+     * logical id. Read-only, and empty for manifests.
+     */
+    builtins: Record<string, string>;
     /** The deployment that shipped the current configuration. */
     deploymentId: string | null;
 }
@@ -71,6 +78,19 @@ type ApiDeployment = { id: string; status: DeploymentStatus; error: string | nul
  *     name: "web",
  *     image: "nginx",
  *     ports: [{ internal: 80, hostname: "shop.example.com" }],
+ * });
+ * ```
+ *
+ * Services reach each other by the hosts in `builtins`:
+ *
+ * ```typescript
+ * const db = yield* Clowder.Resource("db", { projectId, name: "db", image: "postgres:18" });
+ *
+ * yield* Clowder.Resource("app", {
+ *     projectId,
+ *     name: "app",
+ *     image: "ghcr.io/acme/app",
+ *     variables: { DATABASE_HOST: db.builtins.DB_INTERNAL_HOST! },
  * });
  * ```
  */

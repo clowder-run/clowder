@@ -560,6 +560,50 @@ test.provider(
     { timeout: 60_000 },
 );
 
+test.provider(
+    "a resource reaches another by its internal host",
+    (stack) =>
+        Effect.gen(function* () {
+            const linked = Effect.gen(function* () {
+                const project = yield* Clowder.Project("app", { name: "App", clusterId });
+
+                const db = yield* Clowder.Resource("db", {
+                    projectId: project.projectId,
+                    name: "db",
+                    image: "postgres:18-alpine",
+                });
+
+                const web = yield* Clowder.Resource("web", {
+                    projectId: project.projectId,
+                    name: "web",
+                    image: "nginx",
+                    variables: { DATABASE_HOST: db.builtins.DB_INTERNAL_HOST! },
+                });
+
+                return { db, web };
+            });
+
+            const { db, web } = yield* stack.deploy(linked);
+            const { slug } = (yield* resourceRow(db.resourceId))!;
+
+            // What `{{ <db id>.DB_INTERNAL_HOST }}` resolves to: the prefixed service name.
+            // No CLOWDER_DOMAIN: the stub sidecar doesn't answer.
+            expect(db.builtins).toEqual({
+                CLOWDER_PREFIX: slug,
+                CLOWDER_PROJECT_NAME: "App",
+                CLOWDER_PROJECT_ID: db.projectId,
+                CLOWDER_RESOURCE_NAME: "db",
+                CLOWDER_RESOURCE_ID: db.resourceId,
+                DB_SERVICE_NAME: `${slug}-db`,
+                DB_INTERNAL_HOST: `${slug}-db.internal`,
+            });
+            expect(web.variables).toEqual({ DATABASE_HOST: `${slug}-db.internal` });
+
+            yield* stack.destroy();
+        }),
+    { timeout: 60_000 },
+);
+
 // Not deployed above: removing a resource with volumes asks the stub sidecar which to keep.
 plainTest("named volumes are declared at the top level", () => {
     expect(

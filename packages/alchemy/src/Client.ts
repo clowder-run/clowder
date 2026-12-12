@@ -25,7 +25,10 @@ export const fromAuthProvider = () =>
     );
 
 /** The only error that means "gone": anything else, a 403 included, must fail the operation. */
-export class ClowderNotFound extends Data.TaggedError("ClowderNotFound")<{ path: string }> {}
+export class ClowderNotFound extends Data.TaggedError("ClowderNotFound")<{
+    path: string;
+    message: string;
+}> {}
 
 export class ClowderApiError extends Data.TaggedError("ClowderApiError")<{
     status: number;
@@ -42,9 +45,11 @@ export const request = <T>(method: string, path: string, body?: RequestBody) =>
     Effect.gen(function* () {
         const { url, apiKey } = yield* yield* ClowderCredentials;
 
+        const target = new URL(`api/v1${path}`, url.endsWith("/") ? url : `${url}/`);
+
         const response = yield* Effect.tryPromise({
             try: () =>
-                fetch(new URL(`api/v1${path}`, url.endsWith("/") ? url : `${url}/`), {
+                fetch(target, {
                     method,
                     headers: {
                         "x-api-key": Redacted.value(apiKey),
@@ -55,7 +60,12 @@ export const request = <T>(method: string, path: string, body?: RequestBody) =>
             catch: (cause) => new ClowderApiError({ status: 0, message: String(cause) }),
         });
 
-        if (response.status === 404) return yield* new ClowderNotFound({ path });
+        if (response.status === 404)
+            return yield* new ClowderNotFound({
+                path,
+                // A Clowder older than /api/v1 answers every path like this, creates included.
+                message: `${method} ${target}: 404. If every request fails like this, check the Clowder URL and that it serves /api/v1.`,
+            });
 
         const text = yield* Effect.promise(() => response.text());
 

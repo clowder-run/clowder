@@ -95,6 +95,29 @@ The container props, like Docker's:
 
 Like any Compose file, the generated one is interpolated at deploy: `${NAME}` in a prop reads a Variable, and a literal `$` is written `$$`.
 
+`builtins` holds the variables Clowder adds to a Compose resource, as its Variables tab lists them: `<SERVICE>_INTERNAL_HOST`, `<SERVICE>_SERVICE_NAME`, `<SERVICE>_PUBLIC_DOMAIN` (for a port with a `hostname`), `CLOWDER_DOMAIN` and the `CLOWDER_*` ids. `<SERVICE>` is the service key uppercased, with `_` for anything else. Pass one to another resource to connect them:
+
+```ts
+Effect.gen(function* () {
+    const db = yield* Clowder.Resource("db", {
+        projectId: project.projectId,
+        name: "db",
+        image: "postgres:18-alpine",
+        variables: { POSTGRES_PASSWORD: "…" },
+    });
+
+    yield* Clowder.Resource("web", {
+        projectId: project.projectId,
+        name: "web",
+        image: "ghcr.io/acme/web",
+        // An `image` resource's one service is named after its logical id.
+        variables: { DATABASE_HOST: db.builtins.DB_INTERNAL_HOST! },
+    });
+});
+```
+
+The value is what `{{ <resourceId>.DB_INTERNAL_HOST }}` resolves to at deploy. Use that reference instead to have the dashboard track the link. `CLOWDER_DOMAIN` is left out of a read while the cluster's sidecar doesn't answer.
+
 Destroying a resource removes its services from the cluster. Volumes stay.
 
 ### S3Connection

@@ -122,6 +122,19 @@ describe("public API v1 (PostgreSQL)", () => {
 
         const resourceId: string = created.body.id;
 
+        const [row] = await db
+            .select({ slug: resources.slug })
+            .from(resources)
+            .where(eq(resources.id, resourceId));
+
+        // Not deployed yet, so read from the saved spec.
+        expect(created.body.builtins).toMatchObject({
+            CLOWDER_PROJECT_NAME: "Shop",
+            CLOWDER_RESOURCE_NAME: "api",
+            APP_INTERNAL_HOST: `${row!.slug}-app.internal`,
+        });
+        expect(created.body.builtins).not.toHaveProperty("CLOWDER_DOMAIN");
+
         const updated = await request(owner, "PATCH", `/resources/${resourceId}`, {
             name: "web",
             description: "Storefront",
@@ -262,6 +275,37 @@ describe("public API v1 (PostgreSQL)", () => {
         expect(
             (await request(owner, "PATCH", `/resources/${randomUUID()}`, { name: "x" })).status,
         ).toBe(404);
+    });
+
+    it("has no built-ins for manifests, whose Compose variables don't apply", async () => {
+        const projectId = randomUUID();
+        const resourceId = randomUUID();
+
+        const draftSpec = [
+            "apiVersion: apps/v1",
+            "kind: Deployment",
+            "metadata: { name: api }",
+            "spec:",
+            "  selector: { matchLabels: { app: api } }",
+            "  template:",
+            "    metadata: { labels: { app: api } }",
+            "    spec: { containers: [{ name: api, image: nginx }] }",
+            "---",
+            "apiVersion: v1",
+            "kind: Service",
+            "metadata: { name: api-svc }",
+            "spec: { selector: { app: api }, ports: [{ port: 80 }] }",
+            "",
+        ].join("\n");
+
+        await db.insert(projects).values({ id: projectId, clusterId, name: "Kube" });
+        await db
+            .insert(resources)
+            .values({ id: resourceId, projectId, name: "api", type: "manifests", draftSpec });
+
+        expect((await request(owner, "GET", `/resources/${resourceId}`)).body).toMatchObject({
+            builtins: {},
+        });
     });
 
     it("keeps comments and literal quoting when the same Variables are sent back", async () => {
