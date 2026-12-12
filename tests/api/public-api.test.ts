@@ -19,7 +19,7 @@ import { publicRouter } from "../../packages/api/src/public-api";
 import { dropTestDatabase } from "../database";
 import { insertUserWithOrganization } from "../users";
 
-type RequestBody = Record<string, string | Record<string, string>>;
+type RequestBody = Record<string, string | null | Record<string, string>>;
 
 describe("public API v1 (PostgreSQL)", () => {
     const databaseName = `clowder_public_api_${randomUUID().replaceAll("-", "")}`;
