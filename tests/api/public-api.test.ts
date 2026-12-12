@@ -361,6 +361,52 @@ describe("public API v1 (PostgreSQL)", () => {
         });
     });
 
+    it("detaching Git with the same spec still moves its environment into Variables", async () => {
+        const projectId = randomUUID();
+        const resourceId = randomUUID();
+        const connectionId = randomUUID();
+        const spec = "services:\n  app:\n    image: nginx\n    environment:\n      FOO: old\n";
+
+        await db.insert(projects).values({ id: projectId, clusterId, name: "Detach" });
+        await db.insert(gitConnections).values({
+            id: connectionId,
+            organizationId: owner.apiKey!.organizationId,
+            name: "Detach forge",
+            provider: "generic",
+            serverUrl: "https://git.example.test",
+        });
+        await db.insert(resources).values({
+            id: resourceId,
+            projectId,
+            name: "detached",
+            draftSpec: spec,
+            gitConnectionId: connectionId,
+            gitSource: {
+                repositoryUrl: "https://git.example.test/shop.git",
+                branch: "main",
+                path: "compose.yaml",
+                revision: "a".repeat(40),
+                message: "Initial",
+                blob: "b".repeat(40),
+                tree: "c".repeat(40),
+                autoDeploy: false,
+                watchPath: ".",
+            },
+        });
+
+        const patched = await request(owner, "PATCH", `/resources/${resourceId}`, {
+            git: null,
+            spec,
+            variables: { FOO: "new" },
+        });
+
+        expect(patched).toMatchObject({
+            status: 200,
+            body: { git: null, variables: { FOO: "new" } },
+        });
+        expect(patched.body.spec).not.toContain("old");
+    });
+
     // Providers are generated from this. Regenerate with `pnpm exec vp test run tests/api/public-api.test.ts -u`
     // and review the diff: a removed or renamed field breaks every Terraform and Alchemy user.
     it("matches the committed v1 contract", async () => {
