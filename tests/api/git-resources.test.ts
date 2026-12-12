@@ -2642,6 +2642,8 @@ describe("Git connections/resources (PostgreSQL)", () => {
                         source: "git",
                         trigger: "manual",
                         commit: { sha: nextRevision, message: "Deploy" },
+                        // Pinned to the deployed commit, for a build after interpolation.
+                        git: expect.objectContaining({ revision: nextRevision }),
                     },
                 }),
             ]);
@@ -2677,6 +2679,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
                         source: "git",
                         trigger: "manual",
                         commit: { sha: revision, message: "Update Compose" },
+                        git: expect.objectContaining({ revision }),
                     },
                 }),
             ]);
@@ -2913,6 +2916,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
                         source: "git",
                         trigger: "poll",
                         commit: { sha: nextRevision, message: "Update Compose" },
+                        git: expect.objectContaining({ revision: nextRevision }),
                     },
                 }),
             ]);

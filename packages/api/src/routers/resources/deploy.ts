@@ -189,13 +189,14 @@ export const resourceDeployRouter = {
                     .set({ gitSource: { ...source, ...pushed }, draftConfigFiles: null })
                     .where(eq(resources.id, resource.id));
 
-                // The deployment ships the commit just pushed, not the one the draft started from.
+                // The deployment ships the commit just pushed, not the one the draft started from,
+                // and so does its Git snapshot, when it has one.
                 await tx
                     .update(deployments)
                     .set({
-                        metadata: sql`${deployments.metadata} || ${JSON.stringify({
+                        metadata: sql`jsonb_set(${deployments.metadata} || ${JSON.stringify({
                             commit: { sha: pushed.revision, message: pushed.message },
-                        })}::jsonb`,
+                        })}::jsonb, '{git,revision}', ${JSON.stringify(pushed.revision)}::jsonb, false)`,
                     })
                     .where(eq(deployments.id, deploymentId));
 
