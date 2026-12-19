@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import { ClowderAuth } from "./AuthProvider";
 import { Bucket, BucketProvider } from "./Bucket";
 import { fromAuthProvider } from "./Client";
+import { Environment, EnvironmentProvider } from "./Environment";
 import { Project, ProjectProvider } from "./Project";
 import { ClowderResource, ResourceProvider } from "./Resource";
 import { S3Connection, S3ConnectionProvider } from "./S3Connection";
@@ -18,11 +19,12 @@ export class Providers extends Provider.ProviderCollection<Providers>()("Clowder
 export const providers = () =>
     Layer.effect(
         Providers,
-        Provider.collection([Project, ClowderResource, S3Connection, Bucket]),
+        Provider.collection([Project, Environment, ClowderResource, S3Connection, Bucket]),
     ).pipe(
         Layer.provide(
             Layer.mergeAll(
                 ProjectProvider(),
+                EnvironmentProvider(),
                 ResourceProvider(),
                 S3ConnectionProvider(),
                 BucketProvider(),

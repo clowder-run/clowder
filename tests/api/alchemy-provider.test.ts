@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Vitest";
 import * as Clowder from "@clowder-run/alchemy";
 import * as Drift from "alchemy/Drift";
 import * as ClowderSdk from "@distilled.cloud/clowder";
+import { environmentOf } from "@clowder-run/alchemy/Client";
 import { composeSpec } from "@clowder-run/alchemy/Container";
 import { clusters, deployments, projects, resources } from "@clowder/db/schema/index";
 import * as runtime from "@clowder/workflows/runtime";
@@ -310,6 +311,115 @@ test.provider(
     { timeout: 60_000 },
 );
 
+/** For calling a provider's `list` and `read` outside a stack. */
+const credentials = () =>
+    Layer.mergeAll(
+        FetchHttpClient.layer,
+        ClowderSdk.credentials({
+            url: process.env.CLOWDER_URL!,
+            apiKey: Redacted.make(apiKey),
+        }),
+    );
+
+type StagedOptions = { name?: string; webIn?: "production" | "staging" };
+
+const staged = ({ name = "staging", webIn = "staging" }: StagedOptions = {}) =>
+    Effect.gen(function* () {
+        const project = yield* Clowder.Project("app", { name: "App", clusterId });
+        const { projectId } = project;
+        const staging = yield* Clowder.Environment("staging", { projectId, name });
+
+        const web = yield* Clowder.Resource("web", {
+            projectId,
+            environmentId: webIn === "staging" ? staging.environmentId : undefined,
+            name: "web",
+            spec,
+        });
+
+        return { project, staging, web };
+    });
+
+const environmentNames = (projectId: string) =>
+    Effect.promise(async () => {
+        const list: { name: string }[] = await dashboard(
+            "GET",
+            `/projects/${projectId}/environments`,
+        );
+
+        return list.map(({ name }) => name);
+    });
+
+test.provider(
+    "a resource goes to production unless it names an environment, and moving it replaces it",
+    (stack) =>
+        Effect.gen(function* () {
+            const created = yield* stack.deploy(staged({ webIn: "production" }));
+            const { projectId } = created.project;
+            const { environmentId } = created.staging;
+
+            // Production's id is the project's.
+            expect(created.web.environmentId).toBe(projectId);
+            expect((yield* resourceRow(created.web.resourceId))?.environmentId).toBe(projectId);
+
+            const moved = yield* stack.deploy(staged());
+
+            expect(moved.web.environmentId).toBe(environmentId);
+            expect(moved.web.resourceId).not.toBe(created.web.resourceId);
+            expect(yield* resourceRow(created.web.resourceId)).toBeUndefined();
+            expect((yield* resourceRow(moved.web.resourceId))?.environmentId).toBe(environmentId);
+
+            // Renamed in place, so what runs in it stays.
+            const renamed = yield* stack.deploy(staged({ name: "qa" }));
+
+            expect(renamed.staging).toEqual({ environmentId, projectId, name: "qa" });
+            expect(renamed.web.resourceId).toBe(moved.web.resourceId);
+            expect(yield* environmentNames(projectId)).toEqual(["production", "qa"]);
+
+            const listed = yield* Clowder.Environment.Provider.pipe(
+                Effect.flatMap((provider) => provider.list()),
+                Effect.provide(Clowder.EnvironmentProvider()),
+                Effect.provide(credentials()),
+            );
+
+            // Not production, which can't be deleted.
+            expect(listed).toEqual([renamed.staging]);
+
+            yield* stack.destroy();
+
+            expect(yield* projectRow(projectId)).toBeUndefined();
+        }),
+    { timeout: 60_000 },
+);
+
+test.provider(
+    "an environment deleted in the dashboard is created again with its resource",
+    (stack) =>
+        Effect.gen(function* () {
+            const created = yield* stack.deploy(staged());
+
+            yield* Effect.promise(() =>
+                dashboard("DELETE", `/environments/${created.staging.environmentId}`),
+            );
+
+            expect(yield* resourceRow(created.web.resourceId)).toBeUndefined();
+            expect(actions(yield* drift(stack, "detect"))).toEqual({
+                app: "unchanged",
+                staging: "missing",
+                web: "missing",
+            });
+
+            yield* drift(stack, "repair").pipe(Effect.ignore);
+
+            const recreated = yield* stack.deploy(staged());
+
+            expect(recreated.staging.environmentId).not.toBe(created.staging.environmentId);
+            expect(recreated.web.environmentId).toBe(recreated.staging.environmentId);
+
+            yield* stack.destroy();
+        }),
+    { timeout: 60_000 },
+);
+
 test.provider(
     "a Compose environment moved into Variables is no change on the next apply",
     (stack) =>
@@ -467,14 +577,6 @@ test.provider(
         Effect.gen(function* () {
             const created = yield* stack.deploy(app());
 
-            const credentials = Layer.mergeAll(
-                FetchHttpClient.layer,
-                ClowderSdk.credentials({
-                    url: process.env.CLOWDER_URL!,
-                    apiKey: Redacted.make(apiKey),
-                }),
-            );
-
             const listed = yield* Effect.gen(function* () {
                 const projectProvider = yield* Clowder.Project.Provider;
                 const resourceProvider = yield* Clowder.Resource.Provider;
@@ -495,7 +597,7 @@ test.provider(
                 Effect.provide(
                     Layer.mergeAll(Clowder.ProjectProvider(), Clowder.ResourceProvider()),
                 ),
-                Effect.provide(credentials),
+                Effect.provide(credentials()),
             );
 
             expect(listed.projects).toEqual(
@@ -607,6 +709,12 @@ test.provider(
         }),
     { timeout: 60_000 },
 );
+
+// Else upgrading the provider would replace everything deployed before environments.
+plainTest("state saved without an environment means production", () => {
+    expect(environmentOf({ projectId: "project" })).toBe("project");
+    expect(environmentOf({ projectId: "project", environmentId: "staging" })).toBe("staging");
+});
 
 // Not deployed above: removing a resource with volumes asks the stub sidecar which to keep.
 plainTest("named volumes are declared at the top level", () => {

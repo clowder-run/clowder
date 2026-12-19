@@ -138,7 +138,7 @@ memory: "512m",
 ## What a change does
 
 - Any change to the props saves the new Compose file or Variables and deploys it. An unchanged prop set deploys nothing.
-- A different `projectId` replaces the resource.
+- A different `projectId` or `environmentId` replaces the resource.
 - A resource whose first deployment fails is deleted again, so the next deploy starts fresh.
 - Destroying it removes its services from the cluster. Volumes stay until the project is destroyed.
 
@@ -151,7 +151,7 @@ The container props only apply with `image`. Set exactly one of `image`, `spec` 
 - `spec`: the generated Compose file.
 - `variables`: every Variable, as saved.
 - `builtins`: the variables Clowder adds, as [Reach another resource](#reach-another-resource) describes.
-- `name`, `description`, `projectId`, `type`.
+- `name`, `description`, `projectId`, `environmentId`, `type`.
 
 ## Next
 

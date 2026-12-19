@@ -1210,6 +1210,637 @@
                 }
             }
         },
+        "/projects/{projectId}/environments": {
+            "get": {
+                "operationId": "environments.list",
+                "summary": "List environments",
+                "tags": [
+                    "Environments"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "projectId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "id": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                            },
+                                            "projectId": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                            },
+                                            "name": {
+                                                "type": "string"
+                                            }
+                                        },
+                                        "required": [
+                                            "id",
+                                            "projectId",
+                                            "name"
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "The request is invalid.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/BadRequest"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Send a valid API key in the x-api-key header.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/NotFound"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "environments.create",
+                "summary": "Create an empty environment",
+                "tags": [
+                    "Environments"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "projectId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 50,
+                                        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                                    }
+                                },
+                                "required": [
+                                    "name"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "projectId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "projectId",
+                                        "name"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "The request is invalid.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/BadRequest"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Send a valid API key in the x-api-key header.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/NotFound"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The request conflicts with the current state.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Conflict"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/environments/{environmentId}": {
+            "get": {
+                "operationId": "environments.get",
+                "summary": "Get an environment",
+                "tags": [
+                    "Environments"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "environmentId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "projectId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "projectId",
+                                        "name"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "The request is invalid.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/BadRequest"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Send a valid API key in the x-api-key header.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/NotFound"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "operationId": "environments.update",
+                "summary": "Rename an environment",
+                "tags": [
+                    "Environments"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "environmentId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 50,
+                                        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                                    }
+                                },
+                                "required": [
+                                    "name"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "projectId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "projectId",
+                                        "name"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "The request is invalid.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/BadRequest"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Send a valid API key in the x-api-key header.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/NotFound"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The request conflicts with the current state.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Conflict"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "operationId": "environments.delete",
+                "summary": "Delete an environment",
+                "description": "Removes its resources from the cluster, then the volumes they left behind, with their data. Production can't be deleted; delete the project instead.",
+                "tags": [
+                    "Environments"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "required": true,
+                        "name": "environmentId",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {}
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        }
+                                    },
+                                    "required": [
+                                        "id"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "The request is invalid.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/BadRequest"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Send a valid API key in the x-api-key header.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/NotFound"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The request conflicts with the current state.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Conflict"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "412": {
+                        "description": "The cluster isn't ready for this.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/PreconditionFailed"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "The cluster, Git host or S3 provider didn't answer.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/BadGateway"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/projects/{projectId}/resources": {
             "get": {
                 "operationId": "resources.list",
@@ -3916,6 +4547,10 @@
                             "schema": {
                                 "type": "object",
                                 "properties": {
+                                    "environmentId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
                                     "connectionId": {
                                         "type": "string",
                                         "format": "uuid"
@@ -3963,6 +4598,10 @@
                                             "format": "uuid"
                                         },
                                         "projectId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
+                                        "environmentId": {
                                             "type": "string",
                                             "format": "uuid"
                                         },
@@ -4028,6 +4667,7 @@
                                     "required": [
                                         "id",
                                         "projectId",
+                                        "environmentId",
                                         "name",
                                         "description",
                                         "connectionId",
@@ -4148,6 +4788,10 @@
                                             "type": "string",
                                             "format": "uuid"
                                         },
+                                        "environmentId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
                                         "name": {
                                             "type": "string"
                                         },
@@ -4210,6 +4854,7 @@
                                     "required": [
                                         "id",
                                         "projectId",
+                                        "environmentId",
                                         "name",
                                         "description",
                                         "connectionId",
@@ -4338,6 +4983,10 @@
                                             "type": "string",
                                             "format": "uuid"
                                         },
+                                        "environmentId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                        },
                                         "name": {
                                             "type": "string"
                                         },
@@ -4400,6 +5049,7 @@
                                     "required": [
                                         "id",
                                         "projectId",
+                                        "environmentId",
                                         "name",
                                         "description",
                                         "connectionId",

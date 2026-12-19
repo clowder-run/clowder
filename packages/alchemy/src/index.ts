@@ -4,6 +4,8 @@ export type { ContainerProps, Healthcheck, Port, Volume } from "./Container";
 
 export { ClowderApiError } from "./Client";
 
+export * from "./Environment";
+
 export * from "./Project";
 
 export * from "./Providers";

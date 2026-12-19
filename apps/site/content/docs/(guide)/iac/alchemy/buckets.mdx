@@ -81,7 +81,7 @@ S3 connections:
 Buckets:
 
 - `quota` changes in place.
-- A different `projectId`, `connectionId` or `bucket` replaces the bucket.
+- A different `projectId`, `environmentId`, `connectionId` or `bucket` replaces the bucket.
 - `name` and `description` are only set when the bucket is created.
 - A bucket that fails to provision is deleted again, and the deploy fails.
 - Replacing or destroying a bucket deletes it at its provider if it's empty. A bucket with objects stays there, with its objects.
@@ -97,7 +97,7 @@ Buckets:
 
 - `bucketId`: the bucket's id.
 - `bucket`, `endpoint`, `region`, `forcePathStyle`: where to reach it.
-- `quota`, `projectId`, `connectionId`.
+- `quota`, `projectId`, `environmentId`, `connectionId`.
 
 ## Next
 

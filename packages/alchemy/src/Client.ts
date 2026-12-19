@@ -41,6 +41,14 @@ export class ClowderApiError extends Data.TaggedError("ClowderApiError")<{
 export const orUndefined = <A, E, R>(self: Effect.Effect<A, E | { _tag: "NotFound" }, R>) =>
     self.pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
+/**
+ * The environment something belongs to: production, whose id is the project's, unless it says.
+ * Optional because state saved before environments lacks it, and so do the SDK's types, though
+ * the SDK passes the field through both ways.
+ */
+export const environmentOf = (owner: { projectId: string; environmentId?: string }) =>
+    owner.environmentId ?? owner.projectId;
+
 /** Plain strings for Alchemy's attributes: the SDK hands secret maps back `Redacted`. */
 export const revealed = (
     values: Readonly<Record<string, string | Redacted.Redacted<string> | undefined>>,

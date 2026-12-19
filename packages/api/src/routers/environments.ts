@@ -37,7 +37,7 @@ type Resource = typeof resources.$inferSelect;
 
 const uuid = v.pipe(v.string(), v.uuid());
 
-const environmentName = v.pipe(
+export const environmentName = v.pipe(
     v.string(),
     v.trim(),
     v.minLength(1),

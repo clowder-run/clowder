@@ -4,7 +4,7 @@ import { Resource } from "alchemy/Resource";
 import * as Clowder from "@distilled.cloud/clowder";
 import * as Effect from "effect/Effect";
 import type { Providers } from "./Providers";
-import { ClowderApiError, orUndefined, revealed, waitUntil } from "./Client";
+import { ClowderApiError, environmentOf, orUndefined, revealed, waitUntil } from "./Client";
 import { composeSpec, containerKeys, type ContainerProps } from "./Container";
 
 export type GitSource = {
@@ -23,6 +23,8 @@ export type GitSource = {
 export interface ResourceProps extends Partial<ContainerProps> {
     /** The project's id. Changing it replaces the resource. */
     projectId: string;
+    /** An environment of the project; production when left out. Changing it replaces the resource. */
+    environmentId?: string;
     name: string;
     description?: string;
     /** A Compose file, or manifests on a Kubernetes cluster. */
@@ -42,6 +44,8 @@ type DeploymentStatus = Clowder.GetDeploymentResponseStatus;
 export interface ResourceAttributes {
     resourceId: string;
     projectId: string;
+    /** Production's is the project's id. */
+    environmentId: string;
     type: "compose" | "database" | "manifests";
     name: string;
     description: string | null;
@@ -66,6 +70,7 @@ export interface ResourceAttributes {
  */
 const plain = (resource: Clowder.GetResourceResponse) => ({
     ...resource,
+    environmentId: environmentOf(resource),
     variables: revealed(resource.variables),
     builtins: revealed(resource.builtins),
 });
@@ -195,12 +200,16 @@ export const ResourceProvider = () =>
         ClowderResource,
         ClowderResource.Provider.of({
             // Not `type`: a deploy turns a Compose file with `x-clowder.engine` into a database.
-            stables: ["resourceId", "projectId"],
+            stables: ["resourceId", "projectId", "environmentId"],
             diff: ({ news, output }) =>
                 Effect.sync(() => {
                     if (!isResolved(news)) return undefined;
 
-                    if (output && news.projectId !== output.projectId)
+                    if (
+                        output &&
+                        (news.projectId !== output.projectId ||
+                            environmentOf(news) !== environmentOf(output))
+                    )
                         return { action: "replace" } as const;
 
                     return undefined;
@@ -210,10 +219,13 @@ export const ResourceProvider = () =>
                 const observed = output && (yield* get(output.resourceId));
 
                 if (!observed) {
-                    const created = yield* Clowder.createResource({
+                    const request = {
                         projectId: news.projectId,
+                        environmentId: news.environmentId,
                         ...fields,
-                    });
+                    };
+
+                    const created = yield* Clowder.createResource(request);
 
                     // Alchemy keeps no state for a create that fails, so a resource whose first
                     // deployment fails is removed rather than left behind for the retry to duplicate.

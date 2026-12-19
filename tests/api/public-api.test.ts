@@ -598,6 +598,50 @@ describe("public API v1 (PostgreSQL)", () => {
         ).toBe(401);
     });
 
+    it("manages a project's environments, scoped to the key's organization", async () => {
+        const { body: project } = await request(owner, "POST", "/projects", {
+            name: "Staged",
+            clusterId,
+        });
+
+        const path = `/projects/${project.id}/environments`;
+        const created = await request(owner, "POST", path, { name: "staging" });
+
+        expect(created).toEqual({
+            status: 201,
+            body: { id: expect.any(String), projectId: project.id, name: "staging" },
+        });
+        expect(await request(owner, "POST", path, { name: "staging" })).toMatchObject({
+            status: 409,
+        });
+
+        const environment = `/environments/${created.body.id}`;
+
+        for (const [method, body] of [["GET"], ["PATCH", { name: "qa" }], ["DELETE"]] as const)
+            expect((await request(stranger, method, environment, body)).status).toBe(404);
+
+        expect((await request(stranger, "GET", path)).status).toBe(404);
+        expect((await request(owner, "GET", `/environments/${internalProjectId}`)).status).toBe(
+            404,
+        );
+
+        expect((await request(owner, "PATCH", environment, { name: "qa" })).body).toEqual({
+            ...created.body,
+            name: "qa",
+        });
+        expect((await request(owner, "GET", path)).body).toEqual([
+            { id: project.id, projectId: project.id, name: "production" },
+            { ...created.body, name: "qa" },
+        ]);
+
+        expect((await request(owner, "DELETE", `/environments/${project.id}`)).status).toBe(400);
+        expect(await request(owner, "DELETE", environment)).toEqual({
+            status: 200,
+            body: { id: created.body.id },
+        });
+        expect((await request(owner, "GET", environment)).status).toBe(404);
+    });
+
     it("refuses a broken spec, or Variables its environment can't take, before saving anything", async () => {
         const project = await request(owner, "POST", "/projects", { name: "Checks", clusterId });
 

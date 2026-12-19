@@ -5,6 +5,7 @@ import type { Database } from "@clowder/db";
 import {
     clusters,
     deployments,
+    environments,
     gitConnections,
     kubernetesClusters,
     projects,
@@ -31,6 +32,7 @@ import { s3ConnectionInput, s3BucketName } from "@clowder/s3";
 import { clusterUc, organizationProcedure as organizationScoped } from "./index";
 import type { Context } from "./context";
 import { bucketsRouter } from "./routers/buckets";
+import { environmentName, environmentsRouter } from "./routers/environments";
 import { projectsRouter } from "./routers/projects";
 import { resourcesRouter } from "./routers/resources";
 import { editableResource } from "./routers/resources/access";
@@ -142,6 +144,13 @@ const projectSchema = v.object({
     updatedAt: v.date(),
 });
 
+const environmentSchema = v.object({
+    /** Production's is its project's. */
+    id,
+    projectId: id,
+    name: v.string(),
+});
+
 const gitSourceSchema = v.object({
     /** Null for a public repository. */
     connectionId: v.nullable(id),
@@ -201,6 +210,8 @@ const s3ConnectionSchema = v.object({
 const bucketSchema = v.object({
     id,
     projectId: id,
+    /** The project environment it belongs to; production's id is the project's. */
+    environmentId: id,
     name: v.string(),
     description: v.nullable(v.string()),
     connectionId: id,
@@ -542,6 +553,29 @@ async function getPublicProject(context: Context, projectId: string) {
     return project;
 }
 
+async function getPublicEnvironment(db: Database, organizationId: string, environmentId: string) {
+    const [environment] = await db
+        .select({
+            id: environments.id,
+            projectId: environments.projectId,
+            name: environments.name,
+        })
+        .from(environments)
+        .innerJoin(projects, eq(environments.projectId, projects.id))
+        .innerJoin(clusters, eq(projects.clusterId, clusters.id))
+        .where(
+            and(
+                eq(environments.id, environmentId),
+                sql`${projects.isInternal} is not true`,
+                eq(clusters.organizationId, organizationId),
+            ),
+        );
+
+    if (!environment) throw new ORPCError("NOT_FOUND", { message: "Environment not found." });
+
+    return environment;
+}
+
 async function getPublicBucket(context: Context, organizationId: string, bucketId: string) {
     const resource = await ownedResource(context.db, organizationId, bucketId, ["bucket"]);
 
@@ -554,6 +588,7 @@ async function getPublicBucket(context: Context, organizationId: string, bucketI
     return {
         id: resource.id,
         projectId: resource.projectId,
+        environmentId: resource.environmentId,
         name: resource.name,
         description: resource.description,
         connectionId: bucket.connection.id,
@@ -732,6 +767,126 @@ export const publicRouter = {
             .handler(({ context, input }) =>
                 call(projectsRouter.deleteProject, { ...input, deleteVolumes: true }, { context }),
             ),
+    },
+
+    environments: {
+        // Production first.
+        list: organizationProcedure
+            .meta(
+                openapi({
+                    method: "GET",
+                    path: "/projects/{projectId}/environments",
+                    summary: "List environments",
+                    tags: ["Environments"],
+                }),
+            )
+            .errors({ BAD_REQUEST, NOT_FOUND })
+            .input(v.object({ projectId: id }))
+            .output(v.array(environmentSchema))
+            .handler(async ({ context, input }) => {
+                const project = await getPublicProject(context, input.projectId);
+
+                const rows = await call(
+                    environmentsRouter.listEnvironments,
+                    { projectId: project.id },
+                    { context },
+                );
+
+                return rows.map((row) => ({ id: row.id, projectId: project.id, name: row.name }));
+            }),
+
+        create: organizationProcedure
+            .meta(
+                openapi({
+                    method: "POST",
+                    path: "/projects/{projectId}/environments",
+                    summary: "Create an empty environment",
+                    successStatus: 201,
+                    tags: ["Environments"],
+                }),
+            )
+            .errors({ BAD_REQUEST, NOT_FOUND, CONFLICT })
+            .input(v.object({ projectId: id, name: environmentName }))
+            .output(environmentSchema)
+            .handler(({ context, input }) =>
+                call(environmentsRouter.createEnvironment, input, { context }),
+            ),
+
+        get: organizationProcedure
+            .meta(
+                openapi({
+                    method: "GET",
+                    path: "/environments/{environmentId}",
+                    summary: "Get an environment",
+                    tags: ["Environments"],
+                }),
+            )
+            .errors({ BAD_REQUEST, NOT_FOUND })
+            .input(v.object({ environmentId: id }))
+            .output(environmentSchema)
+            .handler(({ context: { db, organizationId }, input }) =>
+                getPublicEnvironment(db, organizationId, input.environmentId),
+            ),
+
+        update: organizationProcedure
+            .meta(
+                openapi({
+                    method: "PATCH",
+                    path: "/environments/{environmentId}",
+                    summary: "Rename an environment",
+                    tags: ["Environments"],
+                }),
+            )
+            .errors({ BAD_REQUEST, NOT_FOUND, CONFLICT })
+            .input(v.object({ environmentId: id, name: environmentName }))
+            .output(environmentSchema)
+            .handler(async ({ context, input }) => {
+                const { db, organizationId } = context;
+
+                const { projectId } = await getPublicEnvironment(
+                    db,
+                    organizationId,
+                    input.environmentId,
+                );
+
+                return call(
+                    environmentsRouter.renameEnvironment,
+                    { projectId, ...input },
+                    { context },
+                );
+            }),
+
+        // Like deleting a project: its resources leave the cluster, then the volumes they left
+        // behind are deleted with their data. Production is refused.
+        delete: organizationProcedure
+            .meta(
+                openapi({
+                    method: "DELETE",
+                    path: "/environments/{environmentId}",
+                    summary: "Delete an environment",
+                    description:
+                        "Removes its resources from the cluster, then the volumes they left behind, with their data. Production can't be deleted; delete the project instead.",
+                    tags: ["Environments"],
+                }),
+            )
+            .errors({ BAD_REQUEST, NOT_FOUND, CONFLICT, PRECONDITION_FAILED, BAD_GATEWAY })
+            .input(v.object({ environmentId: id }))
+            .output(v.object({ id }))
+            .handler(async ({ context, input }) => {
+                const { db, organizationId } = context;
+
+                const { projectId } = await getPublicEnvironment(
+                    db,
+                    organizationId,
+                    input.environmentId,
+                );
+
+                return call(
+                    environmentsRouter.deleteEnvironment,
+                    { projectId, ...input, deleteVolumes: true },
+                    { context },
+                );
+            }),
     },
 
     resources: {
@@ -1208,6 +1363,8 @@ export const publicRouter = {
             .input(
                 v.object({
                     projectId: id,
+                    /** Production when left out. */
+                    environmentId: v.optional(id),
                     connectionId: id,
                     name,
                     bucket: s3BucketName,

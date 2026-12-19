@@ -32,6 +32,8 @@ const web = yield* Clowder.Resource("web", {
 });
 ```
 
+They go to the project's `production` environment, unless you set an [`environmentId`](/docs/iac/alchemy/environments).
+
 ## What a change does
 
 - `name` and `description` change in place.
@@ -45,5 +47,6 @@ const web = yield* Clowder.Resource("web", {
 
 ## Next
 
+- [Environments](/docs/iac/alchemy/environments)
 - [Containers](/docs/iac/alchemy/containers)
 - [Compose and Git](/docs/iac/alchemy/compose-and-git)

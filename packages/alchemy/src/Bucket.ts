@@ -4,11 +4,13 @@ import { Resource } from "alchemy/Resource";
 import * as Clowder from "@distilled.cloud/clowder";
 import * as Effect from "effect/Effect";
 import type { Providers } from "./Providers";
-import { ClowderApiError, orUndefined, waitUntil } from "./Client";
+import { ClowderApiError, environmentOf, orUndefined, waitUntil } from "./Client";
 
 export interface BucketProps {
     /** The project's id. Changing it replaces the bucket. */
     projectId: string;
+    /** An environment of the project; production when left out. Changing it replaces the bucket. */
+    environmentId?: string;
     /** The S3 connection it is provisioned from. Changing it replaces the bucket. */
     connectionId: string;
     // shortcut: name and description are only set on create, since /api/v1 can't rename a bucket; send them on update once it can.
@@ -23,6 +25,8 @@ export interface BucketProps {
 export interface BucketAttributes {
     bucketId: string;
     projectId: string;
+    /** Production's is the project's id. */
+    environmentId: string;
     connectionId: string;
     bucket: string;
     endpoint: string;
@@ -52,6 +56,7 @@ export const Bucket = Resource<Bucket>("Clowder.Bucket");
 const attributes = (bucket: ApiBucket): BucketAttributes => ({
     bucketId: bucket.id,
     projectId: bucket.projectId,
+    environmentId: environmentOf(bucket),
     connectionId: bucket.connectionId,
     bucket: bucket.bucket,
     endpoint: bucket.endpoint,
@@ -106,13 +111,16 @@ const setQuota = Effect.fn(function* (bucket: ApiBucket, quota: number | null) {
 });
 
 const create = Effect.fn(function* (props: BucketProps) {
-    const { id } = yield* Clowder.createBucket({
+    const request = {
         projectId: props.projectId,
+        environmentId: props.environmentId,
         connectionId: props.connectionId,
         name: props.name,
         bucket: props.bucket,
         description: props.description,
-    });
+    };
+
+    const { id } = yield* Clowder.createBucket(request);
 
     // Alchemy keeps no state for a create that fails, so a bucket that fails to provision is
     // removed rather than left behind for the retry to trip over.
@@ -127,13 +135,14 @@ export const BucketProvider = () =>
     Provider.succeed(
         Bucket,
         Bucket.Provider.of({
-            stables: ["bucketId", "projectId", "connectionId", "bucket"],
+            stables: ["bucketId", "projectId", "environmentId", "connectionId", "bucket"],
             diff: ({ news, output }) =>
                 Effect.sync(() => {
                     if (!isResolved(news) || !output) return undefined;
 
                     if (
                         news.projectId !== output.projectId ||
+                        environmentOf(news) !== environmentOf(output) ||
                         news.connectionId !== output.connectionId ||
                         news.bucket !== output.bucket
                     )

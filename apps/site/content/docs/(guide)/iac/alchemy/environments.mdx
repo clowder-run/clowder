@@ -1,0 +1,71 @@
+---
+title: Environments
+icon: GitFork
+description: Run a staging copy of a project next to production with Clowder.Environment
+---
+
+Every project starts with an [environment](/docs/deploy/environments) called `production`. Resources and buckets go there unless you give them an `environmentId`.
+
+## Create an environment
+
+{/* prettier-ignore */}
+```ts title="alchemy.run.ts"
+const staging = yield* Clowder.Environment("staging", {
+    projectId: project.projectId,
+    name: "staging",
+});
+```
+
+`name` takes lowercase letters, digits and dashes. The environment starts empty. Forking one and pull request previews stay in the dashboard.
+
+This needs a Clowder version whose API has environments, so upgrade Clowder before you use it.
+
+## Put resources in it
+
+Pass both ids to everything that belongs there:
+
+{/* prettier-ignore */}
+```ts
+const web = yield* Clowder.Resource("web-staging", {
+    projectId: project.projectId,
+    environmentId: staging.environmentId,
+    name: "web",
+    image: "ghcr.io/acme/web:next",
+});
+```
+
+`Clowder.Bucket` takes `environmentId` too.
+
+To run the same resources in both, write them once and loop over the environments. Leaving `environmentId` out means `production`:
+
+{/* prettier-ignore */}
+```ts
+for (const [stage, environmentId] of [
+    ["production", undefined],
+    ["staging", staging.environmentId],
+] as const) {
+    yield* Clowder.Resource(`web-${stage}`, {
+        projectId: project.projectId,
+        environmentId,
+        name: "web",
+        image: "ghcr.io/acme/web",
+    });
+}
+```
+
+## What a change does
+
+- `name` changes in place.
+- A different `projectId` replaces the environment.
+- A different `environmentId` on a resource or bucket replaces it. The new one starts without the old one's data.
+- Destroying an environment removes all of its resources from the cluster, then deletes the volumes they left behind, with their data.
+
+## Attributes
+
+- `environmentId`: the environment's id. Production's is the project's id.
+- `projectId`, `name`.
+
+## Next
+
+- [Containers](/docs/iac/alchemy/containers)
+- [Buckets](/docs/iac/alchemy/buckets)

@@ -148,6 +148,7 @@ type StorageOptions = {
     bucket?: string;
     name?: string;
     quota?: number;
+    staging?: boolean;
 };
 
 const storage = (options: StorageOptions = {}) =>
@@ -162,15 +163,20 @@ const storage = (options: StorageOptions = {}) =>
             },
         });
 
+        const environment = options.staging
+            ? yield* Clowder.Environment("staging", { projectId, name: "staging" })
+            : undefined;
+
         const uploads = yield* Clowder.Bucket("uploads", {
             projectId,
+            environmentId: environment?.environmentId,
             connectionId: connection.connectionId,
             name: options.name ?? "Uploads",
             bucket: options.bucket ?? "alchemy-uploads",
             quota: options.quota,
         });
 
-        return { connection, uploads };
+        return { connection, environment, uploads };
     });
 
 const connectionRow = (id: string) =>
@@ -194,6 +200,8 @@ test.provider(
             });
             expect(created.uploads).toMatchObject({
                 projectId,
+                // Production, whose id is the project's.
+                environmentId: projectId,
                 connectionId: created.connection.connectionId,
                 bucket: "alchemy-uploads",
                 endpoint,
@@ -222,6 +230,24 @@ test.provider(
             // The bucket goes first, then the connection it was provisioned from.
             expect(yield* bucketExists("alchemy-uploads")).toBe(false);
             expect(yield* connectionRow(created.connection.connectionId)).toBeUndefined();
+        }),
+    { timeout: 120_000 },
+);
+
+test.provider(
+    "provisions a bucket in an environment, and destroys it before the environment",
+    (stack) =>
+        Effect.gen(function* () {
+            const { environment, uploads } = yield* stack.deploy(
+                storage({ staging: true, bucket: "alchemy-staging" }),
+            );
+
+            expect(environment).toMatchObject({ name: "staging" });
+            expect(uploads.environmentId).toBe(environment?.environmentId);
+
+            yield* stack.destroy();
+
+            expect(yield* bucketExists("alchemy-staging")).toBe(false);
         }),
     { timeout: 120_000 },
 );

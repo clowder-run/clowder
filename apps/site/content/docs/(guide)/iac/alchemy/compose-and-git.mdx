@@ -86,7 +86,7 @@ const web = yield* Clowder.Resource("web", {
 - A change to `spec`, `git`, `variables`, `name` or `description` saves it and deploys. A deploy waits until the deployment is ready, and a failed deployment fails it.
 - A deployment already running, from the dashboard or a Git push, is waited for first.
 - A configuration saved in the dashboard but never deployed is deployed.
-- A different `projectId` replaces the resource.
+- A different `projectId` or `environmentId` replaces the resource.
 - Destroying it removes its services from the cluster. Volumes stay until the project is destroyed.
 
 ## Attributes
@@ -98,7 +98,7 @@ const web = yield* Clowder.Resource("web", {
 - `variables`: every Variable, as saved.
 - `builtins`: the variables Clowder adds, like `<SERVICE>_INTERNAL_HOST`; see [Reach another resource](/docs/iac/alchemy/containers#reach-another-resource). Empty for manifests.
 - `deploymentId`: the deployment that shipped the current configuration.
-- `name`, `description`, `projectId`.
+- `name`, `description`, `projectId`, `environmentId`.
 
 ## Next
 
