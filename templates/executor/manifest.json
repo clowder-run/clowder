@@ -1,0 +1,6 @@
+{
+    "name": "Executor",
+    "description": "Open-source MCP gateway: connect your apps and accounts once, then give every AI agent their tools.",
+    "type": "compose",
+    "tags": ["development"]
+}

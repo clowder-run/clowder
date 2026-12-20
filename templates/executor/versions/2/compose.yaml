@@ -1,0 +1,22 @@
+services:
+    executor:
+        image: ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.94
+        restart: unless-stopped
+        x-ports:
+            - ${EXECUTOR_HOST}:4400/https
+        environment:
+            BETTER_AUTH_URL: https://${EXECUTOR_HOST}
+            EXECUTOR_TRUSTED_PROXIES: ${EXECUTOR_TRUSTED_PROXIES}
+        volumes:
+            - executor_data:/app/data
+            - executor_telemetry:/app/motel-data
+        healthcheck:
+            test: ["CMD", "executor-host", "health"]
+            interval: 30s
+            timeout: 30s
+            retries: 3
+            start_period: 300s
+
+volumes:
+    executor_data:
+    executor_telemetry:
