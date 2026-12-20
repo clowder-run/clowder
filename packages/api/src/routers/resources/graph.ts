@@ -1,5 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import {
+    clusterMonitoring,
     clusters,
     deployments,
     environments,
@@ -134,9 +135,11 @@ export const resourceGraphRouter = {
                     attemptedConfigFiles: lastAttempt.configFiles,
                     attemptedMetadata: lastAttempt.metadata,
                     attemptedStatus: lastAttempt.status,
+                    managed: sql<boolean>`${clusterMonitoring.resourceId} is not null`,
                 })
                 .from(resources)
                 .innerJoin(environments, eq(environments.id, resources.environmentId))
+                .leftJoin(clusterMonitoring, eq(clusterMonitoring.resourceId, resources.id))
                 .leftJoin(lastDeploy, eq(lastDeploy.resourceId, resources.id))
                 .leftJoin(lastAttempt, eq(lastAttempt.resourceId, resources.id))
                 .where(inEnvironment)
@@ -187,13 +190,15 @@ export const resourceGraphRouter = {
                         attemptedConfigFiles,
                         attemptedMetadata,
                         attemptedStatus,
+                        managed,
                         gitSource: _gitSource,
                         gitConnectionId: _gitConnectionId,
                         ...row
                     }) => ({
                         ...row,
                         spec: shown(row.spec),
-                        draftSpec: shown(row.draftSpec),
+                        // System-managed resources roll out through InitializeCluster, never staged drafts.
+                        draftSpec: shown(managed ? (row.spec ?? row.draftSpec) : row.draftSpec),
                         branchConfigFiles: branchConfigs.get(row.id),
                         deployed:
                             deployedEnv === null || deployedPrefix === null

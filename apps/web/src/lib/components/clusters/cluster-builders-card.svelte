@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { resourceHref } from "$lib/api/hrefs";
+    import { clusterServiceHref } from "$lib/api/hrefs";
     import { orpc, queryClient } from "$lib/api/orpc";
     import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
     import {
@@ -231,8 +231,8 @@
                                 />
                                 <a
                                     class="truncate font-medium hover:underline"
-                                    href={resourceHref(
-                                        builder.projectId,
+                                    href={clusterServiceHref(
+                                        clusterId,
                                         builder.id,
                                     )}
                                 >

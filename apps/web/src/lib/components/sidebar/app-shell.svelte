@@ -129,6 +129,13 @@
 
     const clusterId = $derived(page.params.clusterId);
 
+    const clusterServiceId = $derived(
+        page.route.id ===
+            "/(app)/clusters/[clusterId]/services/[resourceId]"
+            ? page.params.resourceId
+            : undefined,
+    );
+
     const isClusterDetail = $derived(
         page.url.pathname.startsWith("/clusters/") &&
             Boolean(clusterId),
@@ -142,6 +149,22 @@
     );
 
     const clusterName = $derived(clusterQuery.data?.name);
+
+    const clusterServiceQuery = createQuery(() =>
+        orpc.resources.getResource.queryOptions({
+            input: {
+                projectId: clusterQuery.data?.internalProjectId ?? "",
+                resourceId: clusterServiceId ?? "",
+            },
+            enabled:
+                Boolean(clusterServiceId) &&
+                Boolean(clusterQuery.data?.internalProjectId),
+        }),
+    );
+
+    const clusterServiceName = $derived(
+        clusterServiceQuery.data?.name,
+    );
 
     const connectionId = $derived(page.params.connectionId);
 
@@ -191,6 +214,16 @@
             return [
                 { label: "Deployments", href: "/deployments" },
                 { label: shortId, mono: true },
+            ];
+
+        if (isClusterDetail && clusterServiceId)
+            return [
+                { label: "Clusters", href: "/clusters" },
+                {
+                    label: clusterName ?? "…",
+                    href: `/clusters/${clusterId}`,
+                },
+                { label: clusterServiceName ?? "…" },
             ];
 
         if (isClusterDetail)
