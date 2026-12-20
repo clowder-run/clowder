@@ -28,7 +28,7 @@ import {
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { setTimeout as delay } from "node:timers/promises";
 import * as v from "valibot";
-import { s3ConnectionInput, s3BucketName } from "@clowder/s3";
+import { s3ConnectionInput, s3ExistingBucketName } from "@clowder/s3";
 
 import { clusterUc, organizationProcedure as organizationScoped } from "./index";
 import type { Context } from "./context";
@@ -233,6 +233,7 @@ const s3ConnectionSchema = v.object({
     region: v.string(),
     forcePathStyle: v.boolean(),
     accountId: v.nullable(v.string()),
+    bucket: v.nullable(v.string()),
     updatedAt: v.date(),
 });
 
@@ -246,6 +247,8 @@ const bucketSchema = v.object({
     connectionId: id,
     /** The bucket's name at the provider. */
     bucket: v.string(),
+    /** Whether Clowder created the bucket and may delete it when empty; false for imported buckets. */
+    managed: v.boolean(),
     endpoint: v.string(),
     region: v.string(),
     forcePathStyle: v.boolean(),
@@ -671,6 +674,7 @@ async function getPublicBucket(context: Context, organizationId: string, bucketI
         description: resource.description,
         connectionId: bucket.connection.id,
         bucket: bucket.name,
+        managed: bucket.managed,
         endpoint: bucket.connection.endpoint,
         region: bucket.connection.region,
         forcePathStyle: bucket.connection.forcePathStyle,
@@ -1485,7 +1489,9 @@ export const publicRouter = {
                     environmentId: v.optional(id),
                     connectionId: id,
                     name,
-                    bucket: s3BucketName,
+                    bucket: s3ExistingBucketName,
+                    /** False to import an existing bucket without creating or deleting it at the provider. */
+                    managed: v.optional(v.boolean()),
                     description,
                 }),
             )

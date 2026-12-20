@@ -56,6 +56,7 @@
         endpoint: "",
         region: "us-east-1",
         forcePathStyle: false,
+        bucket: "",
         accountId: "",
         accessKey: "",
         secretKey: "",
@@ -75,6 +76,7 @@
                 endpoint: connection.endpoint,
                 region: connection.region,
                 forcePathStyle: connection.forcePathStyle,
+                bucket: connection.bucket ?? "",
                 accountId: connection.accountId ?? "",
                 accessKey: "",
                 secretKey: "",
@@ -327,6 +329,7 @@
                             bind:endpoint={draft.endpoint}
                             bind:region={draft.region}
                             bind:forcePathStyle={draft.forcePathStyle}
+                            bind:bucket={draft.bucket}
                             bind:accountId={draft.accountId}
                             bind:accessKey={draft.accessKey}
                             bind:secretKey={draft.secretKey}
@@ -412,6 +415,11 @@
                                     {bucket.projectName} / {bucket.resourceName}
                                 </span>
                             </span>
+                            {#if !bucket.managed}
+                                <Badge variant="secondary">
+                                    Imported
+                                </Badge>
+                            {/if}
                             {#if bucket.status !== "ready"}
                                 <Badge
                                     variant={s3BucketStatusVariant[

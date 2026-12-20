@@ -9,7 +9,7 @@ import {
     testS3Connection,
     type S3ConnectionInput,
 } from "@clowder/s3";
-import { and, asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq, ne, or } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 
@@ -33,6 +33,7 @@ function publicConnection(connection: Connection) {
         region: connection.region,
         forcePathStyle: connection.forcePathStyle,
         accountId: connection.providerAccountId,
+        bucket: connection.bucket,
         version: connection.version,
         lastTestedAt: connection.lastTestedAt,
         lastTestStatus: connection.lastTestStatus,
@@ -107,6 +108,7 @@ async function draftColumns(
         encryptedCredentials: saved.encryptedCredentials,
         providerAccountId: saved.providerAccountId,
         encryptedApiToken: saved.encryptedApiToken,
+        bucket: input.provider === "generic" ? (input.bucket ?? null) : null,
     };
 }
 
@@ -131,6 +133,7 @@ export const s3Router = {
                 .select({
                     resourceId: s3Buckets.resourceId,
                     name: s3Buckets.name,
+                    managed: s3Buckets.managed,
                     status: s3Buckets.status,
                     resourceName: resources.name,
                     projectId: projects.id,
@@ -188,41 +191,85 @@ export const s3Router = {
 
             const columns = await draftColumns(input.connection, organizationId, saved.id, saved);
 
-            const [duplicate] = await db
-                .select({ id: s3Connections.id })
-                .from(s3Connections)
-                .where(
-                    and(
-                        eq(s3Connections.organizationId, organizationId),
-                        eq(s3Connections.name, input.name),
-                    ),
-                );
+            const updated = await db.transaction(async (tx) => {
+                // Lock the connection row so concurrent bucket creates serialize against scope changes.
+                const [locked] = await tx
+                    .select({ id: s3Connections.id, version: s3Connections.version })
+                    .from(s3Connections)
+                    .where(
+                        and(
+                            eq(s3Connections.id, saved.id),
+                            eq(s3Connections.organizationId, organizationId),
+                            eq(s3Connections.version, input.version),
+                        ),
+                    )
+                    .for("update");
 
-            if (duplicate && duplicate.id !== saved.id)
-                throw new ORPCError("CONFLICT", {
-                    message: "A connection with this name already exists.",
-                });
+                if (!locked) throw conflict();
 
-            const [updated] = await db
-                .update(s3Connections)
-                .set({
-                    ...columns,
-                    name: input.name,
-                    lastTestedAt: null,
-                    lastTestStatus: null,
-                    lastTestError: null,
-                    version: saved.version + 1,
-                })
-                .where(
-                    and(
-                        eq(s3Connections.id, saved.id),
-                        eq(s3Connections.organizationId, organizationId),
-                        eq(s3Connections.version, input.version),
-                    ),
-                )
-                .returning();
+                if (columns.bucket) {
+                    const [incompatible] = await tx
+                        .select({
+                            resourceId: s3Buckets.resourceId,
+                            managed: s3Buckets.managed,
+                            name: s3Buckets.name,
+                        })
+                        .from(s3Buckets)
+                        .where(
+                            and(
+                                eq(s3Buckets.connectionId, saved.id),
+                                or(ne(s3Buckets.name, columns.bucket), eq(s3Buckets.managed, true)),
+                            ),
+                        )
+                        .limit(1);
 
-            if (!updated) throw conflict();
+                    if (incompatible)
+                        throw new ORPCError("CONFLICT", {
+                            message:
+                                incompatible.name !== columns.bucket
+                                    ? "This connection already has buckets with a different name."
+                                    : "This connection has a managed bucket. Remove it before scoping the connection to an existing bucket.",
+                        });
+                }
+
+                const [duplicate] = await tx
+                    .select({ id: s3Connections.id })
+                    .from(s3Connections)
+                    .where(
+                        and(
+                            eq(s3Connections.organizationId, organizationId),
+                            eq(s3Connections.name, input.name),
+                        ),
+                    );
+
+                if (duplicate && duplicate.id !== saved.id)
+                    throw new ORPCError("CONFLICT", {
+                        message: "A connection with this name already exists.",
+                    });
+
+                const [row] = await tx
+                    .update(s3Connections)
+                    .set({
+                        ...columns,
+                        name: input.name,
+                        lastTestedAt: null,
+                        lastTestStatus: null,
+                        lastTestError: null,
+                        version: locked.version + 1,
+                    })
+                    .where(
+                        and(
+                            eq(s3Connections.id, locked.id),
+                            eq(s3Connections.organizationId, organizationId),
+                            eq(s3Connections.version, input.version),
+                        ),
+                    )
+                    .returning();
+
+                if (!row) throw conflict();
+
+                return row;
+            });
 
             return publicConnection(updated);
         }),
@@ -297,7 +344,8 @@ export const s3Router = {
                 saved &&
                 columns.encryptedCredentials === saved.encryptedCredentials &&
                 columns.region === saved.region &&
-                columns.forcePathStyle === saved.forcePathStyle
+                columns.forcePathStyle === saved.forcePathStyle &&
+                columns.bucket === saved.bucket
             ) {
                 await db
                     .update(s3Connections)
@@ -317,7 +365,11 @@ export const s3Router = {
 
             return {
                 success: !error,
-                message: error ?? "Connected. The credentials can list buckets.",
+                message:
+                    error ??
+                    (columns.bucket
+                        ? `Connected. The credentials can access bucket "${columns.bucket}".`
+                        : "Connected. The credentials can list buckets."),
             };
         }),
 };

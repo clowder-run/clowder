@@ -639,6 +639,7 @@ describe("bucket references", () => {
                 ),
                 providerAccountId: null,
                 encryptedApiToken: null,
+                bucket: null,
             },
         },
     });
@@ -752,6 +753,7 @@ ${Object.entries(env)
                 ),
                 providerAccountId: null,
                 encryptedApiToken: null,
+                bucket: null,
             },
         },
     });

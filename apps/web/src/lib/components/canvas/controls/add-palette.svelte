@@ -455,15 +455,20 @@
                 void createMount(volumeTarget, value);
             else createError = "The mount path must start with /.";
         } else if (step === "bucket" && configuredConnection) {
-            if (/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u.test(value))
+            const valid = configuredConnection.bucket
+                ? value === configuredConnection.bucket
+                : /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u.test(value);
+
+            if (valid)
                 void createBucket(
                     configuredConnection.id,
                     value,
                     value,
                 );
             else
-                createError =
-                    "Bucket names are 3-63 lowercase letters, digits, or hyphens.";
+                createError = configuredConnection.bucket
+                    ? `This connection is limited to the bucket "${configuredConnection.bucket}".`
+                    : "Bucket names are 3-63 lowercase letters, digits, or hyphens.";
         } else if (step === "template" && configuredTemplate) {
             if (!value) {
                 createError = `${templateKey} is required.`;
@@ -697,7 +702,12 @@
             query = "";
             void volumeKey.set(volumeTargetKey(target.volumeService));
         } else if ("bucket" in target) {
-            query = "";
+            const scoped = s3Connections.find(
+                (connection) =>
+                    connection.id === target.bucket.connectionId,
+            );
+
+            query = scoped?.bucket ?? "";
             void configuringBucket.set(target.bucket.connectionId);
         } else if (target.template.versions[0]?.required.length) {
             // Railway asks for nothing; Clowder templates may need values first.
@@ -828,9 +838,17 @@
                         class="size-4 shrink-0"
                         aria-hidden="true"
                     />
-                    {s3Providers[configuredConnection.provider].name} can't
-                    scope keys, so this bucket shares the connection's access
-                    keys.
+                    {#if configuredConnection.bucket}
+                        Imports the existing bucket
+                        <span class="font-mono">
+                            {configuredConnection.bucket}
+                        </span>
+                        without creating or deleting it at the provider.
+                    {:else}
+                        {s3Providers[configuredConnection.provider]
+                            .name} can't scope keys, so this bucket shares
+                        the connection's access keys.
+                    {/if}
                 </p>
             {/if}
             {#if step === "template" && templateStep === requiredKeys.length - 1 && secretCount > 0}

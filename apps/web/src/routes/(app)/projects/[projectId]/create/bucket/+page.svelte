@@ -72,18 +72,9 @@
             name: parseAsString.withDefault(""),
             bucket: parseAsString,
             connectionId: parseAsString.withDefault(""),
+            mode: parseAsString.withDefault("create"),
         },
         { history: "replace", shallow: true, scroll: false },
-    );
-
-    // Suggest a bucket name from the resource name until one is typed.
-    const bucket = $derived(
-        fields.bucket.current ??
-            fields.name.current
-                .toLowerCase()
-                .replace(/[^a-z0-9-]+/g, "-")
-                .replace(/^-+|-+$/g, "")
-                .slice(0, 63),
     );
 
     const connections = $derived(connectionsQuery.data ?? []);
@@ -92,6 +83,25 @@
         connections.find(
             (item) => item.id === fields.connectionId.current,
         ) ?? connections[0],
+    );
+
+    const scopedBucket = $derived(connection?.bucket ?? null);
+
+    const effectiveMode = $derived(
+        scopedBucket || fields.mode.current === "import"
+            ? "import"
+            : "create",
+    );
+
+    // Suggest a bucket name from the resource name until one is typed.
+    const bucket = $derived(
+        scopedBucket ??
+            fields.bucket.current ??
+            fields.name.current
+                .toLowerCase()
+                .replace(/[^a-z0-9-]+/g, "-")
+                .replace(/^-+|-+$/g, "")
+                .slice(0, 63),
     );
 
     const createState = createMutation(() =>
@@ -127,6 +137,7 @@
             connectionId: connection.id,
             name: fields.name.current.trim(),
             bucket,
+            managed: effectiveMode === "create",
         });
     }
 </script>
@@ -155,8 +166,13 @@
             <div class="min-w-0">
                 <h1 class="text-2xl font-semibold">New S3 bucket</h1>
                 <p class="mt-1 text-sm text-muted-foreground">
-                    Clowder creates the bucket and, where the provider
-                    allows, access keys limited to it.
+                    {#if effectiveMode === "import"}
+                        Adopt an existing bucket without creating or
+                        deleting it at the provider.
+                    {:else}
+                        Clowder creates the bucket and, where the
+                        provider allows, access keys limited to it.
+                    {/if}
                 </p>
             </div>
         </div>
@@ -298,13 +314,78 @@
                                 {/each}
                             </SelectContent>
                         </Select>
-                        {#if connection && !s3Providers[connection.provider].scopedKeys}
+                        {#if scopedBucket}
+                            <FieldDescription>
+                                This connection is limited to the
+                                existing bucket
+                                <span class="font-mono">
+                                    {scopedBucket}
+                                </span>
+                                and shares its access keys.
+                            </FieldDescription>
+                        {:else if connection && !s3Providers[connection.provider].scopedKeys}
                             <FieldDescription>
                                 {s3Providers[connection.provider]
                                     .name} can't scope keys, so this bucket
                                 shares the connection's access keys.
                             </FieldDescription>
                         {/if}
+                    </Field>
+                    <Field>
+                        <Label>Mode</Label>
+                        <div class="grid gap-2 sm:grid-cols-2">
+                            <button
+                                type="button"
+                                class={[
+                                    "flex flex-col gap-0.5 rounded-lg border px-3 py-2.5 text-left transition-colors",
+                                    effectiveMode === "create"
+                                        ? "border-foreground bg-muted/60"
+                                        : "border-border bg-background hover:bg-muted/40",
+                                    "disabled:cursor-not-allowed disabled:opacity-50",
+                                ]}
+                                disabled={Boolean(scopedBucket) ||
+                                    createState.isPending}
+                                aria-pressed={effectiveMode ===
+                                    "create"}
+                                onclick={() =>
+                                    (fields.mode.current = "create")}
+                            >
+                                <span class="text-sm font-medium">
+                                    Create new
+                                </span>
+                                <span
+                                    class="text-xs text-muted-foreground"
+                                >
+                                    Provision a new bucket at the
+                                    provider.
+                                </span>
+                            </button>
+                            <button
+                                type="button"
+                                class={[
+                                    "flex flex-col gap-0.5 rounded-lg border px-3 py-2.5 text-left transition-colors",
+                                    effectiveMode === "import"
+                                        ? "border-foreground bg-muted/60"
+                                        : "border-border bg-background hover:bg-muted/40",
+                                    "disabled:cursor-not-allowed disabled:opacity-50",
+                                ]}
+                                disabled={createState.isPending}
+                                aria-pressed={effectiveMode ===
+                                    "import"}
+                                onclick={() =>
+                                    (fields.mode.current = "import")}
+                            >
+                                <span class="text-sm font-medium">
+                                    Import existing
+                                </span>
+                                <span
+                                    class="text-xs text-muted-foreground"
+                                >
+                                    Verify access; never delete the
+                                    bucket.
+                                </span>
+                            </button>
+                        </div>
                     </Field>
                     <Field>
                         <Label for="bucket-bucket" required>
@@ -322,14 +403,23 @@
                             class="font-mono"
                             maxlength={63}
                             aria-describedby="bucket-bucket-description"
-                            disabled={createState.isPending}
+                            disabled={Boolean(scopedBucket) ||
+                                createState.isPending}
                         />
                         <FieldDescription
                             id="bucket-bucket-description"
                         >
-                            3-63 lowercase letters, digits, or
-                            hyphens. Names are global on some
-                            providers.
+                            {#if scopedBucket}
+                                Locked to the bucket configured on
+                                this connection.
+                            {:else if effectiveMode === "import"}
+                                Must match an existing bucket name in
+                                this connection.
+                            {:else}
+                                3-63 lowercase letters, digits, or
+                                hyphens. Names are global on some
+                                providers.
+                            {/if}
                         </FieldDescription>
                     </Field>
                 </div>
@@ -348,7 +438,9 @@
                         loading={createState.isPending}
                         disabled={!canSubmit}
                     >
-                        Create bucket
+                        {effectiveMode === "import"
+                            ? "Import bucket"
+                            : "Create bucket"}
                     </Button>
                 </FrameFooter>
             </Frame>

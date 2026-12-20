@@ -70,6 +70,28 @@ const accessKey = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(1024)
 
 const secret = v.pipe(v.string(), v.minLength(1), v.maxLength(4096));
 
+// Lowercase letters, digits, and hyphens only; dots break virtual-host TLS.
+export const s3BucketName = v.pipe(
+    v.string(),
+    v.trim(),
+    v.regex(
+        /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/,
+        "Use 3-63 lowercase letters, digits, or hyphens, starting and ending with a letter or digit.",
+    ),
+);
+
+// Valid existing S3 bucket names, including dotted names (e.g. `team.uploads`) used with path-style addressing.
+export const s3ExistingBucketName = v.pipe(
+    v.string(),
+    v.trim(),
+    v.minLength(3, "Use 3-63 lowercase letters, digits, hyphens, or dots."),
+    v.maxLength(63, "Use 3-63 lowercase letters, digits, hyphens, or dots."),
+    v.regex(
+        /^(?!\d+\.\d+\.\d+\.\d+$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/,
+        "Use 3-63 lowercase letters, digits, hyphens, or dots, without consecutive dots or IP addresses.",
+    ),
+);
+
 type S3KeyPair = { accessKey?: string; secretKey?: string };
 
 // Secrets are optional so edits can keep stored values; creation requires them.
@@ -79,6 +101,7 @@ export type S3ConnectionInput =
           endpoint: string;
           region: string;
           forcePathStyle: boolean;
+          bucket?: string | null;
       } & S3KeyPair)
     | ({ provider: "rustfs"; endpoint: string } & S3KeyPair)
     | { provider: "r2"; accountId: string; apiToken?: string }
@@ -91,6 +114,7 @@ export const s3ConnectionInput: v.GenericSchema<S3ConnectionInput> = v.variant("
         endpoint,
         region: v.pipe(v.string(), v.trim(), v.regex(/^[a-z0-9-]{1,32}$/, "Enter a valid region.")),
         forcePathStyle: v.boolean(),
+        bucket: v.optional(v.nullable(s3ExistingBucketName)),
         accessKey: v.optional(accessKey),
         secretKey: v.optional(secret),
     }),
@@ -117,16 +141,6 @@ export const s3ConnectionInput: v.GenericSchema<S3ConnectionInput> = v.variant("
     }),
 ]);
 
-// Lowercase letters, digits, and hyphens only; dots break virtual-host TLS.
-export const s3BucketName = v.pipe(
-    v.string(),
-    v.trim(),
-    v.regex(
-        /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/,
-        "Use 3-63 lowercase letters, digits, or hyphens, starting and ending with a letter or digit.",
-    ),
-);
-
 // The persisted connection, as stored in `s3_connections`.
 export type S3ConnectionRecord = {
     id: string;
@@ -138,6 +152,7 @@ export type S3ConnectionRecord = {
     encryptedCredentials: string;
     providerAccountId: string | null;
     encryptedApiToken: string | null;
+    bucket: string | null;
 };
 
 export type S3ConnectionColumns = Omit<S3ConnectionRecord, "id" | "organizationId">;
@@ -178,6 +193,7 @@ export async function resolveS3Connection(
                 kind: "connection-api-token",
                 ...scope,
             }),
+            bucket: null,
         };
     }
 
@@ -206,6 +222,7 @@ export async function resolveS3Connection(
                 kind: "connection-api-token",
                 ...scope,
             }),
+            bucket: null,
         };
     }
 
@@ -225,6 +242,7 @@ export async function resolveS3Connection(
         }),
         providerAccountId: null,
         encryptedApiToken: null,
+        bucket: input.provider === "generic" ? (input.bucket ?? null) : null,
     };
 }
 
@@ -262,8 +280,27 @@ function r2ApiToken(connection: S3ConnectionRecord) {
     return { accountId: connection.providerAccountId, token: apiToken(connection) };
 }
 
-// Lists buckets, which proves both reachability and that the keys are account-level.
+// Checks that an existing bucket is reachable and listable by these credentials.
+export async function verifyS3Bucket(connection: S3ConnectionRecord, bucket: string) {
+    const client = createS3Client(s3ConnectionTarget(connection));
+
+    try {
+        await client.send(new ListObjectsV2Command({ Bucket: bucket, MaxKeys: 1 }), {
+            abortSignal: AbortSignal.timeout(10_000),
+        });
+    } finally {
+        client.destroy();
+    }
+}
+
+// Lists buckets for account-level keys, or checks object access when scoped to one bucket.
 export async function testS3Connection(connection: S3ConnectionRecord) {
+    if (connection.bucket) {
+        await verifyS3Bucket(connection, connection.bucket);
+
+        return;
+    }
+
     const client = createS3Client(s3ConnectionTarget(connection));
 
     try {

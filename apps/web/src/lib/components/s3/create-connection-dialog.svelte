@@ -63,6 +63,7 @@
             endpoint: "",
             region: "us-east-1",
             forcePathStyle: false,
+            bucket: "",
             accountId: "",
             accessKey: "",
             secretKey: "",
@@ -222,6 +223,7 @@
                     bind:endpoint={draft.endpoint}
                     bind:region={draft.region}
                     bind:forcePathStyle={draft.forcePathStyle}
+                    bind:bucket={draft.bucket}
                     bind:accountId={draft.accountId}
                     bind:accessKey={draft.accessKey}
                     bind:secretKey={draft.secretKey}
