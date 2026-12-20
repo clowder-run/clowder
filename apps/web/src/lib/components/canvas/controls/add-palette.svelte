@@ -838,7 +838,7 @@
                         <span class="font-mono">
                             {configuredConnection.bucket}
                         </span>
-                         without creating or deleting it at the provider.
+                        without creating or deleting it at the provider.
                     {:else}
                         {s3Providers[configuredConnection.provider]
                             .name} can't scope keys, so this bucket shares

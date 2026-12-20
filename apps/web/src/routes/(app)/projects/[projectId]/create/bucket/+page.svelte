@@ -321,7 +321,7 @@
                                 <span class="font-mono">
                                     {scopedBucket}
                                 </span>
-                                 and shares its access keys.
+                                and shares its access keys.
                             </FieldDescription>
                         {:else if connection && !s3Providers[connection.provider].scopedKeys}
                             <FieldDescription>
