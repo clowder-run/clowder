@@ -12,7 +12,12 @@ export type S3ConnectionDraft = {
     apiToken: string;
 };
 
-const bucketNamePattern = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
+const existingBucketNamePattern =
+    /^(?!\d+\.\d+\.\d+\.\d+$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
+
+export function isValidExistingBucketName(value: string) {
+    return value.length >= 3 && value.length <= 63 && existingBucketNamePattern.test(value);
+}
 
 // Blank secrets are sent as missing, so a saved connection keeps its stored ones.
 export function s3ConnectionInput(
@@ -67,7 +72,7 @@ export function s3DraftComplete(
 
     const bucket = draft.bucket.trim();
 
-    if (provider === "generic" && bucket && !bucketNamePattern.test(bucket)) return false;
+    if (provider === "generic" && bucket && !isValidExistingBucketName(bucket)) return false;
 
     return Boolean(
         draft.endpoint.trim() &&

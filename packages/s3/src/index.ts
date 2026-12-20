@@ -80,6 +80,18 @@ export const s3BucketName = v.pipe(
     ),
 );
 
+// Valid existing S3 bucket names, including dotted names (e.g. `team.uploads`) used with path-style addressing.
+export const s3ExistingBucketName = v.pipe(
+    v.string(),
+    v.trim(),
+    v.minLength(3, "Use 3-63 lowercase letters, digits, hyphens, or dots."),
+    v.maxLength(63, "Use 3-63 lowercase letters, digits, hyphens, or dots."),
+    v.regex(
+        /^(?!\d+\.\d+\.\d+\.\d+$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/,
+        "Use 3-63 lowercase letters, digits, hyphens, or dots, without consecutive dots or IP addresses.",
+    ),
+);
+
 type S3KeyPair = { accessKey?: string; secretKey?: string };
 
 // Secrets are optional so edits can keep stored values; creation requires them.
@@ -102,7 +114,7 @@ export const s3ConnectionInput: v.GenericSchema<S3ConnectionInput> = v.variant("
         endpoint,
         region: v.pipe(v.string(), v.trim(), v.regex(/^[a-z0-9-]{1,32}$/, "Enter a valid region.")),
         forcePathStyle: v.boolean(),
-        bucket: v.optional(v.nullable(s3BucketName)),
+        bucket: v.optional(v.nullable(s3ExistingBucketName)),
         accessKey: v.optional(accessKey),
         secretKey: v.optional(secret),
     }),

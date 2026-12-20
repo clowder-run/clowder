@@ -92,13 +92,13 @@ function failed(response: { status: number; text: string }) {
     );
 }
 
-function bucketPolicy(bucket: string) {
+function bucketPolicy(bucket: string, actions: string[]) {
     return {
         Version: "2012-10-17",
         Statement: [
             {
                 Effect: "Allow",
-                Action: ["s3:*"],
+                Action: actions,
                 Resource: [`arn:aws:s3:::${bucket}`, `arn:aws:s3:::${bucket}/*`],
             },
         ],
@@ -159,7 +159,12 @@ export async function deleteRustfsKey(target: S3Target, accessKey: string) {
 }
 
 // Both keys are chosen here, so a retry can remove a half-finished attempt by its access key.
-export async function createRustfsKey(target: S3Target, bucket: string, accessKey: string) {
+export async function createRustfsKey(
+    target: S3Target,
+    bucket: string,
+    accessKey: string,
+    actions = ["s3:*"],
+) {
     await deleteRustfsKey(target, accessKey);
 
     // RustFS caps secret keys at 40 characters.
@@ -174,7 +179,7 @@ export async function createRustfsKey(target: S3Target, bucket: string, accessKe
             accessKey,
             secretKey,
             description: `Clowder bucket ${bucket}`,
-            policy: bucketPolicy(bucket),
+            policy: bucketPolicy(bucket, actions),
         }),
     );
 

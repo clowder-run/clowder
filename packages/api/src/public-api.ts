@@ -28,7 +28,7 @@ import {
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { setTimeout as delay } from "node:timers/promises";
 import * as v from "valibot";
-import { s3ConnectionInput, s3BucketName } from "@clowder/s3";
+import { s3ConnectionInput, s3ExistingBucketName } from "@clowder/s3";
 
 import { clusterUc, organizationProcedure as organizationScoped } from "./index";
 import type { Context } from "./context";
@@ -1489,7 +1489,7 @@ export const publicRouter = {
                     environmentId: v.optional(id),
                     connectionId: id,
                     name,
-                    bucket: s3BucketName,
+                    bucket: s3ExistingBucketName,
                     /** False to import an existing bucket without creating or deleting it at the provider. */
                     managed: v.optional(v.boolean()),
                     description,

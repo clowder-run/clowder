@@ -3910,7 +3910,9 @@
                                                         "anyOf": [
                                                             {
                                                                 "type": "string",
-                                                                "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+                                                                "minLength": 3,
+                                                                "maxLength": 63,
+                                                                "pattern": "^(?!\\d+\\.\\d+\\.\\d+\\.\\d+$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$"
                                                             },
                                                             {
                                                                 "type": "null"
@@ -4346,7 +4348,9 @@
                                                         "anyOf": [
                                                             {
                                                                 "type": "string",
-                                                                "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+                                                                "minLength": 3,
+                                                                "maxLength": 63,
+                                                                "pattern": "^(?!\\d+\\.\\d+\\.\\d+\\.\\d+$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$"
                                                             },
                                                             {
                                                                 "type": "null"
@@ -4758,7 +4762,9 @@
                                     },
                                     "bucket": {
                                         "type": "string",
-                                        "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+                                        "minLength": 3,
+                                        "maxLength": 63,
+                                        "pattern": "^(?!\\d+\\.\\d+\\.\\d+\\.\\d+$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$"
                                     },
                                     "managed": {
                                         "type": "boolean"

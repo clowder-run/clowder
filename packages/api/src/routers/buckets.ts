@@ -7,6 +7,7 @@ import {
     s3BucketName,
     s3BucketTarget,
     s3DownloadUrl,
+    s3ExistingBucketName,
     s3FailureMessage,
     s3Providers,
     setS3BucketQuota,
@@ -114,7 +115,7 @@ export const bucketsRouter = {
                 environmentId: environmentIdInput,
                 connectionId: id,
                 name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
-                bucket: s3BucketName,
+                bucket: s3ExistingBucketName,
                 managed: v.optional(v.boolean()),
                 description: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(500))),
             }),
@@ -135,55 +136,63 @@ export const bucketsRouter = {
 
             if (!project) throw new ORPCError("NOT_FOUND", { message: "Project not found." });
 
-            const [connection] = await db
-                .select({ id: s3Connections.id, bucket: s3Connections.bucket })
-                .from(s3Connections)
-                .where(
-                    and(
-                        eq(s3Connections.id, input.connectionId),
-                        eq(s3Connections.organizationId, organizationId),
-                    ),
-                )
-                .limit(1);
-
-            if (!connection)
-                throw new ORPCError("NOT_FOUND", { message: "S3 connection not found." });
-
-            if (connection.bucket) {
-                if (input.bucket !== connection.bucket)
-                    throw new ORPCError("BAD_REQUEST", {
-                        message: `This connection is limited to the bucket "${connection.bucket}".`,
-                    });
-
-                if (input.managed === true)
-                    throw new ORPCError("BAD_REQUEST", {
-                        message: "A bucket-scoped connection can only import its existing bucket.",
-                    });
-            }
-
-            const managed = connection.bucket ? false : (input.managed ?? true);
-
-            const [duplicate] = await db
-                .select({ resourceId: s3Buckets.resourceId })
-                .from(s3Buckets)
-                .where(
-                    and(
-                        eq(s3Buckets.connectionId, connection.id),
-                        eq(s3Buckets.name, input.bucket),
-                    ),
-                )
-                .limit(1);
-
-            if (duplicate)
-                throw new ORPCError("CONFLICT", {
-                    message: "This connection already has a bucket with that name.",
-                });
-
             const resourceId = randomUUID();
             const requestedAt = new Date();
             const environmentId = await projectEnvironment(db, project.id, input.environmentId);
 
             await db.transaction(async (tx) => {
+                // Lock the connection row so scope updates cannot race with bucket creation.
+                const [connection] = await tx
+                    .select({ id: s3Connections.id, bucket: s3Connections.bucket })
+                    .from(s3Connections)
+                    .where(
+                        and(
+                            eq(s3Connections.id, input.connectionId),
+                            eq(s3Connections.organizationId, organizationId),
+                        ),
+                    )
+                    .for("update");
+
+                if (!connection)
+                    throw new ORPCError("NOT_FOUND", { message: "S3 connection not found." });
+
+                if (connection.bucket) {
+                    if (input.bucket !== connection.bucket)
+                        throw new ORPCError("BAD_REQUEST", {
+                            message: `This connection is limited to the bucket "${connection.bucket}".`,
+                        });
+
+                    if (input.managed === true)
+                        throw new ORPCError("BAD_REQUEST", {
+                            message:
+                                "A bucket-scoped connection can only import its existing bucket.",
+                        });
+                }
+
+                const managed = connection.bucket ? false : (input.managed ?? true);
+
+                if (managed && !v.safeParse(s3BucketName, input.bucket).success)
+                    throw new ORPCError("BAD_REQUEST", {
+                        message:
+                            "Use 3-63 lowercase letters, digits, or hyphens, starting and ending with a letter or digit.",
+                    });
+
+                const [duplicate] = await tx
+                    .select({ resourceId: s3Buckets.resourceId })
+                    .from(s3Buckets)
+                    .where(
+                        and(
+                            eq(s3Buckets.connectionId, connection.id),
+                            eq(s3Buckets.name, input.bucket),
+                        ),
+                    )
+                    .limit(1);
+
+                if (duplicate)
+                    throw new ORPCError("CONFLICT", {
+                        message: "This connection already has a bucket with that name.",
+                    });
+
                 await tx.insert(resources).values({
                     id: resourceId,
                     name: input.name,

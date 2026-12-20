@@ -455,15 +455,20 @@
                 void createMount(volumeTarget, value);
             else createError = "The mount path must start with /.";
         } else if (step === "bucket" && configuredConnection) {
-            if (/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u.test(value))
+            const valid = configuredConnection.bucket
+                ? value === configuredConnection.bucket
+                : /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u.test(value);
+
+            if (valid)
                 void createBucket(
                     configuredConnection.id,
                     value,
                     value,
                 );
             else
-                createError =
-                    "Bucket names are 3-63 lowercase letters, digits, or hyphens.";
+                createError = configuredConnection.bucket
+                    ? `This connection is limited to the bucket "${configuredConnection.bucket}".`
+                    : "Bucket names are 3-63 lowercase letters, digits, or hyphens.";
         } else if (step === "template" && configuredTemplate) {
             if (!value) {
                 createError = `${templateKey} is required.`;

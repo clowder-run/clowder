@@ -37,6 +37,9 @@ it("validates optional bucket names on generic S3 connections", () => {
 
     expect(s3DraftComplete("generic", base, true)).toBe(true);
     expect(s3DraftComplete("generic", { ...base, bucket: "clowder" }, true)).toBe(true);
+    expect(s3DraftComplete("generic", { ...base, bucket: "team.uploads" }, true)).toBe(true);
+    expect(s3DraftComplete("generic", { ...base, bucket: "team..uploads" }, true)).toBe(false);
+    expect(s3DraftComplete("generic", { ...base, bucket: "192.168.1.1" }, true)).toBe(false);
     expect(s3DraftComplete("generic", { ...base, bucket: "Not_Valid!" }, true)).toBe(false);
     expect(s3ConnectionInput("generic", { ...base, bucket: "  clowder  " })).toMatchObject({
         provider: "generic",

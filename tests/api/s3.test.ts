@@ -620,7 +620,7 @@ describe("S3 connections and buckets API", () => {
             ),
         ).rejects.toMatchObject({ code: "CONFLICT" });
 
-        // Account-level connections can also import existing buckets with managed: false.
+        // Account-level connections can also import existing buckets with managed: false, including dotted names.
         const account = await createConnection();
 
         const { id: adoptedId } = await call(
@@ -629,7 +629,7 @@ describe("S3 connections and buckets API", () => {
                 projectId,
                 connectionId: account.id,
                 name: "Existing",
-                bucket: "existing-bucket",
+                bucket: "team.uploads",
                 managed: false,
             },
             { context: ownerContext },
@@ -641,7 +641,54 @@ describe("S3 connections and buckets API", () => {
                 { projectId, resourceId: adoptedId },
                 { context: ownerContext },
             ),
-        ).toMatchObject({ name: "existing-bucket", managed: false });
+        ).toMatchObject({ name: "team.uploads", managed: false });
+
+        // Creating a new managed bucket still rejects dotted names.
+        await expect(
+            call(
+                bucketsRouter.create,
+                {
+                    projectId,
+                    connectionId: account.id,
+                    name: "Dotted Managed",
+                    bucket: "new.dotted",
+                    managed: true,
+                },
+                { context: ownerContext },
+            ),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+        // Cannot narrow an account-level connection to a bucket name while it still has a managed bucket.
+        const narrowable = await createConnection();
+
+        await call(
+            bucketsRouter.create,
+            {
+                projectId,
+                connectionId: narrowable.id,
+                name: "Managed Bucket",
+                bucket: "managed-only",
+            },
+            { context: ownerContext },
+        );
+
+        await expect(
+            call(
+                s3Router.update,
+                {
+                    connectionId: narrowable.id,
+                    version: narrowable.version,
+                    name: narrowable.name,
+                    connection: {
+                        ...generic,
+                        bucket: "managed-only",
+                        accessKey: undefined,
+                        secretKey: undefined,
+                    },
+                },
+                { context: ownerContext },
+            ),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
     });
 
     it("only deletes settled buckets, and stale jobs cannot overwrite newer requests", async () => {

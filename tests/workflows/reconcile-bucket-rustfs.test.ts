@@ -3,6 +3,7 @@ import { Agent } from "node:https";
 import { resolve } from "node:path";
 import {
     CreateBucketCommand,
+    DeleteBucketCommand,
     HeadBucketCommand,
     PutObjectCommand,
     S3Client,
@@ -268,14 +269,33 @@ describe("bucket reconciliation against RustFS", () => {
         await expect(put(key, "kept", "after.txt")).rejects.toMatchObject(refused);
     });
 
-    it("tests, imports, and disconnects an existing bucket using bucket-scoped keys", async () => {
+    it("tests, imports, and disconnects an existing bucket using object-only bucket-scoped keys", async () => {
         const target = { endpoint, region: "us-east-1", forcePathStyle: true, credentials: root };
         const s3 = client(root);
 
         await s3.send(new CreateBucketCommand({ Bucket: "adopted" }));
         s3.destroy();
 
-        const scoped = await createRustfsKey(target, "adopted", `scoped-${randomUUID()}`);
+        const scoped = await createRustfsKey(target, "adopted", `scoped-${randomUUID()}`, [
+            "s3:ListBucket",
+            "s3:GetObject",
+            "s3:PutObject",
+            "s3:DeleteObject",
+        ]);
+
+        // Prove the key cannot create or delete the bucket (same least-privilege scope as R2 Object Read & Write).
+        const limited = client(scoped.credentials);
+
+        try {
+            await expect(
+                limited.send(new CreateBucketCommand({ Bucket: "adopted" })),
+            ).rejects.toMatchObject({ name: "AccessDenied" });
+            await expect(
+                limited.send(new DeleteBucketCommand({ Bucket: "adopted" })),
+            ).rejects.toMatchObject({ name: "AccessDenied" });
+        } finally {
+            limited.destroy();
+        }
 
         const connection = await call(
             s3Router.create,
