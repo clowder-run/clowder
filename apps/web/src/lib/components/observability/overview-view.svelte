@@ -12,6 +12,7 @@
         machinesUsage,
         machineValue,
         metric,
+        metricEnd,
         ratioPoints,
         spanText,
         sumMachines,
@@ -240,7 +241,13 @@
     count?: { critical: number; warning: number },
 )}
     {@const points = averagePoints(visibleMachines, name)}
-    {@const value = shown(points, current(points, end, step))}
+    {@const latestEnd = Math.max(
+        ...visibleMachines.map((machine) =>
+            metricEnd(machine.cluster, name),
+        ),
+        0,
+    )}
+    {@const value = shown(points, current(points, latestEnd, step))}
     <FramePanel class="flex min-w-0 flex-col overflow-hidden p-0">
         <div class="p-4 pb-2">
             {@render header(title, count)}

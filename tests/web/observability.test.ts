@@ -700,7 +700,7 @@ it("reports machine usage in cores and bytes, and as a share of capacity", () =>
     expect(usageText(usage.disk, String, "percent")).toBe("—");
 });
 
-it("keeps gauges populated through trailing nulls and short scrape lag, while expiring stopped or stuck metrics", () => {
+it("keeps gauges populated through trailing nulls and healthy SWR lag, while expiring failed or overly stale metrics", () => {
     const trailingNull = [
         { time: 60_000, value: 34.3 },
         { time: 90_000, value: null },
@@ -710,10 +710,9 @@ it("keeps gauges populated through trailing nulls and short scrape lag, while ex
     expect(current(trailingNull, 120, 30)).toBe(34.3);
     expect(current(trailingNull, 150, 30)).toBeNull();
 
-    // A 1-step staggered response with a trailing null stays valid (2 steps total), while a stuck metric expires.
     const names = ["cpu", "cores", "memory", "memoryTotal", "serviceCpu"] as const;
 
-    const loaded = (end: number, value: number) => ({
+    const loaded = (end: number, value: number, error: Error | null = null) => ({
         data: {
             start: end - 3600,
             end,
@@ -730,32 +729,39 @@ it("keeps gauges populated through trailing nulls and short scrape lag, while ex
                 },
             ],
         },
-        error: null,
+        error,
         isPending: false,
     });
 
-    const cluster = (serviceEnd: number) =>
+    const cluster = (serviceEnd: number, error: Error | null = null) =>
         assembleCluster(
             { id: "a", name: "A" },
             { data: [{ id: "node", name: "Node", state: "up" }], error: null, isPending: false },
             { data: [], error: null, isPending: false },
             [
-                loaded(1000, 30),
-                loaded(1000, 4),
-                loaded(1000, 343),
-                loaded(1000, 1000),
+                loaded(1000, 30, error),
+                loaded(1000, 4, error),
+                loaded(1000, 343, error),
+                loaded(1000, 1000, error),
                 loaded(serviceEnd, 10),
             ],
             names,
         );
 
-    const staggered = machinesUsage(machineList([cluster(1030)]));
-    expect(staggered.cpu).toEqual({ used: 0.3, total: 4, percent: 7.5 });
-    expect(staggered.memory).toEqual({ used: 343, total: 1000, percent: 34.3 });
+    // Healthy 3-minute-old SWR responses stay valid when a fresh latest-only metric advances cluster.end.
+    const cached = machinesUsage(machineList([cluster(1180)]));
+    expect(cached.cpu).toEqual({ used: 0.3, total: 4, percent: 7.5 });
+    expect(cached.memory).toEqual({ used: 343, total: 1000, percent: 34.3 });
 
-    const stuck = machinesUsage(machineList([cluster(1300)]));
-    expect(stuck.cpu).toEqual({ used: null, total: null, percent: null });
-    expect(stuck.memory).toEqual({ used: null, total: null, percent: null });
+    // A failed background refresh holding stale query.data expires against the advancing cluster.end.
+    const failed = machinesUsage(machineList([cluster(1180, new Error("unreachable"))]));
+    expect(failed.cpu).toEqual({ used: null, total: null, percent: null });
+    expect(failed.memory).toEqual({ used: null, total: null, percent: null });
+
+    // Even without an error, a metric trailing cluster.end past the 10-minute SWR TTL expires.
+    const expired = machinesUsage(machineList([cluster(1700)]));
+    expect(expired.cpu).toEqual({ used: null, total: null, percent: null });
+    expect(expired.memory).toEqual({ used: null, total: null, percent: null });
 });
 
 it("grades usage against each resource's own limits", () => {
