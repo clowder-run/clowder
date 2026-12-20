@@ -6,6 +6,7 @@ import {
     setKubernetesClusterCheck,
 } from "@clowder/db/clusters";
 import {
+    clusterMonitoring,
     clusters,
     deployments,
     kubernetesClusters,
@@ -344,6 +345,7 @@ export const clusterRouter = {
                     initializationStatus: clusters.initializationStatus,
                     initializationError: clusters.initializationError,
                     initializationConfiguration: clusters.initializationConfiguration,
+                    caddyResourceId: clusters.caddyResourceId,
                     createdAt: clusters.createdAt,
                     updatedAt: clusters.updatedAt,
                     sidecarUrl: clusters.sidecarUrl,
@@ -401,8 +403,12 @@ export const clusterRouter = {
                   : (sidecarCheck?.diagnostics ?? null);
 
             const [internalProject] = await db
-                .select({ id: projects.id })
+                .select({
+                    id: projects.id,
+                    monitoringResourceId: clusterMonitoring.resourceId,
+                })
                 .from(projects)
+                .leftJoin(clusterMonitoring, eq(clusterMonitoring.projectId, projects.id))
                 .where(and(eq(projects.clusterId, cluster.id), sql`${projects.isInternal} is true`))
                 .limit(1);
 
@@ -420,6 +426,7 @@ export const clusterRouter = {
                 // shortcut: always true since roles were removed; drop it once the cluster page stops reading it.
                 canInitialize: true,
                 internalProjectId: internalProject?.id ?? null,
+                monitoringResourceId: internalProject?.monitoringResourceId ?? null,
             };
         }),
 

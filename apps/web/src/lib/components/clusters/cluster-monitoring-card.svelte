@@ -12,9 +12,8 @@
         FramePanel,
         FrameTitle,
     } from "$lib/components/ui/frame";
-    import { projectHref } from "$lib/api/hrefs";
+    import { clusterServiceHref } from "$lib/api/hrefs";
     import { formatDate } from "$lib/format";
-    import ArrowSquareOut from "phosphor-svelte/lib/ArrowSquareOutIcon";
     import CircleAlert from "phosphor-svelte/lib/WarningCircleIcon";
     import PencilSimple from "phosphor-svelte/lib/PencilSimpleIcon";
     import type { AppRouterClient } from "@clowder/api/routers/index";
@@ -90,7 +89,7 @@
 
 <Frame class="min-w-0">
     <FrameHeader
-        class="flex-row items-center justify-between gap-2 px-2.5 py-3"
+        class="flex-row flex-wrap items-center justify-between gap-2 px-2.5 py-3"
     >
         <div class="flex min-w-0 items-center gap-2">
             <FrameTitle>Monitoring</FrameTitle>
@@ -98,15 +97,29 @@
                 {statusLabel(initializationStatus)}
             </Badge>
         </div>
-        {#if canViewMonitoring}
-            <Button
-                variant="outline"
-                size="sm"
-                onclick={() => onopendialog("monitoring")}
-            >
-                Connection details
-            </Button>
-        {/if}
+        <div class="flex items-center gap-1.5">
+            {#if cluster.monitoringResourceId}
+                <Button
+                    variant="outline"
+                    size="sm"
+                    href={clusterServiceHref(
+                        cluster.id,
+                        cluster.monitoringResourceId,
+                    )}
+                >
+                    Inspect
+                </Button>
+            {/if}
+            {#if canViewMonitoring}
+                <Button
+                    variant="outline"
+                    size="sm"
+                    onclick={() => onopendialog("monitoring")}
+                >
+                    Connection details
+                </Button>
+            {/if}
+        </div>
     </FrameHeader>
     <FramePanel class="flex-1 p-0">
         {#if initializationStatus === "ready"}
@@ -171,29 +184,6 @@
                             Initialized
                         </dt>
                         <dd>{formatDate(cluster.initializedAt)}</dd>
-                    </div>
-                {/if}
-                {#if cluster.internalProjectId}
-                    <div
-                        class="flex h-11 items-center justify-between gap-4 px-4"
-                    >
-                        <dt class="text-muted-foreground">Project</dt>
-                        <dd class="min-w-0">
-                            <a
-                                class="flex min-w-0 items-center gap-1.5 hover:underline"
-                                href={projectHref(
-                                    cluster.internalProjectId,
-                                )}
-                            >
-                                <span class="truncate">
-                                    {cluster.name}-internal
-                                </span>
-                                <ArrowSquareOut
-                                    class="size-3.5 shrink-0 text-muted-foreground"
-                                    aria-hidden="true"
-                                />
-                            </a>
-                        </dd>
                     </div>
                 {/if}
             </dl>

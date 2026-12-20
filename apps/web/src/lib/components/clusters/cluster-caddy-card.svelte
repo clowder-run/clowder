@@ -13,7 +13,7 @@
         FrameTitle,
     } from "$lib/components/ui/frame";
     import { Skeleton } from "$lib/components/ui/skeleton";
-    import { resourceHref } from "$lib/api/hrefs";
+    import { clusterServiceHref } from "$lib/api/hrefs";
     import { orpc } from "$lib/api/orpc";
     import CircleAlert from "phosphor-svelte/lib/WarningCircleIcon";
     import { createQuery } from "@tanstack/svelte-query";
@@ -63,11 +63,10 @@
                 View rollout
             </Button>
         {:else if caddy}
-            <!-- Caddy is a resource in the cluster's internal project, edited like any other. -->
             <Button
                 variant="outline"
                 size="sm"
-                href={resourceHref(caddy.projectId, caddy.resourceId)}
+                href={clusterServiceHref(clusterId, caddy.resourceId)}
             >
                 Configure
             </Button>
@@ -156,8 +155,8 @@
                                     class="mt-2"
                                     variant="outline"
                                     size="sm"
-                                    href={resourceHref(
-                                        caddy.projectId,
+                                    href={clusterServiceHref(
+                                        clusterId,
                                         caddy.resourceId,
                                     )}
                                 >

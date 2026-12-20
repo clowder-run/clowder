@@ -430,7 +430,7 @@ export function createInitializeClusterHandler(
                         );
                         // Persist the source template, never the rendered monitoring credentials.
                         await db.$client.query(
-                            "UPDATE resources SET spec = $1, updated_at = now() WHERE id = $2",
+                            "UPDATE resources SET spec = $1, draft_spec = $1, updated_at = now() WHERE id = $2",
                             [template, state.resourceId],
                         );
                         await setMonitoringVersion(db, clusterId, MONITORING_VERSION, config);
