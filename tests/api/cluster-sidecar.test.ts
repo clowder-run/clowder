@@ -128,31 +128,34 @@ describe("cluster sidecar verification and updates (PostgreSQL)", () => {
     });
 
     it("refuses to create a cluster when the URL does not answer like a sidecar", async () => {
-        vi.stubGlobal(
-            "fetch",
-            vi.fn(
-                async () =>
-                    new Response(JSON.stringify({ ok: true }), {
-                        status: 200,
-                        headers: { "content-type": "application/json" },
-                    }),
-            ),
-        );
+        for (const payload of [{ ok: true }, { status: "ok" }, { status: "healthy" }]) {
+            vi.stubGlobal(
+                "fetch",
+                vi.fn(
+                    async () =>
+                        new Response(JSON.stringify(payload), {
+                            status: 200,
+                            headers: { "content-type": "application/json" },
+                        }),
+                ),
+            );
 
-        await expect(
-            call(
-                clusterRouter.createCluster,
-                {
-                    name: "NotSidecar",
-                    sidecarUrl: "http://other.internal",
-                    sidecarToken: "token",
-                },
-                { context },
-            ),
-        ).rejects.toMatchObject({
-            code: "BAD_REQUEST",
-            message: "That URL didn't answer like a Clowder sidecar.",
-        });
+            await expect(
+                call(
+                    clusterRouter.createCluster,
+                    {
+                        name: "NotSidecar",
+                        sidecarUrl: "http://other.internal",
+                        sidecarToken: "token",
+                    },
+                    { context },
+                ),
+                JSON.stringify(payload),
+            ).rejects.toMatchObject({
+                code: "BAD_REQUEST",
+                message: "That URL didn't answer like a Clowder sidecar.",
+            });
+        }
     });
 
     it("creates a cluster once the sidecar answers diagnostics and returns sidecarUrl in getCluster", async () => {
@@ -379,6 +382,17 @@ describe("cluster sidecar verification and updates (PostgreSQL)", () => {
 
         await expect(
             call(clusterRouter.getInitializationOptions, { clusterId: id }, { context }),
+        ).rejects.toMatchObject({
+            code: "BAD_GATEWAY",
+            message: "Can't reach the sidecar at sidebar.internal: the name doesn't resolve.",
+        });
+
+        await expect(
+            call(
+                clusterRouter.setDomain,
+                { clusterId: id, domain: "apps.example.com" },
+                { context },
+            ),
         ).rejects.toMatchObject({
             code: "BAD_GATEWAY",
             message: "Can't reach the sidecar at sidebar.internal: the name doesn't resolve.",

@@ -368,6 +368,27 @@ test("an unreachable sidecar shows as unknown instead of breaking the page", asy
     });
 
     expect(health.ok()).toBe(true);
+
+    // Repairing the URL through the dialog restores diagnostics while keeping the saved token.
+    await page.getByRole("button", { name: "Edit sidecar" }).first().click();
+    const edit = dialog(page);
+    await expect(edit.getByLabel("Sidecar URL")).toHaveValue(unreachableSidecarUrl());
+    await edit.getByLabel("Sidecar URL").fill(process.env.E2E_SIDECAR_URL!);
+    await edit.getByRole("button", { name: "Save connection" }).click();
+
+    await expect(edit).toHaveCount(0);
+    await expect(page.getByText("Diagnostics unavailable")).toHaveCount(0);
+    await expect(page.getByText("Healthy")).toBeVisible();
+
+    const [saved] = await sql<{ sidecar_url: string; sidecar_token: string }>(
+        "SELECT sidecar_url, sidecar_token FROM clusters WHERE id = $1",
+        [cluster.id],
+    );
+
+    expect(saved).toEqual({
+        sidecar_url: process.env.E2E_SIDECAR_URL!,
+        sidecar_token: "e2e-token",
+    });
 });
 
 test.describe("monitoring", () => {

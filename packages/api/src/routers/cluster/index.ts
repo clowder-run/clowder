@@ -65,7 +65,12 @@ const sidecarUrlInput = v.pipe(
     }, "The sidecar URL can't have a path, query or fragment."),
 );
 
-const sidecarDiagnosticsSchema = v.object({ status: v.string() });
+const sidecarDiagnosticsSchema = v.object({
+    status: v.picklist(["healthy", "degraded"]),
+    machines: v.array(v.looseObject({})),
+    links: v.array(v.looseObject({})),
+    issues: v.array(v.string()),
+});
 
 function describeSidecarError(error: Error, sidecarUrl: string | null) {
     if (error instanceof UcApiError) {

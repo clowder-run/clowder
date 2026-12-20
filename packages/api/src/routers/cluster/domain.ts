@@ -32,7 +32,13 @@ function currentDomain(uc: UcClient, signal?: AbortSignal) {
 // Uncloud's own reasons, such as an invalid name, are worth showing as they are.
 function sidecarRequest<T>(request: Promise<{ data?: T; error?: unknown; response: Response }>) {
     return unwrap(request).catch((error: Error) => {
-        if (error instanceof UcApiError && error.status < 500)
+        if (
+            error instanceof UcApiError &&
+            error.status >= 400 &&
+            error.status < 500 &&
+            error.status !== 401 &&
+            error.status !== 403
+        )
             throw new ORPCError("BAD_REQUEST", { message: error.message });
 
         throw error;

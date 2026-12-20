@@ -856,7 +856,7 @@ async function* followServiceEvents(
                 inspectionError =
                     retryable &&
                     (!(error instanceof UcApiError) ||
-                        [404, 408, 429].includes(error.status) ||
+                        [0, 404, 408, 429].includes(error.status) ||
                         error.status >= 500)
                         ? "retry"
                         : "terminal";

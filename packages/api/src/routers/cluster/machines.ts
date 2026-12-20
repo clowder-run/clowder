@@ -106,9 +106,18 @@ function removalError(error: Error) {
             message: "Another machine is still being removed. Try again once it's gone.",
         });
 
-    return new ORPCError(error.status < 500 ? "BAD_REQUEST" : "BAD_GATEWAY", {
-        message: error.message,
-    });
+    if (error.status === 0 || error.status === 401 || error.status === 403)
+        return new ORPCError("BAD_GATEWAY", {
+            message:
+                error.status === 0 ? error.message : "The sidecar rejected the cluster's token.",
+        });
+
+    return new ORPCError(
+        error.status >= 400 && error.status < 500 ? "BAD_REQUEST" : "BAD_GATEWAY",
+        {
+            message: error.message,
+        },
+    );
 }
 
 export const machinesRouter = {
