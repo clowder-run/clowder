@@ -419,9 +419,10 @@ test.describe("monitoring", () => {
         await page.goto(`/clusters/${cluster.id}`);
         await expect(page.getByText(/^Initialized /u)).toBeVisible();
         await expect(page.getByText("14 days")).toBeVisible();
-        await expect(
-            page.getByRole("link", { name: `${cluster.name}-internal`, exact: true }),
-        ).toBeVisible();
+        await expect(page.getByRole("link", { name: "Inspect", exact: true })).toHaveAttribute(
+            "href",
+            new RegExp(`^/clusters/${cluster.id}/services/`, "u"),
+        );
 
         // GreptimeDB first, on its own; then the whole stack with the collectors.
         const composes = await receivedComposes();
