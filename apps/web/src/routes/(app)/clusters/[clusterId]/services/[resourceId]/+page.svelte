@@ -148,9 +148,10 @@
         terminal: "Terminal",
     };
 
+    // terminal.open intentionally blocks Monitoring (managed) and Caddy (ingress service).
     const visibleTabs = $derived(
         isMonitoring
-            ? (["metrics", "logs", "terminal", "compose"] as const)
+            ? (["metrics", "logs", "compose"] as const)
             : isCaddy
               ? ([
                     "compose",
@@ -158,7 +159,6 @@
                     "deployments",
                     "metrics",
                     "logs",
-                    "terminal",
                 ] as const)
               : ([
                     "deployments",
@@ -216,29 +216,45 @@
             containerInfo(container),
         );
 
-        const running = parsed.filter(
+        const healthy = parsed.filter(
             (info) =>
                 info.status === "running" &&
-                info.health !== "unhealthy",
+                info.health !== "unhealthy" &&
+                info.health !== "starting",
         ).length;
 
-        if (running === list.length)
+        if (healthy === list.length)
             return {
                 label:
                     list.length === 1
                         ? "Running"
-                        : `${running} / ${list.length} healthy`,
+                        : `${healthy} / ${list.length} healthy`,
                 variant: "success" as const,
             };
 
         if (parsed.some((info) => info.health === "unhealthy"))
             return {
-                label: `${running} / ${list.length} healthy`,
+                label: `${healthy} / ${list.length} healthy`,
                 variant: "error" as const,
             };
 
+        if (
+            parsed.some(
+                (info) =>
+                    info.status === "running" &&
+                    info.health === "starting",
+            )
+        )
+            return {
+                label:
+                    list.length === 1
+                        ? "Starting"
+                        : `Starting (${healthy} / ${list.length} healthy)`,
+                variant: "warning" as const,
+            };
+
         return {
-            label: `${running} / ${list.length} running`,
+            label: `${healthy} / ${list.length} running`,
             variant: "warning" as const,
         };
     });

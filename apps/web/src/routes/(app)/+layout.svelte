@@ -62,7 +62,9 @@
         page.url.pathname.startsWith("/observability/") ||
         page.route.id === "/(app)/projects/[projectId]/metrics"}
     fullHeight={fullPage}
-    bleed={page.route.id === "/(app)/projects/[projectId]/canvas"}
+    bleed={page.route.id === "/(app)/projects/[projectId]/canvas" ||
+        page.route.id ===
+            "/(app)/clusters/[clusterId]/services/[resourceId]"}
 >
     {#snippet sidebar()}
         {#if isAdminRoute}

@@ -19,6 +19,15 @@
 
     const project = $derived(projectQuery.data);
 
+    const preservedParams = [
+        "tab",
+        "deployment",
+        "logStart",
+        "logEnd",
+        "details",
+        "formatted",
+    ] as const;
+
     // Internal projects belong to their cluster; old links land on the cluster or service view.
     $effect(() => {
         if (!project?.isInternal) return;
@@ -27,11 +36,28 @@
             .get("node")
             ?.split(":")[0];
 
-        const target = nodeId
-            ? clusterServiceHref(project.clusterId, nodeId)
-            : `/clusters/${project.clusterId}`;
+        if (!nodeId) {
+            void goto(`/clusters/${project.clusterId}`, {
+                replaceState: true,
+            });
 
-        void goto(target, { replaceState: true });
+            return;
+        }
+
+        const params = new URLSearchParams();
+
+        for (const key of preservedParams) {
+            const value = page.url.searchParams.get(key);
+
+            if (value !== null) params.set(key, value);
+        }
+
+        const query = params.toString();
+        const base = clusterServiceHref(project.clusterId, nodeId);
+
+        void goto(query ? `${base}?${query}` : base, {
+            replaceState: true,
+        });
     });
 </script>
 
