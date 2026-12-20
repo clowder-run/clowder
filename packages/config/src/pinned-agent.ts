@@ -23,3 +23,22 @@ export function pinnedAgent(certificate: string) {
 
     return agent;
 }
+
+const connectionFailures = new Map([
+    ["ECONNREFUSED", "nothing is listening there"],
+    ["ECONNRESET", "the connection was reset"],
+    ["EHOSTUNREACH", "no route to that address"],
+    ["ENETUNREACH", "no route to that network"],
+    ["ENOTFOUND", "the name doesn't resolve"],
+    ["ETIMEDOUT", "the connection timed out"],
+    ["UND_ERR_CONNECT_TIMEOUT", "the connection timed out"],
+]);
+
+/** Why a connection failed, from the error undici puts behind "fetch failed". */
+export function connectionFailure(cause: Error["cause"]) {
+    if (!(cause instanceof Error)) return "the connection failed";
+
+    const code = "code" in cause ? String(cause.code) : "";
+
+    return connectionFailures.get(code) ?? cause.message;
+}

@@ -1,5 +1,5 @@
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createNetServer, type AddressInfo } from "node:net";
 
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
@@ -293,5 +293,35 @@ describe("encodeComposeFile", () => {
     it("round-trips non-ASCII content", () => {
         const original = "# café ☕\nservices: {}\n";
         expect(Buffer.from(encodeComposeFile(original), "base64").toString("utf8")).toBe(original);
+    });
+});
+
+describe("network errors", () => {
+    it("says which sidecar it can't reach and why, instead of bare 'fetch failed'", async () => {
+        const probe = createNetServer();
+        await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+        const address = probe.address();
+        const port = address && address instanceof Object ? address.port : 0;
+        await new Promise((resolve) => probe.close(resolve));
+
+        const uc = ucClient(`http://127.0.0.1:${port}`, { token: testToken });
+        const failure = uc.GET("/api/v1/cluster/diagnostics");
+
+        await expect(failure).rejects.toBeInstanceOf(UcApiError);
+        await expect(failure).rejects.toMatchObject({
+            status: 0,
+            message: `Can't reach the sidecar at 127.0.0.1:${port}: nothing is listening there.`,
+        });
+    });
+
+    it("still reports a cancelled request as a cancellation", async () => {
+        const uc = ucClient("http://127.0.0.1:1", { token: testToken });
+        const controller = new AbortController();
+
+        controller.abort();
+
+        await expect(
+            uc.GET("/api/v1/cluster/diagnostics", { signal: controller.signal }),
+        ).rejects.not.toBeInstanceOf(UcApiError);
     });
 });

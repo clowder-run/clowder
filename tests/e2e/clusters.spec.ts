@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { clusters as clustersTable } from "@clowder/db/schema/index";
+import { eq } from "drizzle-orm";
 import { MACHINE, SIDECAR_DOMAIN } from "./fake-sidecar";
-import { ids, receivedComposes, resetSidecar, rpc, sql } from "./fixtures";
+import { e2eDb, ids, receivedComposes, resetSidecar, rpc, sql } from "./fixtures";
 
 const dialog = (page: Page) => page.getByRole("dialog").or(page.getByRole("alertdialog"));
 
@@ -56,6 +58,18 @@ async function createCluster(page: Page, sidecarUrl = process.env.E2E_SIDECAR_UR
     });
 
     return { id, name };
+}
+
+/** A cluster whose sidecar became unreachable after it was connected. */
+async function createUnreachableCluster(page: Page) {
+    const cluster = await createCluster(page);
+
+    await sql("UPDATE clusters SET sidecar_url = $1 WHERE id = $2", [
+        unreachableSidecarUrl(),
+        cluster.id,
+    ]);
+
+    return cluster;
 }
 
 test.beforeEach(async () => {
@@ -342,7 +356,7 @@ test("a cluster whose projects hold buckets is kept", async ({ page }) => {
 
 test("an unreachable sidecar shows as unknown instead of breaking the page", async ({ page }) => {
     await page.goto("/clusters");
-    const cluster = await createCluster(page, unreachableSidecarUrl());
+    const cluster = await createUnreachableCluster(page);
     await page.reload();
 
     await expect(row(page, cluster.name)).toContainText("Unknown");
@@ -356,6 +370,30 @@ test("an unreachable sidecar shows as unknown instead of breaking the page", asy
     });
 
     expect(health.ok()).toBe(true);
+
+    // Repairing the URL through the dialog restores diagnostics while keeping the saved token.
+    await page.getByRole("button", { name: "Edit sidecar" }).first().click();
+    const edit = dialog(page);
+    await expect(edit.getByLabel("Sidecar URL")).toHaveValue(unreachableSidecarUrl());
+    await edit.getByLabel("Sidecar URL").fill(process.env.E2E_SIDECAR_URL!);
+    await edit.getByRole("button", { name: "Save connection" }).click();
+
+    await expect(edit).toHaveCount(0);
+    await expect(page.getByText("Diagnostics unavailable")).toHaveCount(0);
+    await expect(page.getByText("Healthy")).toBeVisible();
+
+    const [saved] = await e2eDb()
+        .select({
+            sidecarUrl: clustersTable.sidecarUrl,
+            sidecarToken: clustersTable.sidecarToken,
+        })
+        .from(clustersTable)
+        .where(eq(clustersTable.id, cluster.id));
+
+    expect(saved).toEqual({
+        sidecarUrl: process.env.E2E_SIDECAR_URL!,
+        sidecarToken: "e2e-token",
+    });
 });
 
 test.describe("monitoring", () => {
@@ -400,7 +438,7 @@ test.describe("monitoring", () => {
 
     test("a sidecar that cannot be reached explains why it cannot initialize", async ({ page }) => {
         await page.goto("/clusters");
-        const cluster = await createCluster(page, unreachableSidecarUrl());
+        const cluster = await createUnreachableCluster(page);
         await page.goto(`/clusters/${cluster.id}`);
         await page.getByRole("button", { name: "Initialize monitoring" }).click();
 

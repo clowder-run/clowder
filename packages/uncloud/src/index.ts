@@ -1,7 +1,7 @@
 import { createServer } from "node:net";
 import type { Duplex } from "node:stream";
 import createClient from "openapi-fetch";
-import { pinnedAgent } from "@clowder/config/pinned-agent";
+import { connectionFailure, pinnedAgent } from "@clowder/config/pinned-agent";
 import { Agent, fetch as pinnedFetch, Request as PinnedRequest, upgrade } from "undici";
 
 import { UcApiError } from "./errors";
@@ -205,6 +205,9 @@ export function ucClient(sidecarUrl: string, options: UcClientOptions = {}) {
         headers.set("authorization", `Bearer ${options.token}`);
     }
 
+    const baseFetch = options.fetch ?? sidecarFetch(options.certificate);
+    const host = new URL(baseUrl).host;
+
     const client = createClient<paths>({
         baseUrl,
         headers,
@@ -212,7 +215,21 @@ export function ucClient(sidecarUrl: string, options: UcClientOptions = {}) {
         Request: options.certificate ? pinnedTransport(options.certificate).Request : undefined,
         // The default resolves the global fetch per request rather than once here, so a fetch
         // replaced later (instrumentation, test stubs) also reaches long-lived clients.
-        fetch: options.fetch ?? sidecarFetch(options.certificate),
+        fetch: async (request: Request) => {
+            try {
+                return await baseFetch(request);
+            } catch (error) {
+                // undici reports every network failure as "fetch failed"; its cause says which.
+                if (request.signal.aborted || !(error instanceof TypeError)) throw error;
+
+                throw new UcApiError(
+                    { status: 0, statusText: "", url: request.url },
+                    {
+                        error: `Can't reach the sidecar at ${host}: ${connectionFailure(error.cause)}.`,
+                    },
+                );
+            }
+        },
     });
 
     return {
