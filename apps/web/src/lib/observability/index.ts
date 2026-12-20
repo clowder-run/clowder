@@ -16,8 +16,6 @@ import { ago } from "../format";
 export type ClusterData = ClusterObservability & {
     id: string;
     name: string;
-    /** Each loaded metric's own window end (seconds), so SWR or staggered responses aren't judged against a newer metric's end. */
-    metricEnds?: Partial<Record<MachineMetricName, number>>;
 };
 
 export type Loaded<T> = { data: T | undefined; error: Error | null; isPending: boolean };
@@ -50,8 +48,6 @@ export function assembleCluster(
         ({ error }) => error instanceof ORPCError && error.code === "PRECONDITION_FAILED",
     );
 
-    const metricEnds: Partial<Record<MachineMetricName, number>> = {};
-
     const result: ClusterData = {
         ...cluster,
         available: loaded.length > 0,
@@ -61,7 +57,6 @@ export function assembleCluster(
         machines: machines.data ?? [],
         services: services.data ?? [],
         metrics: {},
-        metricEnds,
         unavailable: [
             ...(machines.error ? ["Machine inventory"] : []),
             ...(services.error ? ["Service inventory"] : []),
@@ -71,12 +66,8 @@ export function assembleCluster(
     names.forEach((name, index) => {
         const query = metrics[index];
 
-        if (query?.data) {
-            result.metrics[name] = query.data.series;
-            metricEnds[name] = query.data.end;
-        } else if (query?.error) {
-            result.unavailable.push(name);
-        }
+        if (query?.data) result.metrics[name] = query.data.series;
+        else if (query?.error) result.unavailable.push(name);
     });
 
     if (uninitialized) result.reason = "uninitialized";
@@ -501,7 +492,7 @@ export function metric(
 /**
  * The newest non-null sample if it is still current for a window ending at `end` (seconds).
  * Allows up to two steps of lag so a trailing null from an in-flight scrape or a scrape-boundary
- * offset doesn't blank gauges, while a machine or service that stopped reporting still clears.
+ * offset doesn't blank gauges, while a stopped machine or stuck metric still clears.
  */
 export function current(points: MetricPoint[] | undefined, end: number, step: number) {
     const last = points?.findLast((point) => point.value !== null);
@@ -509,14 +500,10 @@ export function current(points: MetricPoint[] | undefined, end: number, step: nu
     return last && end * 1000 - last.time <= step * 2 * 1000 ? last.value : null;
 }
 
-export function metricEnd(cluster: ClusterData, name: MachineMetricName) {
-    return cluster.metricEnds?.[name] ?? cluster.end;
-}
-
 export function machineValue(machine: MachineData, name: MetricName) {
     return current(
         metric(machine.cluster, name, machine.id),
-        metricEnd(machine.cluster, name),
+        machine.cluster.end,
         machine.cluster.step,
     );
 }
@@ -709,8 +696,8 @@ export function filesystemRows(machines: MachineData[]) {
                     };
                 });
 
-                const at = (samples: MetricPoint[] | undefined, name: MachineMetricName) =>
-                    current(samples, metricEnd(machine.cluster, name), machine.cluster.step);
+                const at = (samples: MetricPoint[] | undefined) =>
+                    current(samples, machine.cluster.end, machine.cluster.step);
 
                 return [
                     {
@@ -729,9 +716,9 @@ export function filesystemRows(machines: MachineData[]) {
                         device: capacity.device ?? "",
                         mountpoint: capacity.mountpoint,
                         fstype: capacity.fstype ?? "",
-                        used: at(used?.points, "filesystemUsed"),
-                        total: at(capacity.points, "filesystemTotal"),
-                        percent: at(points, used ? "filesystemUsed" : "filesystemTotal"),
+                        used: at(used?.points),
+                        total: at(capacity.points),
+                        percent: at(points),
                         points,
                         usedPoints: used?.points ?? [],
                     },
@@ -871,8 +858,7 @@ export function serviceRows(clusters: ClusterData[], machineKey = ""): ServiceRo
 
     return clusters.flatMap((cluster) =>
         cluster.services.flatMap((service) => {
-            const at = (points: MetricPoint[], name: MachineMetricName) =>
-                current(points, metricEnd(cluster, name), cluster.step);
+            const at = (points: MetricPoint[]) => current(points, cluster.end, cluster.step);
 
             const scope = machineKey.startsWith(`${cluster.id}:`)
                 ? machineKey.slice(cluster.id.length + 1)
@@ -884,17 +870,15 @@ export function serviceRows(clusters: ClusterData[], machineKey = ""): ServiceRo
                 if (scope && item.machineId !== scope) return [];
 
                 const value = (name: MetricName) =>
-                    at(metric(cluster, name, item.machineId, service.id, item.name), name);
+                    at(metric(cluster, name, item.machineId, service.id, item.name));
 
                 const cpu = value("serviceCpu");
                 const memory = value("serviceMemory");
 
-                const coreCapacity =
-                    item.cpuLimit ?? at(metric(cluster, "cores", item.machineId), "cores");
+                const coreCapacity = item.cpuLimit ?? at(metric(cluster, "cores", item.machineId));
 
                 const capacity =
-                    item.memoryLimit ??
-                    at(metric(cluster, "memoryTotal", item.machineId), "memoryTotal");
+                    item.memoryLimit ?? at(metric(cluster, "memoryTotal", item.machineId));
 
                 return [
                     {
@@ -917,7 +901,7 @@ export function serviceRows(clusters: ClusterData[], machineKey = ""): ServiceRo
 
             // Totals come from every series of the service, so they hold even if container names don't match.
             const value = (name: MetricName) =>
-                at(metric(cluster, name, scope || undefined, service.id), name);
+                at(metric(cluster, name, scope || undefined, service.id));
 
             const cpu = value("serviceCpu");
             const cpuLimit = limit(containers.map((item) => item.cpuLimit));
@@ -928,7 +912,7 @@ export function serviceRows(clusters: ClusterData[], machineKey = ""): ServiceRo
             const machineIds = [...new Set(containers.map((item) => item.machineId))];
 
             const machineTotal = (name: MachineMetricName) =>
-                limit(machineIds.map((id) => at(metric(cluster, name, id), name)));
+                limit(machineIds.map((id) => at(metric(cluster, name, id))));
 
             const coreCapacity = cpuLimit ?? machineTotal("cores");
             const memoryCapacity = memoryLimit ?? machineTotal("memoryTotal");
