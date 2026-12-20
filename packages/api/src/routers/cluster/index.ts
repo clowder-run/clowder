@@ -14,7 +14,13 @@ import {
     s3Buckets,
     sandboxes,
 } from "@clowder/db/schema/index";
-import { unwrap, type ClusterDiagnostics, type SidecarColumns } from "@clowder/uncloud";
+import {
+    UcApiError,
+    ucClient,
+    unwrap,
+    type ClusterDiagnostics,
+    type SidecarColumns,
+} from "@clowder/uncloud";
 import { checkCluster } from "@clowder/kubernetes/check";
 import { kubernetesClient } from "@clowder/kubernetes/client";
 import { renderComponents } from "@clowder/kubernetes/monitoring";
@@ -25,7 +31,7 @@ import { randomBytes, randomUUID, X509Certificate } from "node:crypto";
 import * as v from "valibot";
 import { queueClusterHealthCheck } from "@clowder/workflows/runtime";
 import { audit } from "../../audit";
-import { clusterUc, organizationProcedure, uncloudClient } from "../..";
+import { clusterUc, organizationProcedure, uncloudClient, uncloudOnly } from "../..";
 import { pinnedAddress } from "../../git";
 import { buildersRouter } from "./builders";
 import { caddyRouter } from "./caddy";
@@ -44,19 +50,98 @@ const clusterInput = v.object({
     clusterId: v.pipe(v.string(), v.uuid()),
 });
 
-async function getClusterDiagnostics(cluster: SidecarColumns) {
+const sidecarUrlInput = v.pipe(
+    v.string(),
+    v.trim(),
+    v.maxLength(500),
+    v.url("Enter a valid sidecar URL."),
+    v.regex(/^https?:\/\//i, "The sidecar URL must start with http:// or https://."),
+    v.check((value) => {
+        // v.url already reports unparsable values.
+        if (!URL.canParse(value)) return true;
+        const { pathname, search, hash } = new URL(value);
+
+        return pathname === "/" && !search && !hash;
+    }, "The sidecar URL can't have a path, query or fragment."),
+);
+
+const sidecarDiagnosticsSchema = v.object({ status: v.string() });
+
+function describeSidecarError(error: Error, sidecarUrl: string | null) {
+    if (error instanceof UcApiError) {
+        if (error.status === 0) return error.message;
+
+        if (error.status === 401 || error.status === 403)
+            return "The sidecar rejected the token. Check that it matches the sidecar's SIDECAR_TOKEN.";
+
+        if (error.status === 404)
+            return "That URL didn't answer like a Clowder sidecar (404 Not Found).";
+
+        return `Couldn't connect to the sidecar: ${error.message}`;
+    }
+
+    if (error.name === "TimeoutError") {
+        const host = sidecarUrl && URL.canParse(sidecarUrl) ? new URL(sidecarUrl).host : null;
+
+        return host
+            ? `The sidecar at ${host} didn't answer in time.`
+            : "The sidecar didn't answer in time.";
+    }
+
+    return `Couldn't connect to the sidecar: ${error.message}`;
+}
+
+/** Verifies the sidecar is reachable and accepts the token before saving cluster credentials. */
+async function checkSidecar(
+    sidecarUrl: string,
+    sidecarToken: string,
+    sidecarCertificate: string | null,
+) {
+    const uc = ucClient(sidecarUrl, {
+        token: sidecarToken,
+        certificate: sidecarCertificate,
+    });
+
+    const diagnostics = await unwrap(
+        uc.GET("/api/v1/cluster/diagnostics", { signal: AbortSignal.timeout(15_000) }),
+    ).catch((error: Error) => {
+        throw new ORPCError("BAD_REQUEST", {
+            message: describeSidecarError(error, sidecarUrl),
+        });
+    });
+
+    if (!v.safeParse(sidecarDiagnosticsSchema, diagnostics).success) {
+        throw new ORPCError("BAD_REQUEST", {
+            message: "That URL didn't answer like a Clowder sidecar.",
+        });
+    }
+}
+
+async function fetchClusterDiagnostics(cluster: SidecarColumns) {
     // Kubernetes clusters have no sidecar to diagnose.
     const uc = clusterUc(cluster);
 
-    if (!uc) return null;
+    if (!uc) return { diagnostics: null, error: null };
 
     try {
-        return await unwrap(
+        const diagnostics = await unwrap(
             uc.GET("/api/v1/cluster/diagnostics", { signal: AbortSignal.timeout(10_000) }),
         );
-    } catch {
-        return null;
+
+        return { diagnostics, error: null };
+    } catch (error) {
+        return {
+            diagnostics: null,
+            error: describeSidecarError(
+                error instanceof Error ? error : new Error("it didn't answer"),
+                cluster.sidecarUrl,
+            ),
+        };
     }
+}
+
+async function getClusterDiagnostics(cluster: SidecarColumns) {
+    return (await fetchClusterDiagnostics(cluster)).diagnostics;
 }
 
 /** A Kubernetes cluster's health in the sidecar's diagnostics shape: degraded while the token lacks access. */
@@ -295,11 +380,20 @@ export const clusterRouter = {
                     : null;
 
             // A cluster still being set up has no sidecar to ask yet.
+            const sidecarCheck =
+                provisioning || item.kind === "kubernetes"
+                    ? null
+                    : await fetchClusterDiagnostics({
+                          sidecarUrl,
+                          sidecarToken,
+                          sidecarCertificate,
+                      });
+
             const diagnostics = provisioning
                 ? null
                 : item.kind === "kubernetes"
                   ? (kubernetes?.diagnostics ?? null)
-                  : await getClusterDiagnostics({ sidecarUrl, sidecarToken, sidecarCertificate });
+                  : (sidecarCheck?.diagnostics ?? null);
 
             const [internalProject] = await db
                 .select({ id: projects.id })
@@ -309,12 +403,14 @@ export const clusterRouter = {
 
             return {
                 ...item,
+                sidecarUrl: item.kind === "uncloud" ? sidecarUrl : null,
                 settingUp: provisioning !== null,
                 retentionDays: initializationConfiguration?.retentionDays ?? null,
                 scrapeIntervalSeconds: initializationConfiguration
                     ? scrapeIntervalOf(initializationConfiguration)
                     : null,
                 diagnostics,
+                diagnosticsError: sidecarCheck?.error ?? null,
                 kubernetes: kubernetes?.overview ?? null,
                 // shortcut: always true since roles were removed; drop it once the cluster page stops reading it.
                 canInitialize: true,
@@ -327,23 +423,7 @@ export const clusterRouter = {
         .input(
             v.object({
                 name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
-                sidecarUrl: v.pipe(
-                    v.string(),
-                    v.trim(),
-                    v.maxLength(500),
-                    v.url("Enter a valid sidecar URL."),
-                    v.regex(
-                        /^https?:\/\//i,
-                        "The sidecar URL must start with http:// or https://.",
-                    ),
-                    v.check((value) => {
-                        // v.url already reports unparsable values.
-                        if (!URL.canParse(value)) return true;
-                        const { pathname, search, hash } = new URL(value);
-
-                        return pathname === "/" && !search && !hash;
-                    }, "The sidecar URL can't have a path, query or fragment."),
-                ),
+                sidecarUrl: sidecarUrlInput,
                 sidecarToken: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(500)),
                 greptimeUrl: v.optional(
                     v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(500)),
@@ -352,6 +432,7 @@ export const clusterRouter = {
         )
         .handler(async ({ context: { db, organizationId }, input }) => {
             await assertClusterUrl(input.sidecarUrl, "sidecar");
+            await checkSidecar(input.sidecarUrl, input.sidecarToken, null);
 
             const [cluster] = await db
                 .insert(clusters)
@@ -373,6 +454,80 @@ export const clusterRouter = {
                 });
 
             return { ...cluster, projectCount: 0 };
+        }),
+
+    updateSidecar: organizationProcedure
+        .meta(audit("cluster.update_sidecar", "cluster"))
+        .input(
+            v.object({
+                clusterId: v.pipe(v.string(), v.uuid()),
+                sidecarUrl: sidecarUrlInput,
+                // Omit or leave blank to keep the existing token.
+                sidecarToken: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(500))),
+            }),
+        )
+        .handler(async ({ context: { db, organizationId }, input }) => {
+            const [cluster] = await db
+                .select({
+                    id: clusters.id,
+                    kind: clusters.kind,
+                    sidecarUrl: clusters.sidecarUrl,
+                    sidecarToken: clusters.sidecarToken,
+                    sidecarCertificate: clusters.sidecarCertificate,
+                    provisioning: clusters.provisioning,
+                })
+                .from(clusters)
+                .where(
+                    and(
+                        eq(clusters.id, input.clusterId),
+                        eq(clusters.organizationId, organizationId),
+                    ),
+                )
+                .limit(1);
+
+            if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+
+            if (cluster.kind !== "uncloud") throw uncloudOnly();
+
+            if (cluster.provisioning !== null)
+                throw new ORPCError("PRECONDITION_FAILED", {
+                    message: "This cluster is still being set up.",
+                });
+
+            await assertClusterUrl(input.sidecarUrl, "sidecar");
+
+            const nextToken = input.sidecarToken || cluster.sidecarToken;
+
+            if (!nextToken)
+                throw new ORPCError("BAD_REQUEST", { message: "Enter a sidecar token." });
+
+            const sameUrl =
+                cluster.sidecarUrl !== null &&
+                cluster.sidecarUrl.replace(/\/+$/u, "") === input.sidecarUrl.replace(/\/+$/u, "");
+
+            // A pinned self-signed cert belongs to the host Clowder provisioned; drop it if the URL changed.
+            const nextCertificate = sameUrl ? cluster.sidecarCertificate : null;
+
+            await checkSidecar(input.sidecarUrl, nextToken, nextCertificate);
+
+            const [updated] = await db
+                .update(clusters)
+                .set({
+                    sidecarUrl: input.sidecarUrl,
+                    sidecarToken: nextToken,
+                    sidecarCertificate: nextCertificate,
+                    updatedAt: new Date(),
+                })
+                .where(
+                    and(eq(clusters.id, cluster.id), eq(clusters.organizationId, organizationId)),
+                )
+                .returning({
+                    id: clusters.id,
+                    sidecarUrl: clusters.sidecarUrl,
+                    updatedAt: clusters.updatedAt,
+                });
+
+            return updated!;
         }),
 
     createKubernetesCluster: organizationProcedure

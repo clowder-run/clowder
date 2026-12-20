@@ -1,4 +1,4 @@
-import { pinnedAgent } from "@clowder/config/pinned-agent";
+import { connectionFailure, pinnedAgent } from "@clowder/config/pinned-agent";
 import { fetch, Headers, WebSocket } from "undici";
 import * as v from "valibot";
 
@@ -121,25 +121,6 @@ export function kubernetesClient(credentials: KubernetesCredentials) {
 }
 
 export type KubernetesClient = ReturnType<typeof kubernetesClient>;
-
-const connectionFailures = new Map([
-    ["ECONNREFUSED", "nothing is listening there"],
-    ["ECONNRESET", "the connection was reset"],
-    ["EHOSTUNREACH", "no route to that address"],
-    ["ENETUNREACH", "no route to that network"],
-    ["ENOTFOUND", "the name doesn't resolve"],
-    ["ETIMEDOUT", "the connection timed out"],
-    ["UND_ERR_CONNECT_TIMEOUT", "the connection timed out"],
-]);
-
-/** Why a connection failed, from the error undici puts behind "fetch failed". */
-function connectionFailure(cause: Error["cause"]) {
-    if (!(cause instanceof Error)) return "the connection failed";
-
-    const code = "code" in cause ? String(cause.code) : "";
-
-    return connectionFailures.get(code) ?? cause.message;
-}
 
 function safeJson(text: string) {
     try {

@@ -12,7 +12,7 @@ import {
 } from "@clowder/db/schema/index";
 import { missingCapabilityMessage } from "@clowder/kubernetes/check";
 import { kubernetesClient, type KubernetesClient } from "@clowder/kubernetes/client";
-import { hasSidecar, ucClient, type SidecarColumns } from "@clowder/uncloud";
+import { hasSidecar, UcApiError, ucClient, type SidecarColumns } from "@clowder/uncloud";
 import { and, eq } from "drizzle-orm";
 
 import { runAudited } from "./audit";
@@ -178,7 +178,26 @@ export const uncloudMiddleware = organizationBase.middleware(
     async ({ context: { db, organizationId }, next }, input: { clusterId: string }) => {
         const cluster = await readyCluster(db, organizationId, input.clusterId);
 
-        return next({ context: { uc: uncloudClient(cluster) } });
+        try {
+            return await next({ context: { uc: uncloudClient(cluster) } });
+        } catch (error) {
+            if (error instanceof UcApiError && error.status === 0)
+                throw new ORPCError("BAD_GATEWAY", { message: error.message, cause: error });
+
+            if (error instanceof UcApiError && (error.status === 401 || error.status === 403))
+                throw new ORPCError("BAD_GATEWAY", {
+                    message: "The sidecar rejected the cluster's token.",
+                    cause: error,
+                });
+
+            if (error instanceof Error && error.name === "TimeoutError")
+                throw new ORPCError("GATEWAY_TIMEOUT", {
+                    message: "The sidecar didn't answer in time.",
+                    cause: error,
+                });
+
+            throw error;
+        }
     },
 );
 

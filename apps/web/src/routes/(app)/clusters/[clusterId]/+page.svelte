@@ -11,6 +11,7 @@
     import ClusterMonitoringCard from "$lib/components/clusters/cluster-monitoring-card.svelte";
     import ClusterStatStrip from "$lib/components/clusters/cluster-stat-strip.svelte";
     import ClusterSummaryStrip from "$lib/components/clusters/cluster-summary-strip.svelte";
+    import EditSidecarDialog from "$lib/components/clusters/edit-sidecar-dialog.svelte";
     import InitializeClusterDialog from "$lib/components/clusters/initialize-cluster-dialog.svelte";
     import KubernetesMonitoringDialog from "$lib/components/clusters/kubernetes-monitoring-dialog.svelte";
     import KubernetesGatewayCard from "$lib/components/clusters/kubernetes-gateway-card.svelte";
@@ -52,6 +53,7 @@
     import Folder from "phosphor-svelte/lib/FolderIcon";
     import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
     import Globe from "phosphor-svelte/lib/GlobeIcon";
+    import Plug from "phosphor-svelte/lib/PlugIcon";
     import PuzzlePiece from "phosphor-svelte/lib/PuzzlePieceIcon";
     import Server from "phosphor-svelte/lib/HardDrivesIcon";
     import {
@@ -278,6 +280,7 @@
             | "remove-domain"
             | "add-machine"
             | "install-monitoring"
+            | "sidecar"
             | "delete-cluster",
     ) {
         void dialog.set(next);
@@ -339,6 +342,17 @@
                             Run health check
                         </span>
                     {/if}
+                </Button>
+            {/if}
+            {#if !kubernetes && !cluster.settingUp}
+                <Button
+                    variant="outline"
+                    size="sm"
+                    onclick={() => openDialog("sidecar")}
+                    aria-label="Edit sidecar"
+                >
+                    <Plug aria-hidden="true" />
+                    <span class="max-sm:hidden">Sidecar</span>
                 </Button>
             {/if}
             {#if !kubernetes}
@@ -641,10 +655,19 @@
                 <CircleAlert aria-hidden="true" />
                 <AlertTitle>Diagnostics unavailable</AlertTitle>
                 <AlertDescription>
-                    The cluster record is available, but its sidecar
-                    did not return diagnostics.
+                    {cluster.diagnosticsError ??
+                        "The cluster record is available, but its sidecar did not return diagnostics."}
                 </AlertDescription>
                 <AlertAction>
+                    {#if !cluster.settingUp}
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            onclick={() => openDialog("sidecar")}
+                        >
+                            Edit sidecar
+                        </Button>
+                    {/if}
                     <Button
                         size="sm"
                         variant="outline"
@@ -713,6 +736,9 @@
     <ClusterDomainDialog {clusterId} />
     <AddMachineDialog {clusterId} />
     <RemoveMachineDialog {clusterId} {machines} />
+{/if}
+{#if cluster && !kubernetes && !cluster.settingUp}
+    <EditSidecarDialog {clusterId} currentUrl={cluster.sidecarUrl} />
 {/if}
 <MonitoringConnectionDialog
     bind:open={

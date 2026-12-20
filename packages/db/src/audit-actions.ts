@@ -35,6 +35,7 @@ export const auditActions = {
     "builder.set_default": "Set default builder",
     "builder.delete": "Deleted builder",
     "cluster.create": "Connected cluster",
+    "cluster.update_sidecar": "Updated sidecar connection",
     "cluster.provision": "Started cluster setup",
     "cluster.start_provisioning": "Ran cluster setup",
     "cluster.initialize": "Initialized cluster",

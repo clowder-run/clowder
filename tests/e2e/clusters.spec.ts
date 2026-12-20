@@ -58,6 +58,18 @@ async function createCluster(page: Page, sidecarUrl = process.env.E2E_SIDECAR_UR
     return { id, name };
 }
 
+/** A cluster whose sidecar became unreachable after it was connected. */
+async function createUnreachableCluster(page: Page) {
+    const cluster = await createCluster(page);
+
+    await sql("UPDATE clusters SET sidecar_url = $1 WHERE id = $2", [
+        unreachableSidecarUrl(),
+        cluster.id,
+    ]);
+
+    return cluster;
+}
+
 test.beforeEach(async () => {
     await resetSidecar();
 });
@@ -342,7 +354,7 @@ test("a cluster whose projects hold buckets is kept", async ({ page }) => {
 
 test("an unreachable sidecar shows as unknown instead of breaking the page", async ({ page }) => {
     await page.goto("/clusters");
-    const cluster = await createCluster(page, unreachableSidecarUrl());
+    const cluster = await createUnreachableCluster(page);
     await page.reload();
 
     await expect(row(page, cluster.name)).toContainText("Unknown");
@@ -400,7 +412,7 @@ test.describe("monitoring", () => {
 
     test("a sidecar that cannot be reached explains why it cannot initialize", async ({ page }) => {
         await page.goto("/clusters");
-        const cluster = await createCluster(page, unreachableSidecarUrl());
+        const cluster = await createUnreachableCluster(page);
         await page.goto(`/clusters/${cluster.id}`);
         await page.getByRole("button", { name: "Initialize monitoring" }).click();
 
