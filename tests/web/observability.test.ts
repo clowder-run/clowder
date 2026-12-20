@@ -253,7 +253,7 @@ it("matches filesystem usage by machine, device, mount and type, preserving miss
         used: null,
         percent: null,
     });
-    expect(filesystemRows(machineList([{ ...cluster, end: 90 }]))[0]?.percent).toBeNull();
+    expect(filesystemRows(machineList([{ ...cluster, end: 105 }]))[0]?.percent).toBeNull();
 });
 
 it("keeps machine and service identities cluster-scoped and CPU above 100%, without replacing missing data with zero", () => {
@@ -328,7 +328,8 @@ it("keeps machine and service identities cluster-scoped and CPU above 100%, with
     expect(percent(0.0123)).toBe("0.012%");
     expect(percent(12.34)).toBe("12.3%");
     expect(percent(null)).toBe("—");
-    expect(current(base.metrics.serviceCpu?.[0]?.points, 90, 15)).toBeNull();
+    expect(current(base.metrics.serviceCpu?.[0]?.points, 90, 15)).toBe(120);
+    expect(current(base.metrics.serviceCpu?.[0]?.points, 105, 15)).toBeNull();
     const sent = chartSeries(machines, "networkOut");
     const written = chartSeries(machines, "diskWrite");
     expect(sent[0]?.points.map((point) => point.value)).toEqual([null, 2048]);
@@ -697,6 +698,59 @@ it("reports machine usage in cores and bytes, and as a share of capacity", () =>
     // No samples stay unknown rather than reading as 0%.
     expect(usage.disk).toEqual({ used: null, total: null, percent: null });
     expect(usageText(usage.disk, String, "percent")).toBe("—");
+});
+
+it("keeps gauges populated through trailing nulls, scrape lag and staggered metric windows, while clearing stopped machines", () => {
+    const trailingNull = [
+        { time: 60_000, value: 34.3 },
+        { time: 90_000, value: null },
+    ];
+
+    expect(current(trailingNull, 90, 30)).toBe(34.3);
+    expect(current(trailingNull, 120, 30)).toBe(34.3);
+    expect(current(trailingNull, 150, 30)).toBeNull();
+
+    // SWR-cached metrics from an earlier scrape window stay valid even when another metric advances cluster.end.
+    const names = ["cpu", "cores", "memory", "memoryTotal", "serviceCpu"] as const;
+
+    const loaded = (end: number, value: number) => ({
+        data: {
+            start: end - 3600,
+            end,
+            step: 30,
+            series: [
+                {
+                    machineId: "node",
+                    serviceId: "",
+                    container: "",
+                    points: [
+                        { time: (end - 30) * 1000, value },
+                        { time: end * 1000, value: null },
+                    ],
+                },
+            ],
+        },
+        error: null,
+        isPending: false,
+    });
+
+    const cluster = assembleCluster(
+        { id: "a", name: "A" },
+        { data: [{ id: "node", name: "Node", state: "up" }], error: null, isPending: false },
+        { data: [], error: null, isPending: false },
+        [
+            loaded(1000, 30),
+            loaded(1000, 4),
+            loaded(1000, 343),
+            loaded(1000, 1000),
+            loaded(1180, 10),
+        ],
+        names,
+    );
+
+    const usage = machinesUsage(machineList([cluster]));
+    expect(usage.cpu).toEqual({ used: 0.3, total: 4, percent: 7.5 });
+    expect(usage.memory).toEqual({ used: 343, total: 1000, percent: 34.3 });
 });
 
 it("grades usage against each resource's own limits", () => {

@@ -8,9 +8,11 @@
     import {
         averagePoints,
         bandwidth,
+        current,
         machinesUsage,
         machineValue,
         metric,
+        metricEnd,
         ratioPoints,
         spanText,
         sumMachines,
@@ -40,6 +42,13 @@
     let hoveredMachine = $state("");
 
     const usage = $derived(machinesUsage(visibleMachines));
+
+    const step = $derived(
+        Math.max(
+            ...visibleMachines.map((machine) => machine.cluster.step),
+            0,
+        ),
+    );
 
     const span = $derived(spanText(end - start));
 
@@ -232,7 +241,13 @@
     count?: { critical: number; warning: number },
 )}
     {@const points = averagePoints(visibleMachines, name)}
-    {@const value = shown(points, points.at(-1)?.value ?? null)}
+    {@const latestEnd = Math.max(
+        ...visibleMachines.map((machine) =>
+            metricEnd(machine.cluster, name),
+        ),
+        0,
+    )}
+    {@const value = shown(points, current(points, latestEnd, step))}
     <FramePanel class="flex min-w-0 flex-col overflow-hidden p-0">
         <div class="p-4 pb-2">
             {@render header(title, count)}
