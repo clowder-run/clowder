@@ -5,11 +5,14 @@ export type S3ConnectionDraft = {
     endpoint: string;
     region: string;
     forcePathStyle: boolean;
+    bucket: string;
     accountId: string;
     accessKey: string;
     secretKey: string;
     apiToken: string;
 };
+
+const bucketNamePattern = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 
 // Blank secrets are sent as missing, so a saved connection keeps its stored ones.
 export function s3ConnectionInput(
@@ -42,6 +45,7 @@ export function s3ConnectionInput(
         endpoint: draft.endpoint.trim(),
         region: draft.region.trim(),
         forcePathStyle: draft.forcePathStyle,
+        bucket: draft.bucket.trim() || null,
         ...keys,
     };
 }
@@ -60,6 +64,10 @@ export function s3DraftComplete(
 
         return all || (!requireSecrets && none);
     }
+
+    const bucket = draft.bucket.trim();
+
+    if (provider === "generic" && bucket && !bucketNamePattern.test(bucket)) return false;
 
     return Boolean(
         draft.endpoint.trim() &&

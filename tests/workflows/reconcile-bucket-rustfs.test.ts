@@ -268,6 +268,116 @@ describe("bucket reconciliation against RustFS", () => {
         await expect(put(key, "kept", "after.txt")).rejects.toMatchObject(refused);
     });
 
+    it("tests, imports, and disconnects an existing bucket using bucket-scoped keys", async () => {
+        const target = { endpoint, region: "us-east-1", forcePathStyle: true, credentials: root };
+        const s3 = client(root);
+
+        await s3.send(new CreateBucketCommand({ Bucket: "adopted" }));
+        s3.destroy();
+
+        const scoped = await createRustfsKey(target, "adopted", `scoped-${randomUUID()}`);
+
+        const connection = await call(
+            s3Router.create,
+            {
+                name: `Scoped ${randomUUID()}`,
+                connection: {
+                    provider: "generic",
+                    endpoint,
+                    region: "us-east-1",
+                    forcePathStyle: true,
+                    bucket: "adopted",
+                    accessKey: scoped.credentials.accessKey,
+                    secretKey: scoped.credentials.secretKey,
+                },
+            },
+            { context: owner },
+        );
+
+        // Testing a bucket-scoped connection uses ListObjectsV2, not ListBuckets.
+        const tested = await call(
+            s3Router.test,
+            {
+                connectionId: connection.id,
+                version: connection.version,
+                connection: {
+                    provider: "generic",
+                    endpoint,
+                    region: "us-east-1",
+                    forcePathStyle: true,
+                    bucket: "adopted",
+                },
+            },
+            { context: owner },
+        );
+
+        expect(tested).toEqual({
+            success: true,
+            message: 'Connected. The credentials can access bucket "adopted".',
+        });
+
+        const { id: resourceId } = await call(
+            bucketsRouter.create,
+            { projectId, connectionId: connection.id, name: "Adopted", bucket: "adopted" },
+            { context: owner },
+        );
+
+        await reconcile(resourceId);
+        expect(await bucketRow(resourceId)).toMatchObject({
+            status: "ready",
+            managed: false,
+            error: null,
+        });
+
+        // Disconnecting an imported bucket never deletes it at the provider, even when empty.
+        await call(bucketsRouter.remove, { projectId, resourceId }, { context: owner });
+        await reconcile(resourceId);
+
+        expect(await bucketExists("adopted")).toBe(true);
+        expect(await db.select().from(resources).where(eq(resources.id, resourceId))).toEqual([]);
+    });
+
+    it("imports an existing bucket on RustFS with a scoped key and never deletes it", async () => {
+        const s3 = client(root);
+        await s3.send(new CreateBucketCommand({ Bucket: "imported-rustfs" }));
+        s3.destroy();
+
+        const connection = await call(
+            s3Router.create,
+            {
+                name: `RustFS import ${randomUUID()}`,
+                connection: { provider: "rustfs", endpoint, ...root },
+            },
+            { context: owner },
+        );
+
+        const { id: resourceId } = await call(
+            bucketsRouter.create,
+            {
+                projectId,
+                connectionId: connection.id,
+                name: "Imported",
+                bucket: "imported-rustfs",
+                managed: false,
+            },
+            { context: owner },
+        );
+
+        await reconcile(resourceId);
+        const ready = await bucketRow(resourceId);
+        expect(ready).toMatchObject({ status: "ready", managed: false });
+
+        const key = decryptS3BucketCredentials(ready!.encryptedCredentials!, resourceId);
+        await put(key, "imported-rustfs", "ok.txt");
+
+        await call(bucketsRouter.remove, { projectId, resourceId }, { context: owner });
+        await reconcile(resourceId);
+
+        expect(await bucketExists("imported-rustfs")).toBe(true);
+        expect(await db.select().from(resources).where(eq(resources.id, resourceId))).toEqual([]);
+        await expect(put(key, "imported-rustfs", "after.txt")).rejects.toMatchObject(refused);
+    });
+
     it("treats revoking a key that was never created as done", async () => {
         const target = { endpoint, region: "us-east-1", forcePathStyle: true, credentials: root };
 

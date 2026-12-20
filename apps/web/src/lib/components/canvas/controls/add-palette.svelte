@@ -697,7 +697,12 @@
             query = "";
             void volumeKey.set(volumeTargetKey(target.volumeService));
         } else if ("bucket" in target) {
-            query = "";
+            const scoped = s3Connections.find(
+                (connection) =>
+                    connection.id === target.bucket.connectionId,
+            );
+
+            query = scoped?.bucket ?? "";
             void configuringBucket.set(target.bucket.connectionId);
         } else if (target.template.versions[0]?.required.length) {
             // Railway asks for nothing; Clowder templates may need values first.
@@ -828,9 +833,17 @@
                         class="size-4 shrink-0"
                         aria-hidden="true"
                     />
-                    {s3Providers[configuredConnection.provider].name} can't
-                    scope keys, so this bucket shares the connection's access
-                    keys.
+                    {#if configuredConnection.bucket}
+                        Imports the existing bucket
+                        <span class="font-mono">
+                            {configuredConnection.bucket}
+                        </span>
+                         without creating or deleting it at the provider.
+                    {:else}
+                        {s3Providers[configuredConnection.provider]
+                            .name} can't scope keys, so this bucket shares
+                        the connection's access keys.
+                    {/if}
                 </p>
             {/if}
             {#if step === "template" && templateStep === requiredKeys.length - 1 && secretCount > 0}

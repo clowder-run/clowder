@@ -9,7 +9,7 @@ import {
     testS3Connection,
     type S3ConnectionInput,
 } from "@clowder/s3";
-import { and, asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq, ne } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 
@@ -33,6 +33,7 @@ function publicConnection(connection: Connection) {
         region: connection.region,
         forcePathStyle: connection.forcePathStyle,
         accountId: connection.providerAccountId,
+        bucket: connection.bucket,
         version: connection.version,
         lastTestedAt: connection.lastTestedAt,
         lastTestStatus: connection.lastTestStatus,
@@ -107,6 +108,7 @@ async function draftColumns(
         encryptedCredentials: saved.encryptedCredentials,
         providerAccountId: saved.providerAccountId,
         encryptedApiToken: saved.encryptedApiToken,
+        bucket: input.provider === "generic" ? (input.bucket ?? null) : null,
     };
 }
 
@@ -131,6 +133,7 @@ export const s3Router = {
                 .select({
                     resourceId: s3Buckets.resourceId,
                     name: s3Buckets.name,
+                    managed: s3Buckets.managed,
                     status: s3Buckets.status,
                     resourceName: resources.name,
                     projectId: projects.id,
@@ -187,6 +190,24 @@ export const s3Router = {
                 });
 
             const columns = await draftColumns(input.connection, organizationId, saved.id, saved);
+
+            if (columns.bucket) {
+                const [otherBucket] = await db
+                    .select({ resourceId: s3Buckets.resourceId })
+                    .from(s3Buckets)
+                    .where(
+                        and(
+                            eq(s3Buckets.connectionId, saved.id),
+                            ne(s3Buckets.name, columns.bucket),
+                        ),
+                    )
+                    .limit(1);
+
+                if (otherBucket)
+                    throw new ORPCError("CONFLICT", {
+                        message: "This connection already has buckets with a different name.",
+                    });
+            }
 
             const [duplicate] = await db
                 .select({ id: s3Connections.id })
@@ -297,7 +318,8 @@ export const s3Router = {
                 saved &&
                 columns.encryptedCredentials === saved.encryptedCredentials &&
                 columns.region === saved.region &&
-                columns.forcePathStyle === saved.forcePathStyle
+                columns.forcePathStyle === saved.forcePathStyle &&
+                columns.bucket === saved.bucket
             ) {
                 await db
                     .update(s3Connections)
@@ -317,7 +339,11 @@ export const s3Router = {
 
             return {
                 success: !error,
-                message: error ?? "Connected. The credentials can list buckets.",
+                message:
+                    error ??
+                    (columns.bucket
+                        ? `Connected. The credentials can access bucket "${columns.bucket}".`
+                        : "Connected. The credentials can list buckets."),
             };
         }),
 };

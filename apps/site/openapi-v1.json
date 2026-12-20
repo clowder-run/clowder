@@ -3817,6 +3817,16 @@
                                                     }
                                                 ]
                                             },
+                                            "bucket": {
+                                                "anyOf": [
+                                                    {
+                                                        "type": "string"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
                                             "updatedAt": {
                                                 "type": "string",
                                                 "format": "date-time",
@@ -3831,6 +3841,7 @@
                                             "region",
                                             "forcePathStyle",
                                             "accountId",
+                                            "bucket",
                                             "updatedAt"
                                         ]
                                     }
@@ -3894,6 +3905,17 @@
                                                     },
                                                     "forcePathStyle": {
                                                         "type": "boolean"
+                                                    },
+                                                    "bucket": {
+                                                        "anyOf": [
+                                                            {
+                                                                "type": "string",
+                                                                "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+                                                            },
+                                                            {
+                                                                "type": "null"
+                                                            }
+                                                        ]
                                                     },
                                                     "accessKey": {
                                                         "type": "string",
@@ -4041,6 +4063,16 @@
                                                 }
                                             ]
                                         },
+                                        "bucket": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
                                         "updatedAt": {
                                             "type": "string",
                                             "format": "date-time",
@@ -4055,6 +4087,7 @@
                                         "region",
                                         "forcePathStyle",
                                         "accountId",
+                                        "bucket",
                                         "updatedAt"
                                     ]
                                 }
@@ -4176,6 +4209,16 @@
                                                 }
                                             ]
                                         },
+                                        "bucket": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
                                         "updatedAt": {
                                             "type": "string",
                                             "format": "date-time",
@@ -4190,6 +4233,7 @@
                                         "region",
                                         "forcePathStyle",
                                         "accountId",
+                                        "bucket",
                                         "updatedAt"
                                     ]
                                 }
@@ -4297,6 +4341,17 @@
                                                     },
                                                     "forcePathStyle": {
                                                         "type": "boolean"
+                                                    },
+                                                    "bucket": {
+                                                        "anyOf": [
+                                                            {
+                                                                "type": "string",
+                                                                "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+                                                            },
+                                                            {
+                                                                "type": "null"
+                                                            }
+                                                        ]
                                                     },
                                                     "accessKey": {
                                                         "type": "string",
@@ -4444,6 +4499,16 @@
                                                 }
                                             ]
                                         },
+                                        "bucket": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
                                         "updatedAt": {
                                             "type": "string",
                                             "format": "date-time",
@@ -4458,6 +4523,7 @@
                                         "region",
                                         "forcePathStyle",
                                         "accountId",
+                                        "bucket",
                                         "updatedAt"
                                     ]
                                 }
@@ -4694,6 +4760,9 @@
                                         "type": "string",
                                         "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
                                     },
+                                    "managed": {
+                                        "type": "boolean"
+                                    },
                                     "description": {
                                         "anyOf": [
                                             {
@@ -4755,6 +4824,9 @@
                                         "bucket": {
                                             "type": "string"
                                         },
+                                        "managed": {
+                                            "type": "boolean"
+                                        },
                                         "endpoint": {
                                             "type": "string"
                                         },
@@ -4802,6 +4874,7 @@
                                         "description",
                                         "connectionId",
                                         "bucket",
+                                        "managed",
                                         "endpoint",
                                         "region",
                                         "forcePathStyle",
@@ -4942,6 +5015,9 @@
                                         "bucket": {
                                             "type": "string"
                                         },
+                                        "managed": {
+                                            "type": "boolean"
+                                        },
                                         "endpoint": {
                                             "type": "string"
                                         },
@@ -4989,6 +5065,7 @@
                                         "description",
                                         "connectionId",
                                         "bucket",
+                                        "managed",
                                         "endpoint",
                                         "region",
                                         "forcePathStyle",
@@ -5137,6 +5214,9 @@
                                         "bucket": {
                                             "type": "string"
                                         },
+                                        "managed": {
+                                            "type": "boolean"
+                                        },
                                         "endpoint": {
                                             "type": "string"
                                         },
@@ -5184,6 +5264,7 @@
                                         "description",
                                         "connectionId",
                                         "bucket",
+                                        "managed",
                                         "endpoint",
                                         "region",
                                         "forcePathStyle",

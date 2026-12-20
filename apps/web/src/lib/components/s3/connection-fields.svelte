@@ -15,6 +15,7 @@
         endpoint = $bindable(""),
         region = $bindable("us-east-1"),
         forcePathStyle = $bindable(false),
+        bucket = $bindable(""),
         accountId = $bindable(""),
         accessKey = $bindable(""),
         secretKey = $bindable(""),
@@ -27,6 +28,7 @@
         endpoint?: string;
         region?: string;
         forcePathStyle?: boolean;
+        bucket?: string;
         accountId?: string;
         accessKey?: string;
         secretKey?: string;
@@ -144,6 +146,8 @@
             {:else if provider === "hippius"}
                 A master token's keys. Clowder uses them to create and
                 delete buckets and to read bucket usage.
+            {:else if bucket.trim()}
+                Keys limited to the existing bucket below.
             {:else}
                 Keys that can create and delete buckets. Every bucket
                 shares them.
@@ -151,6 +155,30 @@
         </FieldDescription>
     </Field>
     {#if provider === "generic"}
+        <Field>
+            <Label for="s3-bucket">Existing bucket</Label>
+            <Input
+                id="s3-bucket"
+                bind:value={bucket}
+                placeholder="Leave blank for account-wide keys"
+                autocomplete="off"
+                spellcheck="false"
+                maxlength={63}
+                class="font-mono placeholder:font-sans"
+                aria-describedby="s3-bucket-description"
+                {disabled}
+            />
+            <FieldDescription id="s3-bucket-description">
+                {#if bucket.trim()}
+                    Scoped to this bucket. Testing checks object
+                    access instead of listing buckets, and Clowder
+                    never creates or deletes it.
+                {:else}
+                    Optional. Set this when your keys are scoped to a
+                    single existing bucket.
+                {/if}
+            </FieldDescription>
+        </Field>
         <div class="flex items-center justify-between gap-4">
             <div>
                 <Label for="s3-path-style">

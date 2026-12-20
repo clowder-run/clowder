@@ -115,6 +115,7 @@ export const bucketsRouter = {
                 connectionId: id,
                 name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
                 bucket: s3BucketName,
+                managed: v.optional(v.boolean()),
                 description: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(500))),
             }),
         )
@@ -135,7 +136,7 @@ export const bucketsRouter = {
             if (!project) throw new ORPCError("NOT_FOUND", { message: "Project not found." });
 
             const [connection] = await db
-                .select({ id: s3Connections.id })
+                .select({ id: s3Connections.id, bucket: s3Connections.bucket })
                 .from(s3Connections)
                 .where(
                     and(
@@ -147,6 +148,20 @@ export const bucketsRouter = {
 
             if (!connection)
                 throw new ORPCError("NOT_FOUND", { message: "S3 connection not found." });
+
+            if (connection.bucket) {
+                if (input.bucket !== connection.bucket)
+                    throw new ORPCError("BAD_REQUEST", {
+                        message: `This connection is limited to the bucket "${connection.bucket}".`,
+                    });
+
+                if (input.managed === true)
+                    throw new ORPCError("BAD_REQUEST", {
+                        message: "A bucket-scoped connection can only import its existing bucket.",
+                    });
+            }
+
+            const managed = connection.bucket ? false : (input.managed ?? true);
 
             const [duplicate] = await db
                 .select({ resourceId: s3Buckets.resourceId })
@@ -182,6 +197,7 @@ export const bucketsRouter = {
                     resourceId,
                     connectionId: connection.id,
                     name: input.bucket,
+                    managed,
                     status: "provisioning",
                     requestedAt,
                 });
@@ -204,6 +220,7 @@ export const bucketsRouter = {
 
             return {
                 name: bucket.name,
+                managed: bucket.managed,
                 status: bucket.status,
                 error: bucket.error,
                 scopedKey: Boolean(bucket.keyId),
@@ -218,6 +235,7 @@ export const bucketsRouter = {
                     endpoint: connection.endpoint,
                     region: connection.region,
                     forcePathStyle: connection.forcePathStyle,
+                    bucket: connection.bucket,
                 },
             };
         }),

@@ -11,11 +11,13 @@ import {
     deleteS3BucketIfEmpty,
     deleteS3BucketKey,
     encryptS3BucketCredentials,
+    verifyS3Bucket,
     type S3ConnectionRecord,
 } from "@clowder/s3";
 
 async function provision(db: Database, bucket: S3BucketRow, connection: S3ConnectionRecord) {
-    await createS3Bucket(connection, bucket.name);
+    if (bucket.managed) await createS3Bucket(connection, bucket.name);
+    else await verifyS3Bucket(connection, bucket.name);
 
     // Creating a key replaces any key left by a failed attempt, so retries stay idempotent.
     const key = await createS3BucketKey(connection, bucket.name, bucket.resourceId);
@@ -34,8 +36,8 @@ async function remove(db: Database, bucket: S3BucketRow, connection: S3Connectio
     // Revoked by name even when no key was recorded, so a half-provisioned key never outlives it.
     await deleteS3BucketKey(connection, bucket.resourceId);
 
-    // A bucket holding data is kept in the provider; only the Clowder resource goes away.
-    await deleteS3BucketIfEmpty(connection, bucket.name);
+    // Imported buckets are never deleted; managed buckets are only deleted when empty.
+    if (bucket.managed) await deleteS3BucketIfEmpty(connection, bucket.name);
     await deleteBucketResource(db, bucket);
 }
 

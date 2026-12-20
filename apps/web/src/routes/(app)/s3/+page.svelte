@@ -155,9 +155,19 @@
                         </span>
                         <span class="min-w-0 flex-1">
                             <span
-                                class="block truncate text-sm font-medium"
+                                class="flex items-center gap-2 text-sm font-medium"
                             >
-                                {connection.name}
+                                <span class="truncate">
+                                    {connection.name}
+                                </span>
+                                {#if connection.bucket}
+                                    <Badge
+                                        variant="secondary"
+                                        class="shrink-0 font-mono"
+                                    >
+                                        {connection.bucket}
+                                    </Badge>
+                                {/if}
                             </span>
                             <span
                                 class="block truncate text-xs text-muted-foreground"

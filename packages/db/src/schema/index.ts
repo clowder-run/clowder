@@ -604,6 +604,8 @@ export const s3Connections = t.pgTable(
         providerAccountId: t.text("provider_account_id"),
         // Provider management API token, used to mint per-bucket tokens.
         encryptedApiToken: t.text("encrypted_api_token"),
+        // Optional existing bucket for bucket-scoped Generic S3 keys.
+        bucket: t.text("bucket"),
         lastTestedAt: t.timestamp("last_tested_at", { withTimezone: true }),
         lastTestStatus: t.text("last_test_status").$type<"success" | "failure">(),
         lastTestError: t.text("last_test_error"),
@@ -641,6 +643,10 @@ export const s3Connections = t.pgTable(
             "s3_connections_test_status_check",
             sql`${table.lastTestStatus} in ('success', 'failure') or ${table.lastTestStatus} is null`,
         ),
+        t.check(
+            "s3_connections_bucket_check",
+            sql`${table.bucket} is null or ${table.provider} = 'generic'`,
+        ),
     ],
 );
 
@@ -670,6 +676,8 @@ export const s3Buckets = t.pgTable(
             .notNull()
             .references(() => s3Connections.id, { onDelete: "no action" }),
         name: t.text("name").notNull(),
+        // False for imported buckets: Clowder verifies access instead of creating, and never deletes them.
+        managed: t.boolean("managed").notNull().default(true),
         status: t.text("status").$type<S3BucketStatus>().notNull(),
         // Durable outbox: a new request time is a new job, so retries are not deduplicated away.
         requestedAt: t.timestamp("requested_at", { withTimezone: true }).notNull(),

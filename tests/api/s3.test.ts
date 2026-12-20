@@ -547,6 +547,103 @@ describe("S3 connections and buckets API", () => {
         ).rejects.toMatchObject({ code: "CONFLICT" });
     });
 
+    it("supports bucket-scoped generic connections and imported buckets", async () => {
+        const scoped = await call(
+            s3Router.create,
+            {
+                name: `Scoped ${randomUUID()}`,
+                connection: { ...generic, bucket: "clowder" },
+            },
+            { context: ownerContext },
+        );
+
+        expect(scoped).toMatchObject({ provider: "generic", bucket: "clowder" });
+
+        // Wrong bucket name or explicit managed: true are rejected on a bucket-scoped connection.
+        await expect(
+            call(
+                bucketsRouter.create,
+                { projectId, connectionId: scoped.id, name: "Wrong", bucket: "other" },
+                { context: ownerContext },
+            ),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+        await expect(
+            call(
+                bucketsRouter.create,
+                {
+                    projectId,
+                    connectionId: scoped.id,
+                    name: "Managed",
+                    bucket: "clowder",
+                    managed: true,
+                },
+                { context: ownerContext },
+            ),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+        // Omitting managed on a bucket-scoped connection automatically imports it.
+        const { id: importedId } = await call(
+            bucketsRouter.create,
+            { projectId, connectionId: scoped.id, name: "Clowder", bucket: "clowder" },
+            { context: ownerContext },
+        );
+
+        expect(
+            await call(
+                bucketsRouter.get,
+                { projectId, resourceId: importedId },
+                { context: ownerContext },
+            ),
+        ).toMatchObject({
+            name: "clowder",
+            managed: false,
+            connection: { id: scoped.id, bucket: "clowder" },
+        });
+
+        // Cannot re-scope a connection to a different bucket while buckets exist on it.
+        await expect(
+            call(
+                s3Router.update,
+                {
+                    connectionId: scoped.id,
+                    version: scoped.version,
+                    name: scoped.name,
+                    connection: {
+                        ...generic,
+                        bucket: "other",
+                        accessKey: undefined,
+                        secretKey: undefined,
+                    },
+                },
+                { context: ownerContext },
+            ),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+
+        // Account-level connections can also import existing buckets with managed: false.
+        const account = await createConnection();
+
+        const { id: adoptedId } = await call(
+            bucketsRouter.create,
+            {
+                projectId,
+                connectionId: account.id,
+                name: "Existing",
+                bucket: "existing-bucket",
+                managed: false,
+            },
+            { context: ownerContext },
+        );
+
+        expect(
+            await call(
+                bucketsRouter.get,
+                { projectId, resourceId: adoptedId },
+                { context: ownerContext },
+            ),
+        ).toMatchObject({ name: "existing-bucket", managed: false });
+    });
+
     it("only deletes settled buckets, and stale jobs cannot overwrite newer requests", async () => {
         const connection = await createConnection();
 
