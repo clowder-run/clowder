@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { clusters as clustersTable } from "@clowder/db/schema/index";
+import { eq } from "drizzle-orm";
 import { MACHINE, SIDECAR_DOMAIN } from "./fake-sidecar";
-import { ids, receivedComposes, resetSidecar, rpc, sql } from "./fixtures";
+import { e2eDb, ids, receivedComposes, resetSidecar, rpc, sql } from "./fixtures";
 
 const dialog = (page: Page) => page.getByRole("dialog").or(page.getByRole("alertdialog"));
 
@@ -380,14 +382,17 @@ test("an unreachable sidecar shows as unknown instead of breaking the page", asy
     await expect(page.getByText("Diagnostics unavailable")).toHaveCount(0);
     await expect(page.getByText("Healthy")).toBeVisible();
 
-    const [saved] = await sql<{ sidecar_url: string; sidecar_token: string }>(
-        "SELECT sidecar_url, sidecar_token FROM clusters WHERE id = $1",
-        [cluster.id],
-    );
+    const [saved] = await e2eDb()
+        .select({
+            sidecarUrl: clustersTable.sidecarUrl,
+            sidecarToken: clustersTable.sidecarToken,
+        })
+        .from(clustersTable)
+        .where(eq(clustersTable.id, cluster.id));
 
     expect(saved).toEqual({
-        sidecar_url: process.env.E2E_SIDECAR_URL!,
-        sidecar_token: "e2e-token",
+        sidecarUrl: process.env.E2E_SIDECAR_URL!,
+        sidecarToken: "e2e-token",
     });
 });
 

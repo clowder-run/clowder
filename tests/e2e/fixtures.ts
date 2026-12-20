@@ -72,14 +72,19 @@ export const ref = (id: string, key: string) => `{{ ${id}.${key} }}`;
 
 let db: ReturnType<typeof createDb> | undefined;
 
+/** The Drizzle client for the e2e database, which handles encrypted columns. */
+export function e2eDb() {
+    db ??= createDb({ DATABASE_URL: process.env.E2E_DATABASE_URL! });
+
+    return db;
+}
+
 /** Runs one query against the e2e database. */
 export async function sql<Row extends Record<string, string | null>>(
     text: string,
     values: string[] = [],
 ) {
-    db ??= createDb({ DATABASE_URL: process.env.E2E_DATABASE_URL! });
-
-    return (await db.$client.query<Row>(text, values)).rows;
+    return (await e2eDb().$client.query<Row>(text, values)).rows;
 }
 
 /** Puts every seeded resource back the way global setup left it. */
