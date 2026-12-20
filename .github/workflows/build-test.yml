@@ -90,7 +90,7 @@ jobs:
             - name: Build All Packages
               id: build
               if: always() && steps.install.conclusion == 'success'
-              run: pnpm run build
+              run: pnpm exec vp run --filter '!@clowder/site' --filter '!clowder' build
 
     comment-pr:
         name: Comment on PR

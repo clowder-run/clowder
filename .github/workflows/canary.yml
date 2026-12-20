@@ -85,8 +85,8 @@ jobs:
               run: |
                   PACKAGES="[]"
 
-                  # Find every app/package directory that has a Dockerfile
-                  for DOCKERFILE in $(find apps packages -maxdepth 2 -name "Dockerfile" | sort); do
+                  # Find every app/package directory that has a Dockerfile (excluding the docs/site app)
+                  for DOCKERFILE in $(find apps packages -maxdepth 2 -name "Dockerfile" ! -path "apps/site/Dockerfile" | sort); do
                     DIR=$(dirname "$DOCKERFILE")
 
                     # Node apps are named by package.json and build from the repo root.
