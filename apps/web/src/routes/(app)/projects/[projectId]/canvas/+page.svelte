@@ -59,12 +59,29 @@
         resourcesQuery.data?.map((resource) => resource.id).join(","),
     );
 
+    let seenScope: string | undefined;
+
     let seenIds: string | undefined;
 
     $effect(() => {
-        if (seenIds !== undefined && resourceIds !== seenIds)
+        const scope = `${projectId}:${environmentId ?? ""}`;
+
+        if (seenScope !== scope) {
+            seenScope = scope;
+            seenIds = resourceIds;
+
+            return;
+        }
+
+        if (
+            seenIds !== undefined &&
+            resourceIds !== undefined &&
+            resourceIds !== seenIds
+        )
             void queryClient.invalidateQueries({
-                queryKey: orpc.resources.getProjectGraph.key(),
+                queryKey: orpc.resources.getProjectGraph.queryKey({
+                    input: { projectId, environmentId },
+                }),
             });
 
         seenIds = resourceIds;
@@ -147,17 +164,41 @@
                 ),
             () => {
                 watchToast.clear();
+
+                if (!projectId) return;
+
                 void queryClient.invalidateQueries({
-                    queryKey: orpc.resources.listResources.key(),
+                    queryKey: orpc.resources.listResources.queryKey({
+                        input: { projectId, environmentId },
+                    }),
                 });
                 void queryClient.invalidateQueries({
-                    queryKey: orpc.resources.getProjectGraph.key(),
+                    queryKey: orpc.resources.getProjectGraph.queryKey(
+                        {
+                            input: { projectId, environmentId },
+                        },
+                    ),
                 });
                 void queryClient.invalidateQueries({
-                    queryKey: orpc.cluster.listAllDeployments.key(),
+                    queryKey: orpc.cluster.listAllDeployments.key({
+                        input: { projectId },
+                    }),
                 });
+
+                for (const resource of resourcesQuery.data ?? []) {
+                    void queryClient.invalidateQueries({
+                        queryKey: orpc.cluster.listAllDeployments.key(
+                            {
+                                input: { resourceId: resource.id },
+                            },
+                        ),
+                    });
+                }
+
                 void queryClient.invalidateQueries({
-                    queryKey: orpc.projects.listActivity.key(),
+                    queryKey: orpc.projects.listActivity.key({
+                        input: { projectId },
+                    }),
                 });
             },
             (streamError, reconnecting) =>

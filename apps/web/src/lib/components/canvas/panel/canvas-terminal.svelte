@@ -1,6 +1,7 @@
 <script lang="ts">
     import "@xterm/xterm/css/xterm.css";
     import { client } from "$lib/api/orpc";
+    import { Skeleton } from "$lib/components/ui/skeleton";
     import type { Terminal } from "@xterm/xterm";
     import { onDestroy, onMount } from "svelte";
 
@@ -18,6 +19,8 @@
     let container = $state<HTMLDivElement>();
 
     let host = $state<HTMLDivElement>();
+
+    let loading = $state(true);
 
     let session: string | undefined;
 
@@ -53,6 +56,8 @@
             ]);
 
         if (controller.signal.aborted || !host) return;
+
+        loading = false;
 
         const style = container
             ? getComputedStyle(container)
@@ -121,6 +126,19 @@
     }
 </script>
 
-<div bind:this={container} class="h-full bg-card p-4 text-foreground">
+<div
+    bind:this={container}
+    class="relative h-full bg-card p-4 text-foreground"
+>
+    {#if loading}
+        <div class="absolute inset-0 p-4">
+            <Skeleton loading label="Loading terminal">
+                <div class="space-y-2 font-mono text-xs">
+                    <p>Connecting to terminal session…</p>
+                    <p>Initializing shell environment</p>
+                </div>
+            </Skeleton>
+        </div>
+    {/if}
     <div bind:this={host} class="h-full"></div>
 </div>

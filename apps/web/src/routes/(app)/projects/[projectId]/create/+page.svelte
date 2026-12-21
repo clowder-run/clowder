@@ -31,23 +31,31 @@
 
     const project = $derived(projectQuery.data);
 
+    const kubernetes = $derived(
+        project?.clusterKind === "kubernetes",
+    );
+
     const scratch = $derived<CatalogEntry[]>([
         {
             href: `/projects/${projectId}/create/compose`,
-            name: "Compose",
-            meta: "Docker Compose",
-            description:
-                "Start with an empty Docker Compose spec and write it yourself.",
+            name: kubernetes ? "Manifests" : "Compose",
+            meta: kubernetes ? "Kubernetes" : "Docker Compose",
+            description: kubernetes
+                ? "Start with empty Kubernetes manifests and write them yourself."
+                : "Start with an empty Docker Compose spec and write it yourself.",
             logo: null,
             icon: Container,
             tags: [],
         },
         {
             href: `/projects/${projectId}/create/git`,
-            name: "Compose from Git",
+            name: kubernetes
+                ? "Manifests from Git"
+                : "Compose from Git",
             meta: "Repository",
-            description:
-                "Deploy a Docker Compose file from a connected Git repository.",
+            description: kubernetes
+                ? "Deploy Kubernetes manifests from a connected Git repository."
+                : "Deploy a Docker Compose file from a connected Git repository.",
             logo: null,
             icon: GitBranch,
             tags: [],

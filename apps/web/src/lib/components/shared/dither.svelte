@@ -66,40 +66,57 @@
 
         if (!context || !columns || !rows) return;
 
+        // Re-run when the theme changes for live patterns so the cached accent color stays in sync.
+        if (pattern === "live") void theme.current;
+
+        const color = getComputedStyle(canvas).color;
+        const imageData = new ImageData(columns, rows);
+
         const paint = (seconds: number) => {
             const pixels = ditherPixels(columns, rows, (x, y) =>
                 patterns[pattern](x, y, columns, rows, seconds),
             );
 
-            context.putImageData(
-                new ImageData(pixels, columns, rows),
-                0,
-                0,
-            );
+            imageData.data.set(pixels);
+            context.putImageData(imageData, 0, 0);
             context.globalCompositeOperation = "source-in";
-            context.fillStyle = getComputedStyle(canvas).color;
+            context.fillStyle = color;
             context.fillRect(0, 0, columns, rows);
         };
 
         paint(0);
 
-        if (pattern !== "live") return;
-
-        if (prefersReducedMotion.current) {
-            // Paints the still frame again when the theme changes: the monochrome accent follows it.
-            void theme.current;
-
+        if (pattern !== "live" || prefersReducedMotion.current)
             return;
-        }
 
         const start = performance.now();
 
-        const timer = setInterval(
-            () => paint((performance.now() - start) / 1000),
-            120,
-        );
+        let timer: number | undefined;
 
-        return () => clearInterval(timer);
+        const stop = () => {
+            if (timer === undefined) return;
+            window.clearInterval(timer);
+            timer = undefined;
+        };
+
+        const tick = () => paint((performance.now() - start) / 1000);
+
+        const sync = () => {
+            if (document.hidden) {
+                stop();
+            } else if (timer === undefined) {
+                tick();
+                timer = window.setInterval(tick, 120);
+            }
+        };
+
+        sync();
+        document.addEventListener("visibilitychange", sync);
+
+        return () => {
+            stop();
+            document.removeEventListener("visibilitychange", sync);
+        };
     }
 </script>
 

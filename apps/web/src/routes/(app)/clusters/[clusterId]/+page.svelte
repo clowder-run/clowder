@@ -69,10 +69,13 @@
 
     let mounted = true;
 
+    let healthCheckResetTimer: number | undefined;
+
     useHeaderActions(clusterActions);
 
     onDestroy(() => {
         mounted = false;
+        window.clearTimeout(healthCheckResetTimer);
     });
 
     const clusterId = $derived(page.params.clusterId ?? "");
@@ -233,7 +236,11 @@
     const healthCheckState = createMutation(() =>
         orpc.cluster.runHealthCheck.mutationOptions({
             onSuccess: () => {
-                setTimeout(() => healthCheckState.reset(), 4_000);
+                window.clearTimeout(healthCheckResetTimer);
+                healthCheckResetTimer = window.setTimeout(
+                    () => healthCheckState.reset(),
+                    4_000,
+                );
             },
         }),
     );
@@ -486,6 +493,16 @@
                     Unable to load cluster: {clusterQuery.error
                         .message}
                 </AlertDescription>
+                <AlertAction>
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        loading={clusterQuery.isFetching}
+                        onclick={() => void clusterQuery.refetch()}
+                    >
+                        Retry
+                    </Button>
+                </AlertAction>
             </Alert>
             <Button variant="outline" size="sm" href="/clusters">
                 <ArrowLeft class="size-4" aria-hidden="true" />
@@ -540,6 +557,17 @@
                         Clowder couldn't reach the cluster's API
                         server with its token.
                     </AlertDescription>
+                    <AlertAction>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            loading={clusterQuery.isFetching}
+                            onclick={() =>
+                                void clusterQuery.refetch()}
+                        >
+                            Retry
+                        </Button>
+                    </AlertAction>
                 </Alert>
             {/if}
             {#if cluster.kubernetes}

@@ -4,6 +4,7 @@
     import BucketIcon from "$lib/components/shared/bucket-icon.svelte";
     import { Button } from "$lib/components/ui/button";
     import { Frame, FramePanel } from "$lib/components/ui/frame";
+    import { Skeleton } from "$lib/components/ui/skeleton";
     import {
         Menu,
         MenuItem,
@@ -494,6 +495,24 @@
                     error={activeSlot.error}
                     onretry={() => activeSlot.retry()}
                 />
+            {:else if activeSlot && !activeSlot.current}
+                <div class={fullBleed ? "p-6" : ""}>
+                    <Skeleton loading label="Loading tab">
+                        <div class="space-y-4">
+                            <p class="text-sm font-medium">
+                                Section heading
+                            </p>
+                            <div class="space-y-2">
+                                <p class="text-sm">
+                                    Loading section content
+                                </p>
+                                <p class="text-sm">
+                                    Loading additional details
+                                </p>
+                            </div>
+                        </div>
+                    </Skeleton>
+                </div>
             {:else if active === "files"}
                 {#if bucketFiles.current}
                     <bucketFiles.current
@@ -630,6 +649,27 @@
                     onclose={() => void deployment.set(null)}
                     onopen={(id) => void deployment.set(id)}
                 />
+            {:else}
+                <div class="p-6">
+                    <Skeleton loading label="Loading deployment logs">
+                        <div class="space-y-4">
+                            <p class="text-sm font-medium">
+                                Deployment logs
+                            </p>
+                            <div class="space-y-2">
+                                <p class="font-mono text-xs">
+                                    Loading log output line
+                                </p>
+                                <p class="font-mono text-xs">
+                                    Loading log output line
+                                </p>
+                                <p class="font-mono text-xs">
+                                    Loading log output line
+                                </p>
+                            </div>
+                        </div>
+                    </Skeleton>
+                </div>
             {/if}
         {/key}
     </aside>

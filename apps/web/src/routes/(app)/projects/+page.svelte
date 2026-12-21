@@ -41,6 +41,7 @@
         segmentedControlRootClassName,
     } from "$lib/components/ui/tabs/segmented-control";
     import { orpc } from "$lib/api/orpc";
+    import ArrowRight from "phosphor-svelte/lib/ArrowRightIcon";
     import Check from "phosphor-svelte/lib/CheckIcon";
     import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
     import FolderOpen from "phosphor-svelte/lib/FolderOpenIcon";
@@ -54,6 +55,7 @@
         parseAsStringLiteral,
         useQueryStates,
     } from "nuqs-svelte";
+    import { Debounced, watch } from "runed";
     import { useModKey } from "$lib/hooks/use-mod-key.svelte";
     import { onMount } from "svelte";
 
@@ -86,15 +88,60 @@
         { shallow: true, scroll: false },
     );
 
+    let search = $state(params.q.current);
+
+    const debouncedSearch = new Debounced(() => search, 300);
+
+    watch(
+        () => debouncedSearch.current,
+        (q) => {
+            if (q !== params.q.current)
+                void params.set({ q: q || null });
+        },
+    );
+
+    watch(
+        () => params.q.current,
+        (q) => {
+            if (q !== search) search = q;
+        },
+    );
+
     const projectsQuery = createQuery(() =>
         orpc.projects.listProjectOverviews.queryOptions(),
     );
 
     const all = $derived(projectsQuery.data ?? []);
 
+    const clustersQuery = createQuery(() =>
+        orpc.cluster.listClusters.queryOptions({
+            input: {
+                limit: 100,
+                includeDiagnostics: false,
+            },
+            enabled: projectsQuery.isSuccess && all.length === 0,
+        }),
+    );
+
+    const clusters = $derived(clustersQuery.data?.items ?? []);
+
+    const readyClusters = $derived(
+        clusters.filter((cluster) => !cluster.setup),
+    );
+
+    const needsCluster = $derived(
+        clustersQuery.isSuccess && clusters.length === 0,
+    );
+
+    const settingUpCluster = $derived(
+        clustersQuery.isSuccess && readyClusters.length === 0
+            ? (clusters.find((cluster) => cluster.setup) ?? null)
+            : null,
+    );
+
     // Starred projects lead, then Railway's chosen order.
     const projects = $derived.by(() => {
-        const q = params.q.current.trim().toLowerCase();
+        const q = search.trim().toLowerCase();
 
         return all
             .filter(
@@ -161,11 +208,8 @@
     >
         <InputGroup class="w-40 sm:w-64">
             <InputGroupInput
-                value={params.q.current}
-                oninput={(event) =>
-                    void params.set({
-                        q: event.currentTarget.value || null,
-                    })}
+                type="search"
+                bind:value={search}
                 placeholder="Search projects…"
                 aria-label="Search projects"
             />
@@ -314,25 +358,63 @@
                 </EmptyMedia>
                 <EmptyTitle>No projects yet</EmptyTitle>
                 <EmptyDescription>
-                    Create your first project to get started.
+                    {settingUpCluster
+                        ? settingUpCluster.setup?.status === "failed"
+                            ? "Cluster setup failed. Review the logs and retry setup before creating your first project."
+                            : settingUpCluster.setup?.status ===
+                                "pending"
+                              ? "Your server is waiting for SSH key authorization. Finish setting it up before creating your first project."
+                              : "Your cluster is being set up. Once it's ready, create your first project."
+                        : !needsCluster
+                          ? "Create your first project to get started."
+                          : "Projects run on a cluster. Connect one first, then create your project."}
                 </EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
-                <Button
-                    size="sm"
-                    disabled={!ready}
-                    onclick={openCreate}
-                >
-                    <Plus class="size-4" aria-hidden="true" />
-                    Create project
-                </Button>
+                {#if settingUpCluster}
+                    <Button
+                        size="sm"
+                        href={settingUpCluster.setup?.deploymentId
+                            ? `/deployments/${settingUpCluster.setup.deploymentId}`
+                            : `/clusters?dialog=provision&clusterId=${settingUpCluster.id}`}
+                    >
+                        {settingUpCluster.setup?.status === "failed"
+                            ? "View failed setup"
+                            : settingUpCluster.setup?.deploymentId
+                              ? "View cluster setup"
+                              : "Continue cluster setup"}
+                        <ArrowRight
+                            class="size-4"
+                            aria-hidden="true"
+                        />
+                    </Button>
+                {:else if needsCluster}
+                    <Button
+                        size="sm"
+                        href="/clusters?dialog=create-cluster&next={encodeURIComponent(
+                            '/projects?dialog=create-project',
+                        )}"
+                    >
+                        <Plus class="size-4" aria-hidden="true" />
+                        Connect a cluster
+                    </Button>
+                {:else}
+                    <Button
+                        size="sm"
+                        disabled={!ready}
+                        onclick={openCreate}
+                    >
+                        <Plus class="size-4" aria-hidden="true" />
+                        Create project
+                    </Button>
+                {/if}
             </EmptyContent>
         </Empty>
     {:else if projects.length === 0}
         <p
             class="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground"
         >
-            No projects match "{params.q.current}".
+            No projects match "{search}".
         </p>
     {:else}
         <ul class={listClass}>

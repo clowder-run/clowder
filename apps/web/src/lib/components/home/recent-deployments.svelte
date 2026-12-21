@@ -11,6 +11,7 @@
     import { Skeleton } from "$lib/components/ui/skeleton";
     import { placeholderDeployment } from "$lib/deployments/list";
     import { useLiveDeployments } from "$lib/deployments/live-list.svelte";
+    import { isActiveDeploymentStatus } from "$lib/deployments/status";
     import { createQuery } from "@tanstack/svelte-query";
     import ArrowRight from "phosphor-svelte/lib/ArrowRightIcon";
 
@@ -18,12 +19,18 @@
 
     const limit = 5;
 
-    const live = useLiveDeployments(() => onchange());
-
     const deploymentsQuery = createQuery(() =>
         orpc.cluster.listAllDeployments.queryOptions({
             input: { limit },
         }),
+    );
+
+    const live = useLiveDeployments(
+        () => onchange(),
+        () =>
+            (deploymentsQuery.data?.items ?? []).some((item) =>
+                isActiveDeploymentStatus(item.status),
+            ),
     );
 </script>
 

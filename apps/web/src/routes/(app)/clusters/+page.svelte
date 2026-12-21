@@ -11,6 +11,7 @@
     import { safeNextPath } from "$lib/params/safe-next";
     import {
         Alert,
+        AlertAction,
         AlertDescription,
     } from "$lib/components/ui/alert";
     import {
@@ -296,6 +297,16 @@
             <AlertDescription>
                 Unable to load clusters: {clustersQuery.error.message}
             </AlertDescription>
+            <AlertAction>
+                <Button
+                    size="sm"
+                    variant="outline"
+                    loading={clustersQuery.isFetching}
+                    onclick={() => void clustersQuery.refetch()}
+                >
+                    Retry
+                </Button>
+            </AlertAction>
         </Alert>
     {:else}
         <DataTable
@@ -467,17 +478,28 @@
                 {/each}
             {/snippet}
             {#snippet emptyAction()}
-                <Button
-                    size="sm"
-                    disabled={!ready}
-                    onclick={() =>
-                        void list.set({
-                            dialog: "create-cluster",
-                        })}
-                >
-                    <Plus class="size-4" aria-hidden="true" />
-                    Create cluster
-                </Button>
+                {#if debounced.current}
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        onclick={() =>
+                            void list.set({ q: null, page: 1 })}
+                    >
+                        Clear search
+                    </Button>
+                {:else}
+                    <Button
+                        size="sm"
+                        disabled={!ready}
+                        onclick={() =>
+                            void list.set({
+                                dialog: "create-cluster",
+                            })}
+                    >
+                        <Plus class="size-4" aria-hidden="true" />
+                        Create cluster
+                    </Button>
+                {/if}
             {/snippet}
         </DataTable>
     {/if}

@@ -3,12 +3,21 @@ import { streamErrorToast, subscribeToStream } from "$lib/deployments/stream";
 import { onMount } from "svelte";
 
 /** Refetches the deployment lists on screen whenever one changes, and ticks `now` for their ages. */
-export function useLiveDeployments(onchange?: () => void) {
+export function useLiveDeployments(onchange?: () => void, hasActive?: () => boolean) {
     let now = $state(Date.now());
+
+    $effect(() => {
+        const interval = hasActive && !hasActive() ? 30_000 : 1_000;
+
+        const clock = setInterval(() => {
+            now = Date.now();
+        }, interval);
+
+        return () => clearInterval(clock);
+    });
 
     onMount(() => {
         let stopped = false;
-        const clock = setInterval(() => (now = Date.now()), 1000);
         const queryKey = orpc.cluster.listAllDeployments.key();
         const toast = streamErrorToast();
 
@@ -28,7 +37,6 @@ export function useLiveDeployments(onchange?: () => void) {
 
         return () => {
             stopped = true;
-            clearInterval(clock);
             stop();
             toast.clear();
         };
