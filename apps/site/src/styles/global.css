@@ -11,8 +11,8 @@
 @source not "../components/install-command.svelte";
 @source not "../pages/*.astro";
 
-/* The web app's components the header and its search render. */
-@source "../../../web/src/lib/components/ui/{button,command,input,kbd,popover,scroll-area,toggle,toggle-group}";
+/* The web app's components the docs, the header and its search use. */
+@source "../../../web/src/lib/components/ui/{alert,button,command,input,kbd,popover,scroll-area,table,toggle,toggle-group}";
 
 /* The site's header, which Fumadocs' sticky parts and anchors stay below. */
 :root {
@@ -77,6 +77,30 @@ html > body[data-scroll-locked] {
 
     #nd-sidebar:not([data-collapsed="true"]) {
         border-inline-end: 0;
+    }
+}
+
+/* Markdown tables as the web app's card table. Its cells hold prose here, so they wrap. */
+.prose [data-variant="card"] {
+    & > table {
+        margin: 0;
+        border: 0;
+        border-radius: 0;
+        background: none;
+        font-size: 0.875rem;
+        line-height: 1.5rem;
+    }
+
+    & :is(th, td) {
+        border-inline-start: 0;
+        padding: 0.625rem 0.875rem;
+    }
+
+    & th {
+        background: none;
+        color: var(--muted-foreground);
+        font-weight: 500;
+        white-space: nowrap;
     }
 }
 
