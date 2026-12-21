@@ -20,7 +20,11 @@ describe("organization authentication (PostgreSQL)", () => {
     let first: { userId: string; organizationId: string; cookie: string };
     let second: typeof first;
 
-    async function request(path: string, body?: Record<string, string>, cookie?: string) {
+    async function request(
+        path: string,
+        body?: Record<string, string | number | string[]>,
+        cookie?: string,
+    ) {
         const headers = new Headers({ origin: baseURL });
 
         if (body) headers.set("content-type", "application/json");
@@ -153,6 +157,80 @@ describe("organization authentication (PostgreSQL)", () => {
         first = await signup("first@example.test");
         second = await signup("second@example.test");
         expect(first.organizationId).not.toBe(second.organizationId);
+    });
+
+    it("admits a closed signup only with the pending invitation for that email", async () => {
+        async function invite(email: string, expiresAt = new Date(Date.now() + 60_000)) {
+            const id = randomUUID();
+
+            await db.$client.query(
+                `INSERT INTO invitation (id, organization_id, email, role, status, expires_at, inviter_id) VALUES ($1, $2, $3, 'member', 'pending', $4, $5)`,
+                [id, first.organizationId, email, expiresAt.toISOString(), first.userId],
+            );
+
+            return id;
+        }
+
+        const email = "invited@example.test";
+        const invitationId = await invite("Invited@Example.test");
+        const otherId = await invite("someone-else@example.test");
+        const expiredId = await invite("expired@example.test", new Date(Date.now() - 60_000));
+        const account = { name: "Invited", email, password };
+        await setSignupsEnabled(db, false);
+
+        try {
+            for (const body of [
+                account,
+                { ...account, invitationId: randomUUID() },
+                { ...account, invitationId: otherId },
+                { ...account, invitationId: expiredId, email: "expired@example.test" },
+                { ...account, invitationId: 1 },
+                { ...account, invitationId: [invitationId] },
+                { ...account, invitationId: "\u0000" },
+                { ...account, invitationId, email: 1 },
+            ]) {
+                const refused = await request("/sign-up/email", body);
+
+                expect(refused.status, JSON.stringify(body)).toBe(403);
+            }
+
+            const accepted = await request("/sign-up/email", { ...account, invitationId });
+
+            expect(accepted.status).toBe(200);
+        } finally {
+            await setSignupsEnabled(db, true);
+        }
+    });
+
+    it("shows invitations, whose ids admit a signup, only to owners", async () => {
+        const memberId = randomUUID();
+        const invitationId = randomUUID();
+        const { organizationId } = first;
+
+        await db.$client.query(
+            `INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES ($1, $2, $3, 'member', now())`,
+            [memberId, organizationId, second.userId],
+        );
+        await db.$client.query(
+            `INSERT INTO invitation (id, organization_id, email, role, status, expires_at, inviter_id) VALUES ($1, $2, 'secret@example.test', 'member', 'pending', now() + interval '1 hour', $3)`,
+            [invitationId, organizationId, first.userId],
+        );
+
+        try {
+            for (const path of ["list-invitations", "get-full-organization"]) {
+                const url = `/organization/${path}?organizationId=${organizationId}`;
+                const owner = await request(url, undefined, first.cookie);
+                const member = await request(url, undefined, second.cookie);
+
+                expect(owner.status).toBe(200);
+                expect(await owner.text()).toContain(invitationId);
+                expect(member.status).toBe(200);
+                expect(await member.text()).not.toContain(invitationId);
+            }
+        } finally {
+            await db.$client.query("DELETE FROM member WHERE id = $1", [memberId]);
+            await db.$client.query("DELETE FROM invitation WHERE id = $1", [invitationId]);
+        }
     });
 
     it("rejects duplicate signup without creating another organization", async () => {

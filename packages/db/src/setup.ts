@@ -10,12 +10,13 @@ export async function isSetupRequired(db: Database) {
 }
 
 /** Lets invited people create an account while public sign-ups are closed. */
-export async function hasPendingInvitation(db: Database, email: string) {
+export async function hasPendingInvitation(db: Database, invitationId: string, email: string) {
     const [pending] = await db
         .select({ id: invitation.id })
         .from(invitation)
         .where(
             and(
+                eq(invitation.id, invitationId),
                 eq(sql`lower(${invitation.email})`, email.trim().toLowerCase()),
                 eq(invitation.status, "pending"),
                 gt(invitation.expiresAt, new Date()),

@@ -6,10 +6,16 @@ import { setSessionCookie } from "better-auth/cookies";
 import { getSignupsEnabled } from "@clowder/db/settings";
 import { claimFirstAdmin, hasPendingInvitation, isSetupRequired } from "@clowder/db/setup";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { z } from "zod";
 import { admin } from "better-auth/plugins/admin";
 import { organization } from "better-auth/plugins/organization";
 import { joinOidcOrganization } from "@clowder/db/oidc";
-import { listUserOrganizations, organizationHasInfrastructure } from "@clowder/db/organizations";
+import {
+    getOrganizationMembership,
+    listUserOrganizations,
+    organizationHasInfrastructure,
+} from "@clowder/db/organizations";
+import { isOwner } from "@clowder/db/roles";
 
 import { auditPlugin } from "./audit";
 import { CLIENT_IP_HEADER } from "./client-ip";
@@ -44,11 +50,34 @@ export function createAuth(env: AuthConfig, database: Database, cookiePlugin?: B
 
     const hooks: BetterAuthOptions["hooks"] = {
         before: createAuthMiddleware(async (ctx) => {
-            if (ctx.path === "/sign-up/email" && !(await canSignUp(database, ctx.body?.email))) {
+            if (ctx.path === "/sign-up/email" && !(await canSignUp(database, ctx.body))) {
                 throw new APIError("FORBIDDEN", { message: "User signups are disabled." });
             }
         }),
         after: createAuthMiddleware(async (ctx) => {
+            // Better Auth shows these to every member, but an invitation's id admits its holder.
+            if (
+                ctx.path === "/organization/list-invitations" ||
+                ctx.path === "/organization/get-full-organization"
+            ) {
+                const session = await getSessionFromCtx(ctx);
+                const listed = invitationList.safeParse(ctx.context.returned);
+                const full = fullOrganization.safeParse(ctx.context.returned);
+                const organizationId = listed.data?.[0]?.organizationId ?? full.data?.id;
+
+                if (!session || !organizationId) return;
+
+                const membership = await getOrganizationMembership(
+                    database,
+                    session.user.id,
+                    organizationId,
+                );
+
+                if (membership && isOwner(membership.role)) return;
+
+                return ctx.json(full.success ? { ...full.data, invitations: [] } : []);
+            }
+
             // Creating an organization makes it active; reissue the session cookie so the
             // browser carries the switched session right away.
             if (ctx.path !== "/organization/create") return;
@@ -154,14 +183,26 @@ export function createAuth(env: AuthConfig, database: Database, cookiePlugin?: B
     });
 }
 
+const invitationList = z.array(z.looseObject({ organizationId: z.string() }));
+
+const fullOrganization = z.looseObject({ id: z.string(), invitations: z.array(z.looseObject({})) });
+
+// Untrusted: the id is limited to id characters so that nothing Postgres rejects reaches it.
+const invitedSignUp = z.object({ email: z.email(), invitationId: z.string().regex(/^[\w-]+$/u) });
+
 /**
  * Closed sign-ups still admit the first account of a fresh install (the user hook makes it the
- * instance admin) and anyone holding a pending invitation.
+ * instance admin) and anyone holding the link to a pending invitation for their email.
  */
-async function canSignUp(database: Database, email: string | undefined) {
+async function canSignUp(database: Database, body: z.input<typeof invitedSignUp> | undefined) {
     if (await getSignupsEnabled(database)) return true;
 
     if (await isSetupRequired(database)) return true;
 
-    return email !== undefined && (await hasPendingInvitation(database, email));
+    const invited = invitedSignUp.safeParse(body);
+
+    return (
+        invited.success &&
+        (await hasPendingInvitation(database, invited.data.invitationId, invited.data.email))
+    );
 }

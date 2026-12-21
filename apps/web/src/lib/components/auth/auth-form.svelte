@@ -16,7 +16,10 @@
         InputGroupInput,
     } from "$lib/components/ui/input-group";
     import { Label } from "$lib/components/ui/label";
-    import { safeNextPath } from "$lib/params/safe-next";
+    import {
+        invitationIdFrom,
+        safeNextPath,
+    } from "$lib/params/safe-next";
     import AtSign from "phosphor-svelte/lib/AtIcon";
     import Lock from "phosphor-svelte/lib/LockIcon";
     import User from "phosphor-svelte/lib/UserIcon";
@@ -177,11 +180,16 @@
 
             const credentials = { email: email.trim(), password };
 
+            // A variable, because the client's types don't know `invitationId`. The server
+            // requires it while public sign-ups are closed, and never stores it.
+            const account = {
+                ...credentials,
+                name: name.trim(),
+                invitationId: invitationIdFrom(next),
+            };
+
             const result = signup
-                ? await authClient.signUp.email({
-                      ...credentials,
-                      name: name.trim(),
-                  })
+                ? await authClient.signUp.email(account)
                 : await authClient.signIn.email(credentials);
 
             if (result.error) {
