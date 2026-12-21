@@ -1,6 +1,7 @@
 ---
 import { ClientRouter } from 'astro:transitions';
 import alloLatin from '@/styles/fonts/allo-latin.woff2?url';
+import mapleMonoLatin from '@/styles/fonts/maple-mono-latin-400.woff2?url';
 import '@/styles/dither.css';
 import { canonicalUrl, type JsonLdNode, serializeJsonLd } from '@/lib/seo';
 import { appName } from '@/lib/shared';
@@ -12,6 +13,8 @@ interface Props {
   imageAlt?: string;
   type?: 'website' | 'article';
   noindex?: boolean;
+  /** Has code on its first screen, which would move when its font arrives. */
+  code?: boolean;
   structuredData?: JsonLdNode[];
 }
 
@@ -22,6 +25,7 @@ const {
   imageAlt,
   type = 'website',
   noindex = false,
+  code = false,
   structuredData,
 } = Astro.props;
 
@@ -41,6 +45,7 @@ const robots = noindex
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="preload" href={alloLatin} as="font" type="font/woff2" crossorigin="anonymous" />
+    {code && <link rel="preload" href={mapleMonoLatin} as="font" type="font/woff2" crossorigin="anonymous" />}
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
@@ -82,18 +87,32 @@ const robots = noindex
         window.addEventListener(
           'load',
           () => {
-            const loadRum = () => {
-              for (const src of ['https://rum.irazz.lol/script.js', 'https://rum.irazz.lol/recorder.js']) {
-                const script = document.createElement('script');
-                script.defer = true;
-                script.src = src;
-                script.dataset.websiteId = '1a3882d7-9ee9-4d1d-8d95-90bfe1c058d6';
-                document.head.appendChild(script);
-              }
+            const load = (file) => {
+              const script = document.createElement('script');
+              script.defer = true;
+              script.src = `https://rum.irazz.lol/${file}`;
+              script.dataset.websiteId = '1a3882d7-9ee9-4d1d-8d95-90bfe1c058d6';
+              script.dataset.domains = 'clowder.run';
+              document.head.appendChild(script);
             };
+
+            const loadRum = () => load('script.js');
 
             if ('requestIdleCallback' in window) requestIdleCallback(loadRum, { timeout: 3000 });
             else setTimeout(loadRum, 1500);
+
+            // Copying the page into a session replay blocks a phone for a while, so it waits until there's something to replay.
+            const used = new AbortController();
+
+            for (const event of ['pointerdown', 'keydown', 'wheel', 'touchstart'])
+              window.addEventListener(
+                event,
+                () => {
+                  used.abort();
+                  load('recorder.js');
+                },
+                { passive: true, signal: used.signal },
+              );
           },
           { once: true },
         );

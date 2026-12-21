@@ -1,28 +1,10 @@
 import { GitForkIcon, GithubLogoIcon, StarIcon } from "@phosphor-icons/react/ssr";
-import { useEffect, useState } from "react";
-import { fetchRepoStats, gitConfig, type RepoStats } from "@/lib/shared";
+import { gitConfig, type RepoStats } from "@/lib/shared";
 
 const formatter = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
-// One request per page load, shared by every island that renders the card.
-let liveStats: Promise<RepoStats | null> | undefined;
-
-/** Starts from the build-time numbers so hydration matches, then swaps in the live ones. */
-function useRepoStats(buildStats: RepoStats | null) {
-    const [stats, setStats] = useState(buildStats);
-
-    useEffect(() => {
-        liveStats ??= fetchRepoStats();
-        liveStats.then((live) => live && setStats(live));
-    }, []);
-
-    return stats;
-}
-
 /** The repo with its stars and forks, matching Fumadocs' GithubInfo. */
-export function GithubRepo({ stats: buildStats }: { stats: RepoStats | null }) {
-    const stats = useRepoStats(buildStats);
-
+export function GithubRepo({ stats }: { stats: RepoStats | null }) {
     return (
         <a
             href={`https://github.com/${gitConfig.user}/${gitConfig.repo}`}

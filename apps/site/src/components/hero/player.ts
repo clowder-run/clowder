@@ -19,6 +19,14 @@ function withTimes(json: string) {
         );
 }
 
+/** Turns the recorded icons into backgrounds: Lighthouse gives no score when an <img> goes away as it looks at it. */
+function withoutImages(json: string) {
+    return json.replace(
+        /<img([^>]*?) src=\\"([^"\\]+)\\"([^>]*)>/g,
+        String.raw`<i$1 style=\"background:url($2) center/contain no-repeat\"$3></i>`,
+    );
+}
+
 class HeroPlayer extends HTMLElement {
     #frame = 0;
 
@@ -37,7 +45,7 @@ class HeroPlayer extends HTMLElement {
 
         // SAFETY: scripts/capture-hero.mjs writes this file from a Recording.
         const { chapters, frames, length } = JSON.parse(
-            withTimes(await response.text()),
+            withoutImages(withTimes(await response.text())),
         ) as Recording;
 
         const first = opening.cloneNode(true);

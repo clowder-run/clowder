@@ -203,7 +203,8 @@
 )}
     <article
         class={[
-            "flex flex-col overflow-hidden rounded-2xl border bg-card",
+            // Skipped until scrolled near: together they are most of the page to lay out.
+            "flex flex-col overflow-hidden rounded-2xl border bg-card [contain-intrinsic-size:auto_30rem] [content-visibility:auto]",
             wide && "lg:col-span-2 lg:flex-row lg:items-center",
         ]}
     >
