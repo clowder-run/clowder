@@ -227,6 +227,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
     const read = vi.spyOn(git, "readGitFile");
     const readSources = vi.spyOn(git, "readGitSources");
     const readFiles = vi.spyOn(git, "readGitFiles");
+    const readFileResults = vi.spyOn(git, "readGitFileResults");
     const push = vi.spyOn(git, "pushGitFile");
     const head = vi.spyOn(git, "readGitHead");
     const source = () => ({ connectionId, repositoryUrl, branch: "release", path: "deploy/" });
@@ -382,6 +383,20 @@ describe("Git connections/resources (PostgreSQL)", () => {
             .mockImplementation(async (_repo, paths) =>
                 Object.fromEntries(paths.map((path) => [path, `contents of ${path}`])),
             );
+        // The watcher reads all config files from one fetch; here each goes through `readFiles`.
+        readFileResults.mockReset().mockImplementation(
+            async (repo, paths, commit) =>
+                new Map(
+                    await Promise.all(
+                        paths.map((path) =>
+                            readFiles(repo, [path], commit).then(
+                                (files): [string, string] => [path, files[path]!],
+                                (error: Error): [string, Error] => [path, error],
+                            ),
+                        ),
+                    ),
+                ),
+        );
         push.mockReset().mockResolvedValue(pushed);
         head.mockReset().mockResolvedValue(revision);
         // The watcher reads every source from one fetch; here each read goes through `read`.
@@ -3726,6 +3741,76 @@ describe("Git connections/resources (PostgreSQL)", () => {
                         .where(eq(resourceDeploymentInputs.deploymentId, deployment!.id))
                 )[0],
             ).toMatchObject({ configFiles: { "site.css": "contents of deploy/site.css" } });
+        });
+
+        it("reads every resource's config files from one fetch, apart from a broken one", async () => {
+            const stored = await storedResource();
+            const names = ["site", "missing", "other"];
+            const spec = (name: string) => `${rawSpec}configs:\n  c:\n    file: ${name}.css\n`;
+
+            const ids = [resourceId, randomUUID(), randomUUID()];
+
+            await db.insert(resources).values(
+                ids.slice(1).map((id, index) => ({
+                    ...stored,
+                    id,
+                    name: names[index + 1]!,
+                    slug: `watch-${id}`,
+                    gitSource: { ...stored.gitSource!, path: `deploy/${names[index + 1]}.yaml` },
+                })),
+            );
+            await db
+                .update(resources)
+                .set({ gitSource: { ...stored.gitSource!, path: "deploy/site.yaml" } })
+                .where(eq(resources.id, resourceId));
+            head.mockResolvedValue(nextRevision);
+            read.mockImplementation(async (_repo, path) => {
+                const content = spec(path!.slice("deploy/".length, -".yaml".length));
+
+                return {
+                    revision: nextRevision,
+                    message: "Update Compose",
+                    path: path!,
+                    content,
+                    blob: gitBlobId(content, nextRevision),
+                    tree: "d".repeat(40),
+                };
+            });
+            readFileResults.mockImplementationOnce(
+                async (_repo, paths) =>
+                    new Map(
+                        paths.map((path) => [
+                            path,
+                            path === "deploy/missing.css"
+                                ? new ORPCError("NOT_FOUND", { message: "Git file not found" })
+                                : `contents of ${path}`,
+                        ]),
+                    ),
+            );
+            await watch();
+
+            expect(readFileResults.mock.calls.length + readFiles.mock.calls.length).toBe(1);
+
+            const shipped = await Promise.all(
+                ids.map(async (id) =>
+                    (
+                        await db
+                            .select({ configFiles: resourceDeploymentInputs.configFiles })
+                            .from(deployments)
+                            .innerJoin(
+                                resourceDeploymentInputs,
+                                eq(resourceDeploymentInputs.deploymentId, deployments.id),
+                            )
+                            .where(eq(deployments.resourceId, id))
+                    ).map(({ configFiles }) => configFiles),
+                ),
+            );
+
+            expect(shipped).toEqual([
+                [{ "site.css": "contents of deploy/site.css" }],
+                [],
+                [{ "other.css": "contents of deploy/other.css" }],
+            ]);
         });
 
         it("records pushes outside the watched directory without deploying", async () => {
