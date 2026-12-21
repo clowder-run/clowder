@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -15,8 +16,58 @@ import (
 	"github.com/psviderski/uncloud/pkg/api"
 )
 
-// terminalProtocol is the Upgrade token of an interactive shell in a container.
-const terminalProtocol = "terminal"
+const (
+	// terminalProtocol is the Upgrade token of an interactive shell in a container.
+	terminalProtocol = "terminal"
+	// maxTerminalSessions caps concurrent interactive shells.
+	maxTerminalSessions = 32
+	// maxTerminalFrameBytes bounds a single JSON input frame from a terminal client.
+	maxTerminalFrameBytes = 64 * 1024
+)
+
+var (
+	// terminalWriteTimeout bounds writing TTY output to a terminal client so a
+	// blackholed peer disconnects instead of blocking indefinitely.
+	terminalWriteTimeout     = 30 * time.Second
+	errTerminalFrameTooLarge = errors.New("terminal input frame exceeds maximum size")
+)
+
+type deadlineWriter struct {
+	conn    net.Conn
+	timeout time.Duration
+}
+
+func (w deadlineWriter) Write(p []byte) (int, error) {
+	if w.timeout > 0 {
+		if err := w.conn.SetWriteDeadline(time.Now().Add(w.timeout)); err != nil {
+			return 0, err
+		}
+	}
+	return w.conn.Write(p)
+}
+
+// frameLimitReader caps bytes read per decoded JSON frame and is reset after
+// each value so concatenated JSON objects can still stream through one decoder.
+type frameLimitReader struct {
+	r         io.Reader
+	remaining int64
+}
+
+func (l *frameLimitReader) Read(p []byte) (int, error) {
+	if l.remaining <= 0 {
+		return 0, errTerminalFrameTooLarge
+	}
+	if int64(len(p)) > l.remaining {
+		p = p[:l.remaining]
+	}
+	n, err := l.r.Read(p)
+	l.remaining -= int64(n)
+	return n, err
+}
+
+func (l *frameLimitReader) reset(limit int64) {
+	l.remaining = limit
+}
 
 // terminalCommand prefers bash, falling back to sh for images such as Alpine.
 var terminalCommand = []string{"sh", "-c", "command -v bash >/dev/null && exec bash || exec sh"}
@@ -40,32 +91,70 @@ func (s *Server) terminal(_ context.Context, input *terminalInput) (*huma.Stream
 	if err := requireUpgrade(input.Connection, input.Upgrade, terminalProtocol); err != nil {
 		return nil, err
 	}
+	if s.shutdownCtx.Err() != nil {
+		return nil, huma.Error503ServiceUnavailable("server is shutting down")
+	}
+
+	select {
+	case s.terminalSessions <- struct{}{}:
+	default:
+		return nil, huma.Error503ServiceUnavailable("too many open terminal sessions")
+	}
+
+	var releaseOnce sync.Once
+	release := func() {
+		releaseOnce.Do(func() {
+			<-s.terminalSessions
+		})
+	}
 
 	return &huma.StreamResponse{Body: func(ctx huma.Context) {
+		hijacked := false
+		defer func() {
+			if !hijacked {
+				release()
+			}
+		}()
+
 		request := humafiber.Unwrap(ctx).RequestCtx()
 		request.HijackSetNoResponse(true)
 		request.Hijack(func(conn net.Conn) {
-			if _, err := io.WriteString(conn, switchingProtocols(terminalProtocol)); err != nil {
+			defer release()
+
+			out := deadlineWriter{conn: conn, timeout: terminalWriteTimeout}
+			if _, err := io.WriteString(out, switchingProtocols(terminalProtocol)); err != nil {
 				return
 			}
 
-			// A shell lives as long as its client, not the request deadline.
-			shellCtx, cancel := streamContext(ctx.Context())
+			// A shell lives as long as its client or server shutdown, not the request deadline.
+			shellCtx, cancel := s.streamContext(ctx.Context())
 			defer cancel()
+
+			// Unblock the reader immediately when shutdown or the shell ends.
+			// Wait for this goroutine before returning so fasthttp does not reuse
+			// the hijacked connection while SetReadDeadline is still running.
+			unblockDone := make(chan struct{})
+			go func() {
+				defer close(unblockDone)
+				<-shellCtx.Done()
+				_ = conn.SetReadDeadline(time.Now())
+			}()
 
 			messages := make(chan TerminalInput)
 			reading := make(chan struct{})
 			go func() {
-				// The client hanging up ends the shell.
+				// The client hanging up or sending an oversized frame ends the shell.
 				defer cancel()
 				defer close(reading)
 				defer close(messages)
-				decoder := json.NewDecoder(conn)
+				limited := &frameLimitReader{r: conn, remaining: maxTerminalFrameBytes}
+				decoder := json.NewDecoder(limited)
 				for {
 					var message TerminalInput
 					if decoder.Decode(&message) != nil {
 						return
 					}
+					limited.reset(maxTerminalFrameBytes)
 					select {
 					case messages <- message:
 					case <-shellCtx.Done():
@@ -74,17 +163,18 @@ func (s *Server) terminal(_ context.Context, input *terminalInput) (*huma.Stream
 				}
 			}()
 
-			err := s.backend.Terminal(shellCtx, input.ID, input.Container, terminalCommand, messages, conn)
+			err := s.backend.Terminal(shellCtx, input.ID, input.Container, terminalCommand, messages, out)
 			if err != nil && shellCtx.Err() == nil {
-				_, _ = fmt.Fprintf(conn, "\r\n%s\r\n", err)
+				_, _ = fmt.Fprintf(out, "\r\n%s\r\n", err)
 			}
 
 			// fasthttp reuses the connection's reader once this returns, so stop reading first.
 			// A hijacked connection ignores Close until then, so a deadline unblocks the read.
 			cancel()
-			_ = conn.SetReadDeadline(time.Now())
+			<-unblockDone
 			<-reading
 		})
+		hijacked = true
 	}}, nil
 }
 

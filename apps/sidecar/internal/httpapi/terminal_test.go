@@ -9,7 +9,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/psviderski/uncloud/api/pb"
 	"github.com/psviderski/uncloud/pkg/api"
@@ -133,4 +135,70 @@ func TestTerminalRequiresUpgrade(t *testing.T) {
 	_, _, response := openTerminal(t, serve(t, server), "/api/v1/services/web/terminal", "")
 	assert.Equal(t, http.StatusUpgradeRequired, response.StatusCode)
 	assert.Equal(t, "terminal", response.Header.Get("Upgrade"))
+}
+
+func TestTerminalSessionCap(t *testing.T) {
+	server, _ := newTestServer(t)
+	for range maxTerminalSessions {
+		server.terminalSessions <- struct{}{}
+	}
+
+	_, _, response := openTerminal(
+		t, serve(t, server), "/api/v1/services/web/terminal", "Connection: Upgrade\r\nUpgrade: terminal\r\n",
+	)
+	assert.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
+	assert.Contains(t, decodeResponse[ErrorResponse](t, response).Message, "too many")
+}
+
+func TestTerminalFrameSizeLimit(t *testing.T) {
+	server, _ := newTestServer(t)
+	conn, reader, response := openTerminal(
+		t, serve(t, server), "/api/v1/services/web/terminal", "Connection: Upgrade\r\nUpgrade: terminal\r\n",
+	)
+	require.Equal(t, http.StatusSwitchingProtocols, response.StatusCode)
+
+	// Send a single JSON frame larger than maxTerminalFrameBytes; the sidecar must
+	// drop the session instead of buffering unbounded input.
+	oversized := `{"stdin":"` + strings.Repeat("a", maxTerminalFrameBytes+1024) + `"}`
+	_, _ = io.WriteString(conn, oversized)
+
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.ReadAll(reader)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("oversized terminal frame did not close the session")
+	}
+	assert.Eventually(t, func() bool { return len(server.terminalSessions) == 0 }, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestTerminalShutdownCancelsActiveSession(t *testing.T) {
+	server, _ := newTestServer(t)
+	_, reader, response := openTerminal(
+		t, serve(t, server), "/api/v1/services/web/terminal", "Connection: Upgrade\r\nUpgrade: terminal\r\n",
+	)
+	require.Equal(t, http.StatusSwitchingProtocols, response.StatusCode)
+
+	// Wait for the session to start emitting output before triggering shutdown.
+	line, err := reader.ReadString('\n')
+	require.NoError(t, err)
+	assert.Contains(t, line, "shell in web/")
+
+	server.Close()
+
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.ReadAll(reader)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("active terminal session stayed open after server shutdown")
+	}
+	assert.Eventually(t, func() bool { return len(server.terminalSessions) == 0 }, 5*time.Second, 10*time.Millisecond)
 }

@@ -102,7 +102,7 @@ func (s *Server) streamMachineExec(ctx context.Context, input *machineExecInput)
 		})
 	}()
 
-	return eventStream(cancel, events, encodeMachineExecEvent), nil
+	return eventStream(s.shutdownCtx.Done(), cancel, events, encodeMachineExecEvent), nil
 }
 
 func (s *Server) resolveMachineExecTarget(ctx context.Context, id string) (api.MachineMember, error) {

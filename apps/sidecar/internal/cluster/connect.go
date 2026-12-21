@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/goccy/go-yaml"
 	"github.com/psviderski/uncloud/pkg/client"
@@ -154,7 +155,10 @@ func Dialer(specs []Spec) func(context.Context) (net.Conn, error) {
 	}
 
 	return func(ctx context.Context) (net.Conn, error) {
-		var dialer net.Dialer
+		dialer := net.Dialer{
+			Timeout:   10 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}
 		var lastErr error
 		for _, spec := range direct {
 			network, address := "unix", spec.Unix

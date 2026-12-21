@@ -36,13 +36,13 @@ type volumeSizes struct {
 
 // exposition renders the last measurement as Prometheus text and starts a new one
 // when it is stale.
-func (v *volumeSizes) exposition(list func(context.Context) ([]api.MachineVolume, error)) []byte {
+func (v *volumeSizes) exposition(ctx context.Context, list func(context.Context) ([]api.MachineVolume, error)) []byte {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
 	if !v.running && time.Since(v.measuredAt) > volumeSizeTTL {
 		v.running = true
-		go v.measure(list)
+		go v.measure(ctx, list)
 	}
 	if len(v.sizes) == 0 {
 		return nil
@@ -63,8 +63,8 @@ func (v *volumeSizes) exposition(list func(context.Context) ([]api.MachineVolume
 	return []byte(out.String())
 }
 
-func (v *volumeSizes) measure(list func(context.Context) ([]api.MachineVolume, error)) {
-	ctx, cancel := context.WithTimeout(context.Background(), volumeSizeTimeout)
+func (v *volumeSizes) measure(parent context.Context, list func(context.Context) ([]api.MachineVolume, error)) {
+	ctx, cancel := context.WithTimeout(parent, volumeSizeTimeout)
 	defer cancel()
 
 	sizes := map[string]int64{}

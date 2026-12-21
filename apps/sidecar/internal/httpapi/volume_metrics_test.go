@@ -27,12 +27,38 @@ func TestVolumeSizesExposition(t *testing.T) {
 	}
 
 	// The first scrape starts the measurement and has nothing to report yet.
-	assert.Empty(t, sizes.exposition(list))
+	assert.Empty(t, sizes.exposition(t.Context(), list))
 
 	require.Eventually(t, func() bool {
-		return len(sizes.exposition(list)) > 0
+		return len(sizes.exposition(t.Context(), list)) > 0
 	}, 5*time.Second, 10*time.Millisecond)
-	assert.Contains(t, string(sizes.exposition(list)), `clowder_volume_size_bytes{volume="app-data"} `)
+	assert.Contains(t, string(sizes.exposition(t.Context(), list)), `clowder_volume_size_bytes{volume="app-data"} `)
+}
+
+func TestVolumeSizesCancelsOnShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	started := make(chan struct{})
+	list := func(callCtx context.Context) ([]api.MachineVolume, error) {
+		close(started)
+		<-callCtx.Done()
+		return nil, callCtx.Err()
+	}
+
+	sizes := &volumeSizes{hostRoot: t.TempDir()}
+	assert.Empty(t, sizes.exposition(ctx, list))
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("volume measurement did not start")
+	}
+
+	cancel()
+	assert.Eventually(t, func() bool {
+		sizes.mu.Lock()
+		defer sizes.mu.Unlock()
+		return !sizes.running
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 func TestDirectorySizeMissingRoot(t *testing.T) {

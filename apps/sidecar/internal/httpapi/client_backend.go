@@ -785,15 +785,16 @@ func (b *clientBackend) machineContainers(ctx context.Context, machine api.Machi
 	return containers, true
 }
 
-// removeContainers stops and removes the containers on the machine ctx proxies to, all at once like uc.
+// removeContainers stops and removes the containers on the machine ctx proxies to.
 func (b *clientBackend) removeContainers(ctx context.Context, containers []api.ServiceContainer) error {
-	var group errgroup.Group
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(clusterFanoutLimit)
 	for _, ctr := range containers {
 		group.Go(func() error {
-			err := b.Client.Docker.StopContainer(ctx, ctr.ID, container.StopOptions{})
+			err := b.Client.Docker.StopContainer(groupCtx, ctr.ID, container.StopOptions{})
 			if err == nil || errdefs.IsNotFound(err) {
 				// Anonymous volumes go with the container; named ones stay on the machine.
-				err = b.Client.Docker.RemoveServiceContainer(ctx, ctr.ID, container.RemoveOptions{RemoveVolumes: true})
+				err = b.Client.Docker.RemoveServiceContainer(groupCtx, ctr.ID, container.RemoveOptions{RemoveVolumes: true})
 			}
 			if err != nil && !errdefs.IsNotFound(err) {
 				return fmt.Errorf("container %s: %w", strings.TrimPrefix(ctr.Name, "/"), err)
