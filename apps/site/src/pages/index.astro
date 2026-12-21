@@ -111,7 +111,8 @@ const faqs = [
             </Button>
           </div>
         </div>
-        <div class="min-w-0 lg:col-start-1 lg:row-start-2 lg:max-w-lg"><InstallCommand client:idle /></div>
+        <!-- Above the dither, so its blur has something to blur. -->
+        <div class="relative z-10 min-w-0 lg:col-start-1 lg:row-start-2 lg:max-w-lg"><InstallCommand client:idle /></div>
       </div>
       <div class="relative isolate mt-14">
         <dither-field pattern="hero"></dither-field>
