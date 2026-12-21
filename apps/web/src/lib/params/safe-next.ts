@@ -14,3 +14,8 @@ export function safeNextPath(value: string | null, origin: string) {
         return "/";
     }
 }
+
+/** The invitation an `/invite/<id>` path leads to. */
+export function invitationIdFrom(path: string | null) {
+    return /^\/invite\/([^/?#]+)$/u.exec(path ?? "")?.[1];
+}

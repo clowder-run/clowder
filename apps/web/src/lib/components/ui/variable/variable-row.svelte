@@ -21,9 +21,9 @@
 
 <li
     class={[
-        "group grid items-center gap-4 rounded-md px-4 hover:bg-accent/50",
+        "group grid items-center gap-4 rounded-md px-4 hover:bg-accent/50 max-sm:gap-3 max-sm:px-0",
         icon
-            ? "min-h-10 grid-cols-[16px_minmax(0,2fr)_minmax(0,3fr)_32px] py-1"
+            ? "min-h-10 grid-cols-[16px_minmax(0,3fr)_minmax(7.75rem,2fr)_32px] py-1 sm:grid-cols-[16px_minmax(0,2fr)_minmax(0,3fr)_32px]"
             : "min-h-14 grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] py-1.5",
     ]}
 >

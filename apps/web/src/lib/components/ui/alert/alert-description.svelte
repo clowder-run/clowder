@@ -13,7 +13,7 @@
 <div
     bind:this={ref}
     class={cn(
-        "flex flex-col gap-2.5 text-muted-foreground [svg~&]:col-start-2",
+        "min-w-0 space-y-2.5 text-muted-foreground [svg~&]:col-start-2",
         className,
     )}
     data-slot="alert-description"

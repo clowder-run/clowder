@@ -333,7 +333,9 @@
                             class="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
                         >
                             <p class="min-w-0 text-sm">
-                                <span class="font-medium break-all">
+                                <span
+                                    class="font-medium wrap-anywhere"
+                                >
                                     {cluster.name}
                                 </span>
                                 <span
@@ -345,6 +347,7 @@
                             <Button
                                 size="sm"
                                 variant="ghost"
+                                class="ms-auto"
                                 href="/clusters/{cluster.id}"
                             >
                                 View cluster <ArrowRight
@@ -359,7 +362,9 @@
                             class="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
                         >
                             <p class="min-w-0 text-sm">
-                                <span class="font-medium break-all">
+                                <span
+                                    class="font-medium wrap-anywhere"
+                                >
                                     {item.project.name} / {item
                                         .resource.name}
                                 </span>
@@ -372,6 +377,7 @@
                             <Button
                                 size="sm"
                                 variant="ghost"
+                                class="ms-auto"
                                 href={deploymentsHref(
                                     item.project.id,
                                     item.resource.id,
@@ -439,7 +445,7 @@
                     </Button>
                 {/if}
             </div>
-            <div class="flex max-w-full flex-wrap gap-2">
+            <div class="flex w-full flex-wrap gap-2 sm:w-auto">
                 <Select
                     items={clusterItems}
                     bind:value={
@@ -451,7 +457,7 @@
                 >
                     <SelectTrigger
                         aria-label="Filter projects by cluster"
-                        class="w-40"
+                        class="min-w-34 flex-1 sm:w-40 sm:flex-none"
                     >
                         <SelectValue />
                     </SelectTrigger>
@@ -480,7 +486,7 @@
                 >
                     <SelectTrigger
                         aria-label="Sort projects"
-                        class="w-48"
+                        class="min-w-56 flex-1 sm:w-56 sm:flex-none"
                     >
                         <SelectValue />
                     </SelectTrigger>

@@ -10,6 +10,8 @@ export default defineConfig({
         include: ["tests/{api,uncloud,kubernetes,workflows,cache,lint}/**/*.test.ts"],
         globalSetup: ["./tests/global-setup.ts"],
         setupFiles: ["./tests/setup.ts"],
+        // Each file drops its own database in afterAll, slow when they all share one container.
+        hookTimeout: 60_000,
     },
     lint: {
         ignorePatterns: [

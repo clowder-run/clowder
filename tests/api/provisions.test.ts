@@ -15,10 +15,7 @@ import {
     provisionCluster,
     provisioningCredentials,
 } from "../../packages/uncloud/src/provision-cluster";
-import {
-    isAllowedServerAddress,
-    isPrivateServerAddress,
-} from "../../packages/uncloud/src/server-address";
+import { isPrivateServerAddress } from "../../packages/uncloud/src/server-address";
 import { and, eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -549,27 +546,12 @@ describe("cluster provisioning (PostgreSQL)", () => {
         expect(calls.find((line) => line.startsWith("machine init"))).toContain("--no-dns");
     });
 
-    it("tells private networks from the internet and never allows metadata services", () => {
+    it("tells private networks from the internet", () => {
         for (const address of ["10.1.2.3", "172.16.0.1", "192.168.1.10", "fd7a:115c:a1e0::1"])
             expect(isPrivateServerAddress(address), address).toBe(true);
 
         for (const address of [PUBLIC_HOST, "172.32.0.1", "100.64.0.1", "2606:4700::1111"])
             expect(isPrivateServerAddress(address), address).toBe(false);
-
-        for (const address of ["192.168.1.10", PUBLIC_HOST])
-            expect(isAllowedServerAddress(address), address).toBe(true);
-
-        for (const address of [
-            "127.0.0.1",
-            "0.0.0.0",
-            "169.254.169.254",
-            "100.100.100.200",
-            "100.101.102.103",
-            "::1",
-            "fe80::1",
-            "fd00:ec2::254",
-        ])
-            expect(isAllowedServerAddress(address), address).toBe(false);
     });
 
     it("never connects to loopback, link-local or reserved addresses", async () => {

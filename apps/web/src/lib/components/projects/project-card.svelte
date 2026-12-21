@@ -140,7 +140,7 @@
         >
             {#if resources.length > 0}
                 <ul
-                    class="grid grid-cols-4 gap-3"
+                    class="flex max-w-49 flex-wrap justify-center gap-3"
                     aria-label="Resources"
                 >
                     {#each tiles as resource (resource.id)}

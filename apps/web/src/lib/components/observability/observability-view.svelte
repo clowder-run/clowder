@@ -732,7 +732,7 @@
                 >
                     <SelectTrigger
                         aria-label="Filter by machine"
-                        class="w-full sm:w-52"
+                        class="min-w-36 flex-1 sm:w-52 sm:flex-none"
                     >
                         <SelectValue placeholder="All machines" />
                     </SelectTrigger>

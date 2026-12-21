@@ -20,6 +20,7 @@
         type MachineData,
     } from "$lib/observability";
     import { usageDisplay } from "$lib/observability/usage-display.svelte";
+    import { revealInScroller } from "$lib/reveal-in-scroller";
     import type { MachineMetricName } from "@clowder/api/observability";
 
     let {
@@ -100,10 +101,14 @@
     >
         <TabsList
             variant="underline"
-            class="max-w-full overflow-x-auto overflow-y-hidden"
+            class="no-scrollbar max-w-full justify-start overflow-x-auto overflow-y-hidden"
         >
             {#each machines as item (item.key)}
-                <TabsTab value={item.key}>
+                <TabsTab
+                    value={item.key}
+                    {@attach item.key === selected.key &&
+                        revealInScroller}
+                >
                     <span
                         class="size-2 rounded-full"
                         style:background={item.color}

@@ -337,13 +337,10 @@
                 <p class="text-sm text-muted-foreground">
                     Turning on auto deploy adds this webhook to the
                     repository when the token allows it. Otherwise,
-                    add a push webhook with these values (content type <span
-                        class="font-mono"
-                    >
-                        application/json
-                    </span>
-                    ). Resources with auto deploy on are checked right after
-                    a push instead of on the next minute.
+                    add a push webhook with these values and the
+                    <span class="font-mono">application/json</span>
+                    content type. Resources with auto deploy on are checked
+                    right after a push instead of on the next minute.
                 </p>
                 {#if webhookQuery.isError}
                     <Alert variant="error">

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import { stringify } from "yaml";
-import { isAllowedServerAddress } from "./server-address";
+import { isBlockedAddress } from "@clowder/config/blocked-address";
 
 export type Log = (text: string, level?: "info" | "error", event?: string) => void;
 
@@ -119,7 +119,7 @@ export async function serverAddress(host: string) {
 
     if (!addresses.length) throw new Error(`Clowder couldn't resolve ${host}.`);
 
-    if (addresses.some(({ address }) => !isAllowedServerAddress(address)))
+    if (addresses.some(({ address }) => isBlockedAddress(address)))
         throw new Error(
             `Clowder doesn't connect to ${host}: it points to a loopback, link-local or reserved address.`,
         );

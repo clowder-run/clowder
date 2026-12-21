@@ -270,7 +270,8 @@
                         class: "-ms-2 font-normal text-muted-foreground data-popup-open:bg-accent",
                     })}
                 >
-                    Sort By: {sortOptions.find(
+                    <span class="max-sm:sr-only">Sort By:</span>
+                    {sortOptions.find(
                         (option) =>
                             option.value === params.sort.current,
                     )?.label}

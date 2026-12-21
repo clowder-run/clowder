@@ -6,7 +6,7 @@ import { lookup } from "node:dns";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
-import { isBlockedAddress } from "../blocked-address";
+import { isBlockedAddress } from "@clowder/config/blocked-address";
 import { SendNotification } from "../jobs";
 import { runWithJobStore } from "../store";
 import { deploymentEvent, deploymentNotice, loadSettledDeployment, type Notice } from "./notice";

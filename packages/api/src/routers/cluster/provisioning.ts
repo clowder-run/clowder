@@ -7,7 +7,7 @@ import {
     provisioningCredentials,
     provisioningLock,
 } from "@clowder/uncloud/provision-cluster";
-import { isAllowedServerAddress } from "@clowder/uncloud/server-address";
+import { isBlockedAddress } from "@clowder/config/blocked-address";
 import { queueProvisionCluster } from "@clowder/workflows/runtime";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -86,7 +86,7 @@ export const serverInput = {
 
 /** Refuses loopback, link-local and reserved hosts; the worker checks what a hostname resolves to. */
 export function assertReachableHost(host: string) {
-    if (/^(.+\.)?localhost$/i.test(host) || (isIP(host) && !isAllowedServerAddress(host)))
+    if (/^(.+\.)?localhost$/i.test(host) || (isIP(host) && isBlockedAddress(host)))
         throw new ORPCError("BAD_REQUEST", {
             message: "Clowder doesn't connect to loopback, link-local or reserved addresses.",
         });

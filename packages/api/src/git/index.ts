@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import { ORPCError } from "@orpc/server";
-import { isBlockedAddress } from "@clowder/workflows/blocked-address";
+import { isBlockedAddress } from "@clowder/config/blocked-address";
 import * as v from "valibot";
 
 export type GitCredentials = {
@@ -847,15 +847,47 @@ export async function readGitFiles(
         const tree = await entries(run, revision);
         const files: Record<string, string> = {};
 
-        for (const path of paths) {
-            const entry = tree.find((item) => item.path === path);
-
-            if (!entry) throw new ORPCError("NOT_FOUND", { message: `Git file ${path} not found` });
-            files[path] = await readText(run, entry);
-        }
+        for (const path of paths) files[path] = await readTextAt(run, tree, path);
 
         return files;
     });
+}
+
+/** Like `readGitFiles`, but a file that cannot be read is an Error, so the others still come. */
+export async function readGitFileResults(
+    repo: GitRepository,
+    paths: string[],
+    commit?: string,
+): Promise<Map<string, string | Error>> {
+    for (const path of paths) validateGitPath(path);
+
+    if (commit !== undefined && !oidPattern.test(commit)) invalid("Invalid Git commit");
+
+    return withRepository({ ...repo, commit }, async (run, revision) => {
+        const tree = await entries(run, revision);
+        const results = new Map<string, string | Error>();
+
+        for (const path of paths) {
+            try {
+                results.set(path, await readTextAt(run, tree, path));
+            } catch (error) {
+                results.set(
+                    path,
+                    error instanceof Error ? error : new Error("Git file not readable"),
+                );
+            }
+        }
+
+        return results;
+    });
+}
+
+async function readTextAt(run: Run, tree: Entry[], path: string): Promise<string> {
+    const entry = tree.find((item) => item.path === path);
+
+    if (!entry) throw new ORPCError("NOT_FOUND", { message: `Git file ${path} not found` });
+
+    return readText(run, entry);
 }
 
 async function readText(run: Run, entry: Entry): Promise<string> {

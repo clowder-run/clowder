@@ -10,11 +10,20 @@ import {
     type ResourceGitSource,
 } from "@clowder/db/schema/index";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
+import { composeConfigFiles } from "@clowder/uncloud/compose";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 
-import { type GitFileSnapshot, readGitHead, readGitSources } from "./index";
+import {
+    composePath,
+    type GitFileSnapshot,
+    readGitFileResults,
+    readGitFiles,
+    readGitHead,
+    readGitSources,
+} from "./index";
 import { syncPreviews } from "./previews";
 import {
+    configFilePath,
     deploymentSource,
     insertResourceDeployment,
     readComposeConfigFiles,
@@ -28,6 +37,12 @@ type Watched = {
     // Null for a public repository.
     provider: (typeof gitConnections.$inferSelect)["provider"] | null;
 };
+
+const GROUP_CONCURRENCY = 4;
+
+// Of the job's 5 minutes: no group starts after this, which leaves a minute for those in flight
+// and two for syncPreviews.
+const GROUP_BUDGET_MS = 2 * 60_000;
 
 // Runs once per WatchGitSources job: every minute for all sources (public repositories included,
 // which have no webhooks), and right after a push
@@ -66,17 +81,30 @@ export async function watchGitSources(db: Database, signal: AbortSignal, connect
         ]),
     );
 
-    for (const [groupKey, group] of groups.entries()) {
-        signal.throwIfAborted();
+    // Shuffled, so repositories a slow host keeps from their turn get one in a later run.
+    const turns = [...groups]
+        .map((entry) => ({ entry, order: Math.random() }))
+        .toSorted((a, b) => a.order - b.order);
 
-        try {
-            await syncGroup(db, groupKey, group, connectionId ? "webhook" : "poll", signal);
-        } catch (error) {
-            // One unreachable repository must not stop the others; the next run retries it.
-            signal.throwIfAborted();
-            console.error("Watching Git failed:", error);
+    const deadline = Date.now() + GROUP_BUDGET_MS;
+    let next = 0;
+
+    // A worker never rejects, so on abort the job still waits for every group in flight.
+    const worker = async () => {
+        while (next < turns.length && !signal.aborted && Date.now() < deadline) {
+            const [groupKey, group] = turns[next++]!.entry;
+
+            try {
+                await syncGroup(db, groupKey, group, connectionId ? "webhook" : "poll", signal);
+            } catch (error) {
+                // One unreachable repository must not stop the others; the next run retries it.
+                if (!signal.aborted) console.error("Watching Git failed:", error);
+            }
         }
-    }
+    };
+
+    await Promise.all(Array.from({ length: GROUP_CONCURRENCY }, worker));
+    signal.throwIfAborted();
 
     // Last and on a budget: a Git host that hangs must not hold up pushes.
     await syncPreviews(db, signal, connectionId);
@@ -114,6 +142,58 @@ async function syncGroup(
         })),
     );
 
+    const changedCompose = ({ resource }: Watched, file: GitFileSnapshot) => {
+        const { app, blob, tree } = resource.gitSource!;
+
+        if (file.blob === blob && file.tree === tree) return null;
+
+        return app ? (resource.draftSpec ?? "") : file.content;
+    };
+
+    const configPaths = new Set(
+        behind.flatMap((item, index) => {
+            const file = files[index]!;
+
+            if (file instanceof Error) return [];
+
+            const compose = changedCompose(item, file);
+
+            if (compose === null) return [];
+
+            try {
+                return composeConfigFiles(compose).map((configFile) =>
+                    configFilePath(composePath(item.resource.gitSource!), configFile),
+                );
+            } catch {
+                // readComposeConfigFiles throws the same for this resource below.
+                return [];
+            }
+        }),
+    );
+
+    // One fetch for every resource's config files: all sources were read at the same commit.
+    const fetched = configPaths.size
+        ? readGitFileResults(
+              repo,
+              [...configPaths],
+              files.find((file): file is GitFileSnapshot => !(file instanceof Error))?.revision,
+          )
+        : Promise.resolve(new Map<string, string | Error>());
+
+    const readFetched: typeof readGitFiles = async (_repo, paths) => {
+        const results = await fetched;
+
+        return Object.fromEntries(
+            paths.map((path) => {
+                const content = results.get(path)!;
+
+                if (content instanceof Error) throw content;
+
+                return [path, content];
+            }),
+        );
+    };
+
     // Read relative config files outside the DB transaction so Git I/O never holds locks.
     const prepared = await Promise.all(
         behind.map(async (item, index) => {
@@ -121,16 +201,17 @@ async function syncGroup(
 
             if (file instanceof Error) return { item, file, configFiles: null, error: file };
 
-            const itemSource = item.resource.gitSource!;
-            const changed = file.blob !== itemSource.blob || file.tree !== itemSource.tree;
+            const compose = changedCompose(item, file);
             let configFiles: Record<string, string> | null = {};
 
-            if (changed) {
+            if (compose !== null) {
                 try {
                     configFiles = await readComposeConfigFiles(
                         repo,
-                        { ...itemSource, revision: file.revision },
-                        itemSource.app ? (item.resource.draftSpec ?? "") : file.content,
+                        { ...item.resource.gitSource!, revision: file.revision },
+                        compose,
+                        undefined,
+                        readFetched,
                     );
                 } catch (error) {
                     if (error instanceof ORPCError && error.code === "BAD_REQUEST") {

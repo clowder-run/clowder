@@ -12,7 +12,7 @@
 @source not "../pages/*.astro";
 
 /* The web app's components the header and its search render. */
-@source "../../../web/src/lib/components/ui/{button,command,input,kbd,scroll-area}";
+@source "../../../web/src/lib/components/ui/{button,command,input,kbd,popover,scroll-area,toggle,toggle-group}";
 
 /* The site's header, which Fumadocs' sticky parts and anchors stay below. */
 :root {

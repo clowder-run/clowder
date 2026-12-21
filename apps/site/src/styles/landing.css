@@ -19,7 +19,7 @@
 /* The web app's components the feature cards and the search dialog render. */
 @source "../../../web/src/lib/components/canvas/panel/settings/settings-title.svelte";
 @source "../../../web/src/lib/components/shared/{bucket-icon,wrap-text-icon}.svelte";
-@source "../../../web/src/lib/components/ui/{badge,button,command,frame,input,kbd,scroll-area,variable}";
+@source "../../../web/src/lib/components/ui/{badge,button,command,frame,input,kbd,popover,scroll-area,toggle,toggle-group,variable}";
 
 @layer base {
     *,

@@ -160,7 +160,7 @@
                 <ArrowLeft aria-hidden="true" />
             </Button>
             <HardDrive
-                class="size-14 shrink-0 text-muted-foreground"
+                class="size-10 shrink-0 text-muted-foreground sm:size-14"
                 aria-hidden="true"
             />
             <div class="min-w-0">
@@ -176,7 +176,9 @@
                 </p>
             </div>
         </div>
-        <Badge variant="secondary" size="lg">Storage</Badge>
+        <Badge variant="secondary" size="lg" class="max-sm:hidden">
+            Storage
+        </Badge>
     </div>
 
     {#if projectQuery.data?.isInternal}
@@ -333,7 +335,7 @@
                     </Field>
                     <Field>
                         <Label>Mode</Label>
-                        <div class="grid gap-2 sm:grid-cols-2">
+                        <div class="grid w-full gap-2 sm:grid-cols-2">
                             <button
                                 type="button"
                                 class={[

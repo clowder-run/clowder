@@ -1,5 +1,6 @@
+import { open, seal } from "@clowder/config/aes-gcm";
 import { appSecret } from "@clowder/config/env";
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { hkdfSync, randomBytes } from "node:crypto";
 import * as v from "valibot";
 
 type Scope = {
@@ -38,15 +39,9 @@ export function encryptGitOAuthClientSecret(secret: string, scope: Scope): strin
     try {
         if (!v.is(v.pipe(v.string(), v.minLength(1), v.maxLength(8192)), secret)) throw new Error();
         const salt = randomBytes(32);
-        const nonce = randomBytes(12);
         const { key, context } = keyMaterial(scope, salt);
-        const cipher = createCipheriv("aes-256-gcm", key, nonce);
-        cipher.setAAD(context);
-        const ciphertext = Buffer.concat([cipher.update(secret, "utf8"), cipher.final()]);
 
-        return `v1.${[salt, nonce, cipher.getAuthTag(), ciphertext]
-            .map((part) => part.toString("base64url"))
-            .join(".")}`;
+        return `v1.${salt.toString("base64url")}.${seal(key, secret, context)}`;
     } catch {
         throw new Error("Unable to encrypt Git OAuth client secret");
     }
@@ -70,21 +65,18 @@ export function decryptGitOAuthClientSecret(envelope: string, scope: Scope): str
         if (salt?.length !== 32 || nonce?.length !== 12 || tag?.length !== 16 || !ciphertext)
             throw new Error();
 
-        const open = (label: string) => {
+        const openUnder = (label: string) => {
             const { key, context } = keyMaterial(scope, salt, label);
-            const decipher = createDecipheriv("aes-256-gcm", key, nonce);
-            decipher.setAAD(context);
-            decipher.setAuthTag(tag);
 
-            return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+            return open(key, nonce, tag, ciphertext, context);
         };
 
         let secret: string;
 
         try {
-            secret = open(domain);
+            secret = openUnder(domain);
         } catch {
-            secret = open(renamedDomain);
+            secret = openUnder(renamedDomain);
         }
 
         if (!secret || secret.length > 8192) throw new Error();

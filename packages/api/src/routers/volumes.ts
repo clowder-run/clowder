@@ -20,12 +20,12 @@ import {
 import { kubernetesClient } from "@clowder/kubernetes/client";
 import { environmentNamespace } from "@clowder/kubernetes/manifests";
 import { UcApiError, unwrap, type SidecarColumns } from "@clowder/uncloud";
-import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { audit } from "../audit";
 import { capabilityMissing, organizationProcedure, uncloudClient, uncloudMiddleware } from "..";
-import { assertEnvironmentAccess, scope } from "../scopes";
+import { assertEnvironmentAccess, canAccessEnvironment, scope } from "../scopes";
 
 const id = v.pipe(v.string(), v.uuid());
 
@@ -177,18 +177,25 @@ export const volumesRouter = {
         .input(v.object({ clusterId: id }))
         // Checks the cluster belongs to the organization and is set up.
         .use(uncloudMiddleware)
-        .handler(({ context: { db }, input }) =>
-            db
+        .handler(async ({ context: { apiKey, db }, input }) => {
+            const cards = await db
                 .select({
                     id: volumes.id,
                     name: volumes.name,
                     machine: volumes.machine,
                     createdAt: volumes.createdAt,
+                    projectId: resources.projectId,
+                    environmentId: resources.environmentId,
                 })
                 .from(volumes)
-                .where(and(eq(volumes.clusterId, input.clusterId), isNotNull(volumes.resourceId)))
-                .orderBy(desc(volumes.createdAt)),
-        ),
+                .innerJoin(resources, eq(resources.id, volumes.resourceId))
+                .where(eq(volumes.clusterId, input.clusterId))
+                .orderBy(desc(volumes.createdAt));
+
+            return cards.flatMap(({ projectId, environmentId, ...volume }) =>
+                canAccessEnvironment(apiKey, projectId, environmentId) ? [volume] : [],
+            );
+        }),
 
     // A Kubernetes cluster's StorageClasses, so Settings only offers to grow a claim that can.
     storageClasses: organizationProcedure

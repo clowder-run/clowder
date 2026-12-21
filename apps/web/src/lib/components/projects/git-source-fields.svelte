@@ -299,10 +299,10 @@
         </p>{/if}
 {/if}
 <p class="text-xs text-muted-foreground">
-    Use a file path, <code>.</code>
-    , or a directory such as
-    <code>deploy/</code>
-    .
+    Use a file path or a directory such as <code>deploy/</code>
+    or
+    <code>.</code>
+    for the root.
     {#if manifests}
         A directory deploys every .yaml and .yml file directly in it,
         in name order. Kustomize and Helm aren't run; commit their
@@ -311,10 +311,8 @@
         A directory deploys its compose.yaml, compose.yml,
         docker-compose.yml or docker-compose.yaml. Without one,
         Clowder builds the directory with its Dockerfile, or with
-        Railpack. Name the Dockerfile, such as <code>
-            ./Dockerfile
-        </code>
-        , to build it even beside a Compose file.
+        Railpack. Use <code>./Dockerfile</code>
+        to build it even beside a Compose file.
     {/if}
 </p>
 {#if connectionId !== null && !connectionsQuery.isPending && !connectionsQuery.isError && connections.length === 0}
@@ -323,7 +321,6 @@
             ? `No ${gitProviderLabels[provider]} connections available.`
             : "No Git connections available."}
         Ask an administrator to
-        <a class="underline" href="/git">add a connection</a>
-        .
+        <a class="underline" href="/git">add a connection.</a>
     </p>
 {/if}

@@ -49,12 +49,12 @@ describe("first-run setup (PostgreSQL)", () => {
         await admin?.$client.end();
     });
 
-    function signUp(email: string) {
+    function signUp(email: string, invitationId?: string) {
         return auth.handler(
             new Request(`${baseURL}/api/auth/sign-up/email`, {
                 method: "POST",
                 headers: { origin: baseURL, "content-type": "application/json" },
-                body: JSON.stringify({ name: "Person", email, password }),
+                body: JSON.stringify({ name: "Person", email, password, invitationId }),
             }),
         );
     }
@@ -115,7 +115,7 @@ describe("first-run setup (PostgreSQL)", () => {
             headers,
         });
 
-        await auth.api.createInvitation({
+        const invitation = await auth.api.createInvitation({
             body: {
                 email: "invitee@example.test",
                 role: "member",
@@ -125,9 +125,9 @@ describe("first-run setup (PostgreSQL)", () => {
         });
 
         // Invitation emails are matched case-insensitively.
-        expect((await signUp("Invitee@Example.test")).status).toBe(200);
+        expect((await signUp("Invitee@Example.test", invitation.id)).status).toBe(200);
         expect(await roleOf("invitee@example.test")).not.toBe("admin");
-        expect((await signUp("other@example.test")).status).toBe(403);
+        expect((await signUp("other@example.test", invitation.id)).status).toBe(403);
     });
 
     it("never promotes a later account, even with no admin left", async () => {

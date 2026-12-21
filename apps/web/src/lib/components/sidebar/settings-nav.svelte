@@ -19,6 +19,7 @@
     } from "$lib/components/ui/sidebar";
     import { sidebarMenuButtonVariants } from "$lib/components/ui/sidebar/sidebar-menu-button.svelte";
     import { useSidebar } from "$lib/components/ui/sidebar/context.svelte";
+    import { revealInScroller } from "$lib/reveal-in-scroller";
     import { useQueryState } from "nuqs-svelte";
     import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
     import Settings from "phosphor-svelte/lib/GearSixIcon";
@@ -106,6 +107,8 @@
                                     ? "page"
                                     : undefined}
                                 onclick={onNavigate}
+                                {@attach current === item.value &&
+                                    revealInScroller}
                             >
                                 <Icon
                                     weight={current === item.value

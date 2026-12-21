@@ -180,7 +180,9 @@
                         {/each}
                         {#if data.prefix.live !== null && data.prefix.live !== data.prefix.next}
                             <p class="text-sm text-muted-foreground">
-                                Name prefix changes from
+                                Every service is recreated under its
+                                new name, and volumes start empty,
+                                because the name prefix changes from
                                 <code class="font-mono">
                                     {data.prefix.live || "none"}
                                 </code>
@@ -188,8 +190,6 @@
                                 <code class="font-mono">
                                     {data.prefix.next || "none"}
                                 </code>
-                                , so every service is recreated under its
-                                new name and volumes start empty.
                             </p>
                         {/if}
                         {#if removed.length}

@@ -996,7 +996,7 @@
                 <FrameHeader>
                     <FrameTitle>Countries</FrameTitle>
                 </FrameHeader>
-                <FramePanel class="min-w-0 flex-1">
+                <FramePanel class="@container min-w-0 flex-1">
                     {@render breakdown(
                         countries,
                         "Requests by country",
@@ -1012,7 +1012,6 @@
                     >
                         DB-IP
                     </a>
-                    .
                 </p>
             </Frame>
             <Frame class="min-w-0">

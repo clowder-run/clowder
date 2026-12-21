@@ -156,7 +156,7 @@
 {/snippet}
 
 {#snippet filters()}
-    <div class="flex gap-2">
+    <div class="flex min-w-0 gap-2">
         {@render filter(
             "Filter by project",
             projectItems,

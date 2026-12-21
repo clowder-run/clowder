@@ -569,7 +569,9 @@
     <!-- Scrolls on its own when rolling deployments or open containers outgrow the tab. -->
     <FramePanel class="min-h-0 divide-y overflow-y-auto bg-card p-0">
         <!-- Railway's meta line: the public domain on the left, region and replicas on the right. -->
-        <div class="flex items-center gap-4 px-4 py-3 text-sm">
+        <div
+            class="flex items-center gap-4 px-4 py-3 text-sm max-sm:flex-wrap max-sm:gap-y-1"
+        >
             {#if domains.length}
                 <a
                     href="https://{domains[0]}"
