@@ -4,9 +4,18 @@ import { call, walkProcedureContractsSync } from "@orpc/server";
 import { createDb } from "@clowder/db";
 import { hashApiKey, verifyApiKey } from "@clowder/db/api-keys";
 import { listUserOrganizations } from "@clowder/db/organizations";
-import { apikey, clusters, environments, projects, resources } from "@clowder/db/schema/index";
+import {
+    apikey,
+    auditLogs,
+    clusters,
+    environments,
+    projects,
+    resources,
+    s3Buckets,
+    s3Connections,
+} from "@clowder/db/schema/index";
 import { setSignupsEnabled } from "@clowder/db/settings";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import * as v from "valibot";
@@ -227,7 +236,11 @@ describe("organization API keys (PostgreSQL)", () => {
 
     it("keeps legacy unscoped keys (Better Auth hash + null permissions) working", async () => {
         const raw = "clowder_legacykeyvalue0123456789abcdef0123456789abcdef";
+        // Precomputed SHA-256 base64url (unpadded) digest matching @better-auth/api-key.
+        const expectedDigest = "lZR7U62tSYh98Npp_XVYjKWqKcwiyvjKCDWj61Eqoxs";
         const now = new Date();
+
+        expect(hashApiKey(raw)).toBe(expectedDigest);
 
         await db.insert(apikey).values({
             id: "legacy_better_auth_id_12345",
@@ -236,7 +249,7 @@ describe("organization API keys (PostgreSQL)", () => {
             start: "clowde",
             referenceId: organizationId,
             prefix: "clowder_",
-            key: hashApiKey(raw),
+            key: expectedDigest,
             enabled: true,
             rateLimitEnabled: false,
             requestCount: 0,
@@ -497,5 +510,329 @@ describe("organization API keys (PostgreSQL)", () => {
         ).resolves.toHaveLength(2);
 
         await call(appRouter.apiKeys.delete, { keyId: created.id }, { context: ownerContext });
+    });
+
+    it("blocks indirect secret reads through cross-resource references and syncs", async () => {
+        const prodSecretId = randomUUID();
+        const stagingDbId = randomUUID();
+        const forkedEnvId = randomUUID();
+        const bucketConnId = randomUUID();
+        const bucketResourceId = randomUUID();
+
+        await db.insert(environments).values({
+            id: forkedEnvId,
+            projectId: projectAId,
+            name: "staging-fork",
+            parentId: projectAId,
+        });
+
+        await db.insert(s3Connections).values({
+            id: bucketConnId,
+            organizationId,
+            name: "R2",
+            provider: "generic",
+            endpoint: "https://s3.example.test",
+            region: "auto",
+            forcePathStyle: true,
+            encryptedCredentials: "unused",
+        });
+
+        await db.insert(resources).values([
+            {
+                id: prodSecretId,
+                projectId: projectAId,
+                environmentId: projectAId,
+                name: "prod-secrets",
+                type: "compose",
+                draftSpec: "services:\n  api:\n    image: nginx\n",
+                settings: { env: "SUPER_SECRET=top-secret-prod-value\n" },
+            },
+            {
+                id: stagingDbId,
+                projectId: projectAId,
+                environmentId: forkedEnvId,
+                name: "staging-db",
+                type: "database",
+                draftSpec: "services:\n  postgres:\n    image: postgres:17\n",
+                settings: {
+                    engine: "postgresql",
+                    env: `POSTGRES_USER=app\nPOSTGRES_PASSWORD={{ ${prodSecretId}.SUPER_SECRET }}\nPOSTGRES_DB=app\n`,
+                },
+            },
+            {
+                id: bucketResourceId,
+                projectId: projectAId,
+                environmentId: forkedEnvId,
+                name: "staging-bucket",
+                type: "bucket",
+            },
+        ]);
+
+        await db.insert(s3Buckets).values({
+            resourceId: bucketResourceId,
+            connectionId: bucketConnId,
+            name: "staging-bucket",
+            status: "ready",
+            requestedAt: new Date(),
+        });
+
+        const stagingKey = await call(
+            appRouter.apiKeys.create,
+            {
+                name: "Staging fork key",
+                permissions: {
+                    projects: ["read"],
+                    environments: ["read", "write"],
+                    resources: ["read", "write"],
+                },
+                targets: {
+                    scope: "selected",
+                    projects: [{ projectId: projectAId, environmentIds: [forkedEnvId] }],
+                },
+            },
+            { context: ownerContext },
+        );
+
+        const context = await keyContext(stagingKey.key);
+
+        // getConnection refuses resolving a reference to a blocked environment.
+        await expect(
+            call(
+                appRouter.resources.getConnection,
+                { clusterId, projectId: projectAId, resourceId: stagingDbId },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        // publicRouter.resources.get never leaks blocked reference values through builtins.
+        const publicAppId = randomUUID();
+
+        await db.insert(resources).values({
+            id: publicAppId,
+            projectId: projectAId,
+            environmentId: forkedEnvId,
+            name: "staging-web",
+            type: "compose",
+            draftSpec:
+                "services:\n  web:\n    image: nginx\n    x-ports:\n      - ${PUBLIC_HOST}:80/http\n",
+            settings: {
+                env: `PUBLIC_HOST={{ ${prodSecretId}.SUPER_SECRET }}.example.test\n`,
+            },
+        });
+
+        const publicResource = await call(
+            publicRouter.resources.get,
+            { resourceId: publicAppId },
+            { context },
+        );
+
+        expect(JSON.stringify(publicResource.builtins)).not.toContain("top-secret-prod-value");
+
+        // updateVariables refuses introducing a reference to a blocked environment or a bucket without buckets:credentials.
+        await expect(
+            call(
+                appRouter.resources.updateVariables,
+                {
+                    projectId: projectAId,
+                    resourceId: stagingDbId,
+                    env: `LEAK={{ ${prodSecretId}.SUPER_SECRET }}\n`,
+                },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        await expect(
+            call(
+                appRouter.resources.updateVariables,
+                {
+                    projectId: projectAId,
+                    resourceId: stagingDbId,
+                    env: `KEY={{ ${bucketResourceId}.S3_SECRET_ACCESS_KEY }}\n`,
+                },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        // listVariableReferences hides resources from blocked environments and buckets without buckets:read.
+        const refs = await call(
+            appRouter.resources.listVariableReferences,
+            { projectId: projectAId, resourceId: stagingDbId },
+            { context },
+        );
+
+        expect(refs.some((ref) => ref.id === prodSecretId)).toBe(false);
+        expect(refs.some((ref) => ref.id === bucketResourceId)).toBe(false);
+
+        // syncEnvironment refuses pulling from a parent environment outside the key's targets.
+        await expect(
+            call(
+                appRouter.environments.syncEnvironment,
+                { projectId: projectAId, environmentId: forkedEnvId },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        // listActivity refuses environment-restricted keys because audit rows span the whole project.
+        await expect(
+            call(appRouter.projects.listActivity, { projectId: projectAId }, { context }),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        // Whole-project keys can still read project activity.
+        const wholeProjectKey = await call(
+            appRouter.apiKeys.create,
+            {
+                name: "Alpha whole project",
+                permissions: { projects: ["read"] },
+                targets: {
+                    scope: "selected",
+                    projects: [{ projectId: projectAId, environmentIds: null }],
+                },
+            },
+            { context: ownerContext },
+        );
+
+        await expect(
+            call(
+                appRouter.projects.listActivity,
+                { projectId: projectAId },
+                { context: await keyContext(wholeProjectKey.key) },
+            ),
+        ).resolves.toMatchObject({ events: expect.any(Array) });
+
+        await call(appRouter.apiKeys.delete, { keyId: stagingKey.id }, { context: ownerContext });
+        await call(
+            appRouter.apiKeys.delete,
+            { keyId: wholeProjectKey.id },
+            { context: ownerContext },
+        );
+    });
+
+    it("preserves omitted fields on partial update and audits permission, target, and expiry changes", async () => {
+        const expiry = new Date(Date.now() + 86_400_000);
+
+        const created = await call(
+            appRouter.apiKeys.create,
+            {
+                name: "Deploy key",
+                permissions: { projects: ["read"], resources: ["read", "deploy"] },
+                targets: {
+                    scope: "selected",
+                    projects: [{ projectId: projectAId, environmentIds: [stagingEnvId] }],
+                },
+                expiresAt: expiry,
+            },
+            { context: ownerContext },
+        );
+
+        // Rename-only update leaves permissions, targets, and expiresAt intact.
+        await call(
+            appRouter.apiKeys.update,
+            { keyId: created.id, name: "Renamed deploy key" },
+            { context: ownerContext },
+        );
+
+        const afterRename = await keyContext(created.key);
+        expect(afterRename.apiKey).toMatchObject({
+            name: "Renamed deploy key",
+            permissions: { projects: ["read"], resources: ["read", "deploy"] },
+            targets: { scope: "selected" },
+        });
+
+        // Permission/target/expiry update is recorded with structured details in audit_logs.
+        const nextExpiry = new Date(Date.now() + 2 * 86_400_000);
+
+        await call(
+            appRouter.apiKeys.update,
+            {
+                keyId: created.id,
+                permissions: { projects: ["read"] },
+                targets: { scope: "all" },
+                expiresAt: nextExpiry,
+            },
+            { context: ownerContext },
+        );
+
+        const logs = await db
+            .select()
+            .from(auditLogs)
+            .where(eq(auditLogs.targetId, created.id))
+            .orderBy(desc(auditLogs.id));
+
+        expect(logs[0]).toMatchObject({
+            action: "api_key.update",
+            details: {
+                permissions: "projects:read",
+                targetScope: "all",
+                expiresAt: nextExpiry.toISOString(),
+            },
+        });
+
+        const createLog = logs.find((entry) => entry.action === "api_key.create");
+
+        expect(createLog?.details).toMatchObject({
+            name: "Deploy key",
+            targetScope: "selected",
+            targetProjects: 1,
+            expiresAt: expiry.toISOString(),
+        });
+
+        await call(appRouter.apiKeys.delete, { keyId: created.id }, { context: ownerContext });
+    });
+
+    it("stops watchEnvironments when API key access is revoked mid-stream", async () => {
+        const watchedEnvId = randomUUID();
+        await db
+            .insert(environments)
+            .values({ id: watchedEnvId, projectId: projectAId, name: "watched" });
+
+        const key = await call(
+            appRouter.apiKeys.create,
+            {
+                name: "Stream watcher",
+                permissions: { environments: ["read"] },
+                targets: {
+                    scope: "selected",
+                    projects: [{ projectId: projectAId, environmentIds: [watchedEnvId] }],
+                },
+            },
+            { context: ownerContext },
+        );
+
+        const context = await keyContext(key.key);
+        const controller = new AbortController();
+
+        const stream = await call(
+            appRouter.environments.watchEnvironments,
+            { projectId: projectAId },
+            { context, signal: controller.signal },
+        );
+
+        const iterator = stream[Symbol.asyncIterator]();
+
+        try {
+            const first = await iterator.next();
+            expect(first.done).toBe(false);
+            expect(first.value?.map((env) => env.id)).toEqual([watchedEnvId]);
+
+            // Revoke the key's environments:read scope, then trigger an environment change.
+            await call(
+                appRouter.apiKeys.update,
+                { keyId: key.id, permissions: { projects: ["read"] } },
+                { context: ownerContext },
+            );
+
+            await call(
+                appRouter.environments.renameEnvironment,
+                { projectId: projectAId, environmentId: watchedEnvId, name: "watched-renamed" },
+                { context: ownerContext },
+            );
+
+            await expect(iterator.next()).rejects.toMatchObject({ code: "FORBIDDEN" });
+        } finally {
+            controller.abort();
+            await iterator.return?.().catch(() => {});
+            await call(appRouter.apiKeys.delete, { keyId: key.id }, { context: ownerContext });
+            await db.delete(environments).where(eq(environments.id, watchedEnvId));
+        }
     });
 });

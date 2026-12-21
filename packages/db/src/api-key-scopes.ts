@@ -120,7 +120,7 @@ export const apiKeyPresets: readonly {
         id: "read_only",
         label: "Read-only",
         description:
-            "Inspect projects, resources, sandboxes, and clusters without changes or secrets.",
+            "Read projects, environments, resources (including variables), sandboxes, and clusters without making changes or reading bucket credentials.",
         permissions: {
             projects: ["read"],
             environments: ["read"],

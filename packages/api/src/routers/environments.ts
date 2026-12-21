@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
+import { loadActiveApiKey } from "@clowder/db/api-keys";
 import { watchChannel } from "@clowder/db/channel";
 import { getOrganizationMembership } from "@clowder/db/organizations";
 import {
@@ -23,7 +24,14 @@ import * as v from "valibot";
 
 import { audit } from "../audit";
 import { organizationProcedure } from "..";
-import { assertWholeProjectAccess, canAccessEnvironment, scope } from "../scopes";
+import {
+    assertEnvironmentAccess,
+    assertWholeProjectAccess,
+    canAccessEnvironment,
+    canAccessProject,
+    hasScope,
+    scope,
+} from "../scopes";
 import { composeResourceTypes } from "../databases";
 import { assertNamespaceFree, namespaceInput, removeAllResources } from "../environments";
 import { registerGitWebhook } from "./connections";
@@ -421,28 +429,70 @@ export const environmentsRouter = {
         .input(v.object({ projectId: uuid }))
         .handler(
             ({ context: { apiKey, db, organizationId, session }, input: { projectId }, signal }) =>
-                cancellableStream(async function* (signal) {
+                cancellableStream(async function* (streamSignal) {
                     await assertProjectVisible(db, organizationId, projectId);
 
-                    for await (const _change of watchChannel(db, "environment_changes", {
-                        signal,
-                        id: projectId,
-                    })) {
-                        // The stream outlives the check made when it opened.
-                        if (
-                            session?.user &&
-                            !(await getOrganizationMembership(db, session.user.id, organizationId))
-                        )
+                    const authAbort = new AbortController();
+
+                    const checkAuth = async () => {
+                        if (session?.user) {
+                            const membership = await getOrganizationMembership(
+                                db,
+                                session.user.id,
+                                organizationId,
+                            );
+
+                            if (!membership)
+                                throw new ORPCError("FORBIDDEN", {
+                                    message: "You no longer belong to this organization.",
+                                });
+
+                            return null;
+                        }
+
+                        if (!apiKey)
                             throw new ORPCError("FORBIDDEN", {
-                                message: "You no longer belong to this organization.",
+                                message: "This stream is no longer authorized.",
                             });
 
-                        const list = (await selectEnvironments(db, projectId)).filter((env) =>
-                            canAccessEnvironment(apiKey, projectId, env.id),
-                        );
+                        const liveKey = await loadActiveApiKey(db, apiKey.id);
 
-                        // Only a deleted project has none, not even production.
-                        if (list.length) yield list;
+                        if (
+                            !liveKey ||
+                            liveKey.organizationId !== organizationId ||
+                            !hasScope(liveKey, { domain: "environments", action: "read" }) ||
+                            !canAccessProject(liveKey, projectId)
+                        )
+                            throw new ORPCError("FORBIDDEN", {
+                                message: "This API key no longer has access to these environments.",
+                            });
+
+                        return liveKey;
+                    };
+
+                    const timer = setInterval(() => {
+                        void checkAuth().catch(() => authAbort.abort());
+                    }, 60_000);
+
+                    timer.unref();
+
+                    try {
+                        for await (const _change of watchChannel(db, "environment_changes", {
+                            signal: AbortSignal.any([streamSignal, authAbort.signal]),
+                            id: projectId,
+                        })) {
+                            // The stream outlives the check made when it opened.
+                            const liveKey = await checkAuth();
+
+                            const list = (await selectEnvironments(db, projectId)).filter((env) =>
+                                canAccessEnvironment(liveKey, projectId, env.id),
+                            );
+
+                            // Only a deleted project has none, not even production.
+                            if (list.length) yield list;
+                        }
+                    } finally {
+                        clearInterval(timer);
                     }
                 }, signal),
         ),
@@ -531,7 +581,7 @@ export const environmentsRouter = {
         .meta(scope("environments", "write"))
         .meta(audit("environment.sync", "environment"))
         .input(v.object({ projectId: uuid, environmentId: uuid }))
-        .handler(async ({ context: { db, organizationId }, input }) =>
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const environment = await editableEnvironment(
                     tx,
@@ -550,6 +600,8 @@ export const environmentsRouter = {
                         message:
                             "Only a forked environment syncs, from the one it was forked from.",
                     });
+
+                assertEnvironmentAccess(apiKey, environment.projectId, environment.parentId);
 
                 await pullFromParent(tx, environment, environment.parentId);
 

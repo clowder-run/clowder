@@ -115,6 +115,8 @@
         {},
     );
 
+    let targetsDirty = $state(false);
+
     type ScopeSelection = Partial<Record<ScopeDomain, string[]>>;
 
     let fullAccess = $state(true);
@@ -140,7 +142,11 @@
         ];
 
         if (editing?.expiresAt) {
-            const label = editing.expired
+            const expired =
+                editing.expired ||
+                new Date(editing.expiresAt).getTime() <= Date.now();
+
+            const label = expired
                 ? `Current (expired ${formatDate(editing.expiresAt)})`
                 : `Keep current (${formatDate(editing.expiresAt)})`;
 
@@ -185,6 +191,7 @@
         createdKey = "";
         copied = false;
         formError = "";
+        targetsDirty = false;
 
         if (!key) {
             keyName = "";
@@ -198,10 +205,16 @@
             return;
         }
 
+        const expired = Boolean(
+            key.expiresAt &&
+            (key.expired ||
+                new Date(key.expiresAt).getTime() <= Date.now()),
+        );
+
         keyName = key.name ?? "";
         expirationChoice = key.expiresAt ? "keep" : "never";
         customDate =
-            key.expiresAt && !key.expired
+            key.expiresAt && !expired
                 ? new Date(key.expiresAt).toISOString().slice(0, 10)
                 : tomorrowDateInput();
         targetScope = key.targetScope;
@@ -296,6 +309,8 @@
     }
 
     function toggleProject(projectId: string, checked: boolean) {
+        targetsDirty = true;
+
         if (checked) {
             selectedProjects = {
                 ...selectedProjects,
@@ -321,6 +336,8 @@
 
         if (!current) return;
 
+        targetsDirty = true;
+
         selectedProjects = {
             ...selectedProjects,
             [projectId]: {
@@ -343,6 +360,8 @@
 
         if (!current) return;
 
+        targetsDirty = true;
+
         const next = checked
             ? [...new Set([...current.environmentIds, environmentId])]
             : current.environmentIds.filter(
@@ -357,6 +376,16 @@
             },
         };
     }
+
+    const hasEmptySelectedTargets = $derived(
+        targetScope === "selected" &&
+            (Object.keys(selectedProjects).length === 0 ||
+                Object.values(selectedProjects).some(
+                    (selection) =>
+                        !selection.allEnvironments &&
+                        selection.environmentIds.length === 0,
+                )),
+    );
 
     function presetExpiryDays(
         choice: ExpirationChoice,
@@ -517,12 +546,27 @@
             return;
         }
 
-        const resolvedTargets = resolveTargets();
+        let resolvedTargetsValue:
+            | { scope: "all" }
+            | {
+                  scope: "selected";
+                  projects: {
+                      projectId: string;
+                      environmentIds: string[] | null;
+                  }[];
+              }
+            | undefined;
 
-        if (!resolvedTargets.ok) {
-            formError = resolvedTargets.error;
+        if (!editing || targetsDirty) {
+            const resolvedTargets = resolveTargets();
 
-            return;
+            if (!resolvedTargets.ok) {
+                formError = resolvedTargets.error;
+
+                return;
+            }
+
+            resolvedTargetsValue = resolvedTargets.value;
         }
 
         const resolvedExpiry = resolveExpiresAt();
@@ -538,14 +582,14 @@
                 keyId: editing.id,
                 name: trimmedName,
                 permissions: currentPermissions,
-                targets: resolvedTargets.value,
+                targets: resolvedTargetsValue,
                 expiresAt: resolvedExpiry.value,
             });
         } else {
             createMutationState.mutate({
                 name: trimmedName,
                 permissions: currentPermissions,
-                targets: resolvedTargets.value,
+                targets: resolvedTargetsValue ?? { scope: "all" },
                 expiresAt: resolvedExpiry.value ?? null,
             });
         }
@@ -685,10 +729,13 @@
                                 disabled={pending}
                                 onValueChange={(value) => {
                                     if (
-                                        value === "all" ||
-                                        value === "selected"
-                                    )
+                                        (value === "all" ||
+                                            value === "selected") &&
+                                        value !== targetScope
+                                    ) {
                                         targetScope = value;
+                                        targetsDirty = true;
+                                    }
                                 }}
                             >
                                 <SelectTrigger
@@ -733,6 +780,16 @@
                             >
                                 Projects &amp; environments
                             </FieldsetLegend>
+                            {#if isEditing && !targetsDirty && hasEmptySelectedTargets}
+                                <p
+                                    class="text-xs text-muted-foreground"
+                                >
+                                    Previously selected targets were
+                                    deleted. Save without changing
+                                    targets to keep no project access,
+                                    or pick new targets below.
+                                </p>
+                            {/if}
                             {#if targetsQuery.isPending}
                                 <Skeleton
                                     loading

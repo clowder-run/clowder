@@ -31,13 +31,14 @@ import * as v from "valibot";
 import { s3ConnectionInput, s3ExistingBucketName } from "@clowder/s3";
 
 import { clusterUc, organizationProcedure as organizationScoped } from "./index";
-import type { Context } from "./context";
+import type { ApiKeyContext, Context } from "./context";
 import { namespaceInput } from "./environments";
 import {
     allowedEnvironmentsCondition,
     assertEnvironmentAccess,
     assertProjectAccess,
     assertWholeProjectAccess,
+    canReadReferenceTarget,
     scope,
 } from "./scopes";
 import { bucketsRouter } from "./routers/buckets";
@@ -432,6 +433,7 @@ async function builtinReferences(
     resourceId: string,
     envText: string,
     domain: string | undefined,
+    apiKey?: ApiKeyContext | null,
 ) {
     try {
         const ids = referencedResourceIds(envText);
@@ -439,6 +441,9 @@ async function builtinReferences(
         if (!ids.length) return undefined;
 
         const targets = await referenceTargets(db, clusterId, ids);
+
+        if (apiKey && targets.some((target) => !canReadReferenceTarget(apiKey, target, resourceId)))
+            return undefined;
 
         return resolveReferences(envText, targets, domain, resourceId);
     } catch (error) {
@@ -457,6 +462,7 @@ async function builtinVariables(
     row: Resource,
     context: Awaited<ReturnType<typeof builtinContext>>,
     live: DeployInputs | undefined,
+    apiKey?: ApiKeyContext | null,
 ) {
     const { projectName, clusterId, domain } = context;
     // The live spec and the inputs it shipped with come from one deployment row, so a deploy
@@ -473,7 +479,7 @@ async function builtinVariables(
     };
 
     const envText = live ? live.env : resourceEnv(row);
-    const references = await builtinReferences(db, clusterId, row.id, envText, domain);
+    const references = await builtinReferences(db, clusterId, row.id, envText, domain, apiKey);
 
     const list = (env: string) =>
         composeSystemVariables(
@@ -501,7 +507,7 @@ async function builtinVariables(
     return Object.fromEntries(system.map(({ key, value }) => [key, value]));
 }
 
-async function publicResources(db: Database, rows: Resource[]) {
+async function publicResources(db: Database, rows: Resource[], apiKey?: ApiKeyContext | null) {
     const latest = rows.length
         ? await db
               .selectDistinctOn([deployments.resourceId], {
@@ -572,6 +578,7 @@ async function publicResources(db: Database, rows: Resource[]) {
                 row,
                 contexts.get(row.projectId)!,
                 deployedInputs.get(row.id),
+                apiKey,
             ),
         );
 
@@ -600,7 +607,7 @@ async function getPublicResource(
     resourceId: string,
 ) {
     const resource = await ownedResource(context, organizationId, resourceId, resourceTypes);
-    const [row] = await publicResources(context.db, [resource]);
+    const [row] = await publicResources(context.db, [resource], context.apiKey);
 
     return row!;
 }
@@ -1108,7 +1115,7 @@ export const publicRouter = {
                     )
                     .orderBy(asc(resources.createdAt));
 
-                return publicResources(context.db, rows);
+                return publicResources(context.db, rows, context.apiKey);
             }),
 
         create: organizationProcedure

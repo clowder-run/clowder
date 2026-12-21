@@ -14,7 +14,8 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { capabilityMissing, organizationProcedure, uncloudClient } from "../..";
-import { assertEnvironmentAccess, scope } from "../../scopes";
+import { assertEnvironmentAccess, assertWrittenReferencesAllowed, scope } from "../../scopes";
+import { referenceEnv } from "@clowder/workflows/references";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import {
     expandSecrets,
@@ -107,6 +108,7 @@ export const resourceCreateRouter = {
             const [project] = await db
                 .select({
                     id: projects.id,
+                    clusterId: projects.clusterId,
                     kind: clusters.kind,
                     sidecarUrl: clusters.sidecarUrl,
                     sidecarToken: clusters.sidecarToken,
@@ -188,11 +190,34 @@ export const resourceCreateRouter = {
             const environmentId = await projectEnvironment(db, project.id, input.environmentId);
             assertEnvironmentAccess(apiKey, project.id, environmentId);
 
-            const source = input.git
+            const loadedGit = input.git
                 ? await loadGitSource(db, organizationId, input.git, kubernetes, project.id)
-                : {};
+                : null;
+
+            const source = loadedGit ?? {};
 
             const pasted = input.compose ? moveComposeEnvironment(input.compose, "") : undefined;
+
+            if (apiKey) {
+                if (pasted?.env)
+                    await assertWrittenReferencesAllowed(db, apiKey, project.clusterId, pasted.env);
+
+                if (input.manifests !== undefined)
+                    await assertWrittenReferencesAllowed(
+                        db,
+                        apiKey,
+                        project.clusterId,
+                        referenceEnv({ type: "manifests", settings: null }, input.manifests),
+                    );
+
+                if (kubernetes && loadedGit?.draftSpec)
+                    await assertWrittenReferencesAllowed(
+                        db,
+                        apiKey,
+                        project.clusterId,
+                        referenceEnv({ type: "manifests", settings: null }, loadedGit.draftSpec),
+                    );
+            }
 
             const icon =
                 !template && input.logoImage ? await fetchDockerHubLogo(input.logoImage) : null;

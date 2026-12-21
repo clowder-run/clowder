@@ -1,6 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import { cache } from "@clowder/cache";
 import type { Database } from "@clowder/db";
+import { loadActiveApiKey, type VerifiedApiKey } from "@clowder/db/api-keys";
 import {
     cancelDeployment as cancelDeploymentRow,
     deleteSettledDeployment,
@@ -28,19 +29,49 @@ import YAML from "yaml";
 import { audit } from "../../audit";
 import type { ApiKeyContext, Context } from "../../context";
 import { organizationProcedure } from "../..";
-import { assertEnvironmentAccess, scope } from "../../scopes";
+import { assertEnvironmentAccess, canAccessEnvironment, hasScope, scope } from "../../scopes";
 import { cancellableStream } from "../../stream";
 
 const STREAM_AUTH_RECHECK_MS = 60_000;
 
 const MAX_OWNED_CLUSTER_CACHE = 500;
 
+async function canAccessDeployment(
+    db: Database,
+    apiKey: VerifiedApiKey,
+    resourceId: string | null,
+): Promise<boolean> {
+    if (apiKey.targets.scope === "all") return true;
+
+    if (!resourceId) return false;
+
+    const [resource] = await db
+        .select({ projectId: resources.projectId, environmentId: resources.environmentId })
+        .from(resources)
+        .where(eq(resources.id, resourceId))
+        .limit(1);
+
+    if (!resource) return false;
+
+    return canAccessEnvironment(apiKey, resource.projectId, resource.environmentId);
+}
+
 async function isStreamAuthorized(
     db: Database,
     organizationId: string,
     session: Context["session"],
+    apiKey: ApiKeyContext | null | undefined,
+    checkKey: (liveKey: VerifiedApiKey) => Promise<boolean> | boolean,
 ): Promise<boolean> {
-    if (!session?.user) return true;
+    if (apiKey) {
+        const liveKey = await loadActiveApiKey(db, apiKey.id);
+
+        if (!liveKey || liveKey.organizationId !== organizationId) return false;
+
+        return checkKey(liveKey);
+    }
+
+    if (!session?.user) return false;
 
     const membership = await getOrganizationMembership(db, session.user.id, organizationId);
 
@@ -180,7 +211,17 @@ export const deploymentsRouter = {
                 const checkAuth = async () => {
                     lastAuthCheck = Date.now();
 
-                    if (!(await isStreamAuthorized(db, organizationId, session))) authAbort.abort();
+                    const allowed = await isStreamAuthorized(
+                        db,
+                        organizationId,
+                        session,
+                        apiKey,
+                        async (liveKey) =>
+                            hasScope(liveKey, { domain: "resources", action: "read" }) &&
+                            (await canAccessDeployment(db, liveKey, deployment.resourceId)),
+                    );
+
+                    if (!allowed) authAbort.abort();
                 };
 
                 const timer = setInterval(() => {
@@ -210,7 +251,7 @@ export const deploymentsRouter = {
 
     watchDeployments: organizationProcedure
         .meta(scope("resources", "read", { orgWideOnly: true }))
-        .handler(({ context: { db, organizationId, session }, signal }) =>
+        .handler(({ context: { apiKey, db, organizationId, session }, signal }) =>
             cancellableStream(async function* (streamSignal) {
                 // A cluster never changes organization, so each one is checked once per stream.
                 const owned = new Map<string, boolean>();
@@ -220,7 +261,20 @@ export const deploymentsRouter = {
                 const checkAuth = async () => {
                     lastAuthCheck = Date.now();
 
-                    if (!(await isStreamAuthorized(db, organizationId, session))) authAbort.abort();
+                    const allowed = await isStreamAuthorized(
+                        db,
+                        organizationId,
+                        session,
+                        apiKey,
+                        (liveKey) =>
+                            hasScope(liveKey, {
+                                domain: "resources",
+                                action: "read",
+                                orgWideOnly: true,
+                            }),
+                    );
+
+                    if (!allowed) authAbort.abort();
                 };
 
                 const timer = setInterval(() => {
@@ -234,7 +288,7 @@ export const deploymentsRouter = {
                         signal: AbortSignal.any([streamSignal, authAbort.signal]),
                         includeLogs: false,
                     })) {
-                        if (Date.now() - lastAuthCheck >= STREAM_AUTH_RECHECK_MS) {
+                        if (apiKey || Date.now() - lastAuthCheck >= STREAM_AUTH_RECHECK_MS) {
                             await checkAuth();
 
                             if (authAbort.signal.aborted) return;

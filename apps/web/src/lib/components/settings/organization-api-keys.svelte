@@ -105,8 +105,16 @@
 
     const SEVEN_DAYS_MS = 7 * 86_400_000;
 
+    function isExpired(key: ListedApiKey, currentNow: number) {
+        return Boolean(
+            key.expiresAt &&
+            new Date(key.expiresAt).getTime() <= currentNow,
+        );
+    }
+
     function isExpiringSoon(key: ListedApiKey, currentNow: number) {
-        if (!key.expiresAt || key.expired) return false;
+        if (!key.expiresAt || isExpired(key, currentNow))
+            return false;
 
         const remaining =
             new Date(key.expiresAt).getTime() - currentNow;
@@ -156,10 +164,10 @@
         return `${key.targets.length} projects`;
     }
 
-    function expiryLabel(key: ListedApiKey) {
+    function expiryLabel(key: ListedApiKey, currentNow: number) {
         if (!key.expiresAt) return "Never expires";
 
-        return key.expired
+        return isExpired(key, currentNow)
             ? `Expired ${formatDate(key.expiresAt)}`
             : `Expires ${formatDate(key.expiresAt)}`;
     }
@@ -246,11 +254,12 @@
                 {:else if keysQuery.data}
                     <ul>
                         {#each keysQuery.data as key, index (key.id)}
+                            {@const expired = isExpired(key, now)}
                             <li class="min-w-0">
                                 {#if index > 0}<Separator />{/if}
                                 <div
                                     class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 p-3"
-                                    class:opacity-64={key.expired}
+                                    class:opacity-64={expired}
                                 >
                                     <span
                                         class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
@@ -270,7 +279,7 @@
                                                 {key.name ??
                                                     "Unnamed key"}
                                             </span>
-                                            {#if key.expired}
+                                            {#if expired}
                                                 <Badge
                                                     variant="error"
                                                 >
@@ -300,7 +309,7 @@
                                         <p
                                             class="truncate text-xs leading-5 text-muted-foreground"
                                         >
-                                            {expiryLabel(key)}
+                                            {expiryLabel(key, now)}
                                             &middot;
                                             {#if key.lastRequest}
                                                 Last used {ago(

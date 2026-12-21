@@ -36,7 +36,8 @@ import {
     uncloudClient,
     uncloudMiddleware,
 } from "../..";
-import { assertEnvironmentAccess, scope } from "../../scopes";
+import { assertEnvironmentAccess, assertWrittenReferencesAllowed, scope } from "../../scopes";
+import { referenceEnv } from "@clowder/workflows/references";
 import { parseManifests, stopBlocker, type KubernetesObject } from "@clowder/kubernetes/manifests";
 import { runtimeContainers, setWorkloadsRunning } from "@clowder/kubernetes/runtime";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
@@ -181,7 +182,7 @@ export const resourcesRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { db }, input }) =>
+        .handler(async ({ context: { apiKey, db }, input }) =>
             db.transaction(async (tx) => {
                 const locked = await lockedComposeResource(tx, input);
 
@@ -191,6 +192,23 @@ export const resourcesRouter = {
                     locked.gitSource || locked.type === "manifests"
                         ? { compose: input.spec, env: resourceEnv(locked) }
                         : moveComposeEnvironment(input.spec, resourceEnv(locked));
+
+                if (apiKey) {
+                    const [project] = await tx
+                        .select({ clusterId: projects.clusterId })
+                        .from(projects)
+                        .where(eq(projects.id, locked.projectId));
+
+                    if (project)
+                        await assertWrittenReferencesAllowed(
+                            tx,
+                            apiKey,
+                            project.clusterId,
+                            referenceEnv({ type: locked.type, settings: { env } }, compose),
+                            referenceEnv(locked, locked.draftSpec ?? locked.spec),
+                            locked.id,
+                        );
+                }
 
                 const [resource] = await tx
                     .update(resources)
@@ -218,7 +236,24 @@ export const resourcesRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId, resource: current }, input }) => {
+            if (apiKey) {
+                const [project] = await db
+                    .select({ clusterId: projects.clusterId })
+                    .from(projects)
+                    .where(eq(projects.id, input.projectId));
+
+                if (project)
+                    await assertWrittenReferencesAllowed(
+                        db,
+                        apiKey,
+                        project.clusterId,
+                        input.env,
+                        resourceEnv(current),
+                        current.id,
+                    );
+            }
+
             const scope = and(
                 eq(resources.id, input.resourceId),
                 eq(resources.projectId, input.projectId),

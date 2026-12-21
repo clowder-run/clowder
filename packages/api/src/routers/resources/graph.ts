@@ -16,7 +16,7 @@ import { and, asc, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { clusterUc, organizationProcedure, resourceReadMiddleware } from "../..";
-import { assertEnvironmentAccess, scope } from "../../scopes";
+import { assertEnvironmentAccess, canListReferenceTarget, scope } from "../../scopes";
 import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { templates } from "../../templates";
 import { assertProjectVisible } from "./access";
@@ -443,7 +443,7 @@ export const resourceGraphRouter = {
             }),
         )
         .use(resourceReadMiddleware)
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             const [project] = await db
                 .select({ clusterId: projects.clusterId })
                 .from(projects)
@@ -461,7 +461,7 @@ export const resourceGraphRouter = {
             const targets = await referenceTargets(db, project.clusterId);
 
             return targets.flatMap((target) =>
-                target.id === input.resourceId
+                target.id === input.resourceId || !canListReferenceTarget(apiKey, target)
                     ? []
                     : [
                           {

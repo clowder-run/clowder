@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { ORPCError } from "@orpc/server";
+import type { Database } from "@clowder/db";
 import {
     apiKeyScopeCatalog,
     countScopes,
@@ -103,7 +104,7 @@ function validatePermissions(input: ApiKeyPermissions | null): ApiKeyPermissions
 
 /** Validates that every selected project and environment belongs to `organizationId`. */
 async function validateTargets(
-    db: Parameters<Parameters<typeof ownerProcedure.handler>[0]>[0]["context"]["db"],
+    db: Pick<Database, "select">,
     organizationId: string,
     targets: TargetInput,
 ): Promise<NormalizedTarget[]> {
@@ -251,6 +252,52 @@ async function loadKeyTargets(
     return result;
 }
 
+const auditApiKeyFields = v.object({
+    permissions: v.fallback(v.optional(permissionsInput), undefined),
+    targets: v.fallback(v.optional(targetInput), undefined),
+    expiresAt: v.fallback(v.optional(expirationInput), undefined),
+});
+
+/** Safe, secret-free audit summary of scope, target, and expiration changes on an API key. */
+function summarizeApiKeyAudit(includeDefaults: boolean) {
+    return <TInput>(rawInput: TInput): Record<string, string | number | boolean> | null => {
+        const parsed = v.safeParse(auditApiKeyFields, rawInput);
+
+        if (!parsed.success) return null;
+
+        const { permissions, targets, expiresAt } = parsed.output;
+        const summary: Record<string, string | number | boolean> = {};
+
+        if (permissions !== undefined || includeDefaults) {
+            const normalized = normalizePermissions(permissions ?? null);
+
+            if (normalized === null) summary.permissions = "full";
+            else {
+                const scopes = Object.entries(normalized).flatMap(([domain, actions]) =>
+                    (actions ?? []).map((action) => `${domain}:${action}`),
+                );
+
+                summary.permissions = scopes.length ? scopes.join(", ") : "none";
+            }
+        }
+
+        if (targets !== undefined || includeDefaults) {
+            const effective = targets ?? { scope: "all" as const };
+            summary.targetScope = effective.scope;
+
+            if (effective.scope === "selected") {
+                const projectIds = new Set(effective.projects.map((project) => project.projectId));
+                summary.targetProjects = projectIds.size;
+            }
+        }
+
+        if (expiresAt !== undefined)
+            summary.expiresAt = expiresAt === null ? "never" : expiresAt.toISOString();
+
+        return Object.keys(summary).length ? summary : null;
+    };
+}
+
 export const apiKeysRouter = {
     list: ownerProcedure.handler(async ({ context: { db, organizationId } }) => {
         const rows = await db
@@ -344,7 +391,7 @@ export const apiKeysRouter = {
     }),
 
     create: ownerProcedure
-        .meta(audit("api_key.create", "api_key", ["name"]))
+        .meta(audit("api_key.create", "api_key", ["name"], summarizeApiKeyAudit(true)))
         .input(
             v.object({
                 name: keyName,
@@ -419,7 +466,7 @@ export const apiKeysRouter = {
         }),
 
     update: ownerProcedure
-        .meta(audit("api_key.update", "api_key", ["name"]))
+        .meta(audit("api_key.update", "api_key", ["name"], summarizeApiKeyAudit(false)))
         .input(
             v.object({
                 keyId: v.pipe(v.string(), v.minLength(1), v.maxLength(128)),
@@ -430,59 +477,54 @@ export const apiKeysRouter = {
             }),
         )
         .handler(async ({ context: { db, organizationId }, input }) => {
-            const [existing] = await db
-                .select({
-                    id: apikey.id,
-                    name: apikey.name,
-                    expiresAt: apikey.expiresAt,
-                    permissions: apikey.permissions,
-                    targetScope: apikey.targetScope,
-                })
-                .from(apikey)
-                .where(and(eq(apikey.id, input.keyId), eq(apikey.referenceId, organizationId)))
-                .limit(1);
-
-            if (!existing) throw new ORPCError("NOT_FOUND", { message: "API key not found." });
-
-            const now = new Date();
-
-            if (
-                input.expiresAt !== undefined &&
-                input.expiresAt !== null &&
-                input.expiresAt.getTime() !== existing.expiresAt?.getTime() &&
-                input.expiresAt.getTime() <= now.getTime()
-            )
-                throw new ORPCError("BAD_REQUEST", {
-                    message: "Expiration date must be in the future.",
-                });
-
             const permissions =
                 input.permissions === undefined
                     ? undefined
                     : validatePermissions(input.permissions);
 
-            const normalizedTargets =
-                input.targets === undefined
-                    ? undefined
-                    : await validateTargets(db, organizationId, input.targets);
-
-            await db.transaction(async (tx) => {
-                await tx
-                    .update(apikey)
-                    .set({
-                        name: input.name ?? existing.name,
-                        permissions:
-                            permissions === undefined
-                                ? existing.permissions
-                                : permissions === null
-                                  ? null
-                                  : JSON.stringify(permissions),
-                        targetScope: input.targets?.scope ?? existing.targetScope,
-                        expiresAt:
-                            input.expiresAt === undefined ? existing.expiresAt : input.expiresAt,
-                        updatedAt: now,
+            const id = await db.transaction(async (tx) => {
+                const [existing] = await tx
+                    .select({
+                        id: apikey.id,
+                        expiresAt: apikey.expiresAt,
                     })
-                    .where(eq(apikey.id, existing.id));
+                    .from(apikey)
+                    .where(and(eq(apikey.id, input.keyId), eq(apikey.referenceId, organizationId)))
+                    .for("update");
+
+                if (!existing) throw new ORPCError("NOT_FOUND", { message: "API key not found." });
+
+                const now = new Date();
+
+                if (
+                    input.expiresAt !== undefined &&
+                    input.expiresAt !== null &&
+                    input.expiresAt.getTime() !== existing.expiresAt?.getTime() &&
+                    input.expiresAt.getTime() <= now.getTime()
+                )
+                    throw new ORPCError("BAD_REQUEST", {
+                        message: "Expiration date must be in the future.",
+                    });
+
+                const normalizedTargets =
+                    input.targets === undefined
+                        ? undefined
+                        : await validateTargets(tx, organizationId, input.targets);
+
+                // Only write fields present in this update so concurrent partial edits never
+                // restore a target or permission restriction removed by another owner.
+                const updates: Partial<typeof apikey.$inferInsert> = { updatedAt: now };
+
+                if (input.name !== undefined) updates.name = input.name;
+
+                if (permissions !== undefined)
+                    updates.permissions = permissions === null ? null : JSON.stringify(permissions);
+
+                if (input.targets !== undefined) updates.targetScope = input.targets.scope;
+
+                if (input.expiresAt !== undefined) updates.expiresAt = input.expiresAt;
+
+                await tx.update(apikey).set(updates).where(eq(apikey.id, existing.id));
 
                 if (input.targets !== undefined) {
                     await tx.delete(apiKeyProjects).where(eq(apiKeyProjects.apiKeyId, existing.id));
@@ -507,9 +549,11 @@ export const apiKeysRouter = {
                         if (envValues.length) await tx.insert(apiKeyEnvironments).values(envValues);
                     }
                 }
+
+                return existing.id;
             });
 
-            return { id: existing.id };
+            return { id };
         }),
 
     delete: ownerProcedure
