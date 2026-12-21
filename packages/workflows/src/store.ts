@@ -2,7 +2,7 @@ import { databaseUrl } from "@clowder/config/env";
 import { DrizzleJobStore } from "effect-mq/drizzle-postgres";
 import type { JobStore } from "effect-mq";
 import { PgClient } from "@effect/sql-pg";
-import { Layer, Redacted } from "effect";
+import { type Effect, Layer, ManagedRuntime, Redacted } from "effect";
 import type { SqlError } from "effect/sql/SqlError";
 import {
     jobAttempts,
@@ -31,3 +31,53 @@ export const JobStoreLive: Layer.Layer<JobStore.JobStore, JobStore.JobStoreError
             cancelled: "7 days",
         },
     }).pipe(Layer.provide(PgLive));
+
+type JobStoreRuntime = ManagedRuntime.ManagedRuntime<
+    JobStore.JobStore,
+    JobStore.JobStoreError | SqlError
+>;
+
+declare global {
+    var __clowderJobStoreDispose: (() => Promise<void>) | undefined;
+}
+
+// Shared lazily-initialized runtime so enqueue, cancel, and notification calls reuse one pool.
+let jobStoreRuntime: JobStoreRuntime | undefined;
+
+let jobStoreRuntimeUrl: string | undefined;
+
+function getJobStoreRuntime(): JobStoreRuntime {
+    const url = databaseUrl();
+
+    if (jobStoreRuntime && jobStoreRuntimeUrl !== url) {
+        const previous = jobStoreRuntime;
+
+        jobStoreRuntime = undefined;
+        jobStoreRuntimeUrl = undefined;
+        void previous.dispose().catch(() => {});
+    }
+
+    if (!jobStoreRuntime) {
+        jobStoreRuntime = ManagedRuntime.make(JobStoreLive);
+        jobStoreRuntimeUrl = url;
+        globalThis.__clowderJobStoreDispose = disposeJobStoreRuntime;
+    }
+
+    return jobStoreRuntime;
+}
+
+export function runWithJobStore<A, E>(effect: Effect.Effect<A, E, JobStore.JobStore>): Promise<A> {
+    return getJobStoreRuntime().runPromise(effect);
+}
+
+export async function disposeJobStoreRuntime(): Promise<void> {
+    const runtime = jobStoreRuntime;
+
+    if (!runtime) return;
+    jobStoreRuntime = undefined;
+    jobStoreRuntimeUrl = undefined;
+
+    if (globalThis.__clowderJobStoreDispose === disposeJobStoreRuntime)
+        globalThis.__clowderJobStoreDispose = undefined;
+    await runtime.dispose();
+}

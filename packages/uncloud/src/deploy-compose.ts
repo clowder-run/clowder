@@ -1,4 +1,9 @@
-import { DeploymentError, type DeploymentLogger } from "@clowder/db/deployments";
+import {
+    createLogBatcher,
+    DeploymentError,
+    type DeploymentLogger,
+    type DeploymentLogLevel,
+} from "@clowder/db/deployments";
 import { stripVTControlCharacters } from "node:util";
 import { type DeployComposeEvent, encodeComposeFile, UcApiError, type UcClient } from "./index";
 import { isBoolean, isNumber, isObject, isString } from "./guards";
@@ -140,7 +145,14 @@ export async function followDeployment(
     redact: (text: string) => string = stripVTControlCharacters,
     onProgress: (percent: number) => Promise<void> = async () => {},
 ) {
-    const log: DeploymentLogger = (text, level, event) => onLog(redact(text), level, event);
+    const logs = createLogBatcher<[string, DeploymentLogLevel, string]>(async (entries) => {
+        for (const [text, level, event] of entries) await onLog(text, level, event);
+    });
+
+    const log = (text: string, level: DeploymentLogLevel, event: string) => {
+        logs.push([redact(text), level, event]);
+    };
+
     let complete = false;
     let failure: string | undefined;
     // ponytail: progress = finished progress ids / plan operations. Uncloud ids don't map
@@ -158,131 +170,133 @@ export async function followDeployment(
     };
 
     try {
-        for await (const event of events) {
-            signal.throwIfAborted();
+        try {
+            for await (const event of events) {
+                signal.throwIfAborted();
 
-            if (!isObject(event)) throw new Error("Invalid Uncloud deployment event.");
+                if (!isObject(event)) throw new Error("Invalid Uncloud deployment event.");
 
-            switch (event.type) {
-                case "plan": {
-                    const operations = Array.isArray(event.operations) ? event.operations : [];
-                    await log(
-                        `Deployment plan: ${operations.length} operation(s).`,
-                        "info",
-                        "plan",
-                    );
+                switch (event.type) {
+                    case "plan": {
+                        const operations = Array.isArray(event.operations) ? event.operations : [];
+                        log(`Deployment plan: ${operations.length} operation(s).`, "info", "plan");
 
-                    for (const op of operations) {
-                        if (!isObject(op)) continue;
+                        for (const op of operations) {
+                            if (!isObject(op)) continue;
 
-                        const detail = [
-                            op.action,
-                            op.resource,
-                            op.name,
-                            op.service,
-                            op.image,
-                            op.containerId,
-                            op.machine,
-                            op.order,
-                        ]
-                            .filter(isString)
-                            .join(" ");
+                            const detail = [
+                                op.action,
+                                op.resource,
+                                op.name,
+                                op.service,
+                                op.image,
+                                op.containerId,
+                                op.machine,
+                                op.order,
+                            ]
+                                .filter(isString)
+                                .join(" ");
 
-                        if (detail) await log(detail, "info", "plan");
+                            if (detail) log(detail, "info", "plan");
+                        }
+
+                        operationCount = operations.length;
+                        await report(10);
+                        break;
                     }
 
-                    operationCount = operations.length;
-                    await report(10);
-                    break;
-                }
-
-                case "progress": {
-                    const detail = [
-                        ...new Set(
-                            [event.parentId, event.id, event.text, event.statusText].filter(
-                                isString,
+                    case "progress": {
+                        const detail = [
+                            ...new Set(
+                                [event.parentId, event.id, event.text, event.statusText].filter(
+                                    isString,
+                                ),
                             ),
-                        ),
-                    ]
-                        .filter(Boolean)
-                        .join(" | ");
+                        ]
+                            .filter(Boolean)
+                            .join(" | ");
 
-                    const phase =
-                        ["working", "done", "warning", "error"].find(
-                            (phase) => phase === event.phase,
-                        ) ?? "unknown";
+                        const phase =
+                            ["working", "done", "warning", "error"].find(
+                                (phase) => phase === event.phase,
+                            ) ?? "unknown";
 
-                    const percent = Number.isFinite(event.percent) ? ` (${event.percent}%)` : "";
-
-                    const size =
-                        Number.isFinite(event.current) && Number.isFinite(event.total)
-                            ? ` [${event.current}/${event.total}]`
+                        const percent = Number.isFinite(event.percent)
+                            ? ` (${event.percent}%)`
                             : "";
 
-                    await log(
-                        `${detail || phase}${percent}${size}`,
-                        phase === "error" ? "error" : "info",
-                        "progress",
-                    );
+                        const size =
+                            Number.isFinite(event.current) && Number.isFinite(event.total)
+                                ? ` [${event.current}/${event.total}]`
+                                : "";
 
-                    // Error progress can precede a more useful terminal error; drain the stream.
-                    if (phase === "error")
-                        failure = detail || "Uncloud reported deployment failure.";
-
-                    if (phase === "done" && isString(event.id)) {
-                        finished.add(event.id);
-                        await report(
-                            10 +
-                                (85 * Math.min(finished.size, operationCount)) /
-                                    Math.max(operationCount, 1),
+                        log(
+                            `${detail || phase}${percent}${size}`,
+                            phase === "error" ? "error" : "info",
+                            "progress",
                         );
+
+                        // Error progress can precede a more useful terminal error; drain the stream.
+                        if (phase === "error")
+                            failure = detail || "Uncloud reported deployment failure.";
+
+                        if (phase === "done" && isString(event.id)) {
+                            finished.add(event.id);
+                            await report(
+                                10 +
+                                    (85 * Math.min(finished.size, operationCount)) /
+                                        Math.max(operationCount, 1),
+                            );
+                        }
+
+                        break;
                     }
 
-                    break;
+                    case "error":
+                        failure =
+                            isString(event.error) && event.error.trim()
+                                ? event.error
+                                : "Uncloud reported deployment failure.";
+                        log(failure, "error", "error");
+                        break;
+                    case "complete":
+                        complete = true;
+                        log(
+                            isString(event.status) ? event.status : "Deployment complete.",
+                            "info",
+                            "complete",
+                        );
+                        break;
+                    default:
+                        log("Unrecognized Uncloud deployment event.", "debug", "unknown");
                 }
-
-                case "error":
-                    failure =
-                        isString(event.error) && event.error.trim()
-                            ? event.error
-                            : "Uncloud reported deployment failure.";
-                    await log(failure, "error", "error");
-                    break;
-                case "complete":
-                    complete = true;
-                    await log(
-                        isString(event.status) ? event.status : "Deployment complete.",
-                        "info",
-                        "complete",
-                    );
-                    break;
-                default:
-                    await log("Unrecognized Uncloud deployment event.", "debug", "unknown");
             }
+        } catch (error) {
+            signal.throwIfAborted();
+
+            const reason = redact(
+                error instanceof UcApiError
+                    ? `Uncloud HTTP ${error.status}: ${error.message}`
+                    : error instanceof Error
+                      ? error.message
+                      : "Uncloud deployment request failed.",
+            );
+
+            logs.push([reason, "error", "error"]);
+
+            throw new DeploymentError(reason);
         }
-    } catch (error) {
+
         signal.throwIfAborted();
 
-        const reason = redact(
-            error instanceof UcApiError
-                ? `Uncloud HTTP ${error.status}: ${error.message}`
-                : error instanceof Error
-                  ? error.message
-                  : "Uncloud deployment request failed.",
-        );
+        if (failure) throw new DeploymentError(redact(failure));
 
-        await onLog(reason, "error", "error");
-
-        throw new DeploymentError(reason);
-    }
-
-    signal.throwIfAborted();
-
-    if (failure) throw new DeploymentError(redact(failure));
-
-    if (!complete) {
-        const reason = "Uncloud stream ended without deployment completion confirmation.";
-        await log(reason, "error", "error");
-        throw new DeploymentError(reason);
+        if (!complete) {
+            const reason = "Uncloud stream ended without deployment completion confirmation.";
+            log(reason, "error", "error");
+            throw new DeploymentError(reason);
+        }
+    } finally {
+        await logs.flush();
     }
 }

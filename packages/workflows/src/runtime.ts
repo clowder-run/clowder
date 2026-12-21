@@ -35,7 +35,7 @@ import { deliverNotification, notifyDeploymentSettled } from "./notifications/se
 import { provisionCluster } from "@clowder/uncloud/provision-cluster";
 import { reconcileBucket } from "./reconcile-bucket";
 import { destroySandbox, provisionSandbox } from "@clowder/uncloud/sandbox";
-import { JobStoreLive, PgLive } from "./store";
+import { JobStoreLive, PgLive, runWithJobStore } from "./store";
 
 // One pool for the whole worker; it ends when the worker layer is released.
 const WorkerDb = Effect.acquireRelease(
@@ -170,11 +170,8 @@ function jobHandlersLive(db: Database, watchGitSources: GitWatcher, checkout: Ch
                 attempt(
                     (signal) =>
                         provisionCluster(db, deploymentId, signal, (id) =>
-                            Effect.runPromise(
-                                DeployResource.enqueue({ deploymentId: id }).pipe(
-                                    Effect.provide(JobStoreLive),
-                                    Effect.asVoid,
-                                ),
+                            runWithJobStore(
+                                DeployResource.enqueue({ deploymentId: id }).pipe(Effect.asVoid),
                             ),
                         ).then(() => notifyDeploymentSettled(db, deploymentId)),
                     // provisionCluster records its own failure; uc's messages carry no secrets.
@@ -483,23 +480,15 @@ export async function queueClusterInitialization(
     clusterId: string,
     requestedAt: Date,
 ): Promise<void> {
-    await Effect.runPromise(
-        enqueueInitialization(clusterId, requestedAt.toISOString()).pipe(
-            Effect.provide(JobStoreLive),
-        ),
-    );
+    await runWithJobStore(enqueueInitialization(clusterId, requestedAt.toISOString()));
 }
 
 export async function queueProvisionCluster(deploymentId: string): Promise<void> {
-    await Effect.runPromise(
-        ProvisionCluster.enqueue({ deploymentId }).pipe(Effect.provide(JobStoreLive)),
-    );
+    await runWithJobStore(ProvisionCluster.enqueue({ deploymentId }));
 }
 
 export async function queueAddMachine(deploymentId: string): Promise<void> {
-    await Effect.runPromise(
-        AddMachine.enqueue({ deploymentId }).pipe(Effect.provide(JobStoreLive)),
-    );
+    await runWithJobStore(AddMachine.enqueue({ deploymentId }));
 }
 
 export async function enqueueSandboxJob(
@@ -507,38 +496,32 @@ export async function enqueueSandboxJob(
     name: "ProvisionSandbox" | "DestroySandbox",
 ): Promise<void> {
     const job = name === "ProvisionSandbox" ? ProvisionSandbox : DestroySandbox;
-    await Effect.runPromise(job.enqueue({ deploymentId }).pipe(Effect.provide(JobStoreLive)));
+    await runWithJobStore(job.enqueue({ deploymentId }));
 }
 
 export async function queueResourceDeployment(deploymentId: string): Promise<void> {
-    await Effect.runPromise(
-        DeployResource.enqueue({ deploymentId }).pipe(Effect.provide(JobStoreLive)),
-    );
+    await runWithJobStore(DeployResource.enqueue({ deploymentId }));
 }
 
 // A push webhook fired: check that connection's resources now instead of on the next tick.
 export async function queueGitWatch(connectionId: string): Promise<void> {
-    await Effect.runPromise(
-        WatchGitSources.enqueue({ connectionId }).pipe(Effect.provide(JobStoreLive)),
-    );
+    await runWithJobStore(WatchGitSources.enqueue({ connectionId }));
 }
 
 // The bucket row is the durable outbox if enqueue is temporarily unavailable.
 export async function queueBucketReconcile(resourceId: string, requestedAt: Date): Promise<void> {
-    await Effect.runPromise(
-        ReconcileBucket.enqueue({ resourceId, requestId: requestedAt.toISOString() }).pipe(
-            Effect.provide(JobStoreLive),
-        ),
+    await runWithJobStore(
+        ReconcileBucket.enqueue({ resourceId, requestId: requestedAt.toISOString() }),
     );
 }
 
 // At most one manual run per cluster a minute, however often the button is pressed.
 export async function queueClusterHealthCheck(clusterId: string): Promise<void> {
-    await Effect.runPromise(
+    await runWithJobStore(
         HealthCheck.enqueue(
             { clusterId },
             { dedupe: { key: `cluster:${clusterId}`, ttl: "1 minute" } },
-        ).pipe(Effect.provide(JobStoreLive)),
+        ),
     );
 }
 
@@ -567,11 +550,7 @@ export async function cancelDeploymentJob(
             DestroySandbox,
         }[name];
 
-        const program = job
-            .cancel(JobStore.JobId(`${name}/${jobId}`))
-            .pipe(Effect.provide(JobStoreLive));
-
-        await Effect.runPromise(program);
+        await runWithJobStore(job.cancel(JobStore.JobId(`${name}/${jobId}`)));
     } catch {
         /* ignore: already settled or never enqueued */
     }

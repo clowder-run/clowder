@@ -18,6 +18,7 @@ export function guardedHttpsRequest(
     method: string,
     headers: Record<string, string>,
     body = "",
+    signal?: AbortSignal,
 ) {
     const hostname = url.hostname.replace(/^\[|\]$/g, "");
 
@@ -27,7 +28,7 @@ export function guardedHttpsRequest(
     return new Promise<GuardedResponse>((resolve, reject) => {
         const request = httpsRequest(
             url,
-            { method, headers, agent: guardedHttpsAgent(), timeout: 10_000 },
+            { method, headers, agent: guardedHttpsAgent(), timeout: 10_000, signal },
             (response) => {
                 const chunks: Buffer[] = [];
                 let size = 0;

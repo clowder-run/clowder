@@ -6,12 +6,27 @@ const MAX_PINNED_AGENTS = 64;
 // One connection pool per pinned certificate, so clients built per request still reuse connections.
 const pinnedAgents = new Map<string, Agent>();
 
-/** The pool for `certificate`, moved to the end of `pinnedAgents` as the most recently used. */
-export function pinnedAgent(certificate: string) {
-    const agent = pinnedAgents.get(certificate) ?? new Agent({ connect: { ca: certificate } });
+// Shared pool without a body timeout for long-lived public-CA streams (watches, followed logs).
+let sharedStreamingAgent: Agent | undefined;
 
-    pinnedAgents.delete(certificate);
-    pinnedAgents.set(certificate, agent);
+export type PinnedAgentOptions = {
+    /** Disable undici's default 5-minute bodyTimeout for long-lived streams (watches, log tails). */
+    streaming?: boolean;
+};
+
+/** The pool for `certificate`, moved to the end of `pinnedAgents` as the most recently used. */
+export function pinnedAgent(certificate: string, options: PinnedAgentOptions = {}) {
+    const key = options.streaming ? `stream:\0${certificate}` : certificate;
+
+    const agent =
+        pinnedAgents.get(key) ??
+        new Agent({
+            connect: { ca: certificate },
+            ...(options.streaming && { bodyTimeout: 0 }),
+        });
+
+    pinnedAgents.delete(key);
+    pinnedAgents.set(key, agent);
 
     for (const [oldest, evicted] of pinnedAgents) {
         if (pinnedAgents.size <= MAX_PINNED_AGENTS) break;
@@ -22,6 +37,15 @@ export function pinnedAgent(certificate: string) {
     }
 
     return agent;
+}
+
+/** Pool with `bodyTimeout: 0` for long-lived streams (pinned when `certificate` is given). */
+export function streamingAgent(certificate?: string | null) {
+    if (certificate) return pinnedAgent(certificate, { streaming: true });
+
+    sharedStreamingAgent ??= new Agent({ bodyTimeout: 0 });
+
+    return sharedStreamingAgent;
 }
 
 const connectionFailures = new Map([

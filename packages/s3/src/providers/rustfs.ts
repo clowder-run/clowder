@@ -51,6 +51,7 @@ async function admin(
     operation: string,
     query: Record<string, string>,
     body = "",
+    signal?: AbortSignal,
 ) {
     const url = new URL(normalizeS3Endpoint(target.endpoint));
     url.pathname = `${ADMIN_PATH}/${operation}`;
@@ -78,7 +79,7 @@ async function admin(
         body,
     });
 
-    return guardedHttpsRequest(url, method, signed.headers, body);
+    return guardedHttpsRequest(url, method, signed.headers, body, signal);
 }
 
 // RustFS answers with an S3-style XML error; its code and message say why it refused.
@@ -113,8 +114,8 @@ const dataUsage = v.object({
 
 // The scanner's usage snapshot, the same accounting quotas are enforced against.
 // Null when the scanner has not reached this bucket yet.
-export async function getRustfsBucketUsage(target: S3Target, bucket: string) {
-    const response = await admin(target, "GET", "datausageinfo", {});
+export async function getRustfsBucketUsage(target: S3Target, bucket: string, signal?: AbortSignal) {
+    const response = await admin(target, "GET", "datausageinfo", {}, "", signal);
 
     if (response.status >= 300) throw failed(response);
 

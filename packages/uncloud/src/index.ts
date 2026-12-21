@@ -342,6 +342,8 @@ export type UncloudSocket = {
     close(): Promise<void>;
 };
 
+const UPGRADE_TIMEOUT_MS = 30_000;
+
 /** Serves the cluster's Uncloud API to uc on a Unix socket, which grants the token's access: keep it private. */
 export async function serveUncloudSocket(
     sidecarUrl: string,
@@ -367,6 +369,7 @@ export async function serveUncloudSocket(
             dispatcher,
             protocol: "uncloud",
             headers: { authorization: `Bearer ${options.token}` },
+            signal: AbortSignal.timeout(UPGRADE_TIMEOUT_MS),
         }).then(
             ({ socket }) => {
                 // uc hung up, or close() ran, while the upgrade was in flight.
@@ -407,7 +410,7 @@ export async function serveUncloudSocket(
 
             for (const socket of open) socket.destroy();
             await closed;
-            await dispatcher.close();
+            await dispatcher.destroy();
         },
     };
 }

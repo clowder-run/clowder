@@ -152,12 +152,12 @@ export async function* watchResourcePods(
 ): AsyncGenerator<PodEvent> {
     if (resourceIds.length === 0) return;
 
-    const query = new URLSearchParams({ watch: "1" });
+    const query = new URLSearchParams({ watch: "1", allowWatchBookmarks: "true" });
 
     if (resourceVersion) query.set("resourceVersion", resourceVersion);
 
     const response = await client
-        .request("GET", `${podsPath(namespace, resourceIds)}&${query}`, { signal })
+        .request("GET", `${podsPath(namespace, resourceIds)}&${query}`, { signal, streaming: true })
         .catch((error: Error) => {
             if (error instanceof KubernetesApiError && error.status === 410) return null;
 
@@ -166,10 +166,19 @@ export async function* watchResourcePods(
 
     if (!response) return;
 
-    for await (const line of bodyLines(response)) {
+    for await (const line of bodyLines(response, signal)) {
         if (!line) continue;
 
-        const event = v.parse(watchEventSchema, JSON.parse(line));
+        let event: v.InferOutput<typeof watchEventSchema>;
+
+        try {
+            event = v.parse(watchEventSchema, JSON.parse(line));
+        } catch (error) {
+            // A truncated final line when the API server closes the watch ends cleanly; caller re-lists.
+            if (error instanceof SyntaxError) return;
+
+            throw error;
+        }
 
         // An ERROR ends the watch, usually a 410 Gone sent inside the stream.
         if (event.type === "ERROR") {
@@ -436,27 +445,56 @@ export async function* podLogLines(
     const response = await client.request(
         "GET",
         `/api/v1/namespaces/${encodeURIComponent(namespace)}/pods/${encodeURIComponent(pod)}/log?${query}`,
-        { signal: options.signal },
+        { signal: options.signal, streaming: options.follow },
     );
 
-    yield* bodyLines(response);
+    yield* bodyLines(response, options.signal);
 }
 
-/** A streamed response body, line by line. */
-async function* bodyLines(response: Awaited<ReturnType<KubernetesClient["request"]>>) {
+/** A streamed response body, line by line, aborting promptly when `signal` fires. */
+async function* bodyLines(
+    response: Awaited<ReturnType<KubernetesClient["request"]>>,
+    signal?: AbortSignal,
+) {
     if (!response.body) return;
 
+    const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let pending = "";
 
-    for await (const chunk of response.body) {
-        const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
+    const onAbort = () => {
+        void reader.cancel().catch(() => {});
+    };
 
-        pending = lines.pop() ?? "";
-        yield* lines;
+    if (signal) {
+        if (signal.aborted) {
+            onAbort();
+            throw signal.reason;
+        }
+
+        signal.addEventListener("abort", onAbort, { once: true });
     }
 
-    pending += decoder.decode();
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
 
-    if (pending) yield pending;
+            if (signal?.aborted) throw signal.reason;
+
+            if (done) break;
+
+            const lines = (pending + decoder.decode(value, { stream: true })).split("\n");
+
+            pending = lines.pop() ?? "";
+            yield* lines;
+        }
+
+        pending += decoder.decode();
+
+        if (pending) yield pending;
+    } finally {
+        signal?.removeEventListener("abort", onAbort);
+        await reader.cancel().catch(() => {});
+        reader.releaseLock();
+    }
 }
