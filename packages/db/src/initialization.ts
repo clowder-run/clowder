@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { randomUUID } from "node:crypto";
 import type { Database } from "./index";
@@ -141,19 +141,6 @@ export function listOutdatedMonitoring(db: Database, version: number) {
             and(
                 isNotNull(clusters.initializedAt),
                 sql`coalesce(${clusterMonitoring.templateVersion}, 0) < ${version}`,
-            ),
-        );
-}
-
-export function listInitializationRequests(db: Database) {
-    return db
-        .select({ clusterId: clusters.id, status: clusters.initializationStatus })
-        .from(clusters)
-        .where(
-            and(
-                isNotNull(clusters.initializationRequestedAt),
-                isNull(clusters.initializedAt),
-                inArray(clusters.initializationStatus, ["queued", "running", "retrying", "failed"]),
             ),
         );
 }

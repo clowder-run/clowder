@@ -1,5 +1,4 @@
-import { createParser, type Parser } from "nuqs-svelte";
-import type { LogBucket } from "$lib/resources/logs";
+import type { Parser } from "nuqs-svelte";
 
 export const listPageSize = 25;
 
@@ -17,29 +16,3 @@ export const pageParser = {
     serialize: String,
     defaultValue: 1,
 } satisfies Parser<number> & { defaultValue: number };
-
-export const logBucketParser = createParser<LogBucket>({
-    parse(value) {
-        const parts = value.split(":").map(Number);
-
-        if (parts.length !== 3) return null;
-        const [index, domainStart, domainEnd] = parts;
-
-        if (
-            !Number.isInteger(index) ||
-            index! < 0 ||
-            index! > 23 ||
-            !Number.isSafeInteger(domainStart) ||
-            !Number.isSafeInteger(domainEnd) ||
-            domainEnd! <= domainStart!
-        )
-            return null;
-
-        return {
-            index: index!,
-            domainStart: domainStart!,
-            domainEnd: domainEnd!,
-        };
-    },
-    serialize: ({ index, domainStart, domainEnd }) => `${index}:${domainStart}:${domainEnd}`,
-});
