@@ -15,7 +15,6 @@
         "env:generate": "varlock codegen"
     },
     "dependencies": {
-        "@better-auth/api-key": "catalog:",
         "@clowder/api": "workspace:*",
         "@clowder/auth": "workspace:*",
         "@clowder/db": "workspace:*",
