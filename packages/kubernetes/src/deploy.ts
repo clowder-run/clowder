@@ -366,14 +366,16 @@ export async function deployToKubernetes(
         const rolloutController = new AbortController();
         const rolloutSignal = AbortSignal.any([signal, rolloutController.signal]);
         let ready = 0;
-        let firstFailure: Error | undefined;
+        let firstFailure: DeploymentError | undefined;
 
         const results = await Promise.allSettled(
             workloads.map(async ({ object, type }) => {
-                try {
-                    await log(`Waiting for ${objectName(object)} to roll out.`);
+                await log(`Waiting for ${objectName(object)} to roll out.`);
 
-                    const { state, reason } = await waitForRollout(
+                let outcome: Awaited<ReturnType<typeof waitForRollout>>;
+
+                try {
+                    outcome = await waitForRollout(
                         client,
                         type,
                         namespace,
@@ -381,36 +383,49 @@ export async function deployToKubernetes(
                         ROLLOUT_TIMEOUT_MS,
                         rolloutSignal,
                     );
-
-                    if (state === "failed") {
-                        rolloutController.abort();
-
-                        const problems = [
-                            ...(reason ? [reason] : []),
-                            ...podProblems(
-                                await resourcePods(client, namespace, [resourceId], signal),
-                            ),
-                        ];
-
-                        const message = `${objectName(object)} didn't roll out${problems.length ? `: ${problems.join("; ")}` : "."}`;
-
-                        if (!firstFailure) {
-                            await log(message, "error", "attempt-failed");
-                            firstFailure = new DeploymentError(message);
-                        }
-
-                        return;
-                    }
-
-                    ready++;
-                    await log(`${objectName(object)} is ready.`);
-                    await attempt.setProgress(40 + Math.round((55 * ready) / workloads.length));
                 } catch (error) {
+                    // Only ignore aborts triggered by another workload's failure.
                     if (rolloutController.signal.aborted && !signal.aborted) return;
 
                     rolloutController.abort();
                     throw error;
                 }
+
+                if (outcome.state === "failed") {
+                    const isFirst = !firstFailure;
+                    const baseMessage = `${objectName(object)} didn't roll out${outcome.reason ? `: ${outcome.reason}` : "."}`;
+
+                    if (isFirst) firstFailure = new DeploymentError(baseMessage);
+
+                    rolloutController.abort();
+
+                    let message = baseMessage;
+
+                    try {
+                        const problems = [
+                            ...(outcome.reason ? [outcome.reason] : []),
+                            ...podProblems(
+                                await resourcePods(client, namespace, [resourceId], signal),
+                            ),
+                        ];
+
+                        if (problems.length)
+                            message = `${objectName(object)} didn't roll out: ${problems.join("; ")}`;
+                    } catch {
+                        // Best-effort diagnostics: keep baseMessage if pod lookup fails.
+                    }
+
+                    if (isFirst) {
+                        firstFailure = new DeploymentError(message);
+                        await log(message, "error", "attempt-failed").catch(() => {});
+                    }
+
+                    return;
+                }
+
+                ready++;
+                await log(`${objectName(object)} is ready.`);
+                await attempt.setProgress(40 + Math.round((55 * ready) / workloads.length));
             }),
         );
 
