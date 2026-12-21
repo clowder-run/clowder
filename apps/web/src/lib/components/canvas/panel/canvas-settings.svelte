@@ -78,9 +78,10 @@
             projectQuery.data.isInternal === true,
     );
 
-    // Only resources Clowder manages itself, like monitoring, are read-only.
+    // Only resources Clowder manages itself, like monitoring, and imported workloads are read-only.
     const readOnly = $derived(
-        !projectQuery.isSuccess ||
+        resource.imported ||
+            !projectQuery.isSuccess ||
             projectQuery.data.managedResourceId === resource.id,
     );
 
@@ -95,8 +96,12 @@
         { env: "" },
     );
 
-    // Networking and Deploy both edit the Compose draft; the next deploy publishes it.
-    const draftCompose = $derived(details?.draftSpec ?? "");
+    // Networking and Deploy both edit the Compose draft; the next deploy publishes it. An imported
+    // workload has no draft, so they show its snapshot.
+    const draftCompose = $derived(
+        (resource.imported ? details?.spec : details?.draftSpec) ??
+            "",
+    );
 
     const builds = $derived(
         !!details?.gitSource && composeHasBuilds(draftCompose),
@@ -186,6 +191,7 @@
             visible:
                 (isCompose || isManifests) &&
                 !isInternal &&
+                !resource.imported &&
                 shows(
                     "source",
                     "repo",
@@ -262,16 +268,19 @@
             id: "general",
             title: "General",
             icon: SlidersHorizontal,
-            visible: shows(
-                "general",
-                "name",
-                "rename",
-                "icon",
-                "project",
-                "move",
-                "copy",
-                "duplicate",
-            ),
+            // Renaming, icons and moving all change an imported workload's resource.
+            visible:
+                !resource.imported &&
+                shows(
+                    "general",
+                    "name",
+                    "rename",
+                    "icon",
+                    "project",
+                    "move",
+                    "copy",
+                    "duplicate",
+                ),
         },
         {
             id: "storage",
@@ -283,7 +292,8 @@
             id: "danger",
             title: "Danger",
             icon: Flame,
-            visible: !isInternal && shows("danger", "delete"),
+            visible:
+                !isInternal && shows("danger", "delete", "remove"),
         },
     ]);
 

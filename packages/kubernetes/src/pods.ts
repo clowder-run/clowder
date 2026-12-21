@@ -2,18 +2,20 @@ import * as v from "valibot";
 import { KubernetesApiError, type KubernetesClient } from "./client";
 import { parseManifests, RESOURCE_LABEL, WORKLOAD_KINDS, WORKLOAD_LABEL } from "./manifests";
 
+// The times can be null: Kubernetes leaves them unset on a container whose state it lost
+// (`ContainerStatusUnknown`, after an eviction or a lost node).
 const containerStateSchema = v.object({
     waiting: v.optional(
         v.object({ reason: v.optional(v.string()), message: v.optional(v.string()) }),
     ),
-    running: v.optional(v.object({ startedAt: v.optional(v.string()) })),
+    running: v.optional(v.object({ startedAt: v.nullish(v.string()) })),
     terminated: v.optional(
         v.object({
             reason: v.optional(v.string()),
             message: v.optional(v.string()),
             exitCode: v.optional(v.number()),
-            startedAt: v.optional(v.string()),
-            finishedAt: v.optional(v.string()),
+            startedAt: v.nullish(v.string()),
+            finishedAt: v.nullish(v.string()),
         }),
     ),
 });
@@ -129,6 +131,55 @@ export async function resourcePods(
     signal?: AbortSignal,
 ) {
     return (await listResourcePods(client, namespace, resourceIds, signal)).items;
+}
+
+/** A workload's label selector, as Kubernetes objects carry it. */
+export type LabelSelector = {
+    matchLabels?: Record<string, string>;
+    matchExpressions?: { key: string; operator: string; values?: string[] }[];
+};
+
+/**
+ * `selector` as the API's `labelSelector` query writes it, or null when it picks no pod: an empty
+ * selector, an operator Kubernetes doesn't have, or `In` and `NotIn` without values.
+ */
+export function labelSelectorQuery(selector: LabelSelector) {
+    const terms = Object.entries(selector.matchLabels ?? {}).map(
+        ([key, value]) => `${key}=${value}`,
+    );
+
+    for (const { key, operator, values = [] } of selector.matchExpressions ?? []) {
+        if (operator === "Exists") terms.push(key);
+        else if (operator === "DoesNotExist") terms.push(`!${key}`);
+        else if (operator === "In" && values.length > 0)
+            terms.push(`${key} in (${values.join(",")})`);
+        else if (operator === "NotIn" && values.length > 0)
+            terms.push(`${key} notin (${values.join(",")})`);
+        else return null;
+    }
+
+    return terms.length > 0 ? terms.join(",") : null;
+}
+
+/** The pods in `namespace` that a workload's `selector` picks, by its labels and its expressions. */
+export async function selectedPods(
+    client: KubernetesClient,
+    namespace: string,
+    selector: LabelSelector,
+    signal?: AbortSignal,
+) {
+    const query = labelSelectorQuery(selector);
+
+    if (!query) return [];
+
+    const { items } = await client.json(
+        podListSchema,
+        "GET",
+        `/api/v1/namespaces/${encodeURIComponent(namespace)}/pods?labelSelector=${encodeURIComponent(query)}`,
+        { signal },
+    );
+
+    return items;
 }
 
 const watchEventSchema = v.object({
@@ -324,8 +375,8 @@ type ContainerState = v.InferOutput<typeof containerStateSchema>;
 export function describePod(pod: Pod) {
     const lines: string[] = [];
 
-    const field = (label: string, value: string | number | undefined, indent = 0) => {
-        if (value === undefined || value === "") return;
+    const field = (label: string, value: string | number | null | undefined, indent = 0) => {
+        if (value === undefined || value === null || value === "") return;
         lines.push(`${" ".repeat(indent)}${`${label}:`.padEnd(20 - indent)}${value}`);
     };
 

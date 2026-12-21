@@ -1,0 +1,1 @@
+ALTER TABLE "resources" ADD COLUMN "imported" boolean DEFAULT false NOT NULL;

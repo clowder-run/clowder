@@ -34,7 +34,8 @@
     );
 
     // A finished deploy only says the rollout worked; the containers say whether it still runs.
-    // Every card reads one project-wide query, so the canvas polls the sidecar once.
+    // Every card reads one project-wide query, so the canvas polls the sidecar once. An imported
+    // workload never deploys from Clowder, so its containers are all there is to read.
     const containersQuery = createQuery(() =>
         orpc.resources.getProjectContainers.queryOptions({
             input: {
@@ -44,7 +45,7 @@
             },
             enabled:
                 cluster.id.length > 0 &&
-                status === "ready" &&
+                (status === "ready" || resource.imported) &&
                 !jobStatus,
             refetchInterval: 30_000,
         }),
@@ -93,6 +94,18 @@
         containers ? allExited(containers) : false,
     );
 
+    // Why an imported workload can't be shown, such as it being deleted from the cluster since.
+    const unreadable = $derived(
+        resource.imported && stopped
+            ? containers
+                  ?.map(
+                      ({ container }) =>
+                          containerInfo(container).error,
+                  )
+                  .find(Boolean)
+            : undefined,
+    );
+
     const finishedAt = $derived(
         resource.deploymentFinishedAt ?? resource.deploymentCreatedAt,
     );
@@ -123,6 +136,18 @@
             return sandboxStates[resource.sandboxStatus];
 
         if (jobStatus) return "job";
+
+        if (resource.imported) {
+            if (!containers) return "checking";
+
+            if (containers.length === 0) return "offline";
+
+            if (unreadable) return "unreadable";
+
+            if (stopped) return "stopped";
+
+            return unhealthy ? "unhealthy" : "online";
+        }
 
         if (!status) return "offline";
 
@@ -164,6 +189,15 @@
 {:else if cardState === "offline"}
     <p class="truncate text-sm text-muted-foreground">
         {draftOnly ? "Draft, not deployed" : "Service is offline"}
+    </p>
+{:else if cardState === "checking"}
+    <!-- An imported workload's state shows once the cluster answers. -->
+{:else if cardState === "unreadable"}
+    <p
+        class="truncate text-sm text-muted-foreground"
+        title={unreadable}
+    >
+        {unreadable}
     </p>
 {:else if cardState === "stopped"}
     <p class="truncate text-sm text-muted-foreground">Stopped</p>

@@ -13,6 +13,7 @@
           };
 
     export type PanelTab =
+        | "overview"
         | "deployments"
         | "variables"
         | "metrics"
@@ -152,6 +153,12 @@
         { tab: "logs", label: "View Logs", icon: ScrollText },
         { tab: "settings", label: "View Settings", icon: Settings },
     ];
+
+    // An imported workload's panel: it never deploys, and has no variables, metrics or logs here.
+    const importedViews: typeof views = [
+        { tab: "overview", label: "View Overview", icon: Cube },
+        { tab: "settings", label: "View Settings", icon: Settings },
+    ];
 </script>
 
 <ContextMenu>
@@ -277,6 +284,7 @@
         {:else if target?.kind === "node" && resourceId}
             {@const card = target}
             {@const id = resourceId}
+            {@const imported = actions.isImported(id)}
             <!-- Railway's service menu starts with its group: start a new one, or tick another. -->
             <ContextMenuSub>
                 <ContextMenuSubTrigger>
@@ -341,7 +349,7 @@
                 </ContextMenuItem>
             {/if}
             <ContextMenuSeparator />
-            {#each observed ? views : views.filter((view) => view.tab !== "metrics") as view (view.tab)}
+            {#each imported ? importedViews : observed ? views : views.filter((view) => view.tab !== "metrics") as view (view.tab)}
                 <ContextMenuItem
                     onclick={() => {
                         if (target?.kind === "node")
@@ -354,9 +362,9 @@
             {/each}
 
             {@const runState = actions.runState(id)}
-            {@const redeployable = deploysFromSpec(
-                actions.resourceType(id),
-            )}
+            {@const redeployable =
+                !imported &&
+                deploysFromSpec(actions.resourceType(id))}
             {#if redeployable || runState}
                 <ContextMenuSeparator />
                 {#if redeployable}
@@ -397,21 +405,28 @@
                 {/if}
             {/if}
 
-            <ContextMenuSeparator />
-            <ContextMenuItem
-                onclick={() => actions.edit("duplicate", id)}
-            >
-                <CopyPlus aria-hidden="true" />
-                Duplicate…
-            </ContextMenuItem>
-            <ContextMenuItem onclick={() => actions.edit("move", id)}>
-                <FolderInput aria-hidden="true" />
-                Move to Project…
-            </ContextMenuItem>
-            <ContextMenuItem onclick={() => actions.edit("copy", id)}>
-                <Copy aria-hidden="true" />
-                Copy to Project…
-            </ContextMenuItem>
+            <!-- An imported workload stays where it was imported: a copy would deploy it again. -->
+            {#if !imported}
+                <ContextMenuSeparator />
+                <ContextMenuItem
+                    onclick={() => actions.edit("duplicate", id)}
+                >
+                    <CopyPlus aria-hidden="true" />
+                    Duplicate…
+                </ContextMenuItem>
+                <ContextMenuItem
+                    onclick={() => actions.edit("move", id)}
+                >
+                    <FolderInput aria-hidden="true" />
+                    Move to Project…
+                </ContextMenuItem>
+                <ContextMenuItem
+                    onclick={() => actions.edit("copy", id)}
+                >
+                    <Copy aria-hidden="true" />
+                    Copy to Project…
+                </ContextMenuItem>
+            {/if}
             <ContextMenuSeparator />
             <ContextMenuLinkItem
                 href="/projects/{projectId}/{resourceId}"
@@ -431,7 +446,9 @@
                     onclick={() => actions.remove(id)}
                 >
                     <Trash2 aria-hidden="true" />
-                    Delete resource
+                    {imported
+                        ? "Remove from canvas"
+                        : "Delete resource"}
                 </ContextMenuItem>
             {/if}
         {:else if !canAdd}

@@ -41,6 +41,7 @@ import { resolve } from "node:path";
 import {
     describePod,
     execPod,
+    labelSelectorQuery,
     logWorkloadNames,
     podProblems,
     podWorkload,
@@ -768,6 +769,36 @@ describe("execPod", () => {
     });
 });
 
+describe("labelSelectorQuery", () => {
+    it("writes labels and every kind of expression as the API reads them", () => {
+        expect(
+            labelSelectorQuery({
+                matchLabels: { app: "web" },
+                matchExpressions: [
+                    { key: "tier", operator: "In", values: ["front", "edge"] },
+                    { key: "track", operator: "NotIn", values: ["canary"] },
+                    { key: "team", operator: "Exists" },
+                    { key: "legacy", operator: "DoesNotExist" },
+                ],
+            }),
+        ).toBe("app=web,tier in (front,edge),track notin (canary),team,!legacy");
+    });
+
+    it("picks no pod for an empty selector or an expression Kubernetes doesn't have", () => {
+        expect(labelSelectorQuery({})).toBeNull();
+        expect(labelSelectorQuery({ matchLabels: {}, matchExpressions: [] })).toBeNull();
+        expect(
+            labelSelectorQuery({
+                matchLabels: { app: "web" },
+                matchExpressions: [{ key: "tier", operator: "Gt", values: ["1"] }],
+            }),
+        ).toBeNull();
+        expect(
+            labelSelectorQuery({ matchExpressions: [{ key: "tier", operator: "In", values: [] }] }),
+        ).toBeNull();
+    });
+});
+
 describe("logWorkloadNames", () => {
     const spec = `apiVersion: batch/v1
 kind: Job
@@ -963,6 +994,7 @@ describe("capabilityMissing", () => {
         gateways: false,
         ingress: false,
         observability: false,
+        workloads: false,
     };
 
     it("passes a capability the cluster has", () => {

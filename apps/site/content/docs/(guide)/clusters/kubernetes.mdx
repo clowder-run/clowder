@@ -54,8 +54,19 @@ The cluster page lists what the cluster supports. Each one needs its permissions
 - **Domains**: a Gateway that takes routes from project namespaces, or an IngressClass. k3s ships Traefik, which Clowder uses through Ingress.
 - **Terminal and database tools**: `pods/exec`.
 - **Metrics and logs**: the monitoring components below.
+- **Importing workloads**: reading workloads in every namespace, which the full role allows. See [Workloads Clowder didn't deploy](#workloads-clowder-didnt-deploy).
 
 A role applied before a feature existed lacks its permissions; apply the current `clowder.yaml` again.
+
+## Workloads Clowder didn't deploy
+
+`Import workloads` on the cluster page lists the Deployments, StatefulSets, DaemonSets and CronJobs that Clowder didn't deploy, leaving out the cluster's own namespaces and `clowder-system`. The ones you pick go on a project's canvas: one of the cluster's projects, or a new one, named `Other` unless you change it. On a cluster limited to some namespaces, a new project needs a listed namespace that no project uses yet, like any other project there.
+
+Clowder only shows them. It never applies, scales, restarts or deletes an imported workload, and its card has no deployments, variables, logs or terminal. `Remove from canvas` deletes the card and leaves the workload running.
+
+A card keeps a copy of its workload from when you imported it, with the Services, Ingresses and HTTPRoutes that reach it, so the canvas can draw its ports, domains and volumes. The copy leaves out environment values, commands, arguments, annotations, and Secret and ConfigMap volumes. Its status and containers are read live from the cluster, but the drawing isn't: after changing a workload's Services or domains, remove its card and import it again.
+
+On a cluster limited to some namespaces, importing needs `cluster-workloads.yaml`, which the cluster page shows with its command. It's a ClusterRole that reads workloads, pods, Services, Jobs, Ingresses and HTTPRoutes in every namespace. It changes nothing and reads no Secrets, ConfigMaps or logs, and the cluster stays limited: Clowder still deploys only into the listed namespaces. A workload's spec can hold environment values written into it, which this role can read. Clowder doesn't store them. Jobs and HTTPRoutes are optional in a role of your own: without them, imports still work, but a CronJob's card doesn't show a running job and cards leave out HTTPRoutes.
 
 ## Monitoring
 

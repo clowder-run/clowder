@@ -141,6 +141,9 @@
                 )
                     ? 5000
                     : false,
+            // It reads what this resource deployed, by Clowder's label in the project's namespace,
+            // which never finds an imported workload's routes.
+            enabled: !resource.imported,
         }),
     );
 

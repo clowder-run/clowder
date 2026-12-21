@@ -45,6 +45,9 @@
         shared && service ? service.name : (saving ?? resource.name),
     );
 
+    // An imported workload keeps the name it has in the cluster.
+    const renamable = $derived(!shared && !resource.imported);
+
     const frameClass = $derived(
         cn(
             "border bg-card dark:bg-[color:color-mix(in_oklab,var(--color-background)_85%,var(--color-neutral-900))] transition-colors",
@@ -141,7 +144,14 @@
                 1}"
         >
             <FramePanel class="flex flex-1 flex-col justify-between">
-                {#if service?.isNew}
+                {#if resource.imported}
+                    <!-- The staged badge's place, neutral: running in the cluster, read-only here. -->
+                    <span
+                        class="absolute top-2.5 right-2.5 rounded-sm bg-secondary px-1.5 py-0.5 text-[10px] font-semibold text-secondary-foreground"
+                    >
+                        Imported
+                    </span>
+                {:else if service?.isNew}
                     <!-- Railway's staged badge: in the draft, not deployed yet. -->
                     <span
                         class="absolute top-2.5 right-2.5 rounded-sm bg-success/24 px-1.5 py-0.5 text-[10px] font-semibold text-success-foreground"
@@ -197,13 +207,13 @@
                             <p
                                 class="truncate text-base font-semibold"
                                 {title}
-                                data-renamable={shared
-                                    ? undefined
-                                    : ""}
+                                data-renamable={renamable
+                                    ? ""
+                                    : undefined}
                                 ondblclick={(event) => {
                                     // Keeps Svelte Flow from zooming in on the double-click.
                                     event.stopPropagation();
-                                    if (!shared)
+                                    if (renamable)
                                         draft = resource.name;
                                 }}
                             >

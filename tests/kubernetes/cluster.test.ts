@@ -147,12 +147,14 @@ describe("cluster check", () => {
         expect(check.missingOptional).toEqual([]);
         expect(check.failed).toEqual([]);
         // local-path is the default StorageClass; no Traefik, so no Gateway API, and no components.
+        // The role reads workloads everywhere, which is all the workloads view needs.
         expect(check.capabilities).toEqual({
             exec: true,
             volumes: true,
             gateways: false,
             ingress: false,
             observability: false,
+            workloads: true,
         });
     });
 
@@ -268,6 +270,7 @@ describe("cluster check", () => {
             gateways: false,
             ingress: false,
             observability: false,
+            workloads: true,
         });
     });
 
@@ -334,11 +337,23 @@ describe("cluster check", () => {
 
         const withReads = await checkCluster(scopedClient, undefined, [nsA]);
 
+        // Still optional: the monitoring proxy, and the workloads view's reads in every namespace.
         expect(withReads).toMatchObject({
             unlimited: false,
-            missingOptional: ["create services/proxy"],
+            missingOptional: [
+                "create services/proxy",
+                ...[
+                    "pods",
+                    "services",
+                    "apps/deployments",
+                    "apps/statefulsets",
+                    "apps/daemonsets",
+                    "batch/cronjobs",
+                    "networking.k8s.io/ingresses",
+                ].flatMap((resource) => [`get ${resource}`, `list ${resource}`]),
+            ],
         });
-        expect(withReads.capabilities).toMatchObject({ volumes: true });
+        expect(withReads.capabilities).toMatchObject({ volumes: true, workloads: false });
 
         // Pod Security holds: the token can't lift it, and a refused deploy says why.
         await kubectl("label", "namespace", nsB, "pod-security.kubernetes.io/enforce=restricted");
@@ -1019,6 +1034,7 @@ describe("Kubernetes clusters in the API", () => {
                 gateways: false,
                 ingress: false,
                 observability: false,
+                workloads: true,
             },
         });
 
@@ -2763,6 +2779,7 @@ spec:
             gateways: true,
             ingress: true,
             observability: true,
+            workloads: true,
         };
 
         const none = {
@@ -2771,6 +2788,7 @@ spec:
             gateways: false,
             ingress: false,
             observability: false,
+            workloads: false,
         };
 
         await setKubernetesClusterCheck(db, clusterId, "k3s", all, [], []);

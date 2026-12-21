@@ -36,16 +36,21 @@
 
 <div>
     <h4 class="text-sm font-medium text-destructive-foreground">
-        {importedBucket
-            ? "Disconnect Bucket"
-            : isBucket
-              ? "Delete Bucket"
-              : isSandbox
-                ? "Destroy Sandbox"
-                : "Delete Resource"}
+        {resource.imported
+            ? "Remove from Canvas"
+            : importedBucket
+              ? "Disconnect Bucket"
+              : isBucket
+                ? "Delete Bucket"
+                : isSandbox
+                  ? "Destroy Sandbox"
+                  : "Delete Resource"}
     </h4>
     <p class="mt-1 text-sm text-destructive-foreground">
-        {#if pendingDelete}
+        {#if resource.imported}
+            Removes this workload from the project at once. It keeps
+            running in the cluster as it is.
+        {:else if pendingDelete}
             Staged for deletion. Deploying the staged changes removes
             it.
         {:else if isSandbox}
@@ -79,13 +84,15 @@
             class="mt-4"
             onclick={() => actions.remove(resource.id)}
         >
-            {importedBucket
-                ? "Disconnect bucket"
-                : isBucket
-                  ? "Delete bucket"
-                  : isSandbox
-                    ? "Destroy sandbox"
-                    : "Delete resource"}
+            {resource.imported
+                ? "Remove from canvas"
+                : importedBucket
+                  ? "Disconnect bucket"
+                  : isBucket
+                    ? "Delete bucket"
+                    : isSandbox
+                      ? "Destroy sandbox"
+                      : "Delete resource"}
         </Button>
     {/if}
 </div>

@@ -4,6 +4,7 @@
     "type": "module",
     "exports": {
         "./cluster-reads.yaml": "./src/cluster-reads.yaml",
+        "./cluster-workloads.yaml": "./src/cluster-workloads.yaml",
         "./service-account.yaml": "./src/service-account.yaml",
         "./*": {
             "types": "./src/*.ts",
