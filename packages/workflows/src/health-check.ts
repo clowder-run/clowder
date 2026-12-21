@@ -2,6 +2,7 @@ import type { Database } from "@clowder/db";
 import { deleteExpiredAuditLogs } from "@clowder/db/audit";
 import { readyBuckets, setBucketMetadata } from "@clowder/db/buckets";
 import { kubernetesClusterCredentials, setKubernetesClusterCheck } from "@clowder/db/clusters";
+import { deleteExpiredDeployments } from "@clowder/db/deployments";
 import { checkCluster } from "@clowder/kubernetes/check";
 import { kubernetesClient } from "@clowder/kubernetes/client";
 import { getS3BucketUsage } from "@clowder/s3";
@@ -24,8 +25,14 @@ export async function runHealthCheck(db: Database, signal: AbortSignal, clusterI
     // TODO: sidecar reachability, S3 connection tests.
     signal.throwIfAborted();
 
-    // Run audit retention before slow network scans so it is never crowded out by the job timeout.
-    if (!clusterId) await deleteExpiredAuditLogs(db);
+    // Run retention before slow network scans so it is never crowded out by the job timeout.
+    if (!clusterId) {
+        await deleteExpiredAuditLogs(db);
+        // Reclaiming space can wait for the next tick; the checks below can't.
+        await deleteExpiredDeployments(db).catch((error) =>
+            console.error("Deleting expired deployments failed:", error),
+        );
+    }
 
     await checkKubernetesClusters(db, signal, clusterId);
     await measureBuckets(db, signal, clusterId);

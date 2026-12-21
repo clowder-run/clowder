@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, gt, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, inArray, ne, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { watchChannel } from "./channel";
 import type { Database } from "./index";
@@ -7,6 +7,7 @@ import {
     deploymentLogs,
     deployments,
     type DeploymentStatus,
+    environments,
     projects,
     resources,
 } from "./schema";
@@ -46,6 +47,14 @@ export type DeploymentAttempt = {
 };
 
 const MAX_LOGS = 2000;
+
+const RETENTION_DAYS = 90;
+
+// One batch per hourly health check: a trigger runs for every deleted deployment and log line.
+const EXPIRY_BATCH_SIZE = 100;
+
+// Builds whose images stay on the machines, so going back to one is quick; their rows stay too.
+export const KEPT_DEPLOYMENTS = 3;
 
 export async function createDeployment(
     db: Pick<Database, "insert">,
@@ -127,6 +136,50 @@ export async function deleteSettledDeployment(db: Database, id: string) {
         .returning({ id: deployments.id });
 
     return row ?? null;
+}
+
+/**
+ * Deletes a batch of settled resource deployments older than the retention, oldest first; their
+ * logs and inputs cascade. Kept however old, per resource: the newest of each status (by creation,
+ * and by finish either way NULLs sort, so whatever a reader takes for the live one survives), the
+ * newest builds (image pruning and removal), and failed or cancelled attempts that reached the
+ * cluster (removal reads their services). Previews keep everything: removing one reads all of it.
+ */
+export async function deleteExpiredDeployments(db: Database, limit = EXPIRY_BATCH_SIZE) {
+    const newest = sql`partition by ${deployments.resourceId}, ${deployments.status}`;
+
+    await db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL statement_timeout = '60s'`);
+        await tx.execute(sql`
+            delete from ${deployments} where ${deployments.id} in (
+                select id from (
+                    select ${deployments.id}, ${deployments.status} as status,
+                        ${deployments.progress} as progress,
+                        ${deployments.buildSpec} is not null as built,
+                        coalesce(${deployments.finishedAt}, ${deployments.createdAt}) as settled_at,
+                        rank() over (${newest} order by ${deployments.createdAt} desc) as by_created,
+                        rank() over (${newest} order by ${deployments.finishedAt} desc nulls last, ${deployments.createdAt} desc) as by_finished,
+                        rank() over (${newest} order by ${deployments.finishedAt} desc nulls first, ${deployments.createdAt} desc) as by_finished_nulls_first,
+                        rank() over (${newest}, ${deployments.buildSpec} is not null order by ${deployments.createdAt} desc) as by_build
+                    from ${deployments}
+                    inner join ${resources} on ${resources.id} = ${deployments.resourceId}
+                    inner join ${environments} on ${environments.id} = ${resources.environmentId}
+                    where ${deployments.name} = 'DeployResource' and ${environments.pullRequest} is null
+                ) as ranked
+                where status in ('ready', 'failed', 'cancelled')
+                    and settled_at < now() - make_interval(days => ${RETENTION_DAYS})
+                    and by_created > 1 and by_finished > 1 and by_finished_nulls_first > 1
+                    and not (built and by_build <= ${KEPT_DEPLOYMENTS})
+                    and not (status <> 'ready' and (progress > 0 or exists (
+                        -- The log viewer finds the services of attempts by this line.
+                        select 1 from ${deploymentLogs} where ${deploymentLogs.deploymentId} = ranked.id
+                            and ${deploymentLogs.text} = 'Deploying Compose to the cluster.'
+                    )))
+                order by settled_at
+                limit ${limit}
+            )
+        `);
+    });
 }
 
 export type DeploymentLogEntry = {
