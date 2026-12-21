@@ -38,13 +38,14 @@ export function configFilePath(composePath: string, file: string) {
 /**
  * Reads the relative `configs.*.file` paths of `compose` (or just `files`) from Git at the
  * source's revision, resolved against the directory of the source's Compose file. Call before
- * locking the resource row: it fetches the commit.
+ * locking the resource row: it fetches the commit, unless `read` serves already fetched files.
  */
 export async function readComposeConfigFiles(
     repo: GitRepository,
     source: { path: string; app?: boolean; revision: string },
     compose: string,
     files = composeConfigFiles(compose),
+    read = readGitFiles,
 ): Promise<Record<string, string>> {
     if (files.length === 0) return {};
 
@@ -53,7 +54,7 @@ export async function readComposeConfigFiles(
     let contents: Record<string, string>;
 
     try {
-        contents = await readGitFiles(repo, [...paths.values()], source.revision);
+        contents = await read(repo, [...paths.values()], source.revision);
     } catch (error) {
         // A missing file is a Compose mistake, not a missing resource.
         if (error instanceof ORPCError && error.code === "NOT_FOUND")

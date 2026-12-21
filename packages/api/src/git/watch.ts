@@ -10,11 +10,20 @@ import {
     type ResourceGitSource,
 } from "@clowder/db/schema/index";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
+import { composeConfigFiles } from "@clowder/uncloud/compose";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 
-import { type GitFileSnapshot, readGitHead, readGitSources } from "./index";
+import {
+    composePath,
+    type GitFileSnapshot,
+    readGitFileResults,
+    readGitFiles,
+    readGitHead,
+    readGitSources,
+} from "./index";
 import { syncPreviews } from "./previews";
 import {
+    configFilePath,
     deploymentSource,
     insertResourceDeployment,
     readComposeConfigFiles,
@@ -133,6 +142,58 @@ async function syncGroup(
         })),
     );
 
+    const changedCompose = ({ resource }: Watched, file: GitFileSnapshot) => {
+        const { app, blob, tree } = resource.gitSource!;
+
+        if (file.blob === blob && file.tree === tree) return null;
+
+        return app ? (resource.draftSpec ?? "") : file.content;
+    };
+
+    const configPaths = new Set(
+        behind.flatMap((item, index) => {
+            const file = files[index]!;
+
+            if (file instanceof Error) return [];
+
+            const compose = changedCompose(item, file);
+
+            if (compose === null) return [];
+
+            try {
+                return composeConfigFiles(compose).map((configFile) =>
+                    configFilePath(composePath(item.resource.gitSource!), configFile),
+                );
+            } catch {
+                // readComposeConfigFiles throws the same for this resource below.
+                return [];
+            }
+        }),
+    );
+
+    // One fetch for every resource's config files: all sources were read at the same commit.
+    const fetched = configPaths.size
+        ? readGitFileResults(
+              repo,
+              [...configPaths],
+              files.find((file): file is GitFileSnapshot => !(file instanceof Error))?.revision,
+          )
+        : Promise.resolve(new Map<string, string | Error>());
+
+    const readFetched: typeof readGitFiles = async (_repo, paths) => {
+        const results = await fetched;
+
+        return Object.fromEntries(
+            paths.map((path) => {
+                const content = results.get(path)!;
+
+                if (content instanceof Error) throw content;
+
+                return [path, content];
+            }),
+        );
+    };
+
     // Read relative config files outside the DB transaction so Git I/O never holds locks.
     const prepared = await Promise.all(
         behind.map(async (item, index) => {
@@ -140,16 +201,17 @@ async function syncGroup(
 
             if (file instanceof Error) return { item, file, configFiles: null, error: file };
 
-            const itemSource = item.resource.gitSource!;
-            const changed = file.blob !== itemSource.blob || file.tree !== itemSource.tree;
+            const compose = changedCompose(item, file);
             let configFiles: Record<string, string> | null = {};
 
-            if (changed) {
+            if (compose !== null) {
                 try {
                     configFiles = await readComposeConfigFiles(
                         repo,
-                        { ...itemSource, revision: file.revision },
-                        itemSource.app ? (item.resource.draftSpec ?? "") : file.content,
+                        { ...item.resource.gitSource!, revision: file.revision },
+                        compose,
+                        undefined,
+                        readFetched,
                     );
                 } catch (error) {
                     if (error instanceof ORPCError && error.code === "BAD_REQUEST") {

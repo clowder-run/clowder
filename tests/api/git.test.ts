@@ -157,6 +157,7 @@ import {
     listGitFiles,
     gitBlobId,
     readGitFile,
+    readGitFileResults,
     readGitFiles,
     readGitSources,
     readGitHead,
@@ -197,6 +198,7 @@ describe("Git validation", () => {
             "pinnedAddress",
             "pushGitFile",
             "readGitFile",
+            "readGitFileResults",
             "readGitFiles",
             "readGitHead",
             "readGitSources",
@@ -665,6 +667,10 @@ describe("Git plumbing and transport isolation", () => {
             code: "NOT_FOUND",
             message: "Git file missing.css not found",
         });
+        const results = await readGitFileResults(repo, ["missing.css", "link", "compose.yaml"]);
+        expect(results.get("missing.css")).toMatchObject({ code: "NOT_FOUND" });
+        expect(results.get("link")).toMatchObject({ code: "BAD_REQUEST" });
+        expect(results.get("compose.yaml")).toEqual(expect.any(String));
         await expect(readGitFiles(repo, ["link"])).rejects.toMatchObject({ code: "BAD_REQUEST" });
         await expect(readGitFiles(repo, ["../outside"])).rejects.toMatchObject({
             code: "BAD_REQUEST",
