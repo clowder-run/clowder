@@ -21,12 +21,17 @@
     const client = browser ? queryClient : createQueryClient();
 
     // Hydrate prefetched page data synchronously for SSR and initial mount, then on navigations.
-    if (page.data.dehydratedState)
-        hydrate(client, page.data.dehydratedState);
+    let lastHydratedState = page.data.dehydratedState;
+
+    if (lastHydratedState) hydrate(client, lastHydratedState);
 
     $effect(() => {
-        if (page.data.dehydratedState)
-            hydrate(client, page.data.dehydratedState);
+        const nextState = page.data.dehydratedState;
+
+        if (nextState && nextState !== lastHydratedState) {
+            lastHydratedState = nextState;
+            hydrate(client, nextState);
+        }
     });
 
     // Chrome rings a clicked button as soon as an unmodified key like Escape is pressed, so such a key drops click focus instead.

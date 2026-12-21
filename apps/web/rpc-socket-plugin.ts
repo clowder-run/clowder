@@ -15,7 +15,9 @@ export function rpcSocket(): Plugin {
                 // hooks.server.ts sets the handler once the first page has rendered; until
                 // then the client just reconnects.
                 if (globalThis.$rpcSockets)
-                    void globalThis.$rpcSockets.handleUpgrade(request, socket, head);
+                    void globalThis.$rpcSockets
+                        .handleUpgrade(request, socket, head)
+                        .catch(() => socket.destroy());
                 else socket.destroy();
             });
         },

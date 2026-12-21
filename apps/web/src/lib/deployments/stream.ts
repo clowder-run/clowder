@@ -1,6 +1,21 @@
 import { ORPCError } from "@orpc/client";
 import { toastManager } from "$lib/components/ui/toast";
 
+const BASE_RETRY_DELAY_MS = 1000;
+
+const MAX_RETRY_DELAY_MS = 30_000;
+
+/** Equal jitter over [50%, 100%] of the capped exponential backoff ceiling. */
+function retryDelayMs(attempt: number): number {
+    const ceiling = Math.min(MAX_RETRY_DELAY_MS, BASE_RETRY_DELAY_MS * 2 ** attempt);
+
+    return Math.round(ceiling * (0.5 + Math.random() * 0.5));
+}
+
+function isPaused(): boolean {
+    return globalThis.document?.hidden === true || globalThis.navigator?.onLine === false;
+}
+
 /** Reconnect transport failures and explicitly retryable API errors; completed streams stay stopped. */
 export function subscribeToStream<T>(
     connect: (signal: AbortSignal) => Promise<AsyncIterable<T>>,
@@ -11,6 +26,43 @@ export function subscribeToStream<T>(
 ) {
     const controller = new AbortController();
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    let waitingForResume = false;
+
+    function onResume() {
+        if (controller.signal.aborted || !waitingForResume || isPaused()) return;
+
+        waitingForResume = false;
+        attempt = 0;
+        void run();
+    }
+
+    function scheduleRetry() {
+        if (controller.signal.aborted) return;
+
+        if (isPaused()) {
+            waitingForResume = true;
+
+            return;
+        }
+
+        const delay = retryDelayMs(attempt);
+        attempt += 1;
+
+        retry = setTimeout(() => {
+            retry = undefined;
+
+            if (controller.signal.aborted) return;
+
+            if (isPaused()) {
+                waitingForResume = true;
+
+                return;
+            }
+
+            void run();
+        }, delay);
+    }
 
     async function run() {
         if (controller.signal.aborted) return;
@@ -21,6 +73,7 @@ export function subscribeToStream<T>(
 
             for await (const event of stream) {
                 if (controller.signal.aborted) return;
+                attempt = 0;
                 delivering = true;
                 onEvent(event);
                 delivering = false;
@@ -40,16 +93,22 @@ export function subscribeToStream<T>(
                 reconnecting,
             );
 
-            if (reconnecting && !controller.signal.aborted)
-                retry = setTimeout(() => void run(), 2000);
+            if (reconnecting && !controller.signal.aborted) scheduleRetry();
         }
     }
+
+    globalThis.document?.addEventListener("visibilitychange", onResume);
+    globalThis.window?.addEventListener("online", onResume);
 
     void run();
 
     return () => {
         controller.abort();
         clearTimeout(retry);
+        retry = undefined;
+        waitingForResume = false;
+        globalThis.document?.removeEventListener("visibilitychange", onResume);
+        globalThis.window?.removeEventListener("online", onResume);
     };
 }
 

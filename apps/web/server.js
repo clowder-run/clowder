@@ -6,7 +6,9 @@ server.server.on("upgrade", (request, socket, head) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
 
     if (path === "/rpc" && globalThis.$rpcSockets)
-        void globalThis.$rpcSockets.handleUpgrade(request, socket, head);
+        void globalThis.$rpcSockets
+            .handleUpgrade(request, socket, head)
+            .catch(() => socket.destroy());
     else socket.destroy();
 });
 

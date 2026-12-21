@@ -10,6 +10,7 @@ import { env } from "../../env.server";
 import { getAuth, getDb } from "../../services";
 import { socketClientAddress } from "./client-address";
 import { logRpcError } from "./rpc-errors";
+import { checkSocketOrigin } from "./rpc-origin";
 
 const handler = new RPCHandler(appRouter, {
     interceptors: [
@@ -47,12 +48,9 @@ const sockets = crossws({
     serverOptions: { perMessageDeflate: { threshold: 1024 } },
     hooks: {
         upgrade(request) {
-            // Browsers send cookies on cross-site WebSocket handshakes and CORS does not apply,
-            // so only accept sockets opened by pages served from this host.
-            const origin = request.headers.get("origin");
+            const rejected = checkSocketOrigin(request.headers);
 
-            if (!origin || new URL(origin).host !== request.headers.get("host"))
-                throw new Response("Forbidden", { status: 403 });
+            if (rejected) throw rejected;
         },
         message(peer, message) {
             void handler.message(peer, message, {

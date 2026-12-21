@@ -28,9 +28,10 @@ export async function prefetchQueries(
                 timer = setTimeout(resolve, timeoutMs);
             }),
         ]);
+
+        return dehydrate(queryClient);
     } finally {
         if (timer !== undefined) clearTimeout(timer);
+        queryClient.clear();
     }
-
-    return dehydrate(queryClient);
 }

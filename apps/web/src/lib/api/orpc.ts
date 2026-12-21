@@ -1,3 +1,4 @@
+import { browser } from "$app/environment";
 import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/websocket";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
@@ -14,7 +15,10 @@ export function createQueryClient() {
                 // re-fires identical requests. 15s keeps nav snappy without
                 // serving stale data for long; mutations still invalidate.
                 staleTime: 15_000,
-                gcTime: 5 * 60_000,
+                // On the server, Infinity disables TanStack Query's GC timers so per-request
+                // QueryClients are never pinned in Node.js for 5 minutes (and prefetched
+                // queries are not evicted before dehydrate() runs).
+                gcTime: browser ? 5 * 60_000 : Infinity,
                 refetchOnWindowFocus: false,
                 retry: 1,
             },
