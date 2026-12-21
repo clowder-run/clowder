@@ -52,6 +52,10 @@ There is no rollback to an older deployment. To go back, change the configuratio
 
 **Remove** deletes an old deployment and its logs from Clowder without touching the containers.
 
+## Retention
+
+Clowder deletes finished deployments older than 90 days, with their logs, a batch every hour. It keeps the ones it still reads, such as each resource's active and latest deployments, recent image builds and failed attempts that reached the cluster. [Preview environments](/docs/deploy/environments#preview-pull-requests) keep all of theirs.
+
 ## From the API
 
 ```bash

@@ -101,7 +101,7 @@ For a [Git resource](/docs/deploy/git), `file: ./nginx.conf` reads the file from
 
 ## Storage
 
-Variables are stored in Clowder's database as written, not encrypted, and every deployment keeps a copy of the ones it shipped. Deployment logs hide values whose names look secret, like `*_PASSWORD`, `*_TOKEN` or `*_KEY`.
+Variables are stored in Clowder's database as written, not encrypted, and every deployment keeps a copy of the ones it shipped. [Old deployments](/docs/deploy/deployments#retention) are deleted, and their copies with them. Deployment logs hide values whose names look secret, like `*_PASSWORD`, `*_TOKEN` or `*_KEY`.
 
 ## Kubernetes
 

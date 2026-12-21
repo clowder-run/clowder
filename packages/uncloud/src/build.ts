@@ -4,6 +4,7 @@ import {
     createDeploymentLogBatcher,
     DeploymentError,
     type DeploymentAttempt,
+    KEPT_DEPLOYMENTS,
 } from "@clowder/db/deployments";
 import type { DeploymentMetadata } from "@clowder/db/schema/index";
 import { mkdir, realpath, rm, stat } from "node:fs/promises";
@@ -54,9 +55,6 @@ export type CheckoutSource = (
 
 // Uncloud's image registry on each machine's private address.
 const REGISTRY_PORT = 51500;
-
-// Deployments whose images stay on the machines, so going back to one is quick.
-const KEPT_DEPLOYMENTS = 3;
 
 const containerInspect = v.object({
     Id: v.string(),
