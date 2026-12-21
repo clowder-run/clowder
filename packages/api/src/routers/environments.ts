@@ -29,6 +29,7 @@ import {
     assertWholeProjectAccess,
     canAccessEnvironment,
     canAccessProject,
+    hasScopeIn,
     scope,
 } from "../scopes";
 import { composeResourceTypes } from "../databases";
@@ -586,6 +587,17 @@ export const environmentsRouter = {
                     });
 
                 assertEnvironmentAccess(access, environment.projectId, environment.parentId);
+
+                // The copies hold the parent's Variables, which its own readers may not be allowed to see.
+                const parent = {
+                    projectId: environment.projectId,
+                    environmentId: environment.parentId,
+                };
+
+                if (!hasScopeIn(access, { domain: "resources", action: "read" }, parent))
+                    throw new ORPCError("FORBIDDEN", {
+                        message: "You don't have access to the parent environment's resources.",
+                    });
 
                 await pullFromParent(tx, environment, environment.parentId);
 

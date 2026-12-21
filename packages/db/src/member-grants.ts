@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 
 import {
-    memberScopeCatalog,
+    organizationScopeDomains,
     type ApiKeyPermissions,
     type MemberPermissions,
 } from "./api-key-scopes";
@@ -38,28 +38,19 @@ export async function loadMemberGrants(
     if (rows.some((row) => isOwner(row.role)))
         return [{ permissions: null, targets: { scope: "all" } }];
 
-    return rows.flatMap(({ projectId, environmentId, permissions }) => {
+    return rows.flatMap(({ projectId, environmentId, permissions }): Grant[] => {
         // The join's empty row, for a member without grants.
         if (!permissions) return [];
 
-        const targets: ApiKeyTargets = projectId
-            ? {
-                  scope: "selected",
-                  projects: new Map([[projectId, environmentId ? new Set([environmentId]) : null]]),
-              }
-            : { scope: "all" };
+        if (!projectId) return [{ permissions, targets: { scope: "all" } }];
 
-        return [{ permissions, targets }];
+        // Clusters and connections belong to no project, so a project's grant can't cover them.
+        const inProject = { ...permissions };
+
+        for (const domain of organizationScopeDomains) delete inProject[domain];
+
+        const projects = new Map([[projectId, environmentId ? new Set([environmentId]) : null]]);
+
+        return [{ permissions: inProject, targets: { scope: "selected", projects } }];
     });
-}
-
-/**
- * Gives a member who just joined every permission in the whole organization.
- * shortcut: everyone joins with full access, until invitations and sign-in providers carry grants.
- */
-export async function grantEverything(db: Pick<Database, "insert">, memberId: string) {
-    await db
-        .insert(memberGrants)
-        .values({ memberId, permissions: memberScopeCatalog })
-        .onConflictDoNothing();
 }

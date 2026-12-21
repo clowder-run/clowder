@@ -2,7 +2,6 @@ import { and, arrayContains, eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import type { Database } from ".";
 import { startAudit } from "./audit";
-import { grantEverything } from "./member-grants";
 import { member, oidcProviders, user } from "./schema";
 
 export type OidcProvider = typeof oidcProviders.$inferSelect;
@@ -88,8 +87,6 @@ export async function joinOidcOrganization(
             role: "member",
             createdAt: new Date(),
         });
-
-        await grantEverything(tx, id);
 
         const [joined] = await tx.select().from(user).where(eq(user.id, userId));
 

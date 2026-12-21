@@ -9,6 +9,7 @@ import {
     clusters,
     deployments,
     environments,
+    gitConnections,
     member,
     memberGrants,
     projects,
@@ -24,6 +25,7 @@ import type { Context } from "../../packages/api/src/context";
 import { organizationProcedure } from "../../packages/api/src";
 import { requireGitOAuthMember } from "../../packages/api/src/git/oauth";
 import { appRouter } from "../../packages/api/src/routers";
+import { summarizeVersion, templates } from "../../packages/api/src/templates";
 import { dropTestDatabase } from "../database";
 import { insertUserWithOrganization } from "../users";
 
@@ -32,6 +34,16 @@ const forbidden = { code: "FORBIDDEN" };
 const compose = "services:\n  api:\n    image: nginx\n";
 
 const migrations = resolve("packages/db/src/migrations");
+
+/** Any template that asks for nothing, neither Variables nor the cluster's domain. */
+function plainTemplate() {
+    for (const { appId, versions } of templates)
+        for (const [version, files] of Object.entries(versions))
+            if (!summarizeVersion(files).required.length && !JSON.stringify(files).includes("DNS"))
+                return { appId, version };
+
+    throw new Error("Every template asks for something.");
+}
 
 /** An empty database, migrated with the folders of `from`. */
 async function testDatabase(admin: ReturnType<typeof createDb>, name: string, from: string) {
@@ -204,7 +216,7 @@ describe("member grants", () => {
         );
 
         const listed = await call(appRouter.projects.listProjects, undefined, { context });
-        expect(listed.map((project) => project.id)).toEqual([shop]);
+        expect(listed).toMatchObject([{ id: shop, resourceCount: 1 }]);
 
         const [overview] = await call(appRouter.projects.listProjectOverviews, undefined, {
             context,
@@ -337,6 +349,162 @@ describe("member grants", () => {
         await expect(save(shopProduction, owner)).resolves.toMatchObject({ id: shopStaging });
         // One already there stays, so other Variables can still be edited.
         await expect(save(shopProduction, context)).resolves.toMatchObject({ id: shopStaging });
+    });
+
+    it("refuses references on every other way to save them", async () => {
+        const cluster = randomUUID();
+        const project = randomUUID();
+        const dev = randomUUID();
+        const secret = randomUUID();
+        const app = randomUUID();
+
+        const source = {
+            repositoryUrl: "https://git.example.test/app.git",
+            branch: "main",
+            path: "k8s.yaml",
+            revision: "a".repeat(40),
+        };
+
+        await db
+            .insert(clusters)
+            .values({ id: cluster, name: "K8s", organizationId, kind: "kubernetes" });
+        await db.insert(projects).values({ id: project, name: "Apps", clusterId: cluster });
+        await db.insert(environments).values({ id: dev, projectId: project, name: "dev" });
+        await db.insert(resources).values([
+            {
+                id: secret,
+                projectId: project,
+                environmentId: project,
+                name: "secret",
+                type: "manifests",
+            },
+            {
+                id: app,
+                projectId: project,
+                environmentId: dev,
+                name: "app",
+                type: "manifests",
+                draftSpec: "",
+                gitSource: { ...source, blob: "b", autoDeploy: false },
+            },
+        ]);
+        await grant({ resources: ["read", "write"] }, project, dev);
+
+        const spec = [
+            "apiVersion: apps/v1",
+            "kind: Deployment",
+            "metadata: { name: app }",
+            "spec:",
+            "    selector: { matchLabels: { app: app } }",
+            "    template:",
+            "        metadata: { labels: { app: app } }",
+            "        spec:",
+            "            containers:",
+            "                - name: app",
+            "                  image: nginx",
+            "                  env:",
+            `                      - { name: A, value: "{{ ${secret}.PASSWORD }}" }`,
+        ].join("\n");
+
+        const edited = {
+            projectId: project,
+            resourceId: app,
+            expectedSpec: "",
+            expectedSource: { connectionId: randomUUID(), ...source },
+        };
+
+        await db.insert(gitConnections).values({
+            id: edited.expectedSource.connectionId,
+            organizationId,
+            name: "Git",
+            provider: "generic",
+            serverUrl: "https://git.example.test",
+            authType: "token",
+        });
+        await db
+            .update(resources)
+            .set({ gitConnectionId: edited.expectedSource.connectionId })
+            .where(eq(resources.id, app));
+
+        await expect(
+            call(
+                appRouter.resources.pushGitSource,
+                { ...edited, spec, expectedRevision: source.revision, message: "Read it" },
+                { context },
+            ),
+        ).rejects.toMatchObject({ message: "You don't have access to a referenced resource." });
+
+        // Its later commits would be saved without anyone to check.
+        await expect(
+            call(
+                appRouter.resources.setGitWatch,
+                { ...edited, autoDeploy: true, watchPath: "." },
+                { context },
+            ),
+        ).rejects.toMatchObject(forbidden);
+
+        await grant({ resources: ["write"] }, shop, staging);
+
+        await expect(
+            call(
+                appRouter.resources.createResource,
+                {
+                    projectId: shop,
+                    environmentId: staging,
+                    name: "Template",
+                    template: {
+                        ...plainTemplate(),
+                        variables: { ANY: `{{ ${shopProduction}.TOKEN }}` },
+                    },
+                },
+                { context },
+            ),
+        ).rejects.toMatchObject({ message: "You don't have access to a referenced resource." });
+    });
+
+    it("only syncs from a parent whose resources the member can read", async () => {
+        const fork = randomUUID();
+        await db
+            .insert(environments)
+            .values({ id: fork, projectId: shop, name: "fork", parentId: shop });
+
+        const sync = () =>
+            call(
+                appRouter.environments.syncEnvironment,
+                { projectId: shop, environmentId: fork },
+                { context },
+            );
+
+        await grant({ environments: ["write"] }, shop);
+        await grant({ resources: ["read"] }, shop, fork);
+        await expect(sync()).rejects.toMatchObject(forbidden);
+
+        await grant({ resources: ["read"] }, shop, shop);
+        await expect(sync()).resolves.toMatchObject({ id: fork });
+
+        await db.delete(environments).where(eq(environments.id, fork));
+    });
+
+    it("ignores permissions on clusters and connections in a project's grant", async () => {
+        await grant({ clusters: ["read", "write"], projects: ["read"] }, shop);
+
+        await expect(
+            call(appRouter.cluster.listClusters, undefined, { context }),
+        ).rejects.toMatchObject(forbidden);
+    });
+
+    it("grants everything to whoever joins", async () => {
+        const id = randomUUID();
+        await insertUserWithOrganization(db, "new", "New", "new@x.test");
+        await db
+            .insert(member)
+            .values({ id, organizationId, userId: "new", role: "member", createdAt: new Date() });
+
+        await expect(
+            db.select().from(memberGrants).where(eq(memberGrants.memberId, id)),
+        ).resolves.toMatchObject([
+            { projectId: null, environmentId: null, permissions: memberScopeCatalog },
+        ]);
     });
 
     it("opens terminals with the permission of what runs in them", async () => {

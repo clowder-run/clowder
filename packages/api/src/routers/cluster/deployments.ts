@@ -21,7 +21,7 @@ import { interpolateComposeVariables } from "@clowder/uncloud/ingress";
 import { cancelDeploymentJob } from "@clowder/workflows/runtime";
 import type { Grant } from "@clowder/db/member-grants";
 import { markSandboxFailed } from "@clowder/db/sandboxes";
-import { and, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { parseEnv } from "node:util";
 import * as v from "valibot";
 import YAML from "yaml";
@@ -31,6 +31,7 @@ import { organizationProcedure } from "../..";
 import { liveGrants } from "../../grants";
 import {
     accessFor,
+    allowedEnvironmentColumns,
     assertEnvironmentAccess,
     canAccessEnvironment,
     hasScope,
@@ -120,25 +121,6 @@ async function assertDeploymentAccess(db: Database, access: Access, resourceId: 
     if (!resource) throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
 
     assertEnvironmentAccess(access, resource.projectId, resource.environmentId);
-}
-
-/** SQL condition limiting resource deployments to the caller's allowed projects & environments. */
-function allowedDeploymentResourcesCondition(access: Access) {
-    if (access.targets.scope === "all") return undefined;
-
-    const conditions = [...access.targets.projects.entries()].flatMap(([projectId, envs]) => {
-        if (envs === null) return [eq(resources.projectId, projectId)];
-
-        const envList = [...envs];
-
-        return envList.length
-            ? [and(eq(resources.projectId, projectId), inArray(resources.environmentId, envList))]
-            : [];
-    });
-
-    if (conditions.length === 0) return sql`false`;
-
-    return conditions.length === 1 ? conditions[0] : or(...conditions);
 }
 
 const imagesSchema = v.object({
@@ -508,7 +490,7 @@ export const deploymentsRouter = {
 
             const where = and(
                 eq(clusters.organizationId, organizationId),
-                allowedDeploymentResourcesCondition(access),
+                allowedEnvironmentColumns(access, resources.projectId, resources.environmentId),
                 input?.status ? eq(deployments.status, input.status) : undefined,
                 input?.resourceId ? eq(deployments.resourceId, input.resourceId) : undefined,
                 input?.projectId ? eq(resources.projectId, input.projectId) : undefined,

@@ -6,6 +6,7 @@ import {
     resourceGroups,
     resources,
 } from "@clowder/db/schema/index";
+import { formatEnvValue } from "@clowder/config/env-lines";
 import { resourceSlug } from "@clowder/db/slug";
 import { unwrap } from "@clowder/uncloud";
 import { and, eq, sql } from "drizzle-orm";
@@ -204,6 +205,15 @@ export const resourceCreateRouter = {
             const pasted = input.compose ? moveComposeEnvironment(input.compose, "") : undefined;
 
             if (!canReadEveryReference(access)) {
+                await assertWrittenReferencesAllowed(
+                    db,
+                    access,
+                    project.clusterId,
+                    Object.values(input.template?.variables ?? {})
+                        .map((value, index) => `R${index}=${formatEnvValue(value)}`)
+                        .join("\n"),
+                );
+
                 if (pasted?.env)
                     await assertWrittenReferencesAllowed(db, access, project.clusterId, pasted.env);
 

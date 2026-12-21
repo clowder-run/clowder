@@ -18,7 +18,7 @@ import type { Context } from "../../packages/api/src/context";
 import { environmentsRouter } from "../../packages/api/src/routers/environments";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
 import { dropTestDatabase } from "../database";
-import { grantMembers, insertUserWithOrganization } from "../users";
+import { insertUserWithOrganization } from "../users";
 
 describe("environments API (PostgreSQL)", () => {
     const databaseName = `clowder_environments_${randomUUID().replaceAll("-", "")}`;
@@ -422,7 +422,6 @@ describe("environments API (PostgreSQL)", () => {
             role: "member",
             createdAt: new Date(),
         });
-        await grantMembers(db);
 
         // SAFETY: as above, only identity and active organization are read.
         const leaver = {

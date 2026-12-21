@@ -55,6 +55,8 @@ function assertTerminalAccess(
 
 const TERMINAL_IDLE_TIMEOUT_MS = 30 * 60_000;
 
+const ACCESS_RECHECK_MS = 60_000;
+
 const MAX_USER_TERMINAL_SESSIONS = 10;
 
 // shortcut: shells live in this process, so input must reach the server that opened them; share
@@ -301,6 +303,7 @@ async function sandboxShell(db: Database, resourceId: string, cols: number, rows
 }
 
 async function* shellEvents(
+    db: Database,
     shell: Shell,
     userId: string,
     organizationId: string,
@@ -331,6 +334,15 @@ async function* shellEvents(
     });
     touch();
 
+    // Output keeps coming without the user typing, which is what `send` checks.
+    const recheck = setInterval(() => {
+        void loadMemberGrants(db, userId, organizationId)
+            .then((grants) => assertTerminalAccess(grants ?? [], resource))
+            .catch(() => shell.close());
+    }, ACCESS_RECHECK_MS);
+
+    recheck.unref();
+
     try {
         yield { type: "open", id: sessionId };
 
@@ -346,6 +358,7 @@ async function* shellEvents(
         if (!signal.aborted) throw error;
     } finally {
         if (idleTimer) clearTimeout(idleTimer);
+        clearInterval(recheck);
         signal.removeEventListener("abort", onAbort);
         sessions.delete(sessionId);
         shell.close();
@@ -408,6 +421,7 @@ export const terminalRouter = {
                 else streamSignal.addEventListener("abort", onAbort, { once: true });
 
                 return shellEvents(
+                    db,
                     shell,
                     session.user.id,
                     organizationId,

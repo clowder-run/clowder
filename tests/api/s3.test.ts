@@ -29,7 +29,7 @@ import type { Context } from "../../packages/api/src/context";
 import { bucketsRouter } from "../../packages/api/src/routers/buckets";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
 import { s3Router } from "../../packages/api/src/routers/s3";
-import { grantMembers, insertUserWithOrganization } from "../users";
+import { insertUserWithOrganization } from "../users";
 
 const generic: S3ConnectionInput = {
     provider: "generic",
@@ -390,7 +390,6 @@ describe("S3 connections and buckets API", () => {
             `INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES ($1, $2, 'member', 'member', now())`,
             [randomUUID(), organizationId],
         );
-        await grantMembers(db);
         ownerContext = context("owner", organizationId);
         memberContext = context("member", organizationId);
         await db.insert(clusters).values({

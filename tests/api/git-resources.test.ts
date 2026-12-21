@@ -43,7 +43,7 @@ import {
 } from "../../packages/api/src/routers/resources/git";
 import { appCompose } from "@clowder/uncloud/build-spec";
 import * as runtime from "@clowder/workflows/runtime";
-import { grantMembers, insertUserWithOrganization } from "../users";
+import { insertUserWithOrganization } from "../users";
 
 const revision = "a".repeat(40);
 
@@ -335,7 +335,6 @@ describe("Git connections/resources (PostgreSQL)", () => {
                     "INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES ($1, $2, $3, $4, now())",
                     [randomUUID(), organizationId, userId, role],
                 );
-                await grantMembers(db);
             }
 
             // SAFETY: router authorization only reads the identity and active organization.
@@ -1757,7 +1756,6 @@ describe("Git connections/resources (PostgreSQL)", () => {
                 "INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES ($1, $2, $3, 'member', now())",
                 [randomUUID(), organizationId, memberContext.session!.user.id],
             );
-            await grantMembers(db);
         }
 
         expectNoGitIO();

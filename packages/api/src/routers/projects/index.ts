@@ -22,6 +22,7 @@ import { activityRouter } from "./activity";
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import {
+    allowedEnvironmentColumns,
     allowedProjectsCondition,
     assertWholeProjectAccess,
     canAccessEnvironment,
@@ -132,7 +133,17 @@ export const projectsRouter = {
                 })
                 .from(projects)
                 .innerJoin(clusters, eq(projects.clusterId, clusters.id))
-                .leftJoin(resources, eq(resources.projectId, projects.id))
+                .leftJoin(
+                    resources,
+                    and(
+                        eq(resources.projectId, projects.id),
+                        allowedEnvironmentColumns(
+                            access,
+                            resources.projectId,
+                            resources.environmentId,
+                        ),
+                    ),
+                )
                 .where(
                     and(
                         eq(clusters.organizationId, organizationId),

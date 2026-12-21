@@ -6,7 +6,7 @@ import type { MemberScopeAction, ScopeDomain } from "@clowder/db/api-key-scopes"
 import type { ApiKeyTargets } from "@clowder/db/api-keys";
 import type { Grant } from "@clowder/db/member-grants";
 import { referenceTargets, type ReferenceTarget } from "@clowder/workflows/references";
-import { inArray, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, eq, inArray, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import * as v from "valibot";
 
 import { declaredFields } from "./audit";
@@ -195,6 +195,23 @@ export function allowedEnvironmentsCondition(
     if (ids.length === 0) return sql`false`;
 
     return inArray(column, ids);
+}
+
+/** SQL condition restricting rows of any project to the caller's allowed environments. */
+export function allowedEnvironmentColumns(
+    { targets }: Access,
+    projectId: AnyColumn,
+    environmentId: AnyColumn,
+): SQL | undefined {
+    if (targets.scope === "all") return undefined;
+
+    const conditions = [...targets.projects].map(([id, environments]) =>
+        environments === null
+            ? eq(projectId, id)
+            : and(eq(projectId, id), inArray(environmentId, [...environments])),
+    );
+
+    return or(...conditions) ?? sql`false`;
 }
 
 const uuid = v.pipe(v.string(), v.uuid(), v.toLowerCase());

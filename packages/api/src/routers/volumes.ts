@@ -177,7 +177,7 @@ export const volumesRouter = {
         .input(v.object({ clusterId: id }))
         // Checks the cluster belongs to the organization and is set up.
         .use(uncloudMiddleware)
-        .handler(async ({ context: { apiKey, db }, input }) => {
+        .handler(async ({ context: { access, db }, input }) => {
             const cards = await db
                 .select({
                     id: volumes.id,
@@ -193,7 +193,7 @@ export const volumesRouter = {
                 .orderBy(desc(volumes.createdAt));
 
             return cards.flatMap(({ projectId, environmentId, ...volume }) =>
-                canAccessEnvironment(apiKey, projectId, environmentId) ? [volume] : [],
+                canAccessEnvironment(access, projectId, environmentId) ? [volume] : [],
             );
         }),
 

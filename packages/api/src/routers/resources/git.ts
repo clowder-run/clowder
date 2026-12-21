@@ -494,8 +494,20 @@ export const resourceGitRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, organizationId, resource }, input }) => {
+        .handler(async ({ context: { access, db, organizationId, resource }, input }) => {
             assertComposeSnapshot(resource, input);
+
+            // Later commits deploy without a caller whose access to their references could be checked.
+            if (
+                input.autoDeploy &&
+                resource.type === "manifests" &&
+                !resource.gitSource?.app &&
+                !canReadEveryReference(access)
+            )
+                throw new ORPCError("FORBIDDEN", {
+                    message:
+                        "Auto-deploying manifests needs access to every resource they could reference.",
+                });
 
             if (!input.expectedSource)
                 throw new ORPCError("BAD_REQUEST", { message: "This resource has no Git source." });
@@ -576,7 +588,7 @@ export const resourceGitRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, organizationId, session, resource }, input }) => {
+        .handler(async ({ context: { access, db, organizationId, session, resource }, input }) => {
             assertComposeSnapshot(resource, input);
 
             if (!input.expectedSource)
@@ -591,6 +603,23 @@ export const resourceGitRouter = {
                 throw new ORPCError("CONFLICT", {
                     message: "The Git source changed. Reload the resource before pushing.",
                 });
+
+            if (!canReadEveryReference(access) && resource.type === "manifests") {
+                const [project] = await db
+                    .select({ clusterId: projects.clusterId })
+                    .from(projects)
+                    .where(eq(projects.id, input.projectId));
+
+                if (project)
+                    await assertWrittenReferencesAllowed(
+                        db,
+                        access,
+                        project.clusterId,
+                        referenceEnv({ type: "manifests", settings: null }, input.spec),
+                        referenceEnv(resource, resource.draftSpec ?? resource.spec),
+                        resource.id,
+                    );
+            }
 
             const repo = await getGitConnection(
                 db,
