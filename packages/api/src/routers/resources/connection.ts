@@ -15,7 +15,6 @@ import {
 import { namespaceOf } from "../../environment-kind";
 import { manifestServices } from "@clowder/kubernetes/services";
 import { audit } from "../../audit";
-import type { ApiKeyContext } from "../../context";
 import {
     clusterMiddleware,
     organizationProcedure,
@@ -23,7 +22,7 @@ import {
     resourceReadMiddleware,
     type ClusterTarget,
 } from "../..";
-import { scope } from "../../scopes";
+import { scope, type Access } from "../../scopes";
 import {
     composePublishedPorts,
     enablePostgresPort,
@@ -127,7 +126,7 @@ async function kubernetesConnection(
     target: KubernetesTarget,
     clusterId: string,
     resource: Resource,
-    apiKey?: ApiKeyContext | null,
+    access: Access,
 ) {
     if (databaseEngine(resource) !== "postgresql" || !resource.draftSpec) return null;
 
@@ -146,7 +145,7 @@ async function kubernetesConnection(
 
     if (!database || !host) return null;
 
-    const env = await manifestPostgresEnv(db, clusterId, resource, resource.draftSpec, apiKey);
+    const env = await manifestPostgresEnv(db, clusterId, resource, resource.draftSpec, access);
     const internal = postgresUrl(env, host, POSTGRES_PORT);
 
     if (!database.external)
@@ -316,9 +315,9 @@ export const resourceConnectionRouter = {
         )
         .use(clusterMiddleware)
         .use(resourceReadMiddleware)
-        .handler(async ({ context: { apiKey, db, resource, target }, input }) => {
+        .handler(async ({ context: { access, db, resource, target }, input }) => {
             if ("kubernetes" in target)
-                return kubernetesConnection(db, target, input.clusterId, resource, apiKey);
+                return kubernetesConnection(db, target, input.clusterId, resource, access);
 
             const { uc } = target;
 
@@ -342,7 +341,7 @@ export const resourceConnectionRouter = {
                 resource,
                 resource.draftSpec,
                 service.name,
-                apiKey,
+                access,
             );
 
             const url = (host: string, port: number) => postgresUrl(env, host, port);

@@ -35,7 +35,7 @@ export const resourceDiscardRouter = {
                 ),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
+        .handler(async ({ context: { access, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const [project] = await tx
                     .select({ clusterId: projects.clusterId })
@@ -67,7 +67,7 @@ export const resourceDiscardRouter = {
                     throw new ORPCError("NOT_FOUND", { message: "Resource not found." });
 
                 for (const row of rows)
-                    assertEnvironmentAccess(apiKey, row.projectId, row.environmentId);
+                    assertEnvironmentAccess(access, row.projectId, row.environmentId);
 
                 // A bucket or sandbox is never deployed from a draft, so its only staged change is a deletion.
                 const buckets = rows.filter(

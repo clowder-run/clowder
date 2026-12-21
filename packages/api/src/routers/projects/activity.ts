@@ -108,9 +108,9 @@ export const activityRouter = {
                 cursor: v.optional(cursor),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             await assertProjectVisible(db, organizationId, input.projectId);
-            assertWholeProjectAccess(apiKey, input.projectId);
+            assertWholeProjectAccess(access, input.projectId);
 
             const { kind, resourceId } = input;
 

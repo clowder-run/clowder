@@ -137,11 +137,19 @@
                             ({ id }) => id === shown,
                         )?.name;
 
-                        toastManager.add({
-                            type: "info",
-                            title: `${name ? `Environment ${name}` : "This environment"} no longer exists`,
-                        });
-                        void goto(hrefOf(projectId));
+                        // Production always exists; it's only missing for someone who can't see it.
+                        if (shown !== projectId)
+                            toastManager.add({
+                                type: "info",
+                                title: `${name ? `Environment ${name}` : "This environment"} no longer exists`,
+                            });
+
+                        const next =
+                            latest.find(
+                                ({ id }) => id === projectId,
+                            ) ?? latest[0];
+
+                        if (next) void goto(hrefOf(next.id));
                     }
                 },
                 streamToast.show,

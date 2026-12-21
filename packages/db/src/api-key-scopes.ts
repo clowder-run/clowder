@@ -24,6 +24,22 @@ export type ApiKeyPermissions = {
     [D in ScopeDomain]?: ScopeAction<D>[];
 };
 
+/**
+ * What a member's grants can hold: every API key scope, plus what only a signed-in user can do.
+ * Stored as JSON in `member_grants.permissions`, so never rename its keys either.
+ */
+export const memberScopeCatalog = {
+    ...apiKeyScopeCatalog,
+    resources: [...apiKeyScopeCatalog.resources, "exec"],
+} as const;
+
+export type MemberScopeAction<D extends ScopeDomain = ScopeDomain> =
+    (typeof memberScopeCatalog)[D][number];
+
+export type MemberPermissions = {
+    [D in ScopeDomain]?: readonly MemberScopeAction<D>[];
+};
+
 export type ApiKeyTargetScope = "all" | "selected";
 
 export const scopeDomains =

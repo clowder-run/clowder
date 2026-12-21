@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
-import { getOrganizationMembership } from "@clowder/db/organizations";
+import { loadMemberGrants, type Grant } from "@clowder/db/member-grants";
 import { getSandboxWork, SANDBOX_PREFIX } from "@clowder/db/sandboxes";
 import { kubernetesCredentials } from "@clowder/db/clusters";
 import { clusters, kubernetesClusters, projects, resources } from "@clowder/db/schema/index";
@@ -25,6 +25,7 @@ import {
     resourceMiddleware,
     uncloudOnly,
 } from "..";
+import { accessFor, assertEnvironmentAccess, unscoped, type ScopeMeta } from "../scopes";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { cancellableStream } from "../stream";
 
@@ -37,7 +38,48 @@ type Shell = {
     close: () => void;
 };
 
+type TerminalResource = Pick<typeof resources.$inferSelect, "type" | "projectId" | "environmentId">;
+
+type TerminalOwner = { userId: string; organizationId: string; resourceId: string };
+
+/** Rejects unless `grants` allow running commands in the resource, or in the sandbox it is. */
+function assertTerminalAccess(
+    grants: readonly Grant[],
+    { type, projectId, environmentId }: TerminalResource,
+) {
+    const exec: ScopeMeta = {
+        domain: type === "sandbox" ? "sandboxes" : "resources",
+        action: "exec",
+    };
+
+    assertEnvironmentAccess(accessFor(grants, exec), projectId, environmentId);
+}
+
+/** `assertTerminalAccess` as things are now: grants change, and a move takes the resource elsewhere. */
+async function assertLiveTerminalAccess(
+    db: Database,
+    { userId, organizationId, resourceId }: TerminalOwner,
+) {
+    const [grants, [resource]] = await Promise.all([
+        loadMemberGrants(db, userId, organizationId),
+        db
+            .select({
+                type: resources.type,
+                projectId: resources.projectId,
+                environmentId: resources.environmentId,
+            })
+            .from(resources)
+            .where(eq(resources.id, resourceId)),
+    ]);
+
+    if (!resource) throw new ORPCError("NOT_FOUND", { message: "This resource was deleted." });
+
+    assertTerminalAccess(grants ?? [], resource);
+}
+
 const TERMINAL_IDLE_TIMEOUT_MS = 30 * 60_000;
+
+const ACCESS_RECHECK_MS = 60_000;
 
 const MAX_USER_TERMINAL_SESSIONS = 10;
 
@@ -48,6 +90,7 @@ const sessions = new Map<
     Shell & {
         userId: string;
         organizationId: string;
+        resourceId: string;
         touch: () => void;
         writeQueue: Promise<void>;
     }
@@ -284,9 +327,9 @@ async function sandboxShell(db: Database, resourceId: string, cols: number, rows
 }
 
 async function* shellEvents(
+    db: Database,
     shell: Shell,
-    userId: string,
-    organizationId: string,
+    { userId, organizationId, resourceId }: TerminalOwner,
     signal: AbortSignal,
     onAbort: () => void,
     releaseSlot: () => void,
@@ -307,10 +350,20 @@ async function* shellEvents(
         ...shell,
         userId,
         organizationId,
+        resourceId,
         touch,
         writeQueue: Promise.resolve(),
     });
     touch();
+
+    // Output keeps coming without the user typing, which is what `send` checks.
+    const recheck = setInterval(() => {
+        void assertLiveTerminalAccess(db, { userId, organizationId, resourceId }).catch(() =>
+            shell.close(),
+        );
+    }, ACCESS_RECHECK_MS);
+
+    recheck.unref();
 
     try {
         yield { type: "open", id: sessionId };
@@ -327,6 +380,7 @@ async function* shellEvents(
         if (!signal.aborted) throw error;
     } finally {
         if (idleTimer) clearTimeout(idleTimer);
+        clearInterval(recheck);
         signal.removeEventListener("abort", onAbort);
         sessions.delete(sessionId);
         shell.close();
@@ -337,6 +391,8 @@ async function* shellEvents(
 export const terminalRouter = {
     /** Opens a shell, yielding its session ID first, then its output until it exits. */
     open: organizationProcedure
+        // Which permission it takes depends on the resource; see `assertTerminalAccess`.
+        .meta(unscoped())
         .meta(audit("resource.open_terminal", "resource", ["service"]))
         .use(requireAuth)
         .input(
@@ -350,7 +406,11 @@ export const terminalRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, organizationId, resource, session }, input, signal }) => {
+        .handler(async ({ context, input, signal }) => {
+            const { access, db, organizationId, resource, session } = context;
+
+            assertTerminalAccess(access.grants, resource);
+
             const releaseSlot = reserveUserSession(session.user.id);
 
             if (!releaseSlot)
@@ -383,9 +443,9 @@ export const terminalRouter = {
                 else streamSignal.addEventListener("abort", onAbort, { once: true });
 
                 return shellEvents(
+                    db,
                     shell,
-                    session.user.id,
-                    organizationId,
+                    { userId: session.user.id, organizationId, resourceId: resource.id },
                     streamSignal,
                     onAbort,
                     releaseSlot,
@@ -411,17 +471,11 @@ export const terminalRouter = {
 
             // Serialize per-shell writes so async membership checks never reorder keystrokes.
             const run = shell.writeQueue.then(async () => {
-                const membership = await getOrganizationMembership(
-                    db,
-                    session.user.id,
-                    shell.organizationId,
-                );
-
-                if (!membership) {
+                try {
+                    await assertLiveTerminalAccess(db, shell);
+                } catch (error) {
                     shell.close();
-                    throw new ORPCError("FORBIDDEN", {
-                        message: "Select an organization you belong to.",
-                    });
+                    throw error;
                 }
 
                 if (sessions.get(input.id) !== shell)

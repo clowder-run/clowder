@@ -14,7 +14,13 @@ import {
     manifestPostgresEnv,
     postgresEnv,
 } from "../../packages/api/src/routers/resources/postgres";
+import type { Access } from "../../packages/api/src/scopes";
 import { insertUserWithOrganization } from "../users";
+
+const everything: Access = {
+    grants: [{ permissions: null, targets: { scope: "all" } }],
+    targets: { scope: "all" },
+};
 
 const draft = "# Database\nservices:\n  db:\n    image: postgres:18\n";
 
@@ -249,7 +255,7 @@ describe("external connection API", () => {
             .from(resources)
             .where(eq(resources.id, input.resourceId));
 
-        expect(await postgresEnv(db, clusterId, database!, draft, "db")).toMatchObject({
+        expect(await postgresEnv(db, clusterId, database!, draft, "db", everything)).toMatchObject({
             POSTGRES_PASSWORD: expect.stringContaining("{{"),
         });
     });
@@ -370,7 +376,9 @@ spec:
             })
             .returning();
 
-        expect(await manifestPostgresEnv(db, clusterId, database!, draftSpec)).toMatchObject({
+        expect(
+            await manifestPostgresEnv(db, clusterId, database!, draftSpec, everything),
+        ).toMatchObject({
             POSTGRES_PASSWORD: "s3cret",
         });
 
@@ -381,6 +389,7 @@ spec:
                 clusterId,
                 database!,
                 statefulSet(`{{ ${randomUUID()}.PASSWORD }}`),
+                everything,
             ),
         ).rejects.toMatchObject({
             code: "PRECONDITION_FAILED",

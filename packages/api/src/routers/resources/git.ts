@@ -7,7 +7,7 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { clusterUc, organizationProcedure, requireAuth, resourceMiddleware } from "../..";
-import { assertWrittenReferencesAllowed, scope } from "../../scopes";
+import { assertWrittenReferencesAllowed, canReadEveryReference, scope } from "../../scopes";
 import { referenceEnv } from "@clowder/workflows/references";
 import { unwrap } from "@clowder/uncloud";
 import { appCompose } from "@clowder/uncloud/build-spec";
@@ -348,7 +348,7 @@ export const resourceGitRouter = {
         .meta(audit("resource.set_git_source", "resource", ["branch", "path"]))
         .input(v.object({ ...resourceEditInput, ...gitSourceInput.entries }))
         .use(resourceMiddleware)
-        .handler(async ({ context: { apiKey, db, organizationId, resource }, input }) => {
+        .handler(async ({ context: { access, db, organizationId, resource }, input }) => {
             assertComposeSnapshot(resource, input);
 
             const source = await loadGitSource(
@@ -359,7 +359,7 @@ export const resourceGitRouter = {
                 input.projectId,
             );
 
-            if (apiKey && resource.type === "manifests") {
+            if (!canReadEveryReference(access) && resource.type === "manifests") {
                 const [project] = await db
                     .select({ clusterId: projects.clusterId })
                     .from(projects)
@@ -368,7 +368,7 @@ export const resourceGitRouter = {
                 if (project)
                     await assertWrittenReferencesAllowed(
                         db,
-                        apiKey,
+                        access,
                         project.clusterId,
                         referenceEnv({ type: "manifests", settings: null }, source.draftSpec),
                         referenceEnv(resource, resource.draftSpec ?? resource.spec),
@@ -393,7 +393,7 @@ export const resourceGitRouter = {
         .meta(audit("resource.pull_git", "resource"))
         .input(v.object(resourceEditInput))
         .use(resourceMiddleware)
-        .handler(async ({ context: { apiKey, db, organizationId, resource }, input }) => {
+        .handler(async ({ context: { access, db, organizationId, resource }, input }) => {
             assertComposeSnapshot(resource, input);
 
             if (!input.expectedSource)
@@ -418,7 +418,7 @@ export const resourceGitRouter = {
 
             if (!app) validateSpec(file.content, resource.type === "manifests");
 
-            if (apiKey && !app && resource.type === "manifests") {
+            if (!canReadEveryReference(access) && !app && resource.type === "manifests") {
                 const [project] = await db
                     .select({ clusterId: projects.clusterId })
                     .from(projects)
@@ -427,7 +427,7 @@ export const resourceGitRouter = {
                 if (project)
                     await assertWrittenReferencesAllowed(
                         db,
-                        apiKey,
+                        access,
                         project.clusterId,
                         referenceEnv({ type: "manifests", settings: null }, file.content),
                         referenceEnv(resource, resource.draftSpec ?? resource.spec),
@@ -494,8 +494,20 @@ export const resourceGitRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, organizationId, resource }, input }) => {
+        .handler(async ({ context: { access, db, organizationId, resource }, input }) => {
             assertComposeSnapshot(resource, input);
+
+            // Later commits deploy without a caller whose access to their references could be checked.
+            if (
+                input.autoDeploy &&
+                resource.type === "manifests" &&
+                !resource.gitSource?.app &&
+                !canReadEveryReference(access)
+            )
+                throw new ORPCError("FORBIDDEN", {
+                    message:
+                        "Auto-deploying manifests needs access to every resource they could reference.",
+                });
 
             if (!input.expectedSource)
                 throw new ORPCError("BAD_REQUEST", { message: "This resource has no Git source." });
@@ -576,7 +588,7 @@ export const resourceGitRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, organizationId, session, resource }, input }) => {
+        .handler(async ({ context: { access, db, organizationId, session, resource }, input }) => {
             assertComposeSnapshot(resource, input);
 
             if (!input.expectedSource)
@@ -591,6 +603,23 @@ export const resourceGitRouter = {
                 throw new ORPCError("CONFLICT", {
                     message: "The Git source changed. Reload the resource before pushing.",
                 });
+
+            if (!canReadEveryReference(access) && resource.type === "manifests") {
+                const [project] = await db
+                    .select({ clusterId: projects.clusterId })
+                    .from(projects)
+                    .where(eq(projects.id, input.projectId));
+
+                if (project)
+                    await assertWrittenReferencesAllowed(
+                        db,
+                        access,
+                        project.clusterId,
+                        referenceEnv({ type: "manifests", settings: null }, input.spec),
+                        referenceEnv(resource, resource.draftSpec ?? resource.spec),
+                        resource.id,
+                    );
+            }
 
             const repo = await getGitConnection(
                 db,

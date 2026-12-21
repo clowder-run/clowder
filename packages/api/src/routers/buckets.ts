@@ -20,10 +20,9 @@ import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 
 import { audit } from "../audit";
-import type { ApiKeyContext } from "../context";
 import { organizationProcedure } from "..";
 import { environmentIdInput, projectEnvironment } from "../environments";
-import { assertEnvironmentAccess, scope } from "../scopes";
+import { assertEnvironmentAccess, scope, type Access } from "../scopes";
 
 const id = v.pipe(v.string(), v.uuid());
 
@@ -36,7 +35,7 @@ async function getBucket(
     organizationId: string,
     projectId: string,
     resourceId: string,
-    apiKey?: ApiKeyContext | null,
+    access: Access,
 ) {
     const [row] = await db
         .select({
@@ -62,7 +61,7 @@ async function getBucket(
 
     if (!row) throw new ORPCError("NOT_FOUND", { message: "Bucket not found." });
 
-    assertEnvironmentAccess(apiKey, row.resource.projectId, row.resource.environmentId);
+    assertEnvironmentAccess(access, row.resource.projectId, row.resource.environmentId);
 
     return row;
 }
@@ -126,7 +125,7 @@ export const bucketsRouter = {
                 description: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(500))),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const [project] = await db
                 .select({ id: projects.id })
                 .from(projects)
@@ -145,7 +144,7 @@ export const bucketsRouter = {
             const resourceId = randomUUID();
             const requestedAt = new Date();
             const environmentId = await projectEnvironment(db, project.id, input.environmentId);
-            assertEnvironmentAccess(apiKey, project.id, environmentId);
+            assertEnvironmentAccess(access, project.id, environmentId);
 
             await db.transaction(async (tx) => {
                 // Lock the connection row so scope updates cannot race with bucket creation.
@@ -227,13 +226,13 @@ export const bucketsRouter = {
     get: organizationProcedure
         .meta(scope("buckets", "read"))
         .input(v.object(resourceInput))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const { bucket, connection } = await getBucket(
                 db,
                 organizationId,
                 input.projectId,
                 input.resourceId,
-                apiKey,
+                access,
             );
 
             return {
@@ -262,13 +261,13 @@ export const bucketsRouter = {
         .meta(scope("buckets", "credentials"))
         .meta(audit("bucket.reveal_credentials", "bucket"))
         .input(v.object(resourceInput))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const row = await getBucket(
                 db,
                 organizationId,
                 input.projectId,
                 input.resourceId,
-                apiKey,
+                access,
             );
 
             return readyTarget(row).credentials;
@@ -283,13 +282,13 @@ export const bucketsRouter = {
                 quota: v.nullable(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const { bucket, connection } = await getBucket(
                 db,
                 organizationId,
                 input.projectId,
                 input.resourceId,
-                apiKey,
+                access,
             );
 
             if (bucket.status !== "ready")
@@ -310,10 +309,10 @@ export const bucketsRouter = {
         .meta(scope("buckets", "write"))
         .meta(audit("bucket.retry", "bucket"))
         .input(v.object(resourceInput))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
+        .handler(async ({ context: { access, db, organizationId }, input }) =>
             request(
                 db,
-                await getBucket(db, organizationId, input.projectId, input.resourceId, apiKey),
+                await getBucket(db, organizationId, input.projectId, input.resourceId, access),
                 "provisioning",
                 ["failed"],
             ),
@@ -322,13 +321,13 @@ export const bucketsRouter = {
         .meta(scope("buckets", "write"))
         .meta(audit("bucket.delete", "bucket"))
         .input(v.object(resourceInput))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const row = await getBucket(
                 db,
                 organizationId,
                 input.projectId,
                 input.resourceId,
-                apiKey,
+                access,
             );
 
             // Refuse to delete a bucket while another resource on the cluster still references it.
@@ -373,13 +372,13 @@ export const bucketsRouter = {
                 cursor: v.optional(v.pipe(v.string(), v.maxLength(8192))),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const row = await getBucket(
                 db,
                 organizationId,
                 input.projectId,
                 input.resourceId,
-                apiKey,
+                access,
             );
 
             return listS3Objects(
@@ -394,13 +393,13 @@ export const bucketsRouter = {
     downloadUrl: organizationProcedure
         .meta(scope("buckets", "read"))
         .input(v.object({ ...resourceInput, key: v.pipe(objectKey, v.minLength(1)) }))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const row = await getBucket(
                 db,
                 organizationId,
                 input.projectId,
                 input.resourceId,
-                apiKey,
+                access,
             );
 
             return {

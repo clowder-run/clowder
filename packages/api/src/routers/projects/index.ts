@@ -22,6 +22,7 @@ import { activityRouter } from "./activity";
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import {
+    allowedEnvironmentColumns,
     allowedProjectsCondition,
     assertWholeProjectAccess,
     canAccessEnvironment,
@@ -118,7 +119,7 @@ const bucketDeploymentStatus: Record<S3BucketStatus, DeploymentStatus> = {
 export const projectsRouter = {
     listProjects: organizationProcedure
         .meta(scope("projects", "read"))
-        .handler(({ context: { apiKey, db, organizationId } }) =>
+        .handler(({ context: { access, db, organizationId } }) =>
             db
                 .select({
                     id: projects.id,
@@ -132,12 +133,22 @@ export const projectsRouter = {
                 })
                 .from(projects)
                 .innerJoin(clusters, eq(projects.clusterId, clusters.id))
-                .leftJoin(resources, eq(resources.projectId, projects.id))
+                .leftJoin(
+                    resources,
+                    and(
+                        eq(resources.projectId, projects.id),
+                        allowedEnvironmentColumns(
+                            access,
+                            resources.projectId,
+                            resources.environmentId,
+                        ),
+                    ),
+                )
                 .where(
                     and(
                         eq(clusters.organizationId, organizationId),
                         sql`${projects.isInternal} is not true`,
-                        allowedProjectsCondition(apiKey, projects.id),
+                        allowedProjectsCondition(access, projects.id),
                     ),
                 )
                 .groupBy(
@@ -207,6 +218,7 @@ export const projectsRouter = {
     ...activityRouter,
 
     setFavorite: organizationProcedure
+        .meta(scope("projects", "read"))
         .input(v.object({ projectId: v.pipe(v.string(), v.uuid()), favorite: v.boolean() }))
         .handler(async ({ context: { db, organizationId, session }, input }) => {
             if (!session?.user)
@@ -249,7 +261,7 @@ export const projectsRouter = {
 
     listProjectOverviews: organizationProcedure
         .meta(scope("projects", "read"))
-        .handler(async ({ context: { apiKey, db, organizationId, session } }) => {
+        .handler(async ({ context: { access, apiKey, db, organizationId, session } }) => {
             const rows = await db
                 .select({
                     id: projects.id,
@@ -266,7 +278,7 @@ export const projectsRouter = {
                     and(
                         eq(clusters.organizationId, organizationId),
                         sql`${projects.isInternal} is not true`,
-                        allowedProjectsCondition(apiKey, projects.id),
+                        allowedProjectsCondition(access, projects.id),
                     ),
                 )
                 .orderBy(asc(projects.createdAt));
@@ -333,7 +345,7 @@ export const projectsRouter = {
                 .orderBy(asc(resources.createdAt));
 
             const visibleResources = resourceRows.filter((row) =>
-                canAccessEnvironment(apiKey, row.projectId, row.environmentId),
+                canAccessEnvironment(access, row.projectId, row.environmentId),
             );
 
             const resourcesByProject = Map.groupBy(visibleResources, (row) => row.projectId);
@@ -479,8 +491,8 @@ export const projectsRouter = {
                 description: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(500))),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
-            assertWholeProjectAccess(apiKey, input.projectId);
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
+            assertWholeProjectAccess(access, input.projectId);
 
             const [project] = await db
                 .update(projects)
@@ -530,8 +542,8 @@ export const projectsRouter = {
                 ),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
-            assertWholeProjectAccess(apiKey, input.projectId);
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
+            assertWholeProjectAccess(access, input.projectId);
 
             const [owned] = await db
                 .select({ id: projects.id })
@@ -610,8 +622,8 @@ export const projectsRouter = {
                 deleteVolumes: v.optional(v.boolean()),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
-            assertWholeProjectAccess(apiKey, input.projectId);
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
+            assertWholeProjectAccess(access, input.projectId);
 
             return db.transaction(async (tx) => {
                 const [project] = await tx

@@ -1,6 +1,8 @@
-import { clusters, member, projects, resourceGroups, resources } from "@clowder/db/schema/index";
+import { accessFor, canAccessEnvironment } from "@clowder/api/scopes";
+import { loadMemberGrants } from "@clowder/db/member-grants";
+import { clusters, projects, resourceGroups, resources } from "@clowder/db/schema/index";
 import { error, type RequestHandler } from "@sveltejs/kit";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import * as v from "valibot";
 
 import { getDb } from "../../../services";
@@ -16,43 +18,47 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 
     const db = getDb();
 
-    const [row] = await db
-        .select({ icon: resources.icon })
+    const [resource] = await db
+        .select({
+            icon: resources.icon,
+            projectId: resources.projectId,
+            environmentId: resources.environmentId,
+            organizationId: clusters.organizationId,
+        })
         .from(resources)
         .innerJoin(projects, eq(resources.projectId, projects.id))
         .innerJoin(clusters, eq(projects.clusterId, clusters.id))
-        .innerJoin(
-            member,
-            and(
-                eq(member.organizationId, clusters.organizationId),
-                eq(member.userId, locals.session.user.id),
-            ),
-        )
         .where(eq(resources.id, params.resourceId))
         .limit(1);
 
-    let icon = row?.icon ?? null;
+    const [group] = resource
+        ? []
+        : await db
+              .select({
+                  icon: resourceGroups.icon,
+                  projectId: resourceGroups.projectId,
+                  environmentId: resourceGroups.environmentId,
+                  organizationId: clusters.organizationId,
+              })
+              .from(resourceGroups)
+              .innerJoin(projects, eq(resourceGroups.projectId, projects.id))
+              .innerJoin(clusters, eq(projects.clusterId, clusters.id))
+              .where(eq(resourceGroups.id, params.resourceId))
+              .limit(1);
 
-    if (!row) {
-        const [group] = await db
-            .select({ icon: resourceGroups.icon })
-            .from(resourceGroups)
-            .innerJoin(projects, eq(resourceGroups.projectId, projects.id))
-            .innerJoin(clusters, eq(projects.clusterId, clusters.id))
-            .innerJoin(
-                member,
-                and(
-                    eq(member.organizationId, clusters.organizationId),
-                    eq(member.userId, locals.session.user.id),
-                ),
-            )
-            .where(eq(resourceGroups.id, params.resourceId))
-            .limit(1);
+    const row = resource ?? group;
 
-        icon = group?.icon ?? null;
-    }
+    if (!row) error(404);
 
-    const match = icon ? DATA_URL.exec(icon) : null;
+    // The permission listProjectOverviews takes, which links these icons.
+    const access = accessFor(
+        (await loadMemberGrants(db, locals.session.user.id, row.organizationId)) ?? [],
+        { domain: "projects", action: "read" },
+    );
+
+    if (!canAccessEnvironment(access, row.projectId, row.environmentId)) error(404);
+
+    const match = row.icon ? DATA_URL.exec(row.icon) : null;
 
     if (!match?.[1] || match[3] === undefined) error(404);
 

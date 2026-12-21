@@ -1,7 +1,7 @@
 import { ORPCError, os } from "@orpc/server";
 
 import { kubernetesCredentials } from "@clowder/db/clusters";
-import { getOrganizationMembership } from "@clowder/db/organizations";
+import { loadMemberGrants } from "@clowder/db/member-grants";
 import {
     clusters,
     kubernetesClusters,
@@ -17,8 +17,15 @@ import { and, eq } from "drizzle-orm";
 
 import { runAudited } from "./audit";
 import type { Context } from "./context";
+import { apiKeyGrants } from "./grants";
 import { editableResource } from "./routers/resources/access";
-import { assertEnvironmentAccess, enforceTargetInput, getScopeMeta, hasScope } from "./scopes";
+import {
+    accessFor,
+    assertEnvironmentAccess,
+    assertScope,
+    enforceTargetInput,
+    getScopeMeta,
+} from "./scopes";
 
 export const o = os.$context<Context>();
 
@@ -39,18 +46,25 @@ export const requireAuth = o.middleware(async ({ context, next }) => {
 });
 
 /**
- * Resolves the caller's organization. Middlewares are built from this: oRPC runs a builder's own
- * middlewares again inside each one, so building them from `organizationProcedure` would record
- * every call twice.
+ * Resolves the caller's organization and what they may do in it. Middlewares are built from this:
+ * oRPC runs a builder's own middlewares again inside each one, so building them from
+ * `organizationProcedure` would record every call twice.
  */
-export const organizationBase = publicProcedure.use(async ({ context, next }) => {
+export const organizationBase = publicProcedure.use(async ({ context, next, procedure }) => {
     const { session } = context;
+    const meta = context.skipScopeCheck ? null : getScopeMeta(procedure);
 
     if (context.apiKeyExpired) {
         throw new ORPCError("UNAUTHORIZED", { message: "This API key has expired." });
     }
 
-    if (context.apiKey) return next({ context: { organizationId: context.apiKey.organizationId } });
+    if (context.apiKey)
+        return next({
+            context: {
+                organizationId: context.apiKey.organizationId,
+                access: accessFor(apiKeyGrants(context.apiKey), meta),
+            },
+        });
 
     if (!session?.user) {
         throw new ORPCError("UNAUTHORIZED");
@@ -58,40 +72,36 @@ export const organizationBase = publicProcedure.use(async ({ context, next }) =>
 
     const organizationId = session.session.activeOrganizationId;
 
-    const membership = organizationId
-        ? await getOrganizationMembership(context.db, session.user.id, organizationId)
+    const grants = organizationId
+        ? await loadMemberGrants(context.db, session.user.id, organizationId)
         : null;
 
-    if (!organizationId || !membership) {
+    if (!organizationId || !grants) {
         throw new ORPCError("FORBIDDEN", { message: "Select an organization you belong to." });
     }
 
-    return next({ context: { organizationId } });
+    return next({ context: { organizationId, access: accessFor(grants, meta) } });
 });
 
 /**
  * Calls to a procedure tagged with `audit` (./audit.ts) are recorded in the audit log,
- * and API key calls are checked against the procedure's `scope` and project/environment targets.
+ * and every call is checked against the procedure's `scope` and project/environment targets.
  */
 export const organizationProcedure = organizationBase
     .use(({ context, next, procedure }, input) =>
         runAudited(context, context.organizationId, procedure, input, () => next()),
     )
     .use(({ context, next, procedure }, input) => {
-        if (!context.apiKey || context.skipScopeCheck) return next();
+        if (context.skipScopeCheck) return next();
 
         const meta = getScopeMeta(procedure);
 
-        if (meta && !hasScope(context.apiKey, meta)) {
-            throw new ORPCError("FORBIDDEN", {
-                message:
-                    meta.orgWideOnly && context.apiKey.targets?.scope === "selected"
-                        ? "This API key is restricted to selected projects and cannot perform organization-wide actions."
-                        : `This API key lacks the ${meta.domain}:${meta.action} scope.`,
-            });
-        }
+        if (meta === undefined)
+            throw new ORPCError("FORBIDDEN", { message: "No permission covers this action." });
 
-        enforceTargetInput(context.apiKey, procedure, input);
+        if (meta) assertScope(context.access.grants, meta);
+
+        enforceTargetInput(context.access, procedure, input);
 
         return next();
     });
@@ -273,7 +283,7 @@ function resourceAccess(allowManagedRead: boolean) {
             }
 
             if (!context.skipScopeCheck)
-                assertEnvironmentAccess(context.apiKey, resource.projectId, resource.environmentId);
+                assertEnvironmentAccess(context.access, resource.projectId, resource.environmentId);
 
             return next({ context: { resource } });
         },

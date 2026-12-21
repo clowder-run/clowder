@@ -29,12 +29,7 @@ import { createAuth } from "../../packages/auth/src";
 import { dropTestDatabase } from "../database";
 
 // Session-only or public endpoints that API keys can never call (so they don't carry a scope).
-const unscopedAppProcedures = new Set([
-    "healthCheck",
-    "projects.setFavorite",
-    "terminal.open",
-    "terminal.send",
-]);
+const unscopedAppProcedures = new Set(["healthCheck", "terminal.open", "terminal.send"]);
 
 const sessionOnlyPrefixes = new Set(["admin", "apiKeys", "audit", "oidc"]);
 

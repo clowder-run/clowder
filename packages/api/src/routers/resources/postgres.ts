@@ -39,7 +39,6 @@ import * as v from "valibot";
 import YAML, { isSeq } from "yaml";
 
 import { audit } from "../../audit";
-import type { ApiKeyContext } from "../../context";
 import {
     capabilityMissing,
     clusterMiddleware,
@@ -49,7 +48,7 @@ import {
     uncloudOnly,
     type ClusterTarget,
 } from "../..";
-import { assertReferenceTargetsAccessible, scope } from "../../scopes";
+import { assertReferenceTargetsAccessible, scope, type Access } from "../../scopes";
 import { postgresService } from "@clowder/uncloud/compose-ports";
 import { databaseEngine } from "../../databases";
 import { composeServices } from "../../project-graph";
@@ -139,7 +138,7 @@ export async function postgresEnv(
     resource: Resource,
     compose: string,
     service: string,
-    apiKey?: ApiKeyContext | null,
+    access: Access,
 ): Promise<Record<string, string | undefined>> {
     const { variables, environment } = await postgresVariables(
         db,
@@ -147,7 +146,7 @@ export async function postgresEnv(
         resource,
         compose,
         service,
-        apiKey,
+        access,
     );
 
     // Compose `environment` wins over Variables in the container, e.g. `POSTGRES_PASSWORD: ${DB_PASSWORD}`.
@@ -164,7 +163,7 @@ export async function postgresCredentials(
     resource: Resource,
     compose: string,
     service: string,
-    apiKey?: ApiKeyContext | null,
+    access: Access,
 ): Promise<Record<string, string | undefined>> {
     const { variables, environment, error, unresolved } = await postgresVariables(
         db,
@@ -172,7 +171,7 @@ export async function postgresCredentials(
         resource,
         compose,
         service,
-        apiKey,
+        access,
     );
 
     if (error === undefined) return { ...variables, ...environment };
@@ -206,7 +205,7 @@ async function postgresVariables(
     resource: Resource,
     compose: string,
     service: string,
-    apiKey?: ApiKeyContext | null,
+    access: Access,
 ): Promise<{
     variables: Record<string, string | undefined>;
     environment: Record<string, string>;
@@ -251,7 +250,7 @@ async function postgresVariables(
     try {
         const ids = referencedResourceIds(envText);
         const targets = ids.length > 0 ? await referenceTargets(db, clusterId, ids) : [];
-        assertReferenceTargetsAccessible(apiKey, targets, resource.id);
+        assertReferenceTargetsAccessible(access, targets, resource.id);
 
         return interpolate(resolveReferences(envText, targets, undefined, resource.id));
     } catch (error) {
@@ -351,7 +350,7 @@ function uncloudPostgresExec(
     db: Database,
     uc: UcClient,
     clusterId: string,
-    apiKey?: ApiKeyContext | null,
+    access: Access,
 ): PostgresExec {
     return async (resource, script, stdin) => {
         let service;
@@ -372,7 +371,7 @@ function uncloudPostgresExec(
             resource,
             resource.spec ?? "",
             service.name,
-            apiKey,
+            access,
         );
 
         const { containers } = await unwrap(
@@ -403,7 +402,7 @@ function kubernetesPostgresExec(
     db: Database,
     client: KubernetesClient,
     clusterId: string,
-    apiKey?: ApiKeyContext | null,
+    access: Access,
 ): PostgresExec {
     return async (resource, script, stdin) => {
         const spec = resource.spec ?? "";
@@ -419,7 +418,7 @@ function kubernetesPostgresExec(
 
         if (!database) throw notDeployed();
 
-        const env = await manifestPostgresEnv(db, clusterId, resource, spec, apiKey);
+        const env = await manifestPostgresEnv(db, clusterId, resource, spec, access);
         const namespace = await namespaceOf(db, resource.environmentId);
 
         try {
@@ -448,17 +447,12 @@ function kubernetesPostgresExec(
 }
 
 /** How PostgreSQL commands reach the cluster's containers; Kubernetes needs the `exec` capability. */
-function postgresExec(
-    db: Database,
-    target: ClusterTarget,
-    clusterId: string,
-    apiKey?: ApiKeyContext | null,
-) {
-    if ("uc" in target) return uncloudPostgresExec(db, target.uc, clusterId, apiKey);
+function postgresExec(db: Database, target: ClusterTarget, clusterId: string, access: Access) {
+    if ("uc" in target) return uncloudPostgresExec(db, target.uc, clusterId, access);
 
     capabilityMissing(target.capabilities, "exec");
 
-    return kubernetesPostgresExec(db, target.kubernetes, clusterId, apiKey);
+    return kubernetesPostgresExec(db, target.kubernetes, clusterId, access);
 }
 
 /**
@@ -470,7 +464,7 @@ export async function manifestPostgresEnv(
     clusterId: string,
     resource: Resource,
     spec: string,
-    apiKey?: ApiKeyContext | null,
+    access: Access,
 ): Promise<Record<string, string | undefined>> {
     const envText = referenceEnv(resource, spec);
 
@@ -480,7 +474,7 @@ export async function manifestPostgresEnv(
         ...referencedResourceIds(envText),
     ]);
 
-    assertReferenceTargetsAccessible(apiKey, targets, resource.id);
+    assertReferenceTargetsAccessible(access, targets, resource.id);
 
     const found = targets.find((target) => target.id === resource.id);
 
@@ -594,8 +588,8 @@ export const resourcePostgresRouter = {
         .input(v.object({ ...postgresInput.entries, query: v.pipe(v.string(), v.minLength(1)) }))
         .use(resourceMiddleware)
         .use(clusterMiddleware)
-        .handler(({ context: { apiKey, db, resource, target }, input }) =>
-            queryPostgres(postgresExec(db, target, input.clusterId, apiKey), resource, input.query),
+        .handler(({ context: { access, db, resource, target }, input }) =>
+            queryPostgres(postgresExec(db, target, input.clusterId, access), resource, input.query),
         ),
 
     /**
@@ -608,9 +602,9 @@ export const resourcePostgresRouter = {
         .input(postgresInput)
         .use(resourceMiddleware)
         .use(uncloudMiddleware)
-        .handler(async ({ context: { apiKey, db, resource, uc }, input }) => {
+        .handler(async ({ context: { access, db, resource, uc }, input }) => {
             await execPostgres(
-                uncloudPostgresExec(db, uc, input.clusterId, apiKey),
+                uncloudPostgresExec(db, uc, input.clusterId, access),
                 resource,
                 renameRole,
                 "",
@@ -624,7 +618,7 @@ export const resourcePostgresRouter = {
         .input(postgresInput)
         .use(resourceMiddleware)
         .use(uncloudMiddleware)
-        .handler(({ context: { apiKey, db, uc }, input }) =>
+        .handler(({ context: { access, db, uc }, input }) =>
             db.transaction(async (tx) => {
                 const [resource] = await tx
                     .select()
@@ -649,7 +643,7 @@ export const resourcePostgresRouter = {
                         resource,
                         resource.draftSpec,
                         service.name,
-                        apiKey,
+                        access,
                     );
 
                     // Rotating the Variable would leave the container on the password Compose sets.
@@ -703,7 +697,7 @@ export const resourcePostgresRouter = {
 
                 // Runs before the new Variable commits, so a refused change keeps the old one.
                 await queryPostgres(
-                    uncloudPostgresExec(db, uc, input.clusterId, apiKey),
+                    uncloudPostgresExec(db, uc, input.clusterId, access),
                     resource,
                     // Untracked, so pg_stat_statements (shown under Stats) never records the password.
                     `SET pg_stat_statements.track_utility = off; ALTER ROLE CURRENT_USER PASSWORD '${password}'`,
@@ -718,8 +712,8 @@ export const resourcePostgresRouter = {
         .input(postgresInput)
         .use(resourceMiddleware)
         .use(uncloudMiddleware)
-        .handler(async ({ context: { apiKey, db, resource, uc }, input }) => {
-            const exec = uncloudPostgresExec(db, uc, input.clusterId, apiKey);
+        .handler(async ({ context: { access, db, resource, uc }, input }) => {
+            const exec = uncloudPostgresExec(db, uc, input.clusterId, access);
 
             const preloaded = await queryPostgres(
                 exec,

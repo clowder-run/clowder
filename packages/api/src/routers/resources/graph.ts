@@ -39,10 +39,10 @@ export const resourceGraphRouter = {
                 environmentId: environmentIdInput,
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             await assertProjectVisible(db, organizationId, input.projectId);
             assertEnvironmentAccess(
-                apiKey,
+                access,
                 input.projectId,
                 input.environmentId ?? input.projectId,
             );
@@ -444,7 +444,7 @@ export const resourceGraphRouter = {
             }),
         )
         .use(resourceReadMiddleware)
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const [project] = await db
                 .select({ clusterId: projects.clusterId })
                 .from(projects)
@@ -462,7 +462,7 @@ export const resourceGraphRouter = {
             const targets = await referenceTargets(db, project.clusterId);
 
             return targets.flatMap((target) =>
-                target.id === input.resourceId || !canListReferenceTarget(apiKey, target)
+                target.id === input.resourceId || !canListReferenceTarget(access, target)
                     ? []
                     : [
                           {

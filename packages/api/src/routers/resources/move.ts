@@ -44,7 +44,7 @@ export const resourceMoveRouter = {
                 removeEmptySource: v.optional(v.boolean(), false),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             if (input.fromResourceId === input.toResourceId)
                 throw new ORPCError("BAD_REQUEST", { message: "The service is already there." });
 
@@ -56,7 +56,7 @@ export const resourceMoveRouter = {
 
             if (preview)
                 assertEnvironmentAccess(
-                    apiKey,
+                    access,
                     preview.resource.projectId,
                     preview.resource.environmentId,
                 );
@@ -109,7 +109,7 @@ export const resourceMoveRouter = {
 
                 for (const row of rows)
                     assertEnvironmentAccess(
-                        apiKey,
+                        access,
                         row.resource.projectId,
                         row.resource.environmentId,
                     );

@@ -353,6 +353,11 @@ describe("audit log (PostgreSQL)", () => {
             },
         };
 
+        // Joining grants everything a member could always do.
+        await expect(
+            call(appRouter.projects.listProjects, undefined, { context: strangerInOwnerOrg }),
+        ).resolves.toBeDefined();
+
         // A plain member may not delete keys; the attempt still shows.
         await expect(
             call(appRouter.apiKeys.delete, { keyId: key.id }, { context: strangerInOwnerOrg }),

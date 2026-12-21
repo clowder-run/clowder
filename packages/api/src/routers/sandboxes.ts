@@ -28,9 +28,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import * as v from "valibot";
 
 import { audit } from "../audit";
-import type { ApiKeyContext } from "../context";
 import { organizationProcedure, readyCluster, uncloudClient } from "..";
-import { assertEnvironmentAccess, scope } from "../scopes";
+import { assertEnvironmentAccess, scope, type Access } from "../scopes";
 import { parseImageReference } from "../image-reference";
 import { pinImageDigest } from "../registry";
 import { environmentIdInput, projectEnvironment } from "../environments";
@@ -217,7 +216,7 @@ async function getSandbox(
     organizationId: string,
     projectId: string,
     resourceId: string,
-    apiKey?: ApiKeyContext | null,
+    access: Access,
 ) {
     const [sandbox] = await db
         .select(sandboxColumns)
@@ -235,7 +234,7 @@ async function getSandbox(
 
     if (!sandbox) throw new ORPCError("NOT_FOUND", { message: "Sandbox not found." });
 
-    assertEnvironmentAccess(apiKey, sandbox.projectId, sandbox.environmentId);
+    assertEnvironmentAccess(access, sandbox.projectId, sandbox.environmentId);
 
     return sandbox;
 }
@@ -243,12 +242,7 @@ async function getSandbox(
 export type SandboxSummary = Awaited<ReturnType<typeof getSandbox>>;
 
 // The volume to reuse: one on the same cluster that stands on the canvas as a card, mounted by nothing.
-async function getFreeVolume(
-    db: Database,
-    clusterId: string,
-    volumeId: string,
-    apiKey: ApiKeyContext | null | undefined,
-) {
+async function getFreeVolume(db: Database, clusterId: string, volumeId: string, access: Access) {
     const [volume] = await db
         .select({
             id: volumes.id,
@@ -268,7 +262,7 @@ async function getFreeVolume(
         throw new ORPCError("CONFLICT", { message: "Another sandbox is using this volume." });
 
     // Mounting a volume hands over its data.
-    assertEnvironmentAccess(apiKey, volume.cardProjectId, volume.cardEnvironmentId);
+    assertEnvironmentAccess(access, volume.cardProjectId, volume.cardEnvironmentId);
 
     return { ...volume, card: volume.card, cardProjectId: volume.cardProjectId };
 }
@@ -334,9 +328,9 @@ async function request(
     from: SandboxStatus[],
     name: SandboxDeploymentName,
     deleteVolume = false,
-    apiKey?: ApiKeyContext | null,
+    access: Access,
 ) {
-    const sandbox = await getSandbox(db, organizationId, projectId, resourceId, apiKey);
+    const sandbox = await getSandbox(db, organizationId, projectId, resourceId, access);
 
     const deploymentId = await db.transaction(async (tx) => {
         const values: Partial<typeof sandboxes.$inferInsert> = {
@@ -391,7 +385,7 @@ const imagesRouter = {
             ];
         }),
     create: organizationProcedure
-        .meta(scope("sandboxes", "write"))
+        .meta(scope("sandboxes", "write", { orgWideOnly: true }))
         .meta(audit("sandbox_image.create", "sandbox_image"))
         .input(v.object({ provider: v.picklist(["uncloud"]), image: sandboxImageReference }))
         .handler(async ({ context: { db, organizationId }, input }) => {
@@ -408,7 +402,7 @@ const imagesRouter = {
         }),
     // Sandboxes keep a copy of their image, so removing one never touches them.
     remove: organizationProcedure
-        .meta(scope("sandboxes", "write"))
+        .meta(scope("sandboxes", "write", { orgWideOnly: true }))
         .meta(audit("sandbox_image.delete", "sandbox_image"))
         .input(v.object({ imageId: id }))
         .handler(async ({ context: { db, organizationId }, input }) => {
@@ -431,7 +425,7 @@ export const sandboxesRouter = {
     list: organizationProcedure
         .meta(scope("sandboxes", "read"))
         .input(v.object({ projectId: id, environmentId: environmentIdInput }))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             await assertProjectVisible(db, organizationId, input.projectId);
 
             const environmentId = await projectEnvironment(
@@ -440,7 +434,7 @@ export const sandboxesRouter = {
                 input.environmentId,
             );
 
-            assertEnvironmentAccess(apiKey, input.projectId, environmentId);
+            assertEnvironmentAccess(access, input.projectId, environmentId);
 
             return db
                 .select(sandboxColumns)
@@ -459,15 +453,15 @@ export const sandboxesRouter = {
     get: organizationProcedure
         .meta(scope("sandboxes", "read"))
         .input(v.object(resourceInput))
-        .handler(({ context: { apiKey, db, organizationId }, input }) =>
-            getSandbox(db, organizationId, input.projectId, input.resourceId, apiKey),
+        .handler(({ context: { access, db, organizationId }, input }) =>
+            getSandbox(db, organizationId, input.projectId, input.resourceId, access),
         ),
     // What its next deploy would run, for the panel's `?showcompose=true` tab.
     compose: organizationProcedure
         .meta(scope("sandboxes", "read"))
         .input(v.object(resourceInput))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
-            await getSandbox(db, organizationId, input.projectId, input.resourceId, apiKey);
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
+            await getSandbox(db, organizationId, input.projectId, input.resourceId, access);
 
             const work = await getSandboxWork(db, input.resourceId);
 
@@ -480,8 +474,8 @@ export const sandboxesRouter = {
         .meta(scope("sandboxes", "write"))
         .meta(audit("sandbox.reveal_password", "resource"))
         .input(v.object(resourceInput))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
-            await getSandbox(db, organizationId, input.projectId, input.resourceId, apiKey);
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
+            await getSandbox(db, organizationId, input.projectId, input.resourceId, access);
 
             const [row] = await db
                 .select({ password: sandboxes.password })
@@ -522,7 +516,7 @@ export const sandboxesRouter = {
                 ),
             ),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const [project] = await editableProject(db, organizationId, input.projectId);
 
             if (!project) throw new ORPCError("NOT_FOUND", { message: "Project not found." });
@@ -540,7 +534,7 @@ export const sandboxesRouter = {
             uncloudClient(cluster);
 
             const environmentId = await projectEnvironment(db, project.id, input.environmentId);
-            assertEnvironmentAccess(apiKey, project.id, environmentId);
+            assertEnvironmentAccess(access, project.id, environmentId);
 
             let chosenImage: string;
 
@@ -567,7 +561,7 @@ export const sandboxesRouter = {
             }
 
             const volume = input.volumeId
-                ? await getFreeVolume(db, clusterId, input.volumeId, apiKey)
+                ? await getFreeVolume(db, clusterId, input.volumeId, access)
                 : null;
 
             // Uncloud volumes live on one machine, so a reused one decides where the sandbox runs.
@@ -580,7 +574,7 @@ export const sandboxesRouter = {
 
             const check = () =>
                 assertSlugFree(db, organizationId, clusterId, sandboxName, volume?.id).then(() =>
-                    volume ? getFreeVolume(db, clusterId, volume.id, apiKey) : null,
+                    volume ? getFreeVolume(db, clusterId, volume.id, access) : null,
                 );
 
             await check();
@@ -714,13 +708,13 @@ export const sandboxesRouter = {
                 ),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const sandbox = await getSandbox(
                 db,
                 organizationId,
                 input.projectId,
                 input.resourceId,
-                apiKey,
+                access,
             );
 
             if (sandbox.status !== "running")
@@ -796,9 +790,9 @@ export const sandboxesRouter = {
         .meta(scope("sandboxes", "write"))
         .meta(audit("sandbox.set_running", "resource", ["running"]))
         .input(v.object({ ...resourceInput, running: v.boolean() }))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             // Fast ownership check before taking a dedicated lock connection.
-            await getSandbox(db, organizationId, input.projectId, input.resourceId, apiKey);
+            await getSandbox(db, organizationId, input.projectId, input.resourceId, access);
 
             const lock = await db.$client.connect();
             let acquired = false;
@@ -827,6 +821,7 @@ export const sandboxesRouter = {
                     organizationId,
                     input.projectId,
                     input.resourceId,
+                    access,
                 );
 
                 const expected = input.running ? "stopped" : "running";
@@ -898,7 +893,7 @@ export const sandboxesRouter = {
         .meta(scope("sandboxes", "write"))
         .meta(audit("sandbox.destroy", "resource"))
         .input(v.object({ ...resourceInput, deleteVolume: v.optional(v.boolean()) }))
-        .handler(({ context: { apiKey, db, organizationId }, input }) =>
+        .handler(({ context: { access, db, organizationId }, input }) =>
             request(
                 db,
                 organizationId,
@@ -907,7 +902,7 @@ export const sandboxesRouter = {
                 ["provisioning", "running", "stopped", "failed"],
                 "DestroySandbox",
                 input.deleteVolume ?? false,
-                apiKey,
+                access,
             ),
         ),
     // Repeats whichever attempt failed last: provisioning deploys again, destroying removes again.
@@ -915,7 +910,7 @@ export const sandboxesRouter = {
         .meta(scope("sandboxes", "write"))
         .meta(audit("sandbox.retry", "resource"))
         .input(v.object(resourceInput))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const [latest] = await db
                 .select({ name: deployments.name })
                 .from(deployments)
@@ -931,7 +926,7 @@ export const sandboxesRouter = {
                 ["failed"],
                 latest?.name === "DestroySandbox" ? "DestroySandbox" : "ProvisionSandbox",
                 false,
-                apiKey,
+                access,
             );
         }),
 };

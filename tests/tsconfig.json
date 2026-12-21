@@ -8,6 +8,8 @@
     // tests/web is type-checked by svelte-check in apps/web.
     "include": [
         "*.ts",
+        // What SvelteKit's `locals` holds, for the routes tests call.
+        "../apps/web/src/app.d.ts",
         "api/**/*.ts",
         "cache/**/*.ts",
         "uncloud/**/*.ts",

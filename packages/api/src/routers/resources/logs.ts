@@ -1,6 +1,7 @@
 import { appSecret } from "@clowder/config/env";
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
+import { loadMemberGrants } from "@clowder/db/member-grants";
 import {
     clusterMonitoring,
     clusters,
@@ -40,7 +41,7 @@ import {
     requireAuth,
     resourceReadMiddleware,
 } from "../..";
-import { scope } from "../../scopes";
+import { accessFor, canAccessEnvironment, scope } from "../../scopes";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { greptimeProxy } from "@clowder/kubernetes/monitoring";
 import { describePod, resourcePods, workloadOf } from "@clowder/kubernetes/pods";
@@ -517,6 +518,11 @@ async function requireLiveAccess(
     clusterId: string,
     signal: AbortSignal,
 ) {
+    const forbidden = () =>
+        new ORPCError("FORBIDDEN", {
+            message: "Log access expired. Sign in and refresh the resource.",
+        });
+
     const expired = new AbortController();
     const cancelled = Promise.withResolvers<never>();
 
@@ -540,7 +546,9 @@ async function requireLiveAccess(
                 await tx.execute(sql`SET LOCAL statement_timeout = '5s'`);
                 expired.signal.throwIfAborted();
 
-                const result = await tx.execute(sql`SELECT 1 FROM session s
+                const result = await tx.execute<{
+                    environmentId: string;
+                }>(sql`SELECT r.environment_id AS "environmentId" FROM session s
             JOIN "user" u ON u.id = s.user_id
             JOIN member m ON m.user_id = u.id AND m.organization_id = ${organizationId}
             JOIN clusters c ON c.organization_id = m.organization_id AND c.id = ${clusterId}
@@ -551,10 +559,17 @@ async function requireLiveAccess(
             AND s.expires_at > now()
             AND (u.banned IS NOT TRUE OR u.ban_expires <= now()) LIMIT 1`);
 
-                if (!result.rowCount)
-                    throw new ORPCError("FORBIDDEN", {
-                        message: "Log access expired. Sign in and refresh the resource.",
-                    });
+                const [resource] = result.rows;
+
+                if (!resource) throw forbidden();
+
+                const access = accessFor(
+                    (await loadMemberGrants(tx, userId, organizationId)) ?? [],
+                    { domain: "resources", action: "read" },
+                );
+
+                if (!canAccessEnvironment(access, projectId, resource.environmentId))
+                    throw forbidden();
             }),
         ]);
     } finally {

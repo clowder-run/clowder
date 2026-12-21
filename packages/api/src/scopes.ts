@@ -2,65 +2,109 @@ import { parseEnv } from "node:util";
 import { defineMeta, ORPCError, type AnyProcedure } from "@orpc/server";
 import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import type { Database } from "@clowder/db";
-import type { ScopeAction, ScopeDomain } from "@clowder/db/api-key-scopes";
+import type { MemberScopeAction, ScopeDomain } from "@clowder/db/api-key-scopes";
+import type { ApiKeyTargets } from "@clowder/db/api-keys";
+import type { Grant } from "@clowder/db/member-grants";
 import { referenceTargets, type ReferenceTarget } from "@clowder/workflows/references";
-import { inArray, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, eq, inArray, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import * as v from "valibot";
 
 import { declaredFields } from "./audit";
-import type { ApiKeyContext } from "./context";
 
 export type ScopeMeta = {
     domain: ScopeDomain;
     action: string;
-    /** True for org-wide operations (like creating a new project) disallowed on targeted keys. */
+    /** True for org-wide operations (like creating a new project), which need an org-wide grant. */
     orgWideOnly?: boolean;
 };
 
-const [scopeMeta, getScopeMeta] = defineMeta("scope", (incoming: ScopeMeta) => incoming);
+const [scopeMeta, getScopeMeta] = defineMeta("scope", (incoming: ScopeMeta | null) => incoming);
 
-/** Tags a procedure with the API key scope required to call it. */
+/** Tags a procedure with the permission required to call it. Untagged ones refuse every caller. */
 export function scope<D extends ScopeDomain>(
     domain: D,
-    action: ScopeAction<D>,
+    action: MemberScopeAction<D>,
     options?: { orgWideOnly?: boolean },
 ) {
     return scopeMeta({ domain, action, ...options });
 }
 
-export { getScopeMeta };
-
-/** Whether an API key has the permission scope required by `meta`. */
-export function hasScope(apiKey: ApiKeyContext, meta: ScopeMeta): boolean {
-    if (meta.orgWideOnly && apiKey.targets?.scope === "selected") return false;
-
-    const permissions = apiKey.permissions ?? null;
-
-    if (permissions === null) return true;
-
-    const granted: readonly string[] | undefined = permissions[meta.domain];
-
-    return granted ? granted.includes(meta.action) : false;
+/** Tags a procedure that decides itself who may call it. */
+export function unscoped() {
+    return scopeMeta(null);
 }
 
-/** Allowed project IDs for a targeted key, or `null` when the key can access all projects. */
-export function allowedProjectIds(apiKey: ApiKeyContext | null | undefined): string[] | null {
-    if (!apiKey || !apiKey.targets || apiKey.targets.scope === "all") return null;
+export { getScopeMeta };
 
-    return [...apiKey.targets.projects.keys()];
+/** What a caller may do: an API key's one grant, or all of a member's. */
+export type Access = {
+    grants: readonly Grant[];
+    /** Where the grants that allow the called procedure reach. */
+    targets: ApiKeyTargets;
+};
+
+/** Whether any of `grants` has the permission required by `meta`, wherever it applies. */
+export function hasScope(grants: readonly Grant[], meta: ScopeMeta): boolean {
+    return grants.some(({ permissions, targets }) => {
+        if (meta.orgWideOnly && targets.scope === "selected") return false;
+
+        if (permissions === null) return true;
+
+        const granted: readonly string[] = permissions[meta.domain] ?? [];
+
+        return granted.includes(meta.action);
+    });
+}
+
+/** The caller's access through the grants that have the permission `meta` needs, or any without one. */
+export function accessFor(grants: readonly Grant[], meta: ScopeMeta | null | undefined): Access {
+    const projects = new Map<string, ReadonlySet<string> | null>();
+
+    for (const grant of grants) {
+        if (meta && !hasScope([grant], meta)) continue;
+
+        if (grant.targets.scope === "all") return { grants, targets: { scope: "all" } };
+
+        for (const [projectId, environments] of grant.targets.projects) {
+            const others = projects.get(projectId);
+
+            projects.set(
+                projectId,
+                environments === null || others === null
+                    ? null
+                    : new Set([...(others ?? []), ...environments]),
+            );
+        }
+    }
+
+    return { grants, targets: { scope: "selected", projects } };
+}
+
+export function assertScope(grants: readonly Grant[], meta: ScopeMeta): void {
+    if (hasScope(grants, meta)) return;
+
+    const permission = `${meta.domain}:${meta.action}`;
+
+    throw new ORPCError("FORBIDDEN", {
+        message: meta.orgWideOnly
+            ? `This needs the ${permission} permission for the whole organization.`
+            : `This needs the ${permission} permission.`,
+    });
+}
+
+/** Allowed project IDs, or `null` when the caller can access all projects. */
+export function allowedProjectIds({ targets }: Access): string[] | null {
+    return targets.scope === "all" ? null : [...targets.projects.keys()];
 }
 
 /**
- * Allowed environment IDs for `projectId`, or `null` when the key can access every environment
- * in that project. Returns an empty array when the key cannot access the project at all.
+ * Allowed environment IDs for `projectId`, or `null` when the caller can access every environment
+ * in that project. Returns an empty array when they cannot access the project at all.
  */
-export function allowedEnvironmentIds(
-    apiKey: ApiKeyContext | null | undefined,
-    projectId: string,
-): string[] | null {
-    if (!apiKey || !apiKey.targets || apiKey.targets.scope === "all") return null;
+export function allowedEnvironmentIds({ targets }: Access, projectId: string): string[] | null {
+    if (targets.scope === "all") return null;
 
-    const environments = apiKey.targets.projects.get(projectId);
+    const environments = targets.projects.get(projectId);
 
     if (environments === undefined) return [];
 
@@ -69,77 +113,67 @@ export function allowedEnvironmentIds(
     return [...environments];
 }
 
-export function canAccessProject(
-    apiKey: ApiKeyContext | null | undefined,
-    projectId: string,
-): boolean {
-    if (!apiKey || !apiKey.targets || apiKey.targets.scope === "all") return true;
-
-    return apiKey.targets.projects.has(projectId);
+export function canAccessProject({ targets }: Access, projectId: string): boolean {
+    return targets.scope === "all" || targets.projects.has(projectId);
 }
 
-/** True when the key has access to every environment of `projectId` (not just a subset). */
-export function canAccessWholeProject(
-    apiKey: ApiKeyContext | null | undefined,
-    projectId: string,
-): boolean {
-    if (!apiKey || !apiKey.targets || apiKey.targets.scope === "all") return true;
-
-    return apiKey.targets.projects.get(projectId) === null;
+/** True when the caller has access to every environment of `projectId` (not just a subset). */
+export function canAccessWholeProject({ targets }: Access, projectId: string): boolean {
+    return targets.scope === "all" || targets.projects.get(projectId) === null;
 }
 
 export function canAccessEnvironment(
-    apiKey: ApiKeyContext | null | undefined,
+    { targets }: Access,
     projectId: string,
     environmentId: string,
 ): boolean {
-    if (!apiKey || !apiKey.targets || apiKey.targets.scope === "all") return true;
+    if (targets.scope === "all") return true;
 
-    const environments = apiKey.targets.projects.get(projectId);
+    const environments = targets.projects.get(projectId);
 
     if (environments === undefined) return false;
 
     return environments === null || environments.has(environmentId);
 }
 
-export function assertProjectAccess(
-    apiKey: ApiKeyContext | null | undefined,
-    projectId: string,
-): void {
-    if (!canAccessProject(apiKey, projectId))
+/** Whether the caller has the permission `meta` needs in one environment. */
+export function hasScopeIn(
+    { grants }: Access,
+    meta: ScopeMeta,
+    { projectId, environmentId }: { projectId: string; environmentId: string },
+): boolean {
+    return canAccessEnvironment(accessFor(grants, meta), projectId, environmentId);
+}
+
+export function assertProjectAccess(access: Access, projectId: string): void {
+    if (!canAccessProject(access, projectId))
         throw new ORPCError("FORBIDDEN", {
-            message: "This API key doesn't have access to this project.",
+            message: "You don't have access to this project.",
         });
 }
 
 /** For project-wide mutations (renaming/deleting a project, creating environments, preview settings). */
-export function assertWholeProjectAccess(
-    apiKey: ApiKeyContext | null | undefined,
-    projectId: string,
-): void {
-    if (!canAccessWholeProject(apiKey, projectId))
+export function assertWholeProjectAccess(access: Access, projectId: string): void {
+    if (!canAccessWholeProject(access, projectId))
         throw new ORPCError("FORBIDDEN", {
-            message: "This API key is restricted to specific environments of this project.",
+            message: "This needs access to every environment of this project.",
         });
 }
 
 export function assertEnvironmentAccess(
-    apiKey: ApiKeyContext | null | undefined,
+    access: Access,
     projectId: string,
     environmentId: string,
 ): void {
-    if (!canAccessEnvironment(apiKey, projectId, environmentId))
+    if (!canAccessEnvironment(access, projectId, environmentId))
         throw new ORPCError("FORBIDDEN", {
-            message: "This API key doesn't have access to this environment.",
+            message: "You don't have access to this environment.",
         });
 }
 
-/** SQL condition restricting a `projects.id` column to the key's allowed projects. */
-export function allowedProjectsCondition(
-    apiKey: ApiKeyContext | null | undefined,
-    column: AnyColumn,
-): SQL | undefined {
-    const ids = allowedProjectIds(apiKey);
+/** SQL condition restricting a `projects.id` column to the caller's allowed projects. */
+export function allowedProjectsCondition(access: Access, column: AnyColumn): SQL | undefined {
+    const ids = allowedProjectIds(access);
 
     if (ids === null) return undefined;
 
@@ -150,17 +184,34 @@ export function allowedProjectsCondition(
 
 /** SQL condition restricting an `environments.id` column within `projectId`. */
 export function allowedEnvironmentsCondition(
-    apiKey: ApiKeyContext | null | undefined,
+    access: Access,
     projectId: string,
     column: AnyColumn,
 ): SQL | undefined {
-    const ids = allowedEnvironmentIds(apiKey, projectId);
+    const ids = allowedEnvironmentIds(access, projectId);
 
     if (ids === null) return undefined;
 
     if (ids.length === 0) return sql`false`;
 
     return inArray(column, ids);
+}
+
+/** SQL condition restricting rows of any project to the caller's allowed environments. */
+export function allowedEnvironmentColumns(
+    { targets }: Access,
+    projectId: AnyColumn,
+    environmentId: AnyColumn,
+): SQL | undefined {
+    if (targets.scope === "all") return undefined;
+
+    const conditions = [...targets.projects].map(([id, environments]) =>
+        environments === null
+            ? eq(projectId, id)
+            : and(eq(projectId, id), inArray(environmentId, [...environments])),
+    );
+
+    return or(...conditions) ?? sql`false`;
 }
 
 const uuid = v.pipe(v.string(), v.uuid(), v.toLowerCase());
@@ -173,11 +224,11 @@ const idFields = v.record(v.string(), v.fallback(v.optional(uuid), undefined));
  * `resourceId` or `deploymentId`) still call `assertEnvironmentAccess` after loading the row.
  */
 export function enforceTargetInput<TInput>(
-    apiKey: ApiKeyContext,
+    access: Access,
     procedure: AnyProcedure,
     rawInput: TInput,
 ): void {
-    if (!apiKey.targets || apiKey.targets.scope === "all") return;
+    if (access.targets.scope === "all") return;
 
     const parsed = v.safeParse(idFields, rawInput);
 
@@ -192,64 +243,61 @@ export function enforceTargetInput<TInput>(
     const toEnvironmentId = declared.has("toEnvironmentId") ? fields.toEnvironmentId : undefined;
 
     if (projectId) {
-        assertProjectAccess(apiKey, projectId);
+        assertProjectAccess(access, projectId);
 
-        if (environmentId) assertEnvironmentAccess(apiKey, projectId, environmentId);
+        if (environmentId) assertEnvironmentAccess(access, projectId, environmentId);
     }
 
     if (toProjectId) {
-        assertProjectAccess(apiKey, toProjectId);
+        assertProjectAccess(access, toProjectId);
 
-        if (toEnvironmentId) assertEnvironmentAccess(apiKey, toProjectId, toEnvironmentId);
+        if (toEnvironmentId) assertEnvironmentAccess(access, toProjectId, toEnvironmentId);
     }
 }
 
 type ReferenceTargetAccess = Pick<ReferenceTarget, "id" | "projectId" | "environmentId" | "type">;
 
-/** Whether an API key may resolve values (including secrets) from a referenced resource. */
+const readResources: ScopeMeta = { domain: "resources", action: "read" };
+
+const readCredentials: ScopeMeta = { domain: "buckets", action: "credentials" };
+
+/** Whether the caller can read everything a reference may point at, so none needs checking. */
+export function canReadEveryReference({ grants }: Access): boolean {
+    return [readResources, readCredentials].every((meta) =>
+        hasScope(grants, { ...meta, orgWideOnly: true }),
+    );
+}
+
+/** Whether the caller may resolve values (including secrets) from a referenced resource. */
 export function canReadReferenceTarget(
-    apiKey: ApiKeyContext | null | undefined,
+    access: Access,
     target: ReferenceTargetAccess,
     ownResourceId?: string,
 ): boolean {
-    if (!apiKey) return true;
-
     if (ownResourceId && target.id === ownResourceId) return true;
 
-    if (!canAccessEnvironment(apiKey, target.projectId, target.environmentId)) return false;
-
-    if (target.type === "bucket")
-        return hasScope(apiKey, { domain: "buckets", action: "credentials" });
-
-    return hasScope(apiKey, { domain: "resources", action: "read" });
+    return hasScopeIn(access, target.type === "bucket" ? readCredentials : readResources, target);
 }
 
-/** Whether an API key may list autocomplete keys for a reference target (keys only, no values). */
-export function canListReferenceTarget(
-    apiKey: ApiKeyContext | null | undefined,
-    target: ReferenceTargetAccess,
-): boolean {
-    if (!apiKey) return true;
-
-    if (!canAccessEnvironment(apiKey, target.projectId, target.environmentId)) return false;
-
-    if (target.type === "bucket") return hasScope(apiKey, { domain: "buckets", action: "read" });
-
-    return hasScope(apiKey, { domain: "resources", action: "read" });
+/** Whether the caller may list autocomplete keys for a reference target (keys only, no values). */
+export function canListReferenceTarget(access: Access, target: ReferenceTargetAccess): boolean {
+    return hasScopeIn(
+        access,
+        target.type === "bucket" ? { domain: "buckets", action: "read" } : readResources,
+        target,
+    );
 }
 
-/** Rejects when any direct or transitive reference target is outside the API key's grants. */
+/** Rejects when any direct or transitive reference target is outside the caller's grants. */
 export function assertReferenceTargetsAccessible(
-    apiKey: ApiKeyContext | null | undefined,
+    access: Access,
     targets: readonly ReferenceTargetAccess[],
     ownResourceId?: string,
 ): void {
-    if (!apiKey) return;
-
     for (const target of targets) {
-        if (!canReadReferenceTarget(apiKey, target, ownResourceId))
+        if (!canReadReferenceTarget(access, target, ownResourceId))
             throw new ORPCError("FORBIDDEN", {
-                message: "This API key doesn't have access to a referenced resource.",
+                message: "You don't have access to a referenced resource.",
             });
     }
 }
@@ -278,20 +326,18 @@ function referenceTokensByVariable(envText: string): Map<string, Set<string>> {
 }
 
 /**
- * Ensures an API key cannot introduce a new `{{ resourceId.KEY }}` reference pointing at a
+ * Ensures the caller cannot introduce a new `{{ resourceId.KEY }}` reference pointing at a
  * resource or bucket it cannot read (directly or transitively). Pre-existing unchanged variable
  * references set up by an owner stay allowed so routine edits to other variables don't break.
  */
 export async function assertWrittenReferencesAllowed(
     db: Pick<Database, "select" | "execute">,
-    apiKey: ApiKeyContext | null | undefined,
+    access: Access,
     clusterId: string,
     nextEnvText: string,
     previousEnvText = "",
     ownResourceId?: string,
 ): Promise<void> {
-    if (!apiKey) return;
-
     const nextByVar = referenceTokensByVariable(nextEnvText);
 
     if (nextByVar.size === 0) return;
@@ -314,5 +360,5 @@ export async function assertWrittenReferencesAllowed(
     if (newIds.size === 0) return;
 
     const targets = await referenceTargets(db, clusterId, [...newIds]);
-    assertReferenceTargetsAccessible(apiKey, targets, ownResourceId);
+    assertReferenceTargetsAccessible(access, targets, ownResourceId);
 }

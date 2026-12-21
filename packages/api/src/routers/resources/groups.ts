@@ -24,10 +24,10 @@ export const resourceGroupsRouter = {
     listGroups: organizationProcedure
         .meta(scope("resources", "read"))
         .input(v.object({ projectId: uuid, environmentId: environmentIdInput }))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             await assertProjectVisible(db, organizationId, input.projectId);
             const environmentId = input.environmentId ?? input.projectId;
-            assertEnvironmentAccess(apiKey, input.projectId, environmentId);
+            assertEnvironmentAccess(access, input.projectId, environmentId);
 
             return db
                 .select({
@@ -57,7 +57,7 @@ export const resourceGroupsRouter = {
                 resourceIds: v.pipe(v.array(uuid), v.minLength(1)),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
+        .handler(async ({ context: { access, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const [project] = await editableProject(tx, organizationId, input.projectId);
 
@@ -79,7 +79,7 @@ export const resourceGroupsRouter = {
                 if (!members[0])
                     throw new ORPCError("NOT_FOUND", { message: "Resource not found." });
 
-                assertEnvironmentAccess(apiKey, project.id, members[0].environmentId);
+                assertEnvironmentAccess(access, project.id, members[0].environmentId);
 
                 const [group] = await tx
                     .insert(resourceGroups)
@@ -112,7 +112,7 @@ export const resourceGroupsRouter = {
         .meta(scope("resources", "write"))
         .meta(audit("group.update", "group", ["name"]))
         .input(v.object({ projectId: uuid, groupId: uuid, ...groupDetails }))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const [existing] = await db
                 .select({ environmentId: resourceGroups.environmentId })
                 .from(resourceGroups)
@@ -127,7 +127,7 @@ export const resourceGroupsRouter = {
 
             if (!existing) throw new ORPCError("NOT_FOUND", { message: "Group not found." });
 
-            assertEnvironmentAccess(apiKey, input.projectId, existing.environmentId);
+            assertEnvironmentAccess(access, input.projectId, existing.environmentId);
 
             const [group] = await db
                 .update(resourceGroups)
@@ -150,7 +150,7 @@ export const resourceGroupsRouter = {
         .meta(scope("resources", "write"))
         .meta(audit("group.delete", "group"))
         .input(v.object({ projectId: uuid, groupId: uuid }))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
+        .handler(async ({ context: { access, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 // Its resources before the group, which the delete unsets them from.
                 await tx
@@ -178,7 +178,7 @@ export const resourceGroupsRouter = {
 
                 if (!existing) throw new ORPCError("NOT_FOUND", { message: "Group not found." });
 
-                assertEnvironmentAccess(apiKey, input.projectId, existing.environmentId);
+                assertEnvironmentAccess(access, input.projectId, existing.environmentId);
 
                 await tx.delete(resourceGroups).where(eq(resourceGroups.id, input.groupId));
             }),
@@ -189,7 +189,7 @@ export const resourceGroupsRouter = {
         .meta(scope("resources", "write"))
         .meta(audit("resource.set_group", "resource", ["groupId"]))
         .input(v.object({ projectId: uuid, resourceId: uuid, groupId: v.nullable(uuid) }))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
+        .handler(async ({ context: { access, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const notFound = new ORPCError("NOT_FOUND", {
                     message: "Resource or group not found.",
@@ -210,7 +210,7 @@ export const resourceGroupsRouter = {
 
                 if (!resource) throw notFound;
 
-                assertEnvironmentAccess(apiKey, input.projectId, resource.environmentId);
+                assertEnvironmentAccess(access, input.projectId, resource.environmentId);
 
                 if (input.groupId !== null) {
                     // Checked under the lock, so a group moving to another project is never joined.

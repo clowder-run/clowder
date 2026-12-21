@@ -15,7 +15,7 @@ import * as v from "valibot";
 import { audit } from "../../audit";
 import { environmentIdInput, projectEnvironment } from "../../environments";
 import { capabilityMissing, organizationProcedure } from "../..";
-import { hasScope, scope } from "../../scopes";
+import { assertScope, scope } from "../../scopes";
 
 // A namespace or object name as Kubernetes allows them; the cluster says whether it exists.
 const objectName = v.pipe(
@@ -65,11 +65,8 @@ export const resourceImportRouter = {
                 workloads: v.pipe(v.array(workloadInput), v.minLength(1), v.maxLength(50)),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
-            if (apiKey && !hasScope(apiKey, { domain: "clusters", action: "read" }))
-                throw new ORPCError("FORBIDDEN", {
-                    message: "This API key lacks the clusters:read scope.",
-                });
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
+            assertScope(access.grants, { domain: "clusters", action: "read" });
 
             const [project] = await db
                 .select({
