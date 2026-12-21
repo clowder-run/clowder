@@ -6,6 +6,7 @@ import { setSessionCookie } from "better-auth/cookies";
 import { getSignupsEnabled } from "@clowder/db/settings";
 import { claimFirstAdmin, hasPendingInvitation, isSetupRequired } from "@clowder/db/setup";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { z } from "zod";
 import { admin } from "better-auth/plugins/admin";
 import { organization } from "better-auth/plugins/organization";
 import { joinOidcOrganization } from "@clowder/db/oidc";
@@ -44,7 +45,7 @@ export function createAuth(env: AuthConfig, database: Database, cookiePlugin?: B
 
     const hooks: BetterAuthOptions["hooks"] = {
         before: createAuthMiddleware(async (ctx) => {
-            if (ctx.path === "/sign-up/email" && !(await canSignUp(database, ctx.body?.email))) {
+            if (ctx.path === "/sign-up/email" && !(await canSignUp(database, ctx.body))) {
                 throw new APIError("FORBIDDEN", { message: "User signups are disabled." });
             }
         }),
@@ -154,14 +155,22 @@ export function createAuth(env: AuthConfig, database: Database, cookiePlugin?: B
     });
 }
 
+// Untrusted: the id is limited to id characters so that nothing Postgres rejects reaches it.
+const invitedSignUp = z.object({ email: z.email(), invitationId: z.string().regex(/^[\w-]+$/u) });
+
 /**
  * Closed sign-ups still admit the first account of a fresh install (the user hook makes it the
- * instance admin) and anyone holding a pending invitation.
+ * instance admin) and anyone holding the link to a pending invitation for their email.
  */
-async function canSignUp(database: Database, email: string | undefined) {
+async function canSignUp(database: Database, body: z.input<typeof invitedSignUp> | undefined) {
     if (await getSignupsEnabled(database)) return true;
 
     if (await isSetupRequired(database)) return true;
 
-    return email !== undefined && (await hasPendingInvitation(database, email));
+    const invited = invitedSignUp.safeParse(body);
+
+    return (
+        invited.success &&
+        (await hasPendingInvitation(database, invited.data.invitationId, invited.data.email))
+    );
 }
