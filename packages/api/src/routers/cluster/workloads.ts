@@ -6,6 +6,7 @@ import { importedWorkload, listClusterWorkloads } from "@clowder/kubernetes/work
 import { and, eq } from "drizzle-orm";
 import * as v from "valibot";
 import { capabilityMissing, clusterMiddleware, organizationProcedure } from "../..";
+import { scope } from "../../scopes";
 
 export const workloadsRouter = {
     /**
@@ -13,6 +14,8 @@ export const workloadsRouter = {
      * canvas, each with the project it's already imported into.
      */
     listWorkloads: organizationProcedure
+        // It reads every namespace and names projects across the organization.
+        .meta(scope("clusters", "read", { orgWideOnly: true }))
         .input(v.object({ clusterId: v.pipe(v.string(), v.uuid()) }))
         .use(clusterMiddleware)
         .handler(async ({ context: { db, target }, input }) => {

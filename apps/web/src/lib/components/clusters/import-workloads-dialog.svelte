@@ -118,19 +118,26 @@
 
     const importing = createMutation(() => ({
         mutationFn: async () => {
-            const target =
-                projectId === NEW_PROJECT
-                    ? (
-                          await client.projects.createProject({
-                              name: projectName.trim(),
-                              clusterId,
-                              namespace:
-                                  namespaces === null
-                                      ? undefined
-                                      : projectNamespace,
-                          })
-                      ).id
-                    : projectId;
+            let target = projectId;
+
+            if (target === NEW_PROJECT) {
+                target = (
+                    await client.projects.createProject({
+                        name: projectName.trim(),
+                        clusterId,
+                        namespace:
+                            namespaces === null
+                                ? undefined
+                                : projectNamespace,
+                    })
+                ).id;
+
+                // If the import fails, a retry imports into this project instead of making another.
+                projectId = target;
+                await queryClient.invalidateQueries({
+                    queryKey: orpc.projects.key(),
+                });
+            }
 
             await client.resources.importWorkloads({
                 projectId: target,

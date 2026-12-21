@@ -7,8 +7,9 @@ import { deployments, resourceDeploymentInputs, resources } from "@clowder/db/sc
 import type { StartedK3sContainer } from "@testcontainers/k3s";
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import * as v from "valibot";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import type { Context } from "../../packages/api/src/context";
+import type { ApiKeyContext, Context } from "../../packages/api/src/context";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
 import { environmentsRouter } from "../../packages/api/src/routers/environments";
 import { projectsRouter } from "../../packages/api/src/routers/projects";
@@ -136,6 +137,38 @@ spec:
           restartPolicy: Never
           containers: [{ name: report, image: "busybox:1.37", command: [sh, -c, "true"] }]
 ---
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: nightly, namespace: ${shop} }
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers: [{ name: nightly, image: "busybox:1.37", command: [sh, -c, "sleep 600"] }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: api, namespace: ${shop} }
+spec:
+  replicas: 1
+  selector:
+    matchExpressions:
+      - { key: app, operator: In, values: [api] }
+      - { key: track, operator: NotIn, values: [canary] }
+  template:
+    metadata: { labels: { app: api } }
+    spec:
+      containers: [{ name: api, image: "busybox:1.37", command: [sh, -c, "sleep 3600"] }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: api-canary, namespace: ${shop}, labels: { app: api, track: canary } }
+spec:
+  containers: [{ name: api, image: "busybox:1.37", command: [sh, -c, "sleep 3600"] }]
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -167,6 +200,34 @@ async function applyBeside(yaml: string) {
     await kubectl("apply", "-f", "/tmp/scoped.yaml");
 }
 
+type Route = {
+    metadata: { name: string; namespace: string };
+    spec: { hostnames: string[]; rules: { backendRefs: Record<string, string | number>[] }[] };
+};
+
+/** An HTTPRoute in the shop's namespace that sends to `backend`. */
+function route(name: string, backend: Record<string, string>): Route {
+    return {
+        metadata: { name, namespace: shop },
+        spec: {
+            hostnames: [`${name}.example.com`],
+            rules: [{ backendRefs: [{ ...backend, port: 80 }] }],
+        },
+    };
+}
+
+// The test cluster has no Gateway API: this client answers every HTTPRoute list with `routes`.
+function withRoutes(routes: () => Promise<Route[]>): KubernetesClient {
+    return {
+        ...client,
+        async json(schema, method, path, options) {
+            if (!path.includes("/httproutes")) return client.json(schema, method, path, options);
+
+            return v.parse(schema, { items: await routes() });
+        },
+    };
+}
+
 beforeAll(async () => {
     ({ k3s, kubectl, credentials } = await startK3s());
     client = kubernetesClient(credentials);
@@ -187,7 +248,13 @@ describe("workloads Clowder didn't deploy", () => {
             workloads.flatMap(({ namespace, kind, name }) =>
                 namespace === shop ? [`${kind}/${name}`] : [],
             ),
-        ).toEqual(["CronJob/report", "Deployment/web", "StatefulSet/cache"]);
+        ).toEqual([
+            "CronJob/nightly",
+            "CronJob/report",
+            "Deployment/api",
+            "Deployment/web",
+            "StatefulSet/cache",
+        ]);
         expect(workloads.some(({ namespace }) => namespace === "kube-system")).toBe(false);
         expect(workloads.find(({ name }) => name === "web")).toMatchObject({
             images: ["traefik/whoami:v1.10"],
@@ -254,6 +321,109 @@ describe("workloads Clowder didn't deploy", () => {
             workloadSnapshot(client, shop, "Deployment", "deployed-by-clowder"),
         ).rejects.toThrow("deployed by Clowder");
     });
+
+    it("snapshots a workload when the token can't read HTTPRoutes", async () => {
+        const forbidden = withRoutes(() =>
+            Promise.reject(
+                new KubernetesApiError(403, "httproutes.gateway.networking.k8s.io is forbidden"),
+            ),
+        );
+
+        expect(
+            parseManifests(await workloadSnapshot(forbidden, shop, "Deployment", "web")).map(
+                (object) => `${object.kind}/${object.metadata.name}`,
+            ),
+        ).toEqual(["Deployment/web", "Service/web", "Ingress/web"]);
+    });
+
+    it("keeps an HTTPRoute only when it sends to the workload's own Service", async () => {
+        const routed = withRoutes(async () => [
+            route("here", { name: "web" }),
+            route("named-here", { name: "web", namespace: shop }),
+            // A Service of that name in another namespace, and another API group's Service kind.
+            route("elsewhere", { name: "web", namespace: "other-shop" }),
+            route("not-a-service", { name: "web", group: "example.com", kind: "Service" }),
+        ]);
+
+        const objects = parseManifests(await workloadSnapshot(routed, shop, "Deployment", "web"));
+
+        expect(
+            objects.flatMap((object) =>
+                object.kind === "HTTPRoute" ? [object.metadata.name] : [],
+            ),
+        ).toEqual(["here", "named-here"]);
+
+        // The saved route still says where it sends.
+        expect(objects.find(({ metadata }) => metadata.name === "named-here")).toMatchObject({
+            spec: { rules: [{ backendRefs: [{ name: "web", namespace: shop }] }] },
+        });
+    });
+
+    it("shows the pods a selector with expressions picks, and no other", async () => {
+        await kubectl("-n", shop, "rollout", "status", "deployment/api", "--timeout=150s");
+        await kubectl(
+            "-n",
+            shop,
+            "wait",
+            "--for=condition=Ready",
+            "pod/api-canary",
+            "--timeout=150s",
+        );
+
+        const objects = parseManifests(await workloadSnapshot(client, shop, "Deployment", "api"));
+
+        // The canary has the label `app: api` too, and the selector's expressions leave it out.
+        const running = (await importedContainers(client, [{ id: "api", objects }])).get("api");
+
+        expect(running).toHaveLength(1);
+        expect(running).toMatchObject([
+            {
+                service: "api",
+                // The Deployment's pod (api-<hash>-<id>), not api-canary.
+                container: {
+                    Name: expect.stringMatching(/^api-[a-z0-9]+-[a-z0-9]+$/u),
+                    State: { Status: "running" },
+                },
+            },
+        ]);
+    }, 180_000);
+
+    it("shows a CronJob's running containers, from a run started by hand too", async () => {
+        await kubectl("-n", shop, "create", "job", "nightly-now", "--from=cronjob/nightly");
+        await kubectl(
+            "-n",
+            shop,
+            "wait",
+            "--for=jsonpath={.status.active}=1",
+            "job/nightly-now",
+            "--timeout=150s",
+        );
+        await kubectl(
+            "-n",
+            shop,
+            "wait",
+            "--for=condition=Ready",
+            "pod",
+            "--selector=batch.kubernetes.io/job-name=nightly-now",
+            "--timeout=150s",
+        );
+
+        const objects = parseManifests(await workloadSnapshot(client, shop, "CronJob", "nightly"));
+
+        // The run's own container, with its image and pod: the schedule placeholder has neither.
+        expect(
+            (await importedContainers(client, [{ id: "nightly", objects }])).get("nightly"),
+        ).toMatchObject([
+            {
+                service: "nightly",
+                container: {
+                    Name: expect.stringMatching(/^nightly-now-/u),
+                    Config: { Image: "busybox:1.37" },
+                    State: { Status: "running" },
+                },
+            },
+        ]);
+    }, 180_000);
 
     it("shows an imported workload's pods by its own selector, and says when it's gone", async () => {
         await kubectl("-n", shop, "rollout", "status", "deployment/web", "--timeout=150s");
@@ -361,6 +531,7 @@ describe("imported workloads in the API", () => {
     let admin: ReturnType<typeof createDb>;
     let db: ReturnType<typeof createDb>;
     let context: Context;
+    let organizationId: string;
     let clusterId: string;
     let projectId: string;
     let resourceId: string;
@@ -378,7 +549,7 @@ describe("imported workloads in the API", () => {
         db = createDb({ DATABASE_URL: url.toString() });
         await migrate(db, { migrationsFolder: resolve("packages/db/src/migrations") });
 
-        const organizationId = await insertUserWithOrganization(
+        organizationId = await insertUserWithOrganization(
             db,
             "importer",
             "Importer",
@@ -594,5 +765,102 @@ describe("imported workloads in the API", () => {
         const listed = await call(clusterRouter.listWorkloads, { clusterId }, { context });
 
         expect(listed.find(({ name }) => name === "web")?.importedInto).toBeNull();
+    }, 60_000);
+
+    it("imports a workload once when two imports of it race", async () => {
+        const api = { namespace: shop, kind: "Deployment" as const, name: "api" };
+
+        // Holding inserts into `resources` back lets both imports read before either one saves.
+        const lock = await db.$client.connect();
+        await lock.query("BEGIN");
+        await lock.query("LOCK TABLE resources IN SHARE MODE");
+
+        const imports = Promise.allSettled([
+            call(resourcesRouter.importWorkloads, { projectId, workloads: [api] }, { context }),
+            call(resourcesRouter.importWorkloads, { projectId, workloads: [api] }, { context }),
+        ]);
+
+        try {
+            // Both wait: at the table lock, or one there and the other at the import lock.
+            await expect
+                .poll(
+                    async () => {
+                        const result = await db.$client.query<{ count: number }>(
+                            `SELECT count(*)::int AS count FROM pg_stat_activity
+                             WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+                        );
+
+                        return result.rows[0]?.count;
+                    },
+                    { timeout: 15_000 },
+                )
+                .toBe(2);
+        } finally {
+            await lock.query("ROLLBACK");
+            lock.release();
+            await imports;
+        }
+
+        const ids = (await imports).flatMap((result) =>
+            result.status === "fulfilled" ? result.value.ids : [],
+        );
+
+        expect((await imports).map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
+        expect(ids).toHaveLength(1);
+    }, 60_000);
+
+    it("lists and imports workloads only with an organization-wide key that reads clusters", async () => {
+        // SAFETY: an API key call reads only the key, as `verifyApiKey` returns it.
+        const keyed = (key: Pick<ApiKeyContext, "permissions" | "targets">) =>
+            ({
+                db,
+                session: null,
+                apiKey: { id: randomUUID(), name: "ci", organizationId, ...key },
+            }) as Context;
+
+        const cache = { namespace: shop, kind: "StatefulSet" as const, name: "cache" };
+        const permissions = { clusters: ["read" as const], resources: ["write" as const] };
+        const everywhere = keyed({ permissions });
+
+        const selected = keyed({
+            permissions,
+            targets: { scope: "selected", projects: new Map([[projectId, null]]) },
+        });
+
+        const noClusters = keyed({ permissions: { resources: ["write"] } });
+
+        const refused = async (attempt: Promise<unknown>) =>
+            expect(attempt).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        await refused(call(clusterRouter.listWorkloads, { clusterId }, { context: selected }));
+        await refused(
+            call(
+                resourcesRouter.importWorkloads,
+                { projectId, workloads: [cache] },
+                { context: selected },
+            ),
+        );
+        await refused(
+            call(
+                resourcesRouter.importWorkloads,
+                { projectId, workloads: [cache] },
+                { context: noClusters },
+            ),
+        );
+
+        const listed = await call(
+            clusterRouter.listWorkloads,
+            { clusterId },
+            { context: everywhere },
+        );
+
+        expect(listed.some(({ name }) => name === "cache")).toBe(true);
+        expect(
+            await call(
+                resourcesRouter.importWorkloads,
+                { projectId, workloads: [cache] },
+                { context: everywhere },
+            ),
+        ).toMatchObject({ ids: [expect.any(String)] });
     }, 60_000);
 });

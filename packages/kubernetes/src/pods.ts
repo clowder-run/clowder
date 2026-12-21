@@ -131,23 +131,49 @@ export async function resourcePods(
     return (await listResourcePods(client, namespace, resourceIds, signal)).items;
 }
 
-/** The pods in `namespace` whose labels include all of `labels`, as a workload's selector picks them. */
+/** A workload's label selector, as Kubernetes objects carry it. */
+export type LabelSelector = {
+    matchLabels?: Record<string, string>;
+    matchExpressions?: { key: string; operator: string; values?: string[] }[];
+};
+
+/**
+ * `selector` as the API's `labelSelector` query writes it, or null when it picks no pod: an empty
+ * selector, an operator Kubernetes doesn't have, or `In` and `NotIn` without values.
+ */
+export function labelSelectorQuery(selector: LabelSelector) {
+    const terms = Object.entries(selector.matchLabels ?? {}).map(
+        ([key, value]) => `${key}=${value}`,
+    );
+
+    for (const { key, operator, values = [] } of selector.matchExpressions ?? []) {
+        if (operator === "Exists") terms.push(key);
+        else if (operator === "DoesNotExist") terms.push(`!${key}`);
+        else if (operator === "In" && values.length > 0)
+            terms.push(`${key} in (${values.join(",")})`);
+        else if (operator === "NotIn" && values.length > 0)
+            terms.push(`${key} notin (${values.join(",")})`);
+        else return null;
+    }
+
+    return terms.length > 0 ? terms.join(",") : null;
+}
+
+/** The pods in `namespace` that a workload's `selector` picks, by its labels and its expressions. */
 export async function selectedPods(
     client: KubernetesClient,
     namespace: string,
-    labels: Record<string, string>,
+    selector: LabelSelector,
     signal?: AbortSignal,
 ) {
-    const selector = Object.entries(labels)
-        .map(([key, value]) => `${key}=${value}`)
-        .join(",");
+    const query = labelSelectorQuery(selector);
 
-    if (!selector) return [];
+    if (!query) return [];
 
     const { items } = await client.json(
         podListSchema,
         "GET",
-        `/api/v1/namespaces/${encodeURIComponent(namespace)}/pods?labelSelector=${encodeURIComponent(selector)}`,
+        `/api/v1/namespaces/${encodeURIComponent(namespace)}/pods?labelSelector=${encodeURIComponent(query)}`,
         { signal },
     );
 

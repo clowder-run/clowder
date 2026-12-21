@@ -208,7 +208,20 @@ type PodTemplate = v.InferOutput<typeof podTemplateSchema>;
 
 const metadataSchema = v.object({ name: v.string(), namespace: v.string() });
 
-const selectorSchema = v.object({ matchLabels: v.optional(labelsSchema) });
+// Both halves of a label selector. The operator stays a string, so a live read never fails on one
+// it doesn't know: such a selector picks no pod (`labelSelectorQuery`).
+const selectorSchema = v.object({
+    matchLabels: v.optional(labelsSchema),
+    matchExpressions: v.optional(
+        v.array(
+            v.object({
+                key: v.string(),
+                operator: v.string(),
+                values: v.optional(v.array(v.string())),
+            }),
+        ),
+    ),
+});
 
 const claimTemplateSchema = v.object({
     metadata: v.object({ name: v.string() }),
@@ -360,7 +373,9 @@ const routeListSchema = v.object({
                                     v.array(
                                         v.object({
                                             name: v.string(),
+                                            group: v.optional(v.string()),
                                             kind: v.optional(v.string()),
+                                            namespace: v.optional(v.string()),
                                             port: v.optional(v.number()),
                                         }),
                                     ),
@@ -419,19 +434,37 @@ function selects(selector: Record<string, string> | undefined, labels: Record<st
     return entries.length > 0 && entries.every(([key, value]) => labels[key] === value);
 }
 
+/** The items at `path`, or none when the API server answers with one of `skipped`. */
 async function listOrNone<TSchema extends typeof routeListSchema | typeof ingressListSchema>(
     client: KubernetesClient,
     schema: TSchema,
     path: string,
+    skipped: number[],
     signal?: AbortSignal,
 ): Promise<v.InferOutput<TSchema>["items"]> {
     try {
         return (await client.json(schema, "GET", path, { signal })).items;
     } catch (error) {
-        // The cluster doesn't serve the kind, like HTTPRoutes without the Gateway API.
-        if (error instanceof KubernetesApiError && error.status === 404) return [];
+        if (error instanceof KubernetesApiError && skipped.includes(error.status)) return [];
         throw error;
     }
+}
+
+/**
+ * Whether a route's backend is one of the Services `names` in `namespace`, where the route is. A
+ * backend without a namespace is in the route's own.
+ */
+function routesTo(
+    ref: { name: string; group?: string; kind?: string; namespace?: string },
+    namespace: string,
+    names: Set<string>,
+) {
+    return (
+        (ref.group ?? "") === "" &&
+        (ref.kind ?? "Service") === "Service" &&
+        (ref.namespace ?? namespace) === namespace &&
+        names.has(ref.name)
+    );
 }
 
 /**
@@ -470,16 +503,21 @@ export async function workloadSnapshot(
 
     const [services, ingresses, routes] = await Promise.all([
         client.json(serviceListSchema, "GET", `/api/v1${scope}/services`, { signal }),
+        // 404: the cluster doesn't serve Ingresses.
         listOrNone(
             client,
             ingressListSchema,
             `/apis/networking.k8s.io/v1${scope}/ingresses`,
+            [404],
             signal,
         ),
+        // 404: the cluster has no Gateway API. 403: the workloads capability doesn't ask for
+        // HTTPRoutes, so a token that can't read them still imports, without its routes.
         listOrNone(
             client,
             routeListSchema,
             `/apis/gateway.networking.k8s.io/v1${scope}/httproutes`,
+            [403, 404],
             signal,
         ),
     ]);
@@ -496,11 +534,10 @@ export async function workloadSnapshot(
         ].some((backend) => backend?.service && names.has(backend.service.name)),
     );
 
+    // A route can send to a Service of the same name in another namespace, which isn't this one.
     const routedRoutes = routes.filter(({ spec }) =>
         (spec.rules ?? []).some((rule) =>
-            (rule.backendRefs ?? []).some(
-                (ref) => (ref.kind ?? "Service") === "Service" && names.has(ref.name),
-            ),
+            (rule.backendRefs ?? []).some((ref) => routesTo(ref, namespace, names)),
         ),
     );
 
@@ -530,27 +567,68 @@ export async function workloadSnapshot(
 }
 
 const liveSchema = v.object({
+    metadata: v.object({ uid: v.string() }),
     spec: v.optional(
         v.object({
             replicas: v.optional(v.nullable(v.number())),
             suspend: v.optional(v.boolean()),
             selector: v.optional(selectorSchema),
-            jobTemplate: v.optional(
-                v.object({
-                    spec: v.object({
-                        template: v.object({
-                            metadata: v.optional(
-                                v.object({ labels: v.optional(labelsSchema) }),
-                                {},
-                            ),
-                        }),
-                    }),
-                }),
-            ),
         }),
         {},
     ),
 });
+
+const jobListSchema = v.object({
+    items: v.array(
+        v.object({
+            metadata: v.object({
+                ownerReferences: v.optional(v.array(v.object({ uid: v.string() }))),
+            }),
+            spec: v.optional(v.object({ selector: v.optional(selectorSchema) }), {}),
+            status: v.optional(v.object({ active: v.optional(v.number()) }), {}),
+        }),
+    ),
+});
+
+/**
+ * The pods of a CronJob's running Jobs, each found by the Job's own selector: a CronJob's pod
+ * template needn't carry labels. Jobs it owns count whether it scheduled them or someone started
+ * one by hand (`kubectl create job --from`), which its `status.active` leaves out. The workloads
+ * capability doesn't ask for Jobs, so a token that can't list them shows none.
+ */
+async function cronJobPods(
+    client: KubernetesClient,
+    namespace: string,
+    uid: string,
+    signal?: AbortSignal,
+) {
+    const jobs = await client
+        .json(
+            jobListSchema,
+            "GET",
+            `/apis/batch/v1/namespaces/${encodeURIComponent(namespace)}/jobs`,
+            { signal },
+        )
+        .then(({ items }) => items)
+        .catch((error) => {
+            if (error instanceof KubernetesApiError && error.status === 403) return [];
+            throw error;
+        });
+
+    const running = jobs.flatMap(({ metadata, spec, status }) =>
+        (status.active ?? 0) > 0 &&
+        spec.selector &&
+        metadata.ownerReferences?.some((owner) => owner.uid === uid)
+            ? [spec.selector]
+            : [],
+    );
+
+    const pods = await Promise.all(
+        running.map((selector) => selectedPods(client, namespace, selector, signal)),
+    );
+
+    return pods.flat();
+}
 
 /** A placeholder for a workload whose state Clowder can't show, saying why. */
 function unknownPlaceholder(kind: string, name: string, error: string): RuntimeContainer {
@@ -601,12 +679,13 @@ async function workloadContainers(
         throw error;
     }
 
-    const labels =
+    const pods =
         kind === "CronJob"
-            ? live.spec.jobTemplate?.spec.template.metadata.labels
-            : live.spec.selector?.matchLabels;
+            ? await cronJobPods(client, namespace, live.metadata.uid, signal)
+            : live.spec.selector
+              ? await selectedPods(client, namespace, live.spec.selector, signal)
+              : [];
 
-    const pods = labels ? await selectedPods(client, namespace, labels, signal) : [];
     const running = pods.flatMap((pod) => podContainers(pod, name));
 
     if (kind === "CronJob")
@@ -621,8 +700,8 @@ async function workloadContainers(
 
 /**
  * What each imported resource runs, keyed by resource id: its workload's pods, found by the
- * workload's own selector in its own namespace, since nothing Clowder didn't deploy carries
- * `clowder.run/resource`. `resources` holds each one's snapshot, parsed. Needs the `workloads`
+ * workload's own selector in its own namespace (a CronJob's by its running Jobs'), since nothing
+ * Clowder didn't deploy carries `clowder.run/resource`. `resources` holds each one's snapshot, parsed. Needs the `workloads`
  * capability.
  */
 export async function importedContainers(
