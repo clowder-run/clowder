@@ -22,7 +22,9 @@ const (
 	// maxTerminalSessions caps concurrent interactive shells.
 	maxTerminalSessions = 32
 	// maxTerminalFrameBytes bounds a single JSON input frame from a terminal client.
-	maxTerminalFrameBytes = 64 * 1024
+	// 512 KiB fits worst-case JSON escaping of a 65,536-character paste (~393 KiB)
+	// while still strictly bounding memory per frame.
+	maxTerminalFrameBytes = 512 * 1024
 )
 
 var (
@@ -32,25 +34,45 @@ var (
 	errTerminalFrameTooLarge = errors.New("terminal input frame exceeds maximum size")
 )
 
-type deadlineWriter struct {
+// terminalWriter coordinates per-write deadlines with immediate expiry on
+// shutdown so a concurrent write cannot extend the deadline after cancellation.
+type terminalWriter struct {
+	mu      sync.Mutex
+	expired bool
 	conn    net.Conn
 	timeout time.Duration
 }
 
-func (w deadlineWriter) Write(p []byte) (int, error) {
+func (w *terminalWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	if w.expired {
+		w.mu.Unlock()
+		return 0, net.ErrClosed
+	}
 	if w.timeout > 0 {
 		if err := w.conn.SetWriteDeadline(time.Now().Add(w.timeout)); err != nil {
+			w.mu.Unlock()
 			return 0, err
 		}
 	}
+	w.mu.Unlock()
 	return w.conn.Write(p)
 }
 
-// frameLimitReader caps bytes read per decoded JSON frame and is reset after
-// each value so concatenated JSON objects can still stream through one decoder.
+func (w *terminalWriter) expire() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.expired = true
+	_ = w.conn.SetDeadline(time.Now())
+}
+
+// frameLimitReader caps bytes read for the current JSON frame while tracking
+// total bytes read so bytes already buffered in json.Decoder count toward the
+// next frame's budget.
 type frameLimitReader struct {
 	r         io.Reader
 	remaining int64
+	totalRead int64
 }
 
 func (l *frameLimitReader) Read(p []byte) (int, error) {
@@ -62,10 +84,14 @@ func (l *frameLimitReader) Read(p []byte) (int, error) {
 	}
 	n, err := l.r.Read(p)
 	l.remaining -= int64(n)
+	l.totalRead += int64(n)
 	return n, err
 }
 
-func (l *frameLimitReader) reset(limit int64) {
+func (l *frameLimitReader) setBudget(limit int64) {
+	if limit < 0 {
+		limit = 0
+	}
 	l.remaining = limit
 }
 
@@ -121,24 +147,29 @@ func (s *Server) terminal(_ context.Context, input *terminalInput) (*huma.Stream
 		request.Hijack(func(conn net.Conn) {
 			defer release()
 
-			out := deadlineWriter{conn: conn, timeout: terminalWriteTimeout}
-			if _, err := io.WriteString(out, switchingProtocols(terminalProtocol)); err != nil {
-				return
-			}
-
 			// A shell lives as long as its client or server shutdown, not the request deadline.
 			shellCtx, cancel := s.streamContext(ctx.Context())
 			defer cancel()
 
-			// Unblock the reader immediately when shutdown or the shell ends.
+			out := &terminalWriter{conn: conn, timeout: terminalWriteTimeout}
+
+			// Expire both read and write deadlines when shutdown or the shell ends.
 			// Wait for this goroutine before returning so fasthttp does not reuse
-			// the hijacked connection while SetReadDeadline is still running.
+			// the hijacked connection while SetDeadline is still running.
 			unblockDone := make(chan struct{})
 			go func() {
 				defer close(unblockDone)
 				<-shellCtx.Done()
-				_ = conn.SetReadDeadline(time.Now())
+				out.expire()
 			}()
+			defer func() {
+				cancel()
+				<-unblockDone
+			}()
+
+			if _, err := io.WriteString(out, switchingProtocols(terminalProtocol)); err != nil {
+				return
+			}
 
 			messages := make(chan TerminalInput)
 			reading := make(chan struct{})
@@ -150,11 +181,17 @@ func (s *Server) terminal(_ context.Context, input *terminalInput) (*huma.Stream
 				limited := &frameLimitReader{r: conn, remaining: maxTerminalFrameBytes}
 				decoder := json.NewDecoder(limited)
 				for {
+					startOffset := decoder.InputOffset()
+					alreadyBuffered := limited.totalRead - startOffset
+					limited.setBudget(maxTerminalFrameBytes - alreadyBuffered)
+
 					var message TerminalInput
 					if decoder.Decode(&message) != nil {
 						return
 					}
-					limited.reset(maxTerminalFrameBytes)
+					if decoder.InputOffset()-startOffset > maxTerminalFrameBytes {
+						return
+					}
 					select {
 					case messages <- message:
 					case <-shellCtx.Done():
