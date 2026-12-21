@@ -5,7 +5,7 @@ import type { DatabaseConfig } from "./config";
 import { relations } from "./relations";
 
 export function createDb(env: DatabaseConfig) {
-    return drizzle({
+    const db = drizzle({
         connection: {
             connectionString: env.DATABASE_URL,
             // Opening a connection costs several round trips (TCP, TLS, auth), so keep idle ones
@@ -15,6 +15,14 @@ export function createDb(env: DatabaseConfig) {
         },
         relations,
     });
+
+    // pg emits an idle connection the server drops (a Postgres restart) on the pool; without a
+    // listener Node treats it as unhandled and exits. The pool replaces the connection itself.
+    db.$client.on("error", (error) =>
+        console.error("Idle database connection failed:", error.message),
+    );
+
+    return db;
 }
 
 /** Wraps an already-checked-out PoolClient so queries reuse that connection instead of the pool. */

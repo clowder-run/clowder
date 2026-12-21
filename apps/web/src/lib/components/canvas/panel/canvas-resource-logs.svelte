@@ -355,6 +355,7 @@
                 live={!range}
                 streamError={stream.error}
                 reconnecting={stream.reconnecting}
+                discarded={stream.discarded}
                 failures={stream.failures.map((failure) => ({
                     ...failure,
                     name: services.find(

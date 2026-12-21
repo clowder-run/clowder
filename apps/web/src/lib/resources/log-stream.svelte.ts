@@ -13,6 +13,12 @@ import {
 import type { ResourceLog } from "@clowder/api/routers/resources/logs";
 import { untrack } from "svelte";
 
+// The live tail is a window, not an archive: older lines come from a stored search. Larger
+// buffers made every flush, filter and chart pass slow enough to freeze or crash the tab.
+const MAX_LIVE_LINES = 10_000;
+
+const MAX_LIVE_BYTES = 16 * 1024 * 1024;
+
 export type ViewLog = DisplayLog & { key: string };
 
 let nextId = 0;
@@ -126,8 +132,10 @@ export class LogStream {
         const flush = () => {
             if (!incoming.length) return;
 
+            // Timestamps are fixed-width ISO strings, so a plain comparison orders them; both
+            // halves are already mostly sorted, which the engine's merge sort handles in linear time.
             const combined = [...(replaceTail ? [] : this.logs), ...decorateLogs(incoming)].sort(
-                (a, b) => a.timestamp.localeCompare(b.timestamp),
+                (a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0),
             );
 
             if (replaceTail) this.discarded = 0;
@@ -135,7 +143,7 @@ export class LogStream {
             incoming = [];
             incomingBytes = 0;
 
-            const { kept, removed } = trimLogLines(combined, 1000000, 100 * 1024 * 1024);
+            const { kept, removed } = trimLogLines(combined, MAX_LIVE_LINES, MAX_LIVE_BYTES);
 
             this.discarded += removed;
             this.logs = kept;

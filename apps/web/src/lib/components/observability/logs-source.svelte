@@ -11,6 +11,8 @@
         fetching: boolean;
         error: string;
         reconnecting: boolean;
+        /** Live lines dropped from the front of the capped tail. */
+        discarded: number;
         failures: {
             id: string;
             name: string | undefined;
@@ -117,6 +119,7 @@
             fetching: history.isFetching,
             error: servicesQuery.error?.message ?? stream.error,
             reconnecting: stream.reconnecting,
+            discarded: stream.discarded,
             failures: stream.failures.map((failure) => ({
                 ...failure,
                 name: services.find(
