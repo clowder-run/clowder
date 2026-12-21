@@ -406,7 +406,7 @@
     {/if}
     <Button
         variant="ghost"
-        class="text-muted-foreground"
+        class="text-muted-foreground max-[28rem]:w-full"
         onclick={() => {
             touched = true;
             servers = start;
@@ -416,6 +416,7 @@
     </Button>
     <Button
         variant="outline"
+        class="max-[28rem]:flex-1"
         disabled={servers.length === 1}
         onclick={() => {
             touched = true;
@@ -427,6 +428,7 @@
     </Button>
     <Button
         variant="outline"
+        class="max-[28rem]:flex-1"
         disabled={servers.length >= maxServers}
         onclick={() => {
             touched = true;

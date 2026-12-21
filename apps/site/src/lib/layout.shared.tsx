@@ -1,4 +1,8 @@
-import type { BaseLayoutProps } from "fumadocs-ui/layouts/shared";
+import type * as PageTree from "fumadocs-core/page-tree";
+import { SidebarTabsDropdown } from "fumadocs-ui/components/sidebar/tabs/dropdown";
+import type { DocsLayoutProps } from "fumadocs-ui/layouts/docs";
+import { type BaseLayoutProps, getLayoutTabs } from "fumadocs-ui/layouts/shared";
+import { buttonVariants } from "$lib/components/ui/button/button-variants";
 import { GithubRepo } from "@/components/github-repo";
 import type { RepoStats } from "./shared";
 import { docsRoute } from "./shared";
@@ -15,5 +19,22 @@ export function docsOptions(repoStats: RepoStats | null): BaseLayoutProps {
                 children: <GithubRepo stats={repoStats} />,
             },
         ],
+    };
+}
+
+/** The section dropdown as the web app's button: Fumadocs' own copy of it takes no class. */
+export function sidebarOptions(tree: PageTree.Root): DocsLayoutProps["sidebar"] {
+    return {
+        tabs: false,
+        banner: (
+            <SidebarTabsDropdown
+                options={getLayoutTabs(tree)}
+                className={buttonVariants({
+                    variant: "outline",
+                    size: "lg",
+                    class: "justify-start [&>svg]:ms-auto max-md:h-auto max-md:py-2 max-md:whitespace-normal",
+                })}
+            />
+        ),
     };
 }
