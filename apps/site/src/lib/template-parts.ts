@@ -159,6 +159,8 @@ function graphEntry(part: TemplatePart, { slug, parts }: SiteTemplate): CanvasGr
 
     return {
         id: part.key,
+        imported: false,
+        importedWorkload: null,
         draftOnly: false,
         pendingDelete: false,
         changed: false,

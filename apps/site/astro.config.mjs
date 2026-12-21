@@ -105,43 +105,54 @@ export default defineConfig({
                         });
                     },
                 },
-                {
-                    // Astro renders Markdown images outside the React island, where the `img` MDX component
-                    // never applies, so turn each into `<ImageZoom>`, which the island renders.
-                    name: "image-zoom",
-                    image(node, ctx) {
-                        const dims = imageDimensions(node.url);
+                // Astro renders Markdown images outside the React island, where the `img` MDX component
+                // never applies, so turn each into `<ImageZoom>`, which the island renders.
+                () => {
+                    // A page's first image is often on its first screen, where lazy loading delays it.
+                    let first = true;
 
-                        /** @type {{ type: "mdxJsxAttribute"; name: string; value: string }[]} */
-                        const attributes = [
-                            { type: "mdxJsxAttribute", name: "src", value: node.url },
-                            { type: "mdxJsxAttribute", name: "alt", value: node.alt ?? "" },
-                            { type: "mdxJsxAttribute", name: "loading", value: "lazy" },
-                            { type: "mdxJsxAttribute", name: "decoding", value: "async" },
-                        ];
+                    return {
+                        name: "image-zoom",
+                        image(node, ctx) {
+                            const dims = imageDimensions(node.url);
 
-                        if (dims) {
-                            attributes.push(
+                            /** @type {{ type: "mdxJsxAttribute"; name: string; value: string }[]} */
+                            const attributes = [
+                                { type: "mdxJsxAttribute", name: "src", value: node.url },
+                                { type: "mdxJsxAttribute", name: "alt", value: node.alt ?? "" },
                                 {
                                     type: "mdxJsxAttribute",
-                                    name: "width",
-                                    value: String(dims.width),
+                                    name: "loading",
+                                    value: first ? "eager" : "lazy",
                                 },
-                                {
-                                    type: "mdxJsxAttribute",
-                                    name: "height",
-                                    value: String(dims.height),
-                                },
-                            );
-                        }
+                                { type: "mdxJsxAttribute", name: "decoding", value: "async" },
+                            ];
 
-                        ctx.replaceNode(node, {
-                            type: "mdxJsxTextElement",
-                            name: "ImageZoom",
-                            children: [],
-                            attributes,
-                        });
-                    },
+                            first = false;
+
+                            if (dims) {
+                                attributes.push(
+                                    {
+                                        type: "mdxJsxAttribute",
+                                        name: "width",
+                                        value: String(dims.width),
+                                    },
+                                    {
+                                        type: "mdxJsxAttribute",
+                                        name: "height",
+                                        value: String(dims.height),
+                                    },
+                                );
+                            }
+
+                            ctx.replaceNode(node, {
+                                type: "mdxJsxTextElement",
+                                name: "ImageZoom",
+                                children: [],
+                                attributes,
+                            });
+                        },
+                    };
                 },
             ],
         }),

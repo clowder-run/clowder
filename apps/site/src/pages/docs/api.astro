@@ -3,7 +3,9 @@ import Layout from '@/layouts/Layout.astro';
 import SiteHeader from '@/components/site-header.svelte';
 import SiteFooter from '@/components/site-footer.astro';
 import '@/styles/global.css';
-import { ApiReference } from '@/components/api-reference';
+import Operation from '@/components/api-reference/operation.astro';
+import { ApiReference } from '@/components/api-reference/sidebar-layout';
+import { operations } from '@/lib/api-reference';
 import { source } from '@/lib/source';
 import { repoStats } from '@/lib/github';
 import {
@@ -18,6 +20,13 @@ import specUrl from '../../../openapi-v1.json?url';
 const tree = await source.serializePageTree(source.getPageTree());
 
 const description = 'Manage Clowder projects, resources, deployments, clusters and S3 buckets over REST with an API key.';
+
+const toc = [
+  { title: 'Introduction', url: '#introduction', depth: 1 },
+  ...operations.map(({ summary, anchor }) => ({ title: summary, url: `#${anchor}`, depth: 3 })),
+];
+
+const tags = Map.groupBy(operations, ({ tag }) => tag);
 
 const structuredData = [
   organizationSchema(),
@@ -41,9 +50,45 @@ const structuredData = [
   image="/og/docs/api/image.webp"
   imageAlt={`API reference - ${appName}`}
   type="article"
+  code
   structuredData={structuredData}
 >
   <SiteHeader client:load />
-  <ApiReference client:load pathname={Astro.url.pathname} params={Astro.params} tree={tree} specUrl={specUrl} repoStats={repoStats} />
+  <ApiReference client:load pathname={Astro.url.pathname} params={Astro.params} tree={tree} toc={toc} repoStats={repoStats}>
+    <h1 id="introduction" class="text-3xl font-semibold tracking-tight">API reference</h1>
+    <div class="mt-4 max-w-2xl space-y-3 text-pretty text-fd-muted-foreground [&_a]:text-fd-foreground [&_a]:underline [&_a]:decoration-fd-primary [&_a]:underline-offset-4 [&_code]:text-[13px] [&_code]:text-fd-foreground">
+      <p>
+        Every route is under <code>/api/v1</code> on your install. Send an <a href="/docs/organization/api-keys">API key</a> in
+        the <code>x-api-key</code> header, or as an <code>Authorization: Bearer</code> token.
+      </p>
+      <p>Bodies and responses are JSON. An error has a <code>code</code>, like <code>NOT_FOUND</code>, and a <code>message</code>.</p>
+      <p><a href={specUrl} download="clowder-openapi.json">Download the OpenAPI document</a></p>
+    </div>
+    {[...tags].map(([tag, items]) => (
+      <Fragment>
+      <h2 class="mt-14 mb-6 text-2xl font-semibold tracking-tight">{tag}</h2>
+      {items.map((operation) => <Operation operation={operation} />)}
+      </Fragment>
+    ))}
+  </ApiReference>
   <SiteFooter />
 </Layout>
+
+<script>
+  // Delegated, so it also works after a client-side navigation to this page.
+  document.addEventListener('click', async ({ target }) => {
+    const button = target instanceof Element ? target.closest('[data-copy]') : null;
+    const code = button?.previousElementSibling?.textContent;
+
+    if (!button || !code) return;
+
+    try {
+      await navigator.clipboard.writeText(code);
+      button.textContent = 'Copied';
+    } catch {
+      button.textContent = 'Copy failed';
+    }
+
+    setTimeout(() => (button.textContent = 'Copy'), 1500);
+  });
+</script>

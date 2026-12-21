@@ -6,55 +6,36 @@ import { type LoaderPlugin, llms, loader } from "fumadocs-core/source";
 import { toFumadocsSource } from "@fumadocs/astro/source";
 import { createElement } from "react";
 import { BucketIcon } from "@/components/bucket-icon";
-import spec from "../../openapi-v1.json";
+import { methodColor, operations } from "./api-reference";
 import { apiReferenceRoute, docsRoute } from "./shared";
 
 type IconName = Extract<keyof typeof icons, `${string}Icon`>;
 
-// The colors fumadocs-openapi gave each method.
-const methodColors = new Map([
-    ["get", "text-green-600 dark:text-green-400"],
-    ["post", "text-blue-600 dark:text-blue-400"],
-    ["put", "text-yellow-600 dark:text-yellow-400"],
-    ["patch", "text-orange-600 dark:text-orange-400"],
-    ["delete", "text-red-600 dark:text-red-400"],
-]);
-
 /**
  * Adds the API reference to the page tree as a sidebar tab next to the guide, listing every operation
- * under its tag like Scalar's own sidebar. Each links to the anchor Scalar gives it, e.g.
- * `#tag/s3-connections/GET/s3-connections`.
+ * under its tag. Each links to its anchor on the page, e.g. `#tag/s3-connections/GET/s3-connections`.
  */
 function apiReference(): LoaderPlugin {
     const groups = new Map<string, PageTree.Item[]>();
 
-    for (const [path, item] of Object.entries(spec.paths)) {
-        for (const [method, operation] of Object.entries(item)) {
-            const [tag = "Other"] = operation.tags;
-            const tagSlug = tag.toLowerCase().replaceAll(" ", "-");
-            const label = method.toUpperCase();
-
-            groups.set(tag, [
-                ...(groups.get(tag) ?? []),
-                {
-                    type: "page",
-                    name: createElement(
+    for (const { tag, method, summary, anchor } of operations)
+        groups.set(tag, [
+            ...(groups.get(tag) ?? []),
+            {
+                type: "page",
+                name: createElement(
+                    "span",
+                    { className: "flex flex-1 items-center gap-2" },
+                    summary,
+                    createElement(
                         "span",
-                        { className: "flex flex-1 items-center gap-2" },
-                        operation.summary,
-                        createElement(
-                            "span",
-                            {
-                                className: `ms-auto font-mono text-xs ${methodColors.get(method) ?? "text-fd-muted-foreground"}`,
-                            },
-                            label,
-                        ),
+                        { className: `ms-auto font-mono text-xs ${methodColor(method)}` },
+                        method,
                     ),
-                    url: `${apiReferenceRoute}#tag/${tagSlug}/${label}${path}`,
-                },
-            ]);
-        }
-    }
+                ),
+                url: `${apiReferenceRoute}#${anchor}`,
+            },
+        ]);
 
     const folder: PageTree.Folder = {
         type: "folder",

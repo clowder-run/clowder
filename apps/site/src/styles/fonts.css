@@ -36,3 +36,30 @@
         U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC,
         U+2122, U+2190-2193, U+2212, U+2588, U+FEFF, U+FFFD;
 }
+
+/* Shown until Allo arrives: Arial (or its twin on Linux) at Allo's average width, so the text barely moves
+   once it's swapped in. */
+@font-face {
+    font-family: "Allo Fallback";
+    src: local("Arial"), local("Liberation Sans");
+    font-weight: 100 500;
+    size-adjust: 92.2%;
+    ascent-override: 105.2%;
+    descent-override: 26%;
+    line-gap-override: 0%;
+}
+
+@font-face {
+    font-family: "Allo Fallback";
+    src: local("Arial Bold"), local("Liberation Sans Bold");
+    font-weight: 600 900;
+    size-adjust: 89.6%;
+    ascent-override: 108.3%;
+    descent-override: 26.8%;
+    line-gap-override: 0%;
+}
+
+/* Doubled to win over the web app's theme.css, which sets it for :root and .dark. */
+:root:root {
+    --font-sans: "Allo", "Allo Fallback", ui-sans-serif, system-ui, sans-serif;
+}

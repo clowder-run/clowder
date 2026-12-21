@@ -1,0 +1,30 @@
+---
+import { limits, objects, type Schema, typeName } from '@/lib/api-reference';
+
+interface Props {
+  schema: Schema;
+  /** Responses always have every field, so only requests say which are required. */
+  request?: boolean;
+}
+
+const { schema, request = false } = Astro.props;
+---
+
+{objects(schema).map(({ properties = {}, required = [] }, index) => (
+  <ul class:list={['divide-y', index > 0 && 'mt-3 border-t']}>
+    {Object.entries(properties).map(([name, field]) => (
+      <li class="py-2.5">
+        <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[13px]">
+          <code class="font-medium">{name}</code>
+          <code class="text-fd-muted-foreground wrap-anywhere">{typeName(field)}</code>
+          {request && required.includes(name) && <span class="text-lit">required</span>}
+          {request && limits(field).map((limit) => <span class="text-fd-muted-foreground">{limit}</span>)}
+        </div>
+        {field.description && <p class="mt-1 text-sm text-pretty text-fd-muted-foreground">{field.description}</p>}
+        {objects(field).length > 0 && (
+          <div class="mt-2 border-l pl-4"><Astro.self schema={field} request={request} /></div>
+        )}
+      </li>
+    ))}
+  </ul>
+))}

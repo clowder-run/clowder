@@ -149,23 +149,7 @@ html > body[data-scroll-locked] {
     }
 }
 
-/* Scalar (components/api-reference.tsx) in the docs' fonts and colors, following the theme and accent. */
-.scalar-app {
-    --scalar-custom-header-height: var(--fd-banner-height);
-    --scalar-font: var(--font-sans);
-    --scalar-font-code: var(--font-mono);
-    --scalar-background-1: var(--color-fd-background);
-    --scalar-background-2: var(--color-fd-card);
-    --scalar-background-3: var(--color-fd-secondary);
-    --scalar-background-accent: color-mix(in oklab, var(--color-fd-primary) 10%, transparent);
-    --scalar-color-1: var(--color-fd-foreground);
-    --scalar-color-2: var(--color-fd-muted-foreground);
-    --scalar-color-3: color-mix(in oklab, var(--color-fd-muted-foreground) 70%, transparent);
-    --scalar-color-accent: var(--color-fd-primary);
-    --scalar-border-color: var(--color-fd-border);
-    --scalar-button-1: var(--color-fd-primary);
-    --scalar-button-1-color: var(--color-fd-primary-foreground);
-    --scalar-button-1-hover: color-mix(in oklab, var(--color-fd-primary) 90%, black);
-    --scalar-link-color: var(--color-fd-primary);
-    --scalar-focus-color: var(--color-fd-ring);
+/* The code theme's comments are too dim to read on the docs' dark background. */
+.dark .shiki span[style*="--shiki-dark:#6A737D"] {
+    --shiki-dark: #8b949e !important;
 }
