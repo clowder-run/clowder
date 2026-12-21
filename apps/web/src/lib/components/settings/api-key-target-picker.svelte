@@ -36,35 +36,41 @@
     // The popup anchors to the whole chips field, not the small input after the last chip.
     let chips = $state<HTMLElement | null>(null);
 
-    type Option = {
-        label: string;
-        environment?: string;
-        cluster?: string;
-    };
+    type Option = { label: string; cluster?: string };
 
-    const options = $derived(
-        new Map<string, Option>([
+    const options = $derived.by(() => {
+        const next = new Map<string, Option>([
             [ALL_PROJECTS, { label: "All projects" }],
-            ...projects.flatMap((project): [string, Option][] => [
-                [
-                    project.id,
+        ]);
+
+        for (const project of projects) {
+            // Clusters can have projects of the same name.
+            const repeated = projects.some(
+                (other) =>
+                    other.id !== project.id &&
+                    other.name === project.name,
+            );
+
+            const label = repeated
+                ? `${project.name} (${project.clusterName})`
+                : project.name;
+
+            next.set(project.id, {
+                label,
+                cluster: repeated ? undefined : project.clusterName,
+            });
+
+            for (const environment of project.environments)
+                next.set(
+                    environmentTarget(project.id, environment.id),
                     {
-                        label: project.name,
-                        cluster: project.clusterName,
+                        label: `${label} / ${environment.name}`,
                     },
-                ],
-                ...project.environments.map(
-                    (environment): [string, Option] => [
-                        environmentTarget(project.id, environment.id),
-                        {
-                            label: `${project.name} / ${environment.name}`,
-                            environment: environment.name,
-                        },
-                    ],
-                ),
-            ]),
-        ]),
-    );
+                );
+        }
+
+        return next;
+    });
 
     const labelOf = (target: string) =>
         options.get(target)?.label ?? "Deleted";
@@ -88,7 +94,10 @@
                     "aria-label": `Remove ${labelOf(target)}`,
                 }}
             >
-                <span class="max-w-64 truncate">
+                <span
+                    class="max-w-64 truncate"
+                    title={labelOf(target)}
+                >
                     {labelOf(target)}
                 </span>
             </ComboboxChip>
@@ -108,12 +117,8 @@
                         value={target}
                         aria-label={labelOf(target)}
                     >
-                        <span
-                            class="truncate {option?.environment
-                                ? 'pl-4 text-muted-foreground'
-                                : ''}"
-                        >
-                            {option?.environment ?? option?.label}
+                        <span class="truncate">
+                            {labelOf(target)}
                         </span>
                         {#if option?.cluster}
                             <span
