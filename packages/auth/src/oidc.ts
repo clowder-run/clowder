@@ -121,7 +121,64 @@ async function assertPasswordAllowed(database: Database, email: string | undefin
 
 const oauthPaths = new Set(["/sign-in/social", "/link-social", "/callback/:id"]);
 
-export function oidcPlugin(database: Database) {
+export type OidcLookupResponse = {
+    provider: { id: string; name: string; allowPasswordLogin: boolean } | null;
+};
+
+export interface OidcPlugin {
+    id: string;
+    endpoints: {
+        lookupOidcProvider: ((input: { body: { email: string } }) => Promise<OidcLookupResponse>) &
+            NonNullable<BetterAuthPlugin["endpoints"]>[string];
+    };
+    hooks: BetterAuthPlugin["hooks"];
+    rateLimit: BetterAuthPlugin["rateLimit"];
+}
+
+export function oidcPlugin(database: Database): OidcPlugin {
+    const hooks: BetterAuthPlugin["hooks"] = {
+        before: [
+            {
+                matcher: (ctx) => oauthPaths.has(ctx.path ?? ""),
+                handler: createAuthMiddleware(async (ctx) => {
+                    const id = oidcProviderRowId(ctx.body?.provider ?? ctx.params?.id);
+
+                    if (!id) return;
+
+                    // The login form only redirects; a bare ID token has no server-bound nonce.
+                    if (ctx.body?.idToken)
+                        throw new APIError("BAD_REQUEST", {
+                            message: "Sign in through the provider's login page.",
+                        });
+
+                    const provider = await getEnabledOidcProvider(database, id);
+
+                    if (provider) return registerProvider(ctx.context, provider);
+
+                    // Drop a copy registered before it was removed or disabled.
+                    const stale = ctx.context.socialProviders.findIndex(
+                        (candidate) => candidate.id === `${oidcProviderPrefix}${id}`,
+                    );
+
+                    if (stale !== -1) ctx.context.socialProviders.splice(stale, 1);
+
+                    // Better Auth's callback then sends the browser back to the saved error URL.
+                    if (ctx.path === "/callback/:id") return;
+
+                    throw new APIError("NOT_FOUND", {
+                        message: "This sign-in provider no longer exists.",
+                    });
+                }),
+            },
+            {
+                matcher: (ctx) => ctx.path === "/sign-in/email" || ctx.path === "/sign-up/email",
+                handler: createAuthMiddleware(async (ctx) => {
+                    await assertPasswordAllowed(database, ctx.body?.email);
+                }),
+            },
+        ],
+    };
+
     return {
         id: "clowder-oidc",
         endpoints: {
@@ -143,49 +200,7 @@ export function oidcPlugin(database: Database) {
                 },
             ),
         },
-        hooks: {
-            before: [
-                {
-                    matcher: (ctx) => oauthPaths.has(ctx.path ?? ""),
-                    handler: createAuthMiddleware(async (ctx) => {
-                        const id = oidcProviderRowId(ctx.body?.provider ?? ctx.params?.id);
-
-                        if (!id) return;
-
-                        // The login form only redirects; a bare ID token has no server-bound nonce.
-                        if (ctx.body?.idToken)
-                            throw new APIError("BAD_REQUEST", {
-                                message: "Sign in through the provider's login page.",
-                            });
-
-                        const provider = await getEnabledOidcProvider(database, id);
-
-                        if (provider) return registerProvider(ctx.context, provider);
-
-                        // Drop a copy registered before it was removed or disabled.
-                        const stale = ctx.context.socialProviders.findIndex(
-                            (candidate) => candidate.id === `${oidcProviderPrefix}${id}`,
-                        );
-
-                        if (stale !== -1) ctx.context.socialProviders.splice(stale, 1);
-
-                        // Better Auth's callback then sends the browser back to the saved error URL.
-                        if (ctx.path === "/callback/:id") return;
-
-                        throw new APIError("NOT_FOUND", {
-                            message: "This sign-in provider no longer exists.",
-                        });
-                    }),
-                },
-                {
-                    matcher: (ctx) =>
-                        ctx.path === "/sign-in/email" || ctx.path === "/sign-up/email",
-                    handler: createAuthMiddleware(async (ctx) => {
-                        await assertPasswordAllowed(database, ctx.body?.email);
-                    }),
-                },
-            ],
-        },
+        hooks,
         rateLimit: [{ pathMatcher: (path) => path === "/oidc/lookup", window: 60, max: 20 }],
-    } satisfies BetterAuthPlugin;
+    };
 }

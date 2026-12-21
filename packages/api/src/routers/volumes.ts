@@ -25,6 +25,7 @@ import * as v from "valibot";
 
 import { audit } from "../audit";
 import { capabilityMissing, organizationProcedure, uncloudClient, uncloudMiddleware } from "..";
+import { assertEnvironmentAccess, scope } from "../scopes";
 
 const id = v.pipe(v.string(), v.uuid());
 
@@ -172,6 +173,7 @@ function unreachable(error: Error): never {
 export const volumesRouter = {
     // Volume cards on a cluster, free for a new sandbox to mount.
     listUnused: organizationProcedure
+        .meta(scope("volumes", "read"))
         .input(v.object({ clusterId: id }))
         // Checks the cluster belongs to the organization and is set up.
         .use(uncloudMiddleware)
@@ -190,6 +192,7 @@ export const volumesRouter = {
 
     // A Kubernetes cluster's StorageClasses, so Settings only offers to grow a claim that can.
     storageClasses: organizationProcedure
+        .meta(scope("volumes", "read"))
         .input(v.object({ clusterId: id }))
         .handler(async ({ context: { db, organizationId }, input }) => {
             const [cluster] = await db
@@ -223,12 +226,13 @@ export const volumesRouter = {
     // Deletes a volume card and its data: a Docker volume from every machine that has one by its
     // name, or a PersistentVolumeClaim.
     remove: organizationProcedure
+        .meta(scope("volumes", "write"))
         .meta(audit("volume.delete", "resource"))
         .input(v.object({ projectId: id, resourceId: id }))
-        .handler(({ context: { db, organizationId }, input }) =>
+        .handler(({ context: { apiKey, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const [volume] = await tx
-                    .select({ id: volumes.id })
+                    .select({ id: volumes.id, environmentId: resources.environmentId })
                     .from(volumes)
                     .innerJoin(resources, eq(resources.id, volumes.resourceId))
                     .innerJoin(projects, eq(projects.id, resources.projectId))
@@ -244,6 +248,8 @@ export const volumesRouter = {
                     .for("update", { of: volumes });
 
                 if (!volume) throw new ORPCError("NOT_FOUND", { message: "Volume not found." });
+
+                assertEnvironmentAccess(apiKey, input.projectId, volume.environmentId);
 
                 await removeVolumeCards(tx, [input.resourceId]);
                 await deleteEmptyGroups(tx, [input.projectId]);

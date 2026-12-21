@@ -33,6 +33,7 @@ import * as v from "valibot";
 import { queueClusterHealthCheck } from "@clowder/workflows/runtime";
 import { audit } from "../../audit";
 import { clusterUc, organizationProcedure, uncloudClient, uncloudOnly } from "../..";
+import { scope } from "../../scopes";
 import { pinnedAddress } from "../../git";
 import { buildersRouter } from "./builders";
 import { caddyRouter } from "./caddy";
@@ -263,6 +264,7 @@ export const clusterRouter = {
     ...machinesRouter,
     ...buildersRouter,
     listClusters: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(
             v.optional(
                 v.object({
@@ -440,6 +442,7 @@ export const clusterRouter = {
         }),
 
     getCluster: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(clusterInput)
         .handler(async ({ context: { db, organizationId }, input }) => {
             const [cluster] = await db
@@ -538,6 +541,7 @@ export const clusterRouter = {
         }),
 
     createCluster: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("cluster.create", "cluster"))
         .input(
             v.object({
@@ -576,6 +580,7 @@ export const clusterRouter = {
         }),
 
     updateSidecar: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("cluster.update_sidecar", "cluster"))
         .input(
             v.object({
@@ -652,6 +657,7 @@ export const clusterRouter = {
         }),
 
     createKubernetesCluster: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("cluster.create", "cluster"))
         .input(
             v.object({
@@ -751,6 +757,7 @@ export const clusterRouter = {
 
     /** Clowder's monitoring components for a Kubernetes cluster, rendered with its GreptimeDB password. */
     getMonitoringComponents: organizationProcedure
+        .meta(scope("clusters", "write"))
         .input(clusterInput)
         .handler(async ({ context: { db, organizationId }, input }) => {
             const [cluster] = await db
@@ -794,6 +801,7 @@ export const clusterRouter = {
         }),
 
     deleteCluster: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("cluster.delete", "cluster"))
         .input(clusterInput)
         .handler(async ({ context: { db, organizationId }, input }) =>
@@ -884,6 +892,7 @@ export const clusterRouter = {
         ),
     // Queues the HealthCheck job for this cluster only; it otherwise runs hourly for every cluster.
     runHealthCheck: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(clusterInput)
         .handler(async ({ context: { db, organizationId }, input }) => {
             const [cluster] = await db
@@ -904,6 +913,7 @@ export const clusterRouter = {
             return { queued: true };
         }),
     healthz: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(clusterInput)
         .handler(async ({ context: { db, organizationId }, input, signal }) => {
             const [cluster] = await db

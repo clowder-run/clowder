@@ -7,6 +7,7 @@ import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { and, eq } from "drizzle-orm";
 import * as v from "valibot";
 import { organizationProcedure, uncloudClient } from "../..";
+import { scope } from "../../scopes";
 import { excludedFilesystemMounts, excludedFilesystemTypes } from "../../observability";
 
 export type Usage = { used: number; total: number } | null;
@@ -33,6 +34,7 @@ function usage(row: unknown[] | undefined): Usage {
 
 export const metricsRouter = {
     getClusterMetrics: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(v.object({ clusterId: v.pipe(v.string(), v.uuid()) }))
         .handler(
             async ({

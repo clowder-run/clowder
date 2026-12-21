@@ -3,6 +3,7 @@ import type { RouterClient } from "@orpc/server";
 import { publicProcedure } from "../index";
 
 import { adminRouter } from "./admin";
+import { apiKeysRouter } from "./api-keys";
 import { auditRouter } from "./audit";
 import { clusterRouter } from "./cluster";
 
@@ -25,6 +26,7 @@ const healthCheck = publicProcedure.handler(() => {
 // Declared by reference: inferring the whole tree exceeds what tsc will serialize (TS7056).
 export type AppRouter = {
     admin: typeof adminRouter;
+    apiKeys: typeof apiKeysRouter;
     audit: typeof auditRouter;
     cluster: typeof clusterRouter;
     projects: typeof projectsRouter;
@@ -43,6 +45,7 @@ export type AppRouter = {
 
 export const appRouter: AppRouter = {
     admin: adminRouter,
+    apiKeys: apiKeysRouter,
     audit: auditRouter,
     cluster: clusterRouter,
     projects: projectsRouter,

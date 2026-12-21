@@ -7,6 +7,7 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
+import { assertEnvironmentAccess, scope } from "../../scopes";
 import { assertProjectVisible, editableProject } from "./access";
 import { environmentIdInput } from "../../environments";
 
@@ -21,9 +22,12 @@ const groupDetails = {
 // Compose file and deploys on its own; a group only draws them together.
 export const resourceGroupsRouter = {
     listGroups: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(v.object({ projectId: uuid, environmentId: environmentIdInput }))
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             await assertProjectVisible(db, organizationId, input.projectId);
+            const environmentId = input.environmentId ?? input.projectId;
+            assertEnvironmentAccess(apiKey, input.projectId, environmentId);
 
             return db
                 .select({
@@ -36,7 +40,7 @@ export const resourceGroupsRouter = {
                 .where(
                     and(
                         eq(resourceGroups.projectId, input.projectId),
-                        eq(resourceGroups.environmentId, input.environmentId ?? input.projectId),
+                        eq(resourceGroups.environmentId, environmentId),
                     ),
                 )
                 .orderBy(asc(resourceGroups.createdAt));
@@ -44,6 +48,7 @@ export const resourceGroupsRouter = {
 
     // Railway's "Group › New Group": a group always starts with the resources put in it.
     createGroup: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("group.create", "group"))
         .input(
             v.object({
@@ -52,7 +57,7 @@ export const resourceGroupsRouter = {
                 resourceIds: v.pipe(v.array(uuid), v.minLength(1)),
             }),
         )
-        .handler(async ({ context: { db, organizationId }, input }) =>
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const [project] = await editableProject(tx, organizationId, input.projectId);
 
@@ -73,6 +78,8 @@ export const resourceGroupsRouter = {
 
                 if (!members[0])
                     throw new ORPCError("NOT_FOUND", { message: "Resource not found." });
+
+                assertEnvironmentAccess(apiKey, project.id, members[0].environmentId);
 
                 const [group] = await tx
                     .insert(resourceGroups)
@@ -102,9 +109,26 @@ export const resourceGroupsRouter = {
 
     // Like `updateDetails`, it replaces both fields, so the caller sends the one it keeps.
     updateGroup: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("group.update", "group", ["name"]))
         .input(v.object({ projectId: uuid, groupId: uuid, ...groupDetails }))
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+            const [existing] = await db
+                .select({ environmentId: resourceGroups.environmentId })
+                .from(resourceGroups)
+                .where(
+                    and(
+                        eq(resourceGroups.id, input.groupId),
+                        eq(resourceGroups.projectId, input.projectId),
+                        sql`${resourceGroups.projectId} in (${editableProject(db, organizationId, input.projectId)})`,
+                    ),
+                )
+                .limit(1);
+
+            if (!existing) throw new ORPCError("NOT_FOUND", { message: "Group not found." });
+
+            assertEnvironmentAccess(apiKey, input.projectId, existing.environmentId);
+
             const [group] = await db
                 .update(resourceGroups)
                 .set({ name: input.name, icon: input.icon || null })
@@ -112,7 +136,6 @@ export const resourceGroupsRouter = {
                     and(
                         eq(resourceGroups.id, input.groupId),
                         eq(resourceGroups.projectId, input.projectId),
-                        sql`${resourceGroups.projectId} in (${editableProject(db, organizationId, input.projectId)})`,
                     ),
                 )
                 .returning();
@@ -124,9 +147,10 @@ export const resourceGroupsRouter = {
 
     // Railway's "Remove Group": the frame goes, its resources stay where they are.
     deleteGroup: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("group.delete", "group"))
         .input(v.object({ projectId: uuid, groupId: uuid }))
-        .handler(async ({ context: { db, organizationId }, input }) =>
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 // Its resources before the group, which the delete unsets them from.
                 await tx
@@ -140,8 +164,9 @@ export const resourceGroupsRouter = {
                     )
                     .for("update");
 
-                const [group] = await tx
-                    .delete(resourceGroups)
+                const [existing] = await tx
+                    .select({ environmentId: resourceGroups.environmentId })
+                    .from(resourceGroups)
                     .where(
                         and(
                             eq(resourceGroups.id, input.groupId),
@@ -149,17 +174,22 @@ export const resourceGroupsRouter = {
                             sql`${resourceGroups.projectId} in (${editableProject(tx, organizationId, input.projectId)})`,
                         ),
                     )
-                    .returning({ id: resourceGroups.id });
+                    .for("update");
 
-                if (!group) throw new ORPCError("NOT_FOUND", { message: "Group not found." });
+                if (!existing) throw new ORPCError("NOT_FOUND", { message: "Group not found." });
+
+                assertEnvironmentAccess(apiKey, input.projectId, existing.environmentId);
+
+                await tx.delete(resourceGroups).where(eq(resourceGroups.id, input.groupId));
             }),
         ),
 
     // Into another group of the same environment, or out of any (null).
     setGroup: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.set_group", "resource", ["groupId"]))
         .input(v.object({ projectId: uuid, resourceId: uuid, groupId: v.nullable(uuid) }))
-        .handler(async ({ context: { db, organizationId }, input }) =>
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const notFound = new ORPCError("NOT_FOUND", {
                     message: "Resource or group not found.",
@@ -179,6 +209,8 @@ export const resourceGroupsRouter = {
                     .for("update");
 
                 if (!resource) throw notFound;
+
+                assertEnvironmentAccess(apiKey, input.projectId, resource.environmentId);
 
                 if (input.groupId !== null) {
                     // Checked under the lock, so a group moving to another project is never joined.

@@ -33,6 +33,13 @@ import { s3ConnectionInput, s3ExistingBucketName } from "@clowder/s3";
 import { clusterUc, organizationProcedure as organizationScoped } from "./index";
 import type { Context } from "./context";
 import { namespaceInput } from "./environments";
+import {
+    allowedEnvironmentsCondition,
+    assertEnvironmentAccess,
+    assertProjectAccess,
+    assertWholeProjectAccess,
+    scope,
+} from "./scopes";
 import { bucketsRouter } from "./routers/buckets";
 import { environmentName, environmentsRouter } from "./routers/environments";
 import { projectsRouter } from "./routers/projects";
@@ -67,6 +74,10 @@ const UNAUTHORIZED = {
     message: "Send a valid API key in the x-api-key header or as a Bearer token.",
 };
 
+const FORBIDDEN = {
+    message: "This API key doesn't have permission for this action.",
+};
+
 const BAD_REQUEST = { message: "The request is invalid." };
 
 const NOT_FOUND = { message: "Not found." };
@@ -93,12 +104,17 @@ const sensitiveString = v.metadata<string, { "x-sensitive": true }>({
 
 // API keys only: a session cookie is ambient, so accepting one would invite CSRF.
 const organizationProcedure = organizationScoped
-    .errors({ UNAUTHORIZED })
+    .errors({ UNAUTHORIZED, FORBIDDEN })
     .use(({ context, next }) => {
         if (!context.apiKey) throw new ORPCError("UNAUTHORIZED", UNAUTHORIZED);
 
         return next();
     });
+
+/** Context for internal appRouter calls after the outer /api/v1 route checked its own scope. */
+function internalContext(context: Context): Context {
+    return { ...context, skipScopeCheck: true };
+}
 
 const id = v.pipe(v.string(), v.uuid());
 
@@ -290,12 +306,12 @@ type Resource = typeof resources.$inferSelect;
 
 /** An organization's resource of one of `types`, outside internal projects and Clowder's own stack. */
 async function ownedResource(
-    db: Database,
+    context: Pick<Context, "db" | "apiKey">,
     organizationId: string,
     resourceId: string,
     types: readonly string[],
 ) {
-    const [row] = await db
+    const [row] = await context.db
         .select({ resource: resources })
         .from(resources)
         .innerJoin(projects, eq(resources.projectId, projects.id))
@@ -312,6 +328,8 @@ async function ownedResource(
         .limit(1);
 
     if (!row) throw new ORPCError("NOT_FOUND", { message: "Resource not found." });
+
+    assertEnvironmentAccess(context.apiKey, row.resource.projectId, row.resource.environmentId);
 
     return row.resource;
 }
@@ -576,9 +594,13 @@ async function publicResources(db: Database, rows: Resource[]) {
     }));
 }
 
-async function getPublicResource(db: Database, organizationId: string, resourceId: string) {
-    const resource = await ownedResource(db, organizationId, resourceId, resourceTypes);
-    const [row] = await publicResources(db, [resource]);
+async function getPublicResource(
+    context: Pick<Context, "db" | "apiKey">,
+    organizationId: string,
+    resourceId: string,
+) {
+    const resource = await ownedResource(context, organizationId, resourceId, resourceTypes);
+    const [row] = await publicResources(context.db, [resource]);
 
     return row!;
 }
@@ -624,7 +646,13 @@ async function withNamespaces<Project extends { id: string }>(db: Database, list
 }
 
 async function getPublicProject(context: Context, projectId: string) {
-    const project = await call(projectsRouter.getProject, { projectId }, { context });
+    assertProjectAccess(context.apiKey, projectId);
+
+    const project = await call(
+        projectsRouter.getProject,
+        { projectId },
+        { context: internalContext(context) },
+    );
 
     if (project.isInternal) throw new ORPCError("NOT_FOUND", { message: "Project not found." });
 
@@ -633,8 +661,12 @@ async function getPublicProject(context: Context, projectId: string) {
     return found!;
 }
 
-async function getPublicEnvironment(db: Database, organizationId: string, environmentId: string) {
-    const [environment] = await db
+async function getPublicEnvironment(
+    context: Pick<Context, "db" | "apiKey">,
+    organizationId: string,
+    environmentId: string,
+) {
+    const [environment] = await context.db
         .select({
             id: environments.id,
             projectId: environments.projectId,
@@ -654,16 +686,18 @@ async function getPublicEnvironment(db: Database, organizationId: string, enviro
 
     if (!environment) throw new ORPCError("NOT_FOUND", { message: "Environment not found." });
 
+    assertEnvironmentAccess(context.apiKey, environment.projectId, environment.id);
+
     return environment;
 }
 
 async function getPublicBucket(context: Context, organizationId: string, bucketId: string) {
-    const resource = await ownedResource(context.db, organizationId, bucketId, ["bucket"]);
+    const resource = await ownedResource(context, organizationId, bucketId, ["bucket"]);
 
     const bucket = await call(
         bucketsRouter.get,
         { projectId: resource.projectId, resourceId: resource.id },
-        { context },
+        { context: internalContext(context) },
     );
 
     return {
@@ -685,7 +719,7 @@ async function getPublicBucket(context: Context, organizationId: string, bucketI
 }
 
 async function getS3Connection(context: Context, connectionId: string) {
-    return call(s3Router.get, { connectionId }, { context });
+    return call(s3Router.get, { connectionId }, { context: internalContext(context) });
 }
 
 function formatPublicSandbox(row: SandboxSummary) {
@@ -712,12 +746,12 @@ function formatPublicSandbox(row: SandboxSummary) {
 }
 
 async function getPublicSandbox(context: Context, organizationId: string, sandboxId: string) {
-    const resource = await ownedResource(context.db, organizationId, sandboxId, ["sandbox"]);
+    const resource = await ownedResource(context, organizationId, sandboxId, ["sandbox"]);
 
     const sandbox = await call(
         sandboxesRouter.get,
         { projectId: resource.projectId, resourceId: resource.id },
-        { context },
+        { context: internalContext(context) },
     );
 
     return formatPublicSandbox(sandbox);
@@ -726,6 +760,7 @@ async function getPublicSandbox(context: Context, organizationId: string, sandbo
 export const publicRouter = {
     clusters: {
         list: organizationProcedure
+            .meta(scope("clusters", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -738,6 +773,7 @@ export const publicRouter = {
             .handler(({ context: { db, organizationId } }) => clusterRows(db, organizationId)),
 
         get: organizationProcedure
+            .meta(scope("clusters", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -760,6 +796,7 @@ export const publicRouter = {
 
     gitConnections: {
         list: organizationProcedure
+            .meta(scope("git_connections", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -787,6 +824,7 @@ export const publicRouter = {
 
     projects: {
         list: organizationProcedure
+            .meta(scope("projects", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -799,11 +837,14 @@ export const publicRouter = {
             .handler(async ({ context }) =>
                 withNamespaces(
                     context.db,
-                    await call(projectsRouter.listProjects, undefined, { context }),
+                    await call(projectsRouter.listProjects, undefined, {
+                        context: internalContext(context),
+                    }),
                 ),
             ),
 
         create: organizationProcedure
+            .meta(scope("projects", "write", { orgWideOnly: true }))
             .meta(
                 openapi({
                     method: "POST",
@@ -820,13 +861,14 @@ export const publicRouter = {
                 const created = await call(
                     projectsRouter.createProject,
                     { ...input, description: input.description ?? undefined },
-                    { context },
+                    { context: internalContext(context) },
                 );
 
                 return getPublicProject(context, created.id!);
             }),
 
         get: organizationProcedure
+            .meta(scope("projects", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -842,6 +884,7 @@ export const publicRouter = {
 
         // Fields left out keep their value; a null description clears it.
         update: organizationProcedure
+            .meta(scope("projects", "write"))
             .meta(
                 openapi({
                     method: "PATCH",
@@ -854,6 +897,7 @@ export const publicRouter = {
             .input(v.object({ projectId: id, name: v.optional(name), description }))
             .output(projectSchema)
             .handler(async ({ context, input }) => {
+                assertWholeProjectAccess(context.apiKey, input.projectId);
                 const current = await getPublicProject(context, input.projectId);
 
                 await call(
@@ -866,7 +910,7 @@ export const publicRouter = {
                                 ? current.description
                                 : input.description) ?? undefined,
                     },
-                    { context },
+                    { context: internalContext(context) },
                 );
 
                 return getPublicProject(context, current.id);
@@ -875,6 +919,7 @@ export const publicRouter = {
         // Removes every resource of the project from its cluster, then the volumes they left
         // behind, with their data, then the project.
         delete: organizationProcedure
+            .meta(scope("projects", "write"))
             .meta(
                 openapi({
                     method: "DELETE",
@@ -886,14 +931,21 @@ export const publicRouter = {
             .errors({ BAD_REQUEST, NOT_FOUND, CONFLICT, PRECONDITION_FAILED, BAD_GATEWAY })
             .input(v.object({ projectId: id }))
             .output(v.object({ id }))
-            .handler(({ context, input }) =>
-                call(projectsRouter.deleteProject, { ...input, deleteVolumes: true }, { context }),
-            ),
+            .handler(({ context, input }) => {
+                assertWholeProjectAccess(context.apiKey, input.projectId);
+
+                return call(
+                    projectsRouter.deleteProject,
+                    { ...input, deleteVolumes: true },
+                    { context: internalContext(context) },
+                );
+            }),
     },
 
     environments: {
         // Production first.
         list: organizationProcedure
+            .meta(scope("environments", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -911,13 +963,14 @@ export const publicRouter = {
                 const rows = await call(
                     environmentsRouter.listEnvironments,
                     { projectId: project.id },
-                    { context },
+                    { context: internalContext(context) },
                 );
 
                 return rows.map((row) => ({ ...row, projectId: project.id }));
             }),
 
         create: organizationProcedure
+            .meta(scope("environments", "write"))
             .meta(
                 openapi({
                     method: "POST",
@@ -930,11 +983,16 @@ export const publicRouter = {
             .errors({ BAD_REQUEST, NOT_FOUND, CONFLICT })
             .input(v.object({ projectId: id, name: environmentName, namespace: namespaceInput }))
             .output(environmentSchema)
-            .handler(({ context, input }) =>
-                call(environmentsRouter.createEnvironment, input, { context }),
-            ),
+            .handler(({ context, input }) => {
+                assertWholeProjectAccess(context.apiKey, input.projectId);
+
+                return call(environmentsRouter.createEnvironment, input, {
+                    context: internalContext(context),
+                });
+            }),
 
         get: organizationProcedure
+            .meta(scope("environments", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -946,11 +1004,12 @@ export const publicRouter = {
             .errors({ BAD_REQUEST, NOT_FOUND })
             .input(v.object({ environmentId: id }))
             .output(environmentSchema)
-            .handler(({ context: { db, organizationId }, input }) =>
-                getPublicEnvironment(db, organizationId, input.environmentId),
+            .handler(({ context, input }) =>
+                getPublicEnvironment(context, context.organizationId, input.environmentId),
             ),
 
         update: organizationProcedure
+            .meta(scope("environments", "write"))
             .meta(
                 openapi({
                     method: "PATCH",
@@ -963,24 +1022,23 @@ export const publicRouter = {
             .input(v.object({ environmentId: id, name: environmentName }))
             .output(environmentSchema)
             .handler(async ({ context, input }) => {
-                const { db, organizationId } = context;
-
                 const { projectId } = await getPublicEnvironment(
-                    db,
-                    organizationId,
+                    context,
+                    context.organizationId,
                     input.environmentId,
                 );
 
                 return call(
                     environmentsRouter.renameEnvironment,
                     { projectId, ...input },
-                    { context },
+                    { context: internalContext(context) },
                 );
             }),
 
         // Like deleting a project: its resources leave the cluster, then the volumes they left
         // behind are deleted with their data. Production is refused.
         delete: organizationProcedure
+            .meta(scope("environments", "write"))
             .meta(
                 openapi({
                     method: "DELETE",
@@ -995,24 +1053,23 @@ export const publicRouter = {
             .input(v.object({ environmentId: id }))
             .output(v.object({ id }))
             .handler(async ({ context, input }) => {
-                const { db, organizationId } = context;
-
                 const { projectId } = await getPublicEnvironment(
-                    db,
-                    organizationId,
+                    context,
+                    context.organizationId,
                     input.environmentId,
                 );
 
                 return call(
                     environmentsRouter.deleteEnvironment,
                     { projectId, ...input, deleteVolumes: true },
-                    { context },
+                    { context: internalContext(context) },
                 );
             }),
     },
 
     resources: {
         list: organizationProcedure
+            .meta(scope("resources", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -1041,7 +1098,11 @@ export const publicRouter = {
                             eq(resources.projectId, project.id),
                             input.environmentId
                                 ? eq(resources.environmentId, input.environmentId)
-                                : undefined,
+                                : allowedEnvironmentsCondition(
+                                      context.apiKey,
+                                      project.id,
+                                      resources.environmentId,
+                                  ),
                             inArray(resources.type, [...resourceTypes]),
                         ),
                     )
@@ -1051,6 +1112,7 @@ export const publicRouter = {
             }),
 
         create: organizationProcedure
+            .meta(scope("resources", "write"))
             .meta(
                 openapi({
                     method: "POST",
@@ -1076,6 +1138,12 @@ export const publicRouter = {
             )
             .output(resourceSchema)
             .handler(async ({ context, input }) => {
+                assertEnvironmentAccess(
+                    context.apiKey,
+                    input.projectId,
+                    input.environmentId ?? input.projectId,
+                );
+
                 const project = await getPublicProject(context, input.projectId);
                 const manifests = project.clusterKind === "kubernetes";
 
@@ -1107,20 +1175,21 @@ export const publicRouter = {
                         git: input.git,
                         ...(manifests ? { manifests: input.spec } : { compose: input.spec }),
                     },
-                    { context },
+                    { context: internalContext(context) },
                 );
 
                 if (env !== undefined)
                     await call(
                         resourcesRouter.updateVariables,
                         { projectId: project.id, resourceId: created!.id, env },
-                        { context },
+                        { context: internalContext(context) },
                     );
 
-                return getPublicResource(context.db, context.organizationId, created!.id);
+                return getPublicResource(context, context.organizationId, created!.id);
             }),
 
         get: organizationProcedure
+            .meta(scope("resources", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -1132,11 +1201,12 @@ export const publicRouter = {
             .errors({ BAD_REQUEST, NOT_FOUND })
             .input(v.object({ resourceId: id }))
             .output(resourceSchema)
-            .handler(({ context: { db, organizationId }, input }) =>
-                getPublicResource(db, organizationId, input.resourceId),
+            .handler(({ context, input }) =>
+                getPublicResource(context, context.organizationId, input.resourceId),
             ),
 
         update: organizationProcedure
+            .meta(scope("resources", "write"))
             .meta(
                 openapi({
                     method: "PATCH",
@@ -1159,10 +1229,10 @@ export const publicRouter = {
             )
             .output(resourceSchema)
             .handler(async ({ context, input }) => {
-                const { db, organizationId } = context;
+                const { organizationId } = context;
 
                 let resource = await ownedResource(
-                    db,
+                    context,
                     organizationId,
                     input.resourceId,
                     resourceTypes,
@@ -1228,30 +1298,32 @@ export const publicRouter = {
                         message: "Manifests resources only take spec and git changes.",
                     });
 
+                const inner = internalContext(context);
+
                 if (newGit === null)
                     resource = await call(resourcesRouter.detachGitSource, snapshot(resource), {
-                        context,
+                        context: inner,
                     });
 
                 if (newGit)
                     resource = await call(
                         resourcesRouter.setGitSource,
                         { ...snapshot(resource), ...newGit },
-                        { context },
+                        { context: inner },
                     );
 
                 if (newSpec !== undefined)
                     resource = await call(
                         resourcesRouter.updateComposeSpec,
                         { ...snapshot(resource), spec: newSpec },
-                        { context },
+                        { context: inner },
                     );
 
                 if (newEnv !== undefined)
                     await call(
                         resourcesRouter.updateVariables,
                         { projectId: resource.projectId, resourceId: resource.id, env: newEnv },
-                        { context },
+                        { context: inner },
                     );
 
                 if (newName !== undefined || newDescription !== undefined)
@@ -1267,14 +1339,15 @@ export const publicRouter = {
                                     : input.description) ?? undefined,
                             icon: resource.icon ?? undefined,
                         },
-                        { context },
+                        { context: inner },
                     );
 
-                return getPublicResource(db, organizationId, resource.id);
+                return getPublicResource(context, organizationId, resource.id);
             }),
 
         // Removes the resource's services from its cluster, then the resource. Volumes stay.
         delete: organizationProcedure
+            .meta(scope("resources", "write"))
             .meta(
                 openapi({
                     method: "DELETE",
@@ -1288,7 +1361,7 @@ export const publicRouter = {
             .output(v.object({ id }))
             .handler(async ({ context, input }) => {
                 const resource = await ownedResource(
-                    context.db,
+                    context,
                     context.organizationId,
                     input.resourceId,
                     resourceTypes,
@@ -1297,7 +1370,7 @@ export const publicRouter = {
                 await call(
                     resourcesRouter.deleteResource,
                     { projectId: resource.projectId, resourceIds: [resource.id] },
-                    { context },
+                    { context: internalContext(context) },
                 );
 
                 return { id: resource.id };
@@ -1305,6 +1378,7 @@ export const publicRouter = {
 
         // Deploys the saved spec and Variables. Poll the deployment until it is ready or failed.
         deploy: organizationProcedure
+            .meta(scope("resources", "deploy"))
             .meta(
                 openapi({
                     method: "POST",
@@ -1319,7 +1393,7 @@ export const publicRouter = {
             .output(v.object({ id, status: deploymentStatus }))
             .handler(async ({ context, input }) => {
                 const resource = await ownedResource(
-                    context.db,
+                    context,
                     context.organizationId,
                     input.resourceId,
                     resourceTypes,
@@ -1334,13 +1408,14 @@ export const publicRouter = {
                         // API keys can't commit dashboard edits; ship them as overrides instead.
                         commit: false,
                     },
-                    { context },
+                    { context: internalContext(context) },
                 );
             }),
     },
 
     deployments: {
         get: organizationProcedure
+            .meta(scope("resources", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -1352,8 +1427,8 @@ export const publicRouter = {
             .errors({ BAD_REQUEST, NOT_FOUND })
             .input(v.object({ deploymentId: id }))
             .output(deploymentSchema)
-            .handler(async ({ context: { db, organizationId }, input }) => {
-                const [deployment] = await db
+            .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+                const [row] = await db
                     .select({
                         id: deployments.id,
                         resourceId: deployments.resourceId,
@@ -1362,6 +1437,8 @@ export const publicRouter = {
                         error: deployments.error,
                         createdAt: deployments.createdAt,
                         finishedAt: deployments.finishedAt,
+                        projectId: resources.projectId,
+                        environmentId: resources.environmentId,
                     })
                     .from(deployments)
                     // Resource deploys outside internal projects; cluster setup runs stay private.
@@ -1378,8 +1455,11 @@ export const publicRouter = {
                     )
                     .limit(1);
 
-                if (!deployment)
-                    throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
+                if (!row) throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
+
+                assertEnvironmentAccess(apiKey, row.projectId, row.environmentId);
+
+                const { projectId: _projectId, environmentId: _environmentId, ...deployment } = row;
 
                 return deployment;
             }),
@@ -1387,6 +1467,7 @@ export const publicRouter = {
 
     s3Connections: {
         list: organizationProcedure
+            .meta(scope("s3_connections", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -1396,10 +1477,13 @@ export const publicRouter = {
                 }),
             )
             .output(v.array(s3ConnectionSchema))
-            .handler(({ context }) => call(s3Router.list, undefined, { context })),
+            .handler(({ context }) =>
+                call(s3Router.list, undefined, { context: internalContext(context) }),
+            ),
 
         // Secrets are write-only: no response ever includes them.
         create: organizationProcedure
+            .meta(scope("s3_connections", "write"))
             .meta(
                 openapi({
                     method: "POST",
@@ -1412,9 +1496,12 @@ export const publicRouter = {
             .errors({ BAD_REQUEST, CONFLICT })
             .input(v.object({ name, connection: s3ConnectionInput }))
             .output(s3ConnectionSchema)
-            .handler(({ context, input }) => call(s3Router.create, input, { context })),
+            .handler(({ context, input }) =>
+                call(s3Router.create, input, { context: internalContext(context) }),
+            ),
 
         get: organizationProcedure
+            .meta(scope("s3_connections", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -1430,6 +1517,7 @@ export const publicRouter = {
 
         // Leave the secrets out to keep the saved ones; changing the endpoint or account needs them.
         replace: organizationProcedure
+            .meta(scope("s3_connections", "write"))
             .meta(
                 openapi({
                     method: "PUT",
@@ -1444,11 +1532,16 @@ export const publicRouter = {
             .handler(async ({ context, input }) => {
                 const { version } = await getS3Connection(context, input.connectionId);
 
-                return call(s3Router.update, { ...input, version }, { context });
+                return call(
+                    s3Router.update,
+                    { ...input, version },
+                    { context: internalContext(context) },
+                );
             }),
 
         // Refused while buckets provisioned from the connection remain.
         delete: organizationProcedure
+            .meta(scope("s3_connections", "write"))
             .meta(
                 openapi({
                     method: "DELETE",
@@ -1463,7 +1556,11 @@ export const publicRouter = {
             .handler(async ({ context, input }) => {
                 const { version } = await getS3Connection(context, input.connectionId);
 
-                await call(s3Router.remove, { ...input, version }, { context });
+                await call(
+                    s3Router.remove,
+                    { ...input, version },
+                    { context: internalContext(context) },
+                );
 
                 return { id: input.connectionId };
             }),
@@ -1472,6 +1569,7 @@ export const publicRouter = {
     buckets: {
         // Provisioning runs in the background: poll the bucket until it is ready or failed.
         create: organizationProcedure
+            .meta(scope("buckets", "write"))
             .meta(
                 openapi({
                     method: "POST",
@@ -1497,16 +1595,23 @@ export const publicRouter = {
             )
             .output(bucketSchema)
             .handler(async ({ context, input }) => {
+                assertEnvironmentAccess(
+                    context.apiKey,
+                    input.projectId,
+                    input.environmentId ?? input.projectId,
+                );
+
                 const { id: bucketId } = await call(
                     bucketsRouter.create,
                     { ...input, description: input.description ?? undefined },
-                    { context },
+                    { context: internalContext(context) },
                 );
 
                 return getPublicBucket(context, context.organizationId, bucketId);
             }),
 
         get: organizationProcedure
+            .meta(scope("buckets", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -1524,6 +1629,7 @@ export const publicRouter = {
 
         // A null quota removes the limit. Needs a ready bucket.
         update: organizationProcedure
+            .meta(scope("buckets", "write"))
             .meta(
                 openapi({
                     method: "PATCH",
@@ -1550,7 +1656,7 @@ export const publicRouter = {
                 await call(
                     bucketsRouter.setQuota,
                     { projectId: bucket.projectId, resourceId: bucket.id, quota: input.quota },
-                    { context },
+                    { context: internalContext(context) },
                 );
 
                 return { ...bucket, quota: input.quota };
@@ -1558,6 +1664,7 @@ export const publicRouter = {
 
         // Deletes the bucket at its provider in the background; it is gone once GET returns 404.
         delete: organizationProcedure
+            .meta(scope("buckets", "write"))
             .meta(
                 openapi({
                     method: "DELETE",
@@ -1579,13 +1686,14 @@ export const publicRouter = {
                 await call(
                     bucketsRouter.remove,
                     { projectId: bucket.projectId, resourceId: bucket.id },
-                    { context },
+                    { context: internalContext(context) },
                 );
 
                 return { id: bucket.id, status: "deleting" as const };
             }),
 
         credentials: organizationProcedure
+            .meta(scope("buckets", "credentials"))
             .meta(
                 openapi({
                     method: "GET",
@@ -1599,7 +1707,7 @@ export const publicRouter = {
             .output(v.object({ accessKey: v.string(), secretKey: v.string() }))
             .handler(async ({ context, input }) => {
                 const bucket = await ownedResource(
-                    context.db,
+                    context,
                     context.organizationId,
                     input.bucketId,
                     ["bucket"],
@@ -1608,13 +1716,14 @@ export const publicRouter = {
                 return call(
                     bucketsRouter.credentials,
                     { projectId: bucket.projectId, resourceId: bucket.id },
-                    { context },
+                    { context: internalContext(context) },
                 );
             }),
     },
 
     sandboxes: {
         list: organizationProcedure
+            .meta(scope("sandboxes", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -1633,14 +1742,24 @@ export const publicRouter = {
             )
             .output(v.array(sandboxSchema))
             .handler(async ({ context, input }) => {
+                assertEnvironmentAccess(
+                    context.apiKey,
+                    input.projectId,
+                    input.environmentId ?? input.projectId,
+                );
+
                 await getPublicProject(context, input.projectId);
-                const rows = await call(sandboxesRouter.list, input, { context });
+
+                const rows = await call(sandboxesRouter.list, input, {
+                    context: internalContext(context),
+                });
 
                 return rows.map(formatPublicSandbox);
             }),
 
         // Provisioning runs in the background unless `waitSeconds` is set.
         create: organizationProcedure
+            .meta(scope("sandboxes", "write"))
             .meta(
                 openapi({
                     method: "POST",
@@ -1700,10 +1819,16 @@ export const publicRouter = {
             )
             .output(sandboxSchema)
             .handler(async ({ context, input, signal }) => {
+                assertEnvironmentAccess(
+                    context.apiKey,
+                    input.projectId,
+                    input.environmentId ?? input.projectId,
+                );
+
                 const { waitSeconds, ...createInput } = input;
 
                 const { id: sandboxId } = await call(sandboxesRouter.create, createInput, {
-                    context,
+                    context: internalContext(context),
                 });
 
                 let sandbox = await getPublicSandbox(context, context.organizationId, sandboxId);
@@ -1732,6 +1857,7 @@ export const publicRouter = {
             }),
 
         get: organizationProcedure
+            .meta(scope("sandboxes", "read"))
             .meta(
                 openapi({
                     method: "GET",
@@ -1749,6 +1875,7 @@ export const publicRouter = {
 
         // Destroys the sandbox in the background; it is gone once GET returns 404.
         delete: organizationProcedure
+            .meta(scope("sandboxes", "write"))
             .meta(
                 openapi({
                     method: "DELETE",
@@ -1787,13 +1914,14 @@ export const publicRouter = {
                             input.query.deleteVolume === true ||
                             input.query.deleteVolume === "true",
                     },
-                    { context },
+                    { context: internalContext(context) },
                 );
 
                 return { id: sandbox.id, status: "destroying" as const };
             }),
 
         exec: organizationProcedure
+            .meta(scope("sandboxes", "exec"))
             .meta(
                 openapi({
                     method: "POST",
@@ -1825,11 +1953,12 @@ export const publicRouter = {
                 return call(
                     sandboxesRouter.exec,
                     { projectId: sandbox.projectId, resourceId: sandbox.id, ...execInput },
-                    { context },
+                    { context: internalContext(context) },
                 );
             }),
 
         start: organizationProcedure
+            .meta(scope("sandboxes", "write"))
             .meta(
                 openapi({
                     method: "POST",
@@ -1851,13 +1980,14 @@ export const publicRouter = {
                 await call(
                     sandboxesRouter.setRunning,
                     { projectId: sandbox.projectId, resourceId: sandbox.id, running: true },
-                    { context },
+                    { context: internalContext(context) },
                 );
 
                 return getPublicSandbox(context, context.organizationId, sandbox.id);
             }),
 
         stop: organizationProcedure
+            .meta(scope("sandboxes", "write"))
             .meta(
                 openapi({
                     method: "POST",
@@ -1879,7 +2009,7 @@ export const publicRouter = {
                 await call(
                     sandboxesRouter.setRunning,
                     { projectId: sandbox.projectId, resourceId: sandbox.id, running: false },
-                    { context },
+                    { context: internalContext(context) },
                 );
 
                 return getPublicSandbox(context, context.organizationId, sandbox.id);

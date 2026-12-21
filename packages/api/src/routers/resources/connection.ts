@@ -22,6 +22,7 @@ import {
     resourceReadMiddleware,
     type ClusterTarget,
 } from "../..";
+import { scope } from "../../scopes";
 import {
     composePublishedPorts,
     enablePostgresPort,
@@ -195,6 +196,7 @@ async function kubernetesConnection(
 export const resourceConnectionRouter = {
     /** Opens a PostgreSQL database to clients outside the cluster in its draft. */
     enableExternalConnection: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.expose", "resource"))
         .input(connectionInput)
         .use(resourceMiddleware)
@@ -302,6 +304,7 @@ export const resourceConnectionRouter = {
 
     /** The database's URLs, from inside the cluster and, once opened, from outside it. */
     getConnection: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(
             v.object({
                 clusterId: v.pipe(v.string(), v.uuid()),

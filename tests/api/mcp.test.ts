@@ -130,4 +130,61 @@ describe("MCP server at /mcp (PostgreSQL)", () => {
         expect(result.isError).toBe(true);
         expect(JSON.stringify(result.content)).toContain("NOT_FOUND");
     });
+
+    it("filters advertised tools to the key's scopes and rejects expired keys", async () => {
+        const organizationId = context.apiKey!.organizationId;
+
+        const scopedContext: Context = {
+            db,
+            session: null,
+            apiKey: {
+                id: "scoped-key",
+                name: "scoped",
+                organizationId,
+                permissions: { projects: ["read", "write"], sandboxes: ["read", "exec"] },
+                targets: { scope: "selected", projects: new Map() },
+            },
+        };
+
+        const response = await serveMcp(
+            new Request("http://clowder.test/mcp", {
+                method: "POST",
+                headers: {
+                    "content-type": "application/json",
+                    accept: "application/json, text/event-stream",
+                },
+                body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+            }),
+            scopedContext,
+        );
+
+        const text = await response.text();
+        const json = text.startsWith("{") ? text : (/^data: (.+)$/mu.exec(text)?.[1] ?? text);
+        const names: string[] = JSON.parse(json).result.tools.map((t: { name: string }) => t.name);
+
+        expect(names).toEqual(
+            expect.arrayContaining(["projects_list", "sandboxes_list", "sandboxes_exec"]),
+        );
+        // Targeted key cannot create org-wide projects, and lacks resources:deploy / sandboxes:write.
+        expect(names).not.toContain("projects_create");
+        expect(names).not.toContain("resources_deploy");
+        expect(names).not.toContain("sandboxes_create");
+
+        const expiredResponse = await serveMcp(
+            new Request("http://clowder.test/mcp", {
+                method: "POST",
+                headers: {
+                    "content-type": "application/json",
+                    accept: "application/json, text/event-stream",
+                },
+                body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+            }),
+            { db, session: null, apiKey: null, apiKeyExpired: true },
+        );
+
+        expect(expiredResponse.status).toBe(401);
+        expect(await expiredResponse.json()).toMatchObject({
+            message: "This API key has expired.",
+        });
+    });
 });

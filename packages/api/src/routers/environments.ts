@@ -23,6 +23,7 @@ import * as v from "valibot";
 
 import { audit } from "../audit";
 import { organizationProcedure } from "..";
+import { assertWholeProjectAccess, canAccessEnvironment, scope } from "../scopes";
 import { composeResourceTypes } from "../databases";
 import { assertNamespaceFree, namespaceInput, removeAllResources } from "../environments";
 import { registerGitWebhook } from "./connections";
@@ -404,43 +405,51 @@ function selectEnvironments(db: Executor, projectId: string) {
 // cluster. Production has the project's id; the others are empty or forked from another one.
 export const environmentsRouter = {
     listEnvironments: organizationProcedure
+        .meta(scope("environments", "read"))
         .input(v.object({ projectId: uuid }))
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             await assertProjectVisible(db, organizationId, input.projectId);
 
-            return selectEnvironments(db, input.projectId);
+            const rows = await selectEnvironments(db, input.projectId);
+
+            return rows.filter((env) => canAccessEnvironment(apiKey, input.projectId, env.id));
         }),
 
     /** The list on subscribing, then again whenever one is created, renamed or deleted. */
     watchEnvironments: organizationProcedure
+        .meta(scope("environments", "read"))
         .input(v.object({ projectId: uuid }))
-        .handler(({ context: { db, organizationId, session }, input: { projectId }, signal }) =>
-            cancellableStream(async function* (signal) {
-                await assertProjectVisible(db, organizationId, projectId);
+        .handler(
+            ({ context: { apiKey, db, organizationId, session }, input: { projectId }, signal }) =>
+                cancellableStream(async function* (signal) {
+                    await assertProjectVisible(db, organizationId, projectId);
 
-                for await (const _change of watchChannel(db, "environment_changes", {
-                    signal,
-                    id: projectId,
-                })) {
-                    // The stream outlives the check made when it opened.
-                    if (
-                        session?.user &&
-                        !(await getOrganizationMembership(db, session.user.id, organizationId))
-                    )
-                        throw new ORPCError("FORBIDDEN", {
-                            message: "You no longer belong to this organization.",
-                        });
+                    for await (const _change of watchChannel(db, "environment_changes", {
+                        signal,
+                        id: projectId,
+                    })) {
+                        // The stream outlives the check made when it opened.
+                        if (
+                            session?.user &&
+                            !(await getOrganizationMembership(db, session.user.id, organizationId))
+                        )
+                            throw new ORPCError("FORBIDDEN", {
+                                message: "You no longer belong to this organization.",
+                            });
 
-                    const list = await selectEnvironments(db, projectId);
+                        const list = (await selectEnvironments(db, projectId)).filter((env) =>
+                            canAccessEnvironment(apiKey, projectId, env.id),
+                        );
 
-                    // Only a deleted project has none, not even production.
-                    if (list.length) yield list;
-                }
-            }, signal),
+                        // Only a deleted project has none, not even production.
+                        if (list.length) yield list;
+                    }
+                }, signal),
         ),
 
     // Empty, or with `forkFromId` a copy of that environment's resources that can sync from it later.
     createEnvironment: organizationProcedure
+        .meta(scope("environments", "write"))
         .meta(audit("environment.create", "environment"))
         .input(
             v.object({
@@ -450,8 +459,10 @@ export const environmentsRouter = {
                 namespace: namespaceInput,
             }),
         )
-        .handler(async ({ context: { db, organizationId }, input }) =>
-            db.transaction(async (tx) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+            assertWholeProjectAccess(apiKey, input.projectId);
+
+            return db.transaction(async (tx) => {
                 // Production's lock is the project's, for the name check.
                 const production = await editableEnvironment(
                     tx,
@@ -492,10 +503,11 @@ export const environmentsRouter = {
                     );
 
                 return created!;
-            }),
-        ),
+            });
+        }),
 
     renameEnvironment: organizationProcedure
+        .meta(scope("environments", "write"))
         .meta(audit("environment.rename", "environment", ["name"]))
         .input(v.object({ projectId: uuid, environmentId: uuid, name: environmentName }))
         .handler(async ({ context: { db, organizationId }, input }) =>
@@ -516,6 +528,7 @@ export const environmentsRouter = {
 
     // Stages the parent's changes in the environment; deploying them is the usual apply.
     syncEnvironment: organizationProcedure
+        .meta(scope("environments", "write"))
         .meta(audit("environment.sync", "environment"))
         .input(v.object({ projectId: uuid, environmentId: uuid }))
         .handler(async ({ context: { db, organizationId }, input }) =>
@@ -546,10 +559,12 @@ export const environmentsRouter = {
 
     // Null turns them off: open previews stay until their pull requests close.
     setPreviewEnvironment: organizationProcedure
+        .meta(scope("environments", "write"))
         .meta(audit("environment.set_previews", "environment"))
         .input(v.object({ projectId: uuid, environmentId: v.nullable(uuid) }))
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             const { projectId, environmentId } = input;
+            assertWholeProjectAccess(apiKey, projectId);
 
             const environment = await editableEnvironment(
                 db,
@@ -616,6 +631,7 @@ export const environmentsRouter = {
 
     // Like deleting a project: its resources leave the cluster first. Production stays.
     deleteEnvironment: organizationProcedure
+        .meta(scope("environments", "write"))
         .meta(audit("environment.delete", "environment", ["deleteVolumes"]))
         .input(
             v.object({

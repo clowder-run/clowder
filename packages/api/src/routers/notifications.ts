@@ -8,6 +8,7 @@ import * as v from "valibot";
 
 import { audit } from "../audit";
 import { organizationProcedure } from "..";
+import { scope } from "../scopes";
 
 const id = v.pipe(v.string(), v.uuid());
 
@@ -81,14 +82,17 @@ function notFound() {
 
 export const notificationsRouter = {
     // Never returns the destination: webhook URLs and tokens are credentials.
-    list: organizationProcedure.handler(({ context: { db, organizationId } }) =>
-        db
-            .select(channelColumns)
-            .from(notificationChannels)
-            .where(eq(notificationChannels.organizationId, organizationId))
-            .orderBy(asc(notificationChannels.name)),
-    ),
+    list: organizationProcedure
+        .meta(scope("notifications", "read"))
+        .handler(({ context: { db, organizationId } }) =>
+            db
+                .select(channelColumns)
+                .from(notificationChannels)
+                .where(eq(notificationChannels.organizationId, organizationId))
+                .orderBy(asc(notificationChannels.name)),
+        ),
     create: organizationProcedure
+        .meta(scope("notifications", "write"))
         .meta(audit("notification_channel.create", "notification_channel"))
         .input(v.object({ name: text(100), events, config }))
         .handler(async ({ context: { db, organizationId }, input }) => {
@@ -107,6 +111,7 @@ export const notificationsRouter = {
             return created!;
         }),
     setEnabled: organizationProcedure
+        .meta(scope("notifications", "write"))
         .meta(audit("notification_channel.set_enabled", "notification_channel", ["enabled"]))
         .input(v.object({ channelId: id, enabled: v.boolean() }))
         .handler(async ({ context: { db, organizationId }, input }) => {
@@ -126,6 +131,7 @@ export const notificationsRouter = {
             return updated;
         }),
     remove: organizationProcedure
+        .meta(scope("notifications", "write"))
         .meta(audit("notification_channel.delete", "notification_channel"))
         .input(v.object({ channelId: id }))
         .handler(async ({ context: { db, organizationId }, input }) => {
@@ -145,6 +151,7 @@ export const notificationsRouter = {
         }),
     // Sends right away, so the dialog can show whether the destination works.
     test: organizationProcedure
+        .meta(scope("notifications", "write"))
         .input(v.object({ channelId: id }))
         .handler(async ({ context: { db, organizationId }, input, signal }) => {
             const [channel] = await db

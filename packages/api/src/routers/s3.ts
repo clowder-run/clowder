@@ -15,6 +15,7 @@ import * as v from "valibot";
 
 import { audit } from "../audit";
 import { organizationProcedure } from "..";
+import { scope } from "../scopes";
 
 const id = v.pipe(v.string(), v.uuid());
 
@@ -113,18 +114,24 @@ async function draftColumns(
 }
 
 export const s3Router = {
-    list: organizationProcedure.handler(async ({ context: { db, organizationId } }) => {
-        const rows = await db
-            .select({ connection: s3Connections, buckets: count(s3Buckets.resourceId) })
-            .from(s3Connections)
-            .leftJoin(s3Buckets, eq(s3Buckets.connectionId, s3Connections.id))
-            .where(eq(s3Connections.organizationId, organizationId))
-            .groupBy(s3Connections.id)
-            .orderBy(asc(s3Connections.name));
+    list: organizationProcedure
+        .meta(scope("s3_connections", "read"))
+        .handler(async ({ context: { db, organizationId } }) => {
+            const rows = await db
+                .select({ connection: s3Connections, buckets: count(s3Buckets.resourceId) })
+                .from(s3Connections)
+                .leftJoin(s3Buckets, eq(s3Buckets.connectionId, s3Connections.id))
+                .where(eq(s3Connections.organizationId, organizationId))
+                .groupBy(s3Connections.id)
+                .orderBy(asc(s3Connections.name));
 
-        return rows.map((row) => ({ ...publicConnection(row.connection), buckets: row.buckets }));
-    }),
+            return rows.map((row) => ({
+                ...publicConnection(row.connection),
+                buckets: row.buckets,
+            }));
+        }),
     get: organizationProcedure
+        .meta(scope("s3_connections", "read"))
         .input(v.object({ connectionId: id }))
         .handler(async ({ context: { db, organizationId }, input }) => {
             const connection = await getConnection(db, organizationId, input.connectionId);
@@ -148,6 +155,7 @@ export const s3Router = {
             return { ...publicConnection(connection), buckets };
         }),
     create: organizationProcedure
+        .meta(scope("s3_connections", "write"))
         .meta(audit("s3_connection.create", "s3_connection"))
         .input(v.object({ name, connection: s3ConnectionInput }))
         .handler(async ({ context: { db, organizationId }, input }) => {
@@ -177,6 +185,7 @@ export const s3Router = {
             return publicConnection(connection);
         }),
     update: organizationProcedure
+        .meta(scope("s3_connections", "write"))
         .meta(audit("s3_connection.update", "s3_connection"))
         .input(v.object({ connectionId: id, version, name, connection: s3ConnectionInput }))
         .handler(async ({ context: { db, organizationId }, input }) => {
@@ -274,6 +283,7 @@ export const s3Router = {
             return publicConnection(updated);
         }),
     remove: organizationProcedure
+        .meta(scope("s3_connections", "write"))
         .meta(audit("s3_connection.delete", "s3_connection"))
         .input(v.object({ connectionId: id, version }))
         .handler(async ({ context: { db, organizationId }, input }) => {
@@ -306,6 +316,7 @@ export const s3Router = {
             return { success: true };
         }),
     test: organizationProcedure
+        .meta(scope("s3_connections", "read"))
         .input(
             v.object({
                 connection: s3ConnectionInput,

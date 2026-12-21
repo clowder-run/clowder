@@ -1,8 +1,9 @@
 import type { Context as ApiContext } from "@clowder/api/context";
+import { verifyApiKey } from "@clowder/db/api-keys";
 import type { RequestEvent } from "@sveltejs/kit";
 
 import { extractApiKey } from "$lib/server/api-key";
-import { getAuth, getDb } from "./services";
+import { getDb } from "./services";
 
 export async function createContext(event: RequestEvent): Promise<ApiContext> {
     const db = getDb();
@@ -10,16 +11,14 @@ export async function createContext(event: RequestEvent): Promise<ApiContext> {
     const key = extractApiKey(event.request.headers);
 
     if (key) {
-        const { valid, key: apiKey } = await getAuth().api.verifyApiKey({ body: { key } });
+        const verified = await verifyApiKey(db, key);
 
         return {
             db,
             ipAddress,
             session: null,
-            apiKey:
-                valid && apiKey
-                    ? { id: apiKey.id, name: apiKey.name, organizationId: apiKey.referenceId }
-                    : null,
+            apiKey: verified.status === "valid" ? verified.apiKey : null,
+            apiKeyExpired: verified.status === "expired",
         };
     }
 

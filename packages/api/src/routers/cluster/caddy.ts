@@ -12,6 +12,7 @@ import { missingMetricsSubdirectives, withCaddyMetrics } from "@clowder/uncloud/
 import { and, eq, inArray } from "drizzle-orm";
 import * as v from "valibot";
 import { organizationProcedure, uncloudMiddleware } from "../..";
+import { scope } from "../../scopes";
 
 const clusterInput = v.object({
     clusterId: v.pipe(v.string(), v.uuid()),
@@ -131,6 +132,7 @@ function adoptedCaddy(image: string, caddyfile: string, live: LiveCaddy | null) 
 export const caddyRouter = {
     // Reads the live caddy service, so settings changed with `uc caddy deploy` show up here too.
     getCaddy: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(clusterInput)
         .use(uncloudMiddleware)
         .handler(async ({ context: { db, uc }, input, signal }) => {

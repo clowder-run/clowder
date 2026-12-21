@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import { audit } from "../../audit";
 import { organizationProcedure, uncloudMiddleware, uncloudOnly } from "../..";
+import { scope } from "../../scopes";
 import { assertNoAttempt, assertReachableHost, serverInput } from "./provisioning";
 
 const clusterId = v.pipe(v.string(), v.uuid());
@@ -123,6 +124,7 @@ function removalError(error: Error) {
 export const machinesRouter = {
     // Saves the server to add with a new single-use key; adding it starts once the key is authorized.
     prepareMachine: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("machine.prepare", "cluster", ["host", "name"]))
         .input(v.object({ clusterId, ...serverInput, name: v.optional(machineName) }))
         .handler(async ({ context: { db, organizationId }, input }) => {
@@ -161,6 +163,7 @@ export const machinesRouter = {
 
     // What to authorize and how far adding the server got; null when none is waiting.
     getPendingMachine: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(clusterInput)
         .handler(async ({ context: { db, organizationId }, input }) => {
             const [cluster] = await db
@@ -196,6 +199,7 @@ export const machinesRouter = {
 
     // Starts or retries adding the pending server. The queued deployment is the outbox.
     addMachine: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("machine.add", "cluster"))
         .input(clusterInput)
         .handler(async ({ context: { db, organizationId }, input }) => {
@@ -229,6 +233,7 @@ export const machinesRouter = {
 
     // Forgets the pending server and deletes its key. A server that already joined stays in the cluster.
     discardPendingMachine: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("machine.discard", "cluster"))
         .input(clusterInput)
         .handler(async ({ context: { db, organizationId }, input }) =>
@@ -247,6 +252,7 @@ export const machinesRouter = {
 
     // Like `uc machine rm`: removes its containers and resets it when it answers, then drops it from the cluster.
     removeMachine: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("machine.remove", "cluster", ["machineId"]))
         .input(v.object({ clusterId, machineId }))
         .use(uncloudMiddleware)

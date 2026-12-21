@@ -14,6 +14,7 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
+import { assertEnvironmentAccess, scope } from "../../scopes";
 import { composeConfigFiles } from "@clowder/uncloud/compose";
 import { editableResource } from "./access";
 import { assertPushable, unpushedGitSource } from "./git";
@@ -50,6 +51,7 @@ export function deployTarget(
 
 export const resourceDeployRouter = {
     deploy: organizationProcedure
+        .meta(scope("resources", "deploy"))
         .meta(audit("resource.deploy", "resource", ["recreate", "force", "commit"]))
         .input(
             v.object({
@@ -64,8 +66,15 @@ export const resourceDeployRouter = {
                 commit: v.optional(v.boolean(), true),
             }),
         )
-        .handler(async ({ context: { db, organizationId, session }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId, session }, input }) => {
             const [preview] = await deployTarget(db, organizationId, input);
+
+            if (preview)
+                assertEnvironmentAccess(
+                    apiKey,
+                    preview.resource.projectId,
+                    preview.resource.environmentId,
+                );
             const staged = preview ? unpushedGitSource(preview.resource) : null;
             // A redeploy never commits edits; nothing can commit to a public repository either.
             const committing = input.commit && !input.recreate;
@@ -306,6 +315,7 @@ export const resourceDeployRouter = {
         }),
     // Railway's "Delete Service" on the canvas: staged like any other change, applied from the bar.
     setPendingDelete: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.set_pending_delete", "resource", ["pendingDelete"]))
         .input(
             v.object({
@@ -314,10 +324,12 @@ export const resourceDeployRouter = {
                 pendingDelete: v.boolean(),
             }),
         )
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             const [row] = await deployTarget(db, organizationId, input);
 
             if (!row) throw new ORPCError("NOT_FOUND", { message: "Resource not found." });
+
+            assertEnvironmentAccess(apiKey, row.resource.projectId, row.resource.environmentId);
 
             await db
                 .update(resources)
@@ -330,6 +342,7 @@ export const resourceDeployRouter = {
     // machines and on the canvas, as cards. One batch, so resources that reference each other can be
     // deleted together.
     deleteResource: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.delete", "resource"))
         .input(
             v.object({
@@ -337,7 +350,7 @@ export const resourceDeployRouter = {
                 resourceIds: v.pipe(v.array(v.pipe(v.string(), v.uuid())), v.minLength(1)),
             }),
         )
-        .handler(async ({ context: { db, organizationId }, input }) =>
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const rows = await tx
                     .select({ resource: resources, clusterId: projects.clusterId })
@@ -358,6 +371,13 @@ export const resourceDeployRouter = {
 
                 if (rows.length === 0 || rows.length !== new Set(input.resourceIds).size)
                     throw new ORPCError("NOT_FOUND", { message: "Resource not found." });
+
+                for (const row of rows)
+                    assertEnvironmentAccess(
+                        apiKey,
+                        row.resource.projectId,
+                        row.resource.environmentId,
+                    );
 
                 await removeResources(
                     tx,

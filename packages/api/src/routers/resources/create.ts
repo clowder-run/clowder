@@ -14,6 +14,7 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { capabilityMissing, organizationProcedure, uncloudClient } from "../..";
+import { assertEnvironmentAccess, scope } from "../../scopes";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import {
     expandSecrets,
@@ -31,6 +32,7 @@ import { environmentIdInput, projectEnvironment } from "../../environments";
 
 export const resourceCreateRouter = {
     createResource: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.create", "resource", ["type"]))
         .input(
             v.object({
@@ -70,7 +72,7 @@ export const resourceCreateRouter = {
                 ),
             }),
         )
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             const template = templates.find((t) => t.appId === input.template?.appId);
             const version = input.template && template?.versions[input.template.version];
 
@@ -184,6 +186,7 @@ export const resourceCreateRouter = {
 
             const description = input.description?.trim() ? input.description.trim() : null;
             const environmentId = await projectEnvironment(db, project.id, input.environmentId);
+            assertEnvironmentAccess(apiKey, project.id, environmentId);
 
             const source = input.git
                 ? await loadGitSource(db, organizationId, input.git, kubernetes, project.id)
@@ -315,10 +318,11 @@ export const resourceCreateRouter = {
 
     // The browser can't reach Docker Hub's search (no CORS), so the server asks for it.
     searchDockerImages: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(v.object({ query: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)) }))
         .handler(({ input }) => searchDockerHub(input.query, 8)),
 
-    listTemplates: organizationProcedure.handler(() =>
+    listTemplates: organizationProcedure.meta(scope("resources", "read")).handler(() =>
         templates.map(({ versions, ...template }) => ({
             ...template,
             versions: Object.entries(versions)

@@ -14,6 +14,7 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { organizationProcedure, uncloudMiddleware } from "../..";
+import { scope } from "../../scopes";
 import { insertResourceDeployment } from "../../resources/deployment";
 import { removeResources } from "../../resources/removal";
 import { runtimeName } from "../sandboxes";
@@ -67,6 +68,7 @@ async function deployBuilder(tx: Transaction, db: Database, builder: typeof buil
 export const buildersRouter = {
     /** The cluster's image builders, its default first, each with its latest deployment. */
     listBuilders: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(v.object({ clusterId: id }))
         .use(uncloudMiddleware)
         .handler(async ({ context: { db }, input }) => {
@@ -106,6 +108,7 @@ export const buildersRouter = {
         }),
 
     createBuilder: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("builder.create", "builder", ["machine"]))
         .input(
             v.object({
@@ -170,6 +173,7 @@ export const buildersRouter = {
 
     // Its machine stays fixed, because the cache lives there.
     updateBuilder: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("builder.update", "builder", ["cacheGb"]))
         .input(v.object({ ...builderInput, ...settings }))
         .use(uncloudMiddleware)
@@ -192,6 +196,7 @@ export const buildersRouter = {
         }),
 
     setDefaultBuilder: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("builder.set_default", "builder"))
         .input(v.object(builderInput))
         .use(uncloudMiddleware)
@@ -219,6 +224,7 @@ export const buildersRouter = {
 
     /** Removes the builder and its cache. Resources that picked it use the default one again. */
     removeBuilder: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("builder.delete", "builder"))
         .input(v.object(builderInput))
         .use(uncloudMiddleware)

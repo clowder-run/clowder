@@ -6,7 +6,9 @@ import {
     index,
     integer,
     uniqueIndex,
+    check,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const user = pgTable("user", {
     id: text("id").primaryKey(),
@@ -171,10 +173,12 @@ export const apikey = pgTable(
         updatedAt: timestamp("updated_at").notNull(),
         permissions: text("permissions"),
         metadata: text("metadata"),
+        targetScope: text("target_scope").$type<"all" | "selected">().default("all").notNull(),
     },
     (table) => [
         index("apikey_configId_idx").on(table.configId),
         index("apikey_referenceId_idx").on(table.referenceId),
         index("apikey_key_idx").on(table.key),
+        check("apikey_target_scope_check", sql`${table.targetScope} in ('all', 'selected')`),
     ],
 );

@@ -1,27 +1,15 @@
 <script lang="ts">
-    import { authClient } from "$lib/api/auth-client";
+    import { orpc, queryClient } from "$lib/api/orpc";
     import {
         Alert,
         AlertDescription,
     } from "$lib/components/ui/alert";
+    import { Badge } from "$lib/components/ui/badge";
     import {
         Button,
         buttonVariants,
     } from "$lib/components/ui/button";
     import { Card, CardPanel } from "$lib/components/ui/card";
-    import { Field } from "$lib/components/ui/field";
-    import { Input } from "$lib/components/ui/input";
-    import { Label } from "$lib/components/ui/label";
-    import { createQuery } from "@tanstack/svelte-query";
-    import {
-        Dialog,
-        DialogContent,
-        DialogDescription,
-        DialogFooter,
-        DialogHeader,
-        DialogPanel,
-        DialogTitle,
-    } from "$lib/components/ui/dialog";
     import {
         Empty,
         EmptyDescription,
@@ -37,10 +25,26 @@
     } from "$lib/components/ui/menu";
     import { Separator } from "$lib/components/ui/separator";
     import { Skeleton } from "$lib/components/ui/skeleton";
+    import { ago, formatDate } from "$lib/format";
+    import {
+        apiKeyPresets,
+        countScopes,
+        detectPreset,
+    } from "@clowder/db/api-key-scopes";
+    import {
+        createMutation,
+        createQuery,
+    } from "@tanstack/svelte-query";
+    import { parseAsBoolean, useQueryState } from "nuqs-svelte";
     import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
     import KeyRound from "phosphor-svelte/lib/KeyIcon";
+    import PencilSimple from "phosphor-svelte/lib/PencilSimpleIcon";
     import Plus from "phosphor-svelte/lib/PlusIcon";
     import Trash2 from "phosphor-svelte/lib/TrashIcon";
+    import { onMount } from "svelte";
+    import ApiKeyDialog, {
+        type ListedApiKey,
+    } from "./api-key-dialog.svelte";
     import ConfirmDialog from "./confirm-dialog.svelte";
     import SettingsSection from "./settings-section.svelte";
 
@@ -48,115 +52,122 @@
         organization,
     }: { organization: { id: string; name: string } } = $props();
 
-    const keysQuery = createQuery(() => ({
-        queryKey: ["api-keys", organization.id],
-        queryFn: async () => {
-            const result = await authClient.apiKey.list({
-                query: { organizationId: organization.id },
-            });
+    const keysQuery = createQuery(() =>
+        orpc.apiKeys.list.queryOptions(),
+    );
 
-            if (result.error)
-                throw new Error(
-                    result.error.message ??
-                        "Unable to load API keys.",
-                );
+    const createOpen = useQueryState(
+        "createKey",
+        parseAsBoolean.withDefault(false),
+    );
 
-            return result.data.apiKeys;
-        },
-    }));
+    let editOpen = $state(false);
 
-    let createOpen = $state(false);
-
-    let keyName = $state("");
-
-    let createdKey = $state("");
-
-    let pending = $state(false);
-
-    let createError = $state("");
-
-    let actionError = $state("");
-
-    function openCreate() {
-        keyName = "";
-        createdKey = "";
-        createError = "";
-        createOpen = true;
-    }
-
-    const error = $derived(keysQuery.error?.message ?? actionError);
-
-    async function createKey(event: SubmitEvent) {
-        event.preventDefault();
-
-        if (pending) return;
-        pending = true;
-        createError = "";
-
-        try {
-            const result = await authClient.apiKey.create({
-                name: keyName.trim(),
-                organizationId: organization.id,
-            });
-
-            if (result.error) {
-                createError =
-                    result.error.message ??
-                    "Unable to create the API key.";
-
-                return;
-            }
-
-            createdKey = result.data.key;
-            await keysQuery.refetch();
-        } finally {
-            pending = false;
-        }
-    }
+    let editingKey = $state<ListedApiKey | null>(null);
 
     let deleteId = $state("");
 
     let deleteOpen = $state(false);
 
-    let deleting = $state(false);
+    let now = $state(Date.now());
 
-    let deleteError = $state("");
+    onMount(() => {
+        const clock = setInterval(() => (now = Date.now()), 60_000);
+
+        return () => clearInterval(clock);
+    });
+
+    const deleteState = createMutation(() =>
+        orpc.apiKeys.delete.mutationOptions({
+            onSuccess: async () => {
+                deleteOpen = false;
+                await queryClient.invalidateQueries({
+                    queryKey: orpc.apiKeys.list.key(),
+                });
+            },
+        }),
+    );
+
+    function openCreate() {
+        createOpen.set(true);
+    }
+
+    function openEdit(key: ListedApiKey) {
+        editingKey = key;
+        editOpen = true;
+    }
 
     function askDelete(keyId: string) {
         deleteId = keyId;
-        deleteError = "";
+        deleteState.reset();
         deleteOpen = true;
     }
 
-    async function deleteKey() {
-        if (deleting) return;
-        deleting = true;
-        deleteError = "";
+    const SEVEN_DAYS_MS = 7 * 86_400_000;
 
-        try {
-            const result = await authClient.apiKey.delete({
-                keyId: deleteId,
-            });
+    function isExpiringSoon(key: ListedApiKey, currentNow: number) {
+        if (!key.expiresAt || key.expired) return false;
 
-            if (result.error) {
-                deleteError =
-                    result.error.message ??
-                    "Unable to delete the API key.";
+        const remaining =
+            new Date(key.expiresAt).getTime() - currentNow;
 
-                return;
-            }
+        return remaining > 0 && remaining <= SEVEN_DAYS_MS;
+    }
 
-            deleteOpen = false;
-            await keysQuery.refetch();
-        } finally {
-            deleting = false;
+    function scopeSummary(key: ListedApiKey) {
+        const presetId = detectPreset(key.permissions);
+
+        const preset = apiKeyPresets.find(
+            (item) => item.id === presetId,
+        );
+
+        if (preset) return preset.label;
+
+        const count = countScopes(key.permissions) ?? 0;
+
+        return `${count} ${count === 1 ? "scope" : "scopes"}`;
+    }
+
+    function environmentCountLabel(
+        environments: ListedApiKey["targets"][number]["environments"],
+    ) {
+        if (environments.length === 0) return "no environments";
+
+        if (environments.length === 1) return environments[0]!.name;
+
+        return `${environments.length} environments`;
+    }
+
+    function targetSummary(key: ListedApiKey) {
+        if (key.targetScope === "all") return "All projects";
+
+        if (key.targets.length === 0) return "No projects";
+
+        if (key.targets.length === 1) {
+            const [target] = key.targets;
+
+            if (!target) return "No projects";
+
+            if (target.allEnvironments) return target.projectName;
+
+            return `${target.projectName} (${environmentCountLabel(target.environments)})`;
         }
+
+        return `${key.targets.length} projects`;
+    }
+
+    function expiryLabel(key: ListedApiKey) {
+        if (!key.expiresAt) return "Never expires";
+
+        return key.expired
+            ? `Expired ${formatDate(key.expiresAt)}`
+            : `Expires ${formatDate(key.expiresAt)}`;
     }
 </script>
 
 <SettingsSection
     title="API keys"
-    description="Keys let scripts and CI call the Clowder API for {organization.name}."
+    description="Keys let scripts, CI, and MCP clients call the Clowder API for {organization.name}."
     count={keysQuery.data
         ? `${keysQuery.data.length} ${keysQuery.data.length === 1 ? "key" : "keys"}`
         : undefined}
@@ -175,9 +186,11 @@
             Create key
         </Button>
     {/snippet}
-    {#if error}
+    {#if keysQuery.isError}
         <Alert variant="error">
-            <AlertDescription>{error}</AlertDescription>
+            <AlertDescription>
+                {keysQuery.error.message}
+            </AlertDescription>
         </Alert>
     {/if}
     {#if keysQuery.isSuccess && keysQuery.data.length === 0}
@@ -223,8 +236,8 @@
                                 <p
                                     class="mt-1 truncate text-xs leading-5 text-muted-foreground"
                                 >
-                                    clowder_abc… &middot; Created
-                                    1/1/2026
+                                    clowder_abc… &middot; Full access
+                                    &middot; Created 1/1/2026
                                 </p>
                             </div>
                             <span class="size-8 sm:size-7"></span>
@@ -237,6 +250,7 @@
                                 {#if index > 0}<Separator />{/if}
                                 <div
                                     class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 p-3"
+                                    class:opacity-64={key.expired}
                                 >
                                     <span
                                         class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
@@ -248,12 +262,27 @@
                                     </span>
                                     <div class="min-w-0">
                                         <h3
-                                            class="truncate text-sm font-medium leading-5"
+                                            class="flex min-w-0 items-center gap-2 text-sm font-medium leading-5"
                                             title={key.name ??
                                                 "Unnamed key"}
                                         >
-                                            {key.name ??
-                                                "Unnamed key"}
+                                            <span class="truncate">
+                                                {key.name ??
+                                                    "Unnamed key"}
+                                            </span>
+                                            {#if key.expired}
+                                                <Badge
+                                                    variant="error"
+                                                >
+                                                    Expired
+                                                </Badge>
+                                            {:else if isExpiringSoon(key, now)}
+                                                <Badge
+                                                    variant="warning"
+                                                >
+                                                    Expires soon
+                                                </Badge>
+                                            {/if}
                                         </h3>
                                         <p
                                             class="mt-1 truncate text-xs leading-5 text-muted-foreground"
@@ -261,9 +290,29 @@
                                             <span class="font-mono">
                                                 {key.start}…
                                             </span>
-                                            &middot; Created {new Date(
+                                            &middot; {scopeSummary(
+                                                key,
+                                            )}
+                                            &middot; {targetSummary(
+                                                key,
+                                            )}
+                                        </p>
+                                        <p
+                                            class="truncate text-xs leading-5 text-muted-foreground"
+                                        >
+                                            {expiryLabel(key)}
+                                            &middot;
+                                            {#if key.lastRequest}
+                                                Last used {ago(
+                                                    key.lastRequest,
+                                                    now,
+                                                )}
+                                            {:else}
+                                                Never used
+                                            {/if}
+                                            &middot; Created {formatDate(
                                                 key.createdAt,
-                                            ).toLocaleDateString()}
+                                            )}
                                         </p>
                                     </div>
                                     <Menu>
@@ -280,6 +329,15 @@
                                             />
                                         </MenuTrigger>
                                         <MenuPopup align="end">
+                                            <MenuItem
+                                                onclick={() =>
+                                                    openEdit(key)}
+                                            >
+                                                <PencilSimple
+                                                    aria-hidden="true"
+                                                />
+                                                Edit
+                                            </MenuItem>
                                             <MenuItem
                                                 variant="destructive"
                                                 onclick={() =>
@@ -302,80 +360,23 @@
     {/if}
 </SettingsSection>
 
-<Dialog bind:open={createOpen}>
-    <DialogContent>
-        <DialogHeader>
-            <DialogTitle>
-                {createdKey ? "API key created" : "Create API key"}
-            </DialogTitle>
-            <DialogDescription>
-                {createdKey
-                    ? "Copy this key now; it won't be shown again."
-                    : `Send it as the x-api-key header or Authorization: Bearer token. It has admin access to ${organization.name}.`}
-            </DialogDescription>
-        </DialogHeader>
-        {#if createdKey}
-            <DialogPanel>
-                <code class="block break-all select-all">
-                    {createdKey}
-                </code>
-            </DialogPanel>
-            <DialogFooter>
-                <Button onclick={() => (createOpen = false)}>
-                    Done
-                </Button>
-            </DialogFooter>
-        {:else}
-            <form
-                class="contents"
-                onsubmit={createKey}
-                aria-busy={pending}
-            >
-                <DialogPanel class="space-y-4">
-                    <Field>
-                        <Label for="api-key-name">Name</Label>
-                        <Input
-                            id="api-key-name"
-                            bind:value={keyName}
-                            required
-                            maxlength={32}
-                            pattern=".*\S.*"
-                            placeholder="CI deploys"
-                            disabled={pending}
-                        />
-                    </Field>
-                    {#if createError}
-                        <Alert variant="error">
-                            <AlertDescription>
-                                {createError}
-                            </AlertDescription>
-                        </Alert>
-                    {/if}
-                </DialogPanel>
-                <DialogFooter>
-                    <Button
-                        type="button"
-                        variant="outline"
-                        disabled={pending}
-                        onclick={() => (createOpen = false)}
-                    >
-                        Cancel
-                    </Button>
-                    <Button type="submit" loading={pending}>
-                        Create key
-                    </Button>
-                </DialogFooter>
-            </form>
-        {/if}
-    </DialogContent>
-</Dialog>
+<ApiKeyDialog
+    bind:open={createOpen.current}
+    organizationName={organization.name}
+/>
+
+<ApiKeyDialog
+    bind:open={editOpen}
+    organizationName={organization.name}
+    editing={editingKey}
+/>
 
 <ConfirmDialog
     bind:open={deleteOpen}
     title="Delete API key?"
     description="Anything using this key will stop working."
     confirmLabel="Delete"
-    pending={deleting}
-    error={deleteError}
-    onconfirm={deleteKey}
+    pending={deleteState.isPending}
+    error={deleteState.error?.message ?? ""}
+    onconfirm={() => deleteState.mutate({ keyId: deleteId })}
 />

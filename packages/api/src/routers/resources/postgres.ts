@@ -48,6 +48,7 @@ import {
     uncloudOnly,
     type ClusterTarget,
 } from "../..";
+import { scope } from "../../scopes";
 import { postgresService } from "@clowder/uncloud/compose-ports";
 import { databaseEngine } from "../../databases";
 import { composeServices } from "../../project-graph";
@@ -558,6 +559,7 @@ export function preloadStatements(compose: string, preloaded: string) {
 export const resourcePostgresRouter = {
     /** Runs SQL as the database's own user, last statement's rows as text. */
     queryPostgres: organizationProcedure
+        .meta(scope("resources", "write"))
         .input(v.object({ ...postgresInput.entries, query: v.pipe(v.string(), v.minLength(1)) }))
         .use(resourceMiddleware)
         .use(clusterMiddleware)
@@ -570,6 +572,7 @@ export const resourcePostgresRouter = {
      * databases the prefixed service name as their user; Variables and references said otherwise.
      */
     renamePostgresRole: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.rename_postgres_role", "resource"))
         .input(postgresInput)
         .use(resourceMiddleware)
@@ -585,6 +588,7 @@ export const resourcePostgresRouter = {
 
     /** Changes the role's password on the server, then the Variable, rolling back if the server refuses. */
     regeneratePostgresPassword: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.regenerate_password", "resource"))
         .input(postgresInput)
         .use(resourceMiddleware)
@@ -677,6 +681,7 @@ export const resourcePostgresRouter = {
 
     /** Creates pg_stat_statements once the server preloads it, or stages the preload for the next deploy. */
     enableQueryStatistics: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.enable_query_statistics", "resource"))
         .input(postgresInput)
         .use(resourceMiddleware)
@@ -732,6 +737,7 @@ export const resourcePostgresRouter = {
 
     /** Adds a draft PgDog resource that pools connections to this database through references. */
     addConnectionPooler: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.add_pooler", "resource"))
         .input(postgresInput)
         .use(resourceMiddleware)

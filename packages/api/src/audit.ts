@@ -34,6 +34,7 @@ export { getAuditMeta };
 
 // The input field holding each target's id. A target that isn't there yet takes the output's id.
 const targetKeys: Partial<Record<AuditTargetType, string>> = {
+    api_key: "keyId",
     bucket: "resourceId",
     builder: "builderId",
     cluster: "clusterId",
@@ -121,7 +122,7 @@ async function readTargets(
     input: Fields,
 ): Promise<AuditTarget[]> {
     const key = targetKeys[type];
-    const single = read(key ? input[key] : undefined, uuid);
+    const single = read(key ? input[key] : undefined, type === "api_key" ? text : uuid);
     const many = type === "resource" ? v.safeParse(v.array(uuid), input.resourceIds) : undefined;
     const ids = single ? [single] : many?.success ? [...new Set(many.output)] : [];
 

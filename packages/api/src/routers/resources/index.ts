@@ -36,6 +36,7 @@ import {
     uncloudClient,
     uncloudMiddleware,
 } from "../..";
+import { assertEnvironmentAccess, scope } from "../../scopes";
 import { parseManifests, stopBlocker, type KubernetesObject } from "@clowder/kubernetes/manifests";
 import { runtimeContainers, setWorkloadsRunning } from "@clowder/kubernetes/runtime";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
@@ -171,6 +172,7 @@ export const resourcesRouter = {
     ...resourceCreateRouter,
     ...resourceConnectionRouter,
     updateComposeSpec: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.update_spec", "resource"))
         .input(
             v.object({
@@ -204,6 +206,7 @@ export const resourcesRouter = {
         ),
 
     updateVariables: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.update_variables", "resource"))
         .input(
             v.object({
@@ -214,6 +217,7 @@ export const resourcesRouter = {
                 expectedEnv: v.optional(v.string()),
             }),
         )
+        .use(resourceMiddleware)
         .handler(async ({ context: { db, organizationId }, input }) => {
             const scope = and(
                 eq(resources.id, input.resourceId),
@@ -256,6 +260,7 @@ export const resourcesRouter = {
         }),
 
     updateSettings: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.update_settings", "resource", ["prefixNames"]))
         .input(
             v.object({
@@ -264,6 +269,7 @@ export const resourcesRouter = {
                 prefixNames: v.boolean(),
             }),
         )
+        .use(resourceMiddleware)
         .handler(async ({ context: { db, organizationId }, input }) => {
             if (input.prefixNames) {
                 const [caddy] = await db
@@ -313,6 +319,7 @@ export const resourcesRouter = {
 
     /** Picks the builder for the resource's images; null goes back to the cluster's default. */
     setBuilder: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.set_builder", "resource", ["builderId"]))
         .input(
             v.object({
@@ -321,6 +328,7 @@ export const resourcesRouter = {
                 builderId: v.nullable(v.pipe(v.string(), v.uuid())),
             }),
         )
+        .use(resourceMiddleware)
         .handler(async ({ context: { db, organizationId }, input }) => {
             const project = await assertProjectVisible(db, organizationId, input.projectId);
 
@@ -358,6 +366,7 @@ export const resourcesRouter = {
         }),
 
     updateDetails: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.update", "resource", ["name"]))
         .input(
             v.object({
@@ -368,6 +377,7 @@ export const resourcesRouter = {
                 icon: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(1_000_000))),
             }),
         )
+        .use(resourceMiddleware)
         .handler(async ({ context: { db, organizationId }, input }) => {
             const description = input.description?.trim() ? input.description.trim() : null;
             const icon = input.icon?.trim() ? input.icon.trim() : null;
@@ -398,14 +408,20 @@ export const resourcesRouter = {
         }),
 
     listResources: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(
             v.object({
                 projectId: v.pipe(v.string(), v.uuid()),
                 environmentId: environmentIdInput,
             }),
         )
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             await assertProjectVisible(db, organizationId, input.projectId);
+            assertEnvironmentAccess(
+                apiKey,
+                input.projectId,
+                input.environmentId ?? input.projectId,
+            );
 
             const latest = db
                 .selectDistinctOn([deployments.resourceId], {
@@ -473,6 +489,7 @@ export const resourcesRouter = {
         }),
 
     getResource: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(
             v.object({
                 projectId: v.pipe(v.string(), v.uuid()),
@@ -544,6 +561,7 @@ export const resourcesRouter = {
             };
         }),
     getContainers: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(
             v.object({
                 clusterId: v.pipe(v.string(), v.uuid()),
@@ -596,6 +614,7 @@ export const resourcesRouter = {
 
     // What `uc images` reports for the cluster, keyed by `imageKey`; images not pulled yet are missing.
     getImageSizes: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(
             v.object({
                 clusterId: v.pipe(v.string(), v.uuid()),
@@ -635,6 +654,7 @@ export const resourcesRouter = {
     // For images the cluster hasn't pulled yet: the download size their registry reports, or `null`
     // for a private or missing image, which is an expected answer rather than a failure.
     getRegistryImageSize: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(v.object({ image: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(512)) }))
         .handler(({ input }) => registryImageSize(input.image).catch(() => null)),
 
@@ -642,6 +662,7 @@ export const resourcesRouter = {
     // instead of once per card. Keyed by resource id; a resource that does not parse has none.
     // Each container carries its Compose service name, so a collapsed stack can count its services.
     getProjectContainers: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(
             v.object({
                 clusterId: v.pipe(v.string(), v.uuid()),
@@ -651,8 +672,13 @@ export const resourcesRouter = {
             }),
         )
         .use(clusterMiddleware)
-        .handler(async ({ context: { db, organizationId, target }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId, target }, input }) => {
             const project = await assertProjectVisible(db, organizationId, input.projectId);
+            assertEnvironmentAccess(
+                apiKey,
+                input.projectId,
+                input.environmentId ?? input.projectId,
+            );
 
             if (project.clusterId !== input.clusterId)
                 throw new ORPCError("NOT_FOUND", { message: "Project not found." });
@@ -762,6 +788,7 @@ export const resourcesRouter = {
     // starts them again. On Kubernetes, Stop scales its workloads to zero (CronJobs are
     // suspended) and Start restores the deployed replicas; deploys own `replicas`, so they undo it.
     setRunning: organizationProcedure
+        .meta(scope("resources", "deploy"))
         .meta(audit("resource.set_running", "resource", ["running"]))
         .input(
             v.object({
@@ -817,6 +844,7 @@ export const resourcesRouter = {
             );
         }),
     getFormattedCompose: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(
             v.object({
                 projectId: v.pipe(v.string(), v.uuid()),

@@ -25,6 +25,7 @@ import {
     resourceReadMiddleware,
     type ClusterTarget,
 } from "../..";
+import { assertEnvironmentAccess, scope } from "../../scopes";
 
 const id = v.pipe(v.string(), v.uuid());
 
@@ -60,11 +61,18 @@ export const gatewaysRouter = {
      * without `environmentId`).
      */
     listGateways: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(
             v.object({ clusterId: id, projectId: v.optional(id), environmentId: v.optional(id) }),
         )
         .use(clusterMiddleware)
-        .handler(async ({ context: { db, target }, input, signal }) => {
+        .handler(async ({ context: { apiKey, db, target }, input, signal }) => {
+            if (input.projectId)
+                assertEnvironmentAccess(
+                    apiKey,
+                    input.projectId,
+                    input.environmentId ?? input.projectId,
+                );
             const { kubernetes, capabilities } = kubernetesOnly(target);
 
             capabilityMissing(capabilities, "gateways");
@@ -141,6 +149,7 @@ export const gatewaysRouter = {
 
     /** Sets the Gateway new HTTPRoutes attach to by default, as `namespace/name`, or clears it. */
     setDefaultGateway: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("cluster.set_default_gateway", "cluster", ["gateway"]))
         .input(
             v.object({
@@ -160,6 +169,7 @@ export const gatewaysRouter = {
 
     /** The cluster's IngressClasses, for Ingresses when no Gateway takes a project's routes. */
     listIngressClasses: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(v.object({ clusterId: id }))
         .use(clusterMiddleware)
         .handler(({ context: { target }, signal }) => {
@@ -175,6 +185,7 @@ export const gatewaysRouter = {
      * and published address of its Ingresses.
      */
     getRouteStatus: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(v.object({ clusterId: id, projectId: id, resourceId: id }))
         .use(clusterMiddleware)
         .use(resourceReadMiddleware)
