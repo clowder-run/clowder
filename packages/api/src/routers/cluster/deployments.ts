@@ -15,17 +15,50 @@ import {
     projects,
     resourceDeploymentInputs,
     resources,
+    session as authSession,
 } from "@clowder/db/schema/index";
+import { getOrganizationMembership } from "@clowder/db/organizations";
 import { interpolateComposeVariables } from "@clowder/uncloud/ingress";
 import { cancelDeploymentJob } from "@clowder/workflows/runtime";
 import { markSandboxFailed } from "@clowder/db/sandboxes";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { parseEnv } from "node:util";
 import * as v from "valibot";
 import YAML from "yaml";
 import { audit } from "../../audit";
+import type { Context } from "../../context";
 import { organizationProcedure } from "../..";
 import { cancellableStream } from "../../stream";
+
+const STREAM_AUTH_RECHECK_MS = 60_000;
+
+const MAX_OWNED_CLUSTER_CACHE = 500;
+
+async function isStreamAuthorized(
+    db: Database,
+    organizationId: string,
+    session: Context["session"],
+): Promise<boolean> {
+    if (!session?.user) return true;
+
+    const membership = await getOrganizationMembership(db, session.user.id, organizationId);
+
+    if (!membership) return false;
+
+    if (session.session.id) {
+        const [active] = await db
+            .select({ id: authSession.id })
+            .from(authSession)
+            .where(
+                and(eq(authSession.id, session.session.id), gt(authSession.expiresAt, new Date())),
+            )
+            .limit(1);
+
+        if (!active) return false;
+    }
+
+    return true;
+}
 
 function isTerminalStatus(status: string) {
     return status === "ready" || status === "failed" || status === "cancelled";
@@ -81,8 +114,8 @@ export const deploymentsRouter = {
                 afterId: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
             }),
         )
-        .handler(({ context: { db, organizationId }, input, signal }) =>
-            cancellableStream(async function* (signal) {
+        .handler(({ context: { db, organizationId, session }, input, signal }) =>
+            cancellableStream(async function* (streamSignal) {
                 const [deployment] = await db
                     .select({ clusterId: deployments.clusterId })
                     .from(deployments)
@@ -93,43 +126,100 @@ export const deploymentsRouter = {
 
                 await requireOrgCluster(db, organizationId, deployment.clusterId);
 
-                for await (const event of watchDeployment(db, input.deploymentId, {
-                    afterId: input.afterId,
-                    signal,
-                })) {
-                    yield event;
+                const authAbort = new AbortController();
+                let lastAuthCheck = Date.now();
+
+                const checkAuth = async () => {
+                    lastAuthCheck = Date.now();
+
+                    if (!(await isStreamAuthorized(db, organizationId, session))) authAbort.abort();
+                };
+
+                const timer = setInterval(() => {
+                    void checkAuth().catch(() => authAbort.abort());
+                }, STREAM_AUTH_RECHECK_MS);
+
+                timer.unref();
+
+                try {
+                    for await (const event of watchDeployment(db, input.deploymentId, {
+                        afterId: input.afterId,
+                        signal: AbortSignal.any([streamSignal, authAbort.signal]),
+                    })) {
+                        if (Date.now() - lastAuthCheck >= STREAM_AUTH_RECHECK_MS) {
+                            await checkAuth();
+
+                            if (authAbort.signal.aborted) return;
+                        }
+
+                        yield event;
+                    }
+                } finally {
+                    clearInterval(timer);
                 }
             }, signal),
         ),
 
-    watchDeployments: organizationProcedure.handler(({ context: { db, organizationId }, signal }) =>
-        cancellableStream(async function* (signal) {
-            // A cluster never changes organization, so each one is checked once per stream.
-            const owned = new Map<string, boolean>();
+    watchDeployments: organizationProcedure.handler(
+        ({ context: { db, organizationId, session }, signal }) =>
+            cancellableStream(async function* (streamSignal) {
+                // A cluster never changes organization, so each one is checked once per stream.
+                const owned = new Map<string, boolean>();
+                const authAbort = new AbortController();
+                let lastAuthCheck = Date.now();
 
-            for await (const change of watchDeploymentChanges(db, { signal, includeLogs: false })) {
-                if (change.clusterId === null) {
-                    yield { deploymentId: null };
-                    continue;
+                const checkAuth = async () => {
+                    lastAuthCheck = Date.now();
+
+                    if (!(await isStreamAuthorized(db, organizationId, session))) authAbort.abort();
+                };
+
+                const timer = setInterval(() => {
+                    void checkAuth().catch(() => authAbort.abort());
+                }, STREAM_AUTH_RECHECK_MS);
+
+                timer.unref();
+
+                try {
+                    for await (const change of watchDeploymentChanges(db, {
+                        signal: AbortSignal.any([streamSignal, authAbort.signal]),
+                        includeLogs: false,
+                    })) {
+                        if (Date.now() - lastAuthCheck >= STREAM_AUTH_RECHECK_MS) {
+                            await checkAuth();
+
+                            if (authAbort.signal.aborted) return;
+                        }
+
+                        if (change.clusterId === null) {
+                            yield { deploymentId: null };
+                            continue;
+                        }
+
+                        if (!owned.has(change.clusterId)) {
+                            const [cluster] = await db
+                                .select({ id: clusters.id })
+                                .from(clusters)
+                                .where(
+                                    and(
+                                        eq(clusters.id, change.clusterId),
+                                        eq(clusters.organizationId, organizationId),
+                                    ),
+                                );
+
+                            if (owned.size >= MAX_OWNED_CLUSTER_CACHE)
+                                owned.delete(owned.keys().next().value!);
+
+                            owned.set(change.clusterId, cluster !== undefined);
+                        }
+
+                        if (owned.get(change.clusterId))
+                            yield { deploymentId: change.deploymentId };
+                    }
+                } finally {
+                    clearInterval(timer);
                 }
-
-                if (!owned.has(change.clusterId)) {
-                    const [cluster] = await db
-                        .select({ id: clusters.id })
-                        .from(clusters)
-                        .where(
-                            and(
-                                eq(clusters.id, change.clusterId),
-                                eq(clusters.organizationId, organizationId),
-                            ),
-                        );
-
-                    owned.set(change.clusterId, cluster !== undefined);
-                }
-
-                if (owned.get(change.clusterId)) yield { deploymentId: change.deploymentId };
-            }
-        }, signal),
+            }, signal),
     ),
 
     listDeployments: organizationProcedure
@@ -175,7 +265,17 @@ export const deploymentsRouter = {
         .meta(audit("deployment.cancel", "deployment"))
         .input(v.object({ deploymentId: v.pipe(v.string(), v.uuid()) }))
         .handler(async ({ context: { db, organizationId }, input }) => {
-            const deployment = await getDeploymentWithLogs(db, input.deploymentId);
+            const [deployment] = await db
+                .select({
+                    id: deployments.id,
+                    clusterId: deployments.clusterId,
+                    name: deployments.name,
+                    resourceId: deployments.resourceId,
+                    jobId: deployments.jobId,
+                })
+                .from(deployments)
+                .where(eq(deployments.id, input.deploymentId))
+                .limit(1);
 
             if (!deployment) throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
             await requireOrgCluster(db, organizationId, deployment.clusterId);

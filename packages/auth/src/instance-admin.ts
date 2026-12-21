@@ -56,7 +56,7 @@ const bodySchema = z
     .catch({});
 
 /** Better Auth stores several roles comma-separated. */
-function isAdmin(roles: string | null | undefined) {
+export function isAdmin(roles: string | null | undefined) {
     return (roles ?? "").split(",").some((item) => item.trim() === "admin");
 }
 

@@ -1,4 +1,5 @@
 import { ORPCError } from "@orpc/server";
+import { isAdmin } from "@clowder/auth/instance-admin";
 import { sharedCacheStatus, swr } from "@clowder/cache";
 import { listAuditLogs } from "@clowder/db/audit";
 import {
@@ -23,7 +24,7 @@ const TROUBLED_LIMIT = 20;
 const instanceAdminProcedure = publicProcedure
     .use(requireAuth)
     .use(({ context, next }) => {
-        if (context.session.user.role !== "admin")
+        if (!isAdmin(context.session.user.role))
             throw new ORPCError("FORBIDDEN", { message: "Only instance admins can do this." });
 
         return next();

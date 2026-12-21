@@ -125,7 +125,10 @@ export const clusters = t.pgTable(
             .$defaultFn(() => new Date())
             .$onUpdate(() => new Date()),
     },
-    (table) => [t.index("clusters_organization_idx").on(table.organizationId)],
+    (table) => [
+        t.index("clusters_organization_idx").on(table.organizationId),
+        t.index("clusters_caddy_resource_idx").on(table.caddyResourceId),
+    ],
 );
 
 // How Clowder reaches a Kubernetes cluster's API server. Never return this table through the API.
@@ -185,7 +188,10 @@ export const projects = t.pgTable(
             .$defaultFn(() => new Date())
             .$onUpdate(() => new Date()),
     },
-    (table) => [t.index("projects_cluster_idx").on(table.clusterId)],
+    (table) => [
+        t.index("projects_cluster_idx").on(table.clusterId),
+        t.index("projects_preview_environment_idx").on(table.previewEnvironmentId),
+    ],
 );
 
 /** The pull request a preview environment deploys. */
@@ -226,6 +232,7 @@ export const environments = t.pgTable(
     (table) => [
         t.unique("environments_project_name_uidx").on(table.projectId, table.name),
         t.index("environments_parent_idx").on(table.parentId),
+        t.index("environments_namespace_idx").on(table.namespace),
     ],
 );
 
@@ -535,6 +542,15 @@ export const deployments = t.pgTable(
         t.index("deployments_cluster_idx").on(table.clusterId, table.createdAt.desc()),
         // Latest deployment per resource (status badges, history, removal checks).
         t.index("deployments_resource_idx").on(table.resourceId, table.createdAt.desc()),
+        t
+            .index("deployments_resource_ready_idx")
+            .on(table.resourceId, table.finishedAt.desc().nullsLast(), table.createdAt.desc())
+            .where(sql`${table.name} = 'DeployResource' AND ${table.status} = 'ready'`),
+        t
+            .index("deployments_resource_attempted_idx")
+            .on(table.resourceId, table.createdAt.desc())
+            .where(sql`${table.name} = 'DeployResource' AND ${table.status} <> 'cancelled'`),
+        t.index("deployments_status_created_at_idx").on(table.status, table.createdAt.desc()),
         // The outbox sweep reads queued rows every few seconds.
         t
             .index("deployments_queued_idx")
@@ -858,6 +874,7 @@ export const sandboxes = t.pgTable(
         // Destroying a sandbox deletes its row, so a taken port or volume is always a live one.
         t.unique("sandboxes_cluster_ssh_port_uidx").on(table.clusterId, table.sshPort),
         t.unique("sandboxes_volume_uidx").on(table.volumeId),
+        t.index("sandboxes_expires_at_idx").on(table.expiresAt),
     ],
 );
 
@@ -988,6 +1005,12 @@ export const auditLogs = t.pgTable(
     },
     (table) => [
         t.index("audit_logs_organization_idx").on(table.organizationId, table.id),
+        t
+            .index("audit_logs_organization_actor_idx")
+            .on(table.organizationId, table.actorId, table.id.desc()),
+        t
+            .index("audit_logs_organization_created_at_idx")
+            .on(table.organizationId, table.createdAt.desc()),
         t.index("audit_logs_project_idx").on(table.projectId, table.createdAt.desc()),
         // What moved or was copied into a project, for its Activity panel. Not partial: Postgres
         // keeps no usable statistics for a partial one here and scans the table instead.

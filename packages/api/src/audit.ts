@@ -80,6 +80,19 @@ const declaration = v.object({
     options: v.optional(v.array(v.any()), []),
 });
 
+const declaredFieldsCache = new WeakMap<AnyProcedure, readonly string[]>();
+
+function cachedDeclaredFields(procedure: AnyProcedure): readonly string[] {
+    const cached = declaredFieldsCache.get(procedure);
+
+    if (cached) return cached;
+
+    const result = declaredFields(procedure["~orpc"].inputSchemas);
+    declaredFieldsCache.set(procedure, result);
+
+    return result;
+}
+
 /**
  * The fields a procedure's input declares. Its handler never sees any other, so neither may the
  * audit log: an extra `resourceId` would point the entry at something the call didn't touch.
@@ -169,7 +182,7 @@ export async function runAudited<TOutput, TResult extends { output: TOutput }, T
     const raw = readFields(rawInput);
 
     const input: Fields = Object.fromEntries(
-        declaredFields(procedure["~orpc"].inputSchemas).map((key) => [key, raw[key]]),
+        cachedDeclaredFields(procedure).map((key) => [key, raw[key]]),
     );
 
     const targets = await readTargets(db, organizationId, meta.target, input);
