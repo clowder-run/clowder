@@ -225,7 +225,14 @@ export async function pullFromParent(
     const parentRows = await tx
         .select()
         .from(resources)
-        .where(and(eq(resources.environmentId, parentId), inArray(resources.type, forkedTypes)))
+        .where(
+            and(
+                eq(resources.environmentId, parentId),
+                inArray(resources.type, forkedTypes),
+                // An imported workload isn't Clowder's to deploy, so a fork has no copy of it.
+                eq(resources.imported, false),
+            ),
+        )
         .orderBy(asc(resources.createdAt));
 
     const children = await tx

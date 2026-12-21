@@ -357,13 +357,17 @@
             saveCollapsed(projectId, next);
         },
         isCollapsed: (resourceId) => collapsed.has(resourceId),
-        remove: (resourceId) =>
-            void setPendingDelete(resourceId, true),
+        remove: (resourceId) => {
+            if (isImported(resourceId))
+                dialogs?.askRemoveImported(resourceId);
+            else void setPendingDelete(resourceId, true);
+        },
         restore: (resourceId) =>
             void setPendingDelete(resourceId, false),
         isPendingDelete: (resourceId) =>
             graph.find((item) => item.id === resourceId)
                 ?.pendingDelete ?? false,
+        isImported,
         resourceType: (resourceId) =>
             resources.find((item) => item.id === resourceId)?.type ??
             null,
@@ -502,6 +506,14 @@
         }
 
         await refreshGraph();
+    }
+
+    // A workload Clowder didn't deploy: read-only, and removing it only takes it off the canvas.
+    function isImported(resourceId: string) {
+        return (
+            resources.find((item) => item.id === resourceId)
+                ?.imported ?? false
+        );
     }
 
     // Railway's "Delete Service": staged like any other change and applied from the bar.
@@ -1434,6 +1446,7 @@
                 {selectedService}
                 icon={selectedIcon}
                 changed={selectedGraph?.changed ?? false}
+                workload={selectedGraph?.importedWorkload ?? null}
                 width={panel.width}
                 inset={panel.narrow}
                 full={panel.full}

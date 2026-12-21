@@ -90,6 +90,7 @@ export const auditActions = {
     "project.update": "Updated project",
     "project.delete": "Deleted project",
     "resource.create": "Created resource",
+    "resource.import": "Imported workloads",
     "resource.update": "Updated resource",
     "resource.update_spec": "Edited resource spec",
     "resource.update_variables": "Updated variables",

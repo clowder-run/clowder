@@ -25,6 +25,7 @@
     import { fly } from "svelte/transition";
     import {
         deploysFromSpec,
+        type CanvasGraph,
         type CanvasResource,
         type CanvasService,
     } from "../graph";
@@ -39,6 +40,7 @@
         selectedService,
         icon,
         changed,
+        workload,
         width,
         inset,
         full,
@@ -51,6 +53,8 @@
         icon: string | null;
         /** Whether the resource has staged edits that are not deployed yet. */
         changed: boolean;
+        /** An imported resource's workload; null on any other. */
+        workload: CanvasGraph[number]["importedWorkload"];
         /** Pixel width, shared with the canvas so it can keep the opened node in view. */
         width: number;
         /** Narrow canvases hide the graph: the panel covers all of it, flush to every edge. */
@@ -61,6 +65,7 @@
     } = $props();
 
     const tabs = [
+        "overview",
         "files",
         "deployments",
         "tables",
@@ -74,6 +79,7 @@
     ] as const;
 
     const labels: Record<(typeof tabs)[number], string> = {
+        overview: "Overview",
         files: "Files",
         deployments: "Deployments",
         tables: "Tables",
@@ -132,42 +138,47 @@
     );
 
     // Buckets have no deployments, containers or logs of their own; only buckets hold files. A
-    // sandbox's deployments are its provisioning and destroy attempts.
+    // sandbox's deployments are its provisioning and destroy attempts. An imported workload never
+    // deploys, and its snapshot keeps no variables.
     const visibleTabs = $derived(
         isBucket
             ? (["files", "variables", "settings"] as const)
-            : isManifests
-              ? ([
-                    "deployments",
-                    ...(isPostgres && canExec
-                        ? (["tables", "config"] as const)
-                        : []),
-                    "variables",
-                    "compose",
-                    ...(canObserve ? (["metrics"] as const) : []),
-                    "logs",
-                    ...(canExec ? (["terminal"] as const) : []),
-                    "settings",
-                ] as const)
-              : resource.type === "sandbox"
-                ? showCompose.current
-                    ? ([
-                          "deployments",
-                          "terminal",
-                          "compose",
-                          "settings",
-                      ] as const)
-                    : ([
-                          "deployments",
-                          "terminal",
-                          "settings",
-                      ] as const)
-                : tabs.filter(
-                      (name) =>
-                          name !== "files" &&
-                          ((name !== "tables" && name !== "config") ||
-                              isPostgres),
-                  ),
+            : resource.imported
+              ? (["overview", "compose", "settings"] as const)
+              : isManifests
+                ? ([
+                      "deployments",
+                      ...(isPostgres && canExec
+                          ? (["tables", "config"] as const)
+                          : []),
+                      "variables",
+                      "compose",
+                      ...(canObserve ? (["metrics"] as const) : []),
+                      "logs",
+                      ...(canExec ? (["terminal"] as const) : []),
+                      "settings",
+                  ] as const)
+                : resource.type === "sandbox"
+                  ? showCompose.current
+                      ? ([
+                            "deployments",
+                            "terminal",
+                            "compose",
+                            "settings",
+                        ] as const)
+                      : ([
+                            "deployments",
+                            "terminal",
+                            "settings",
+                        ] as const)
+                  : tabs.filter(
+                        (name) =>
+                            name !== "overview" &&
+                            name !== "files" &&
+                            ((name !== "tables" &&
+                                name !== "config") ||
+                                isPostgres),
+                    ),
     );
 
     // Matches project-canvas, so Back steps through tabs and stacked logs.
@@ -203,13 +214,15 @@
     const split = $derived(
         active === "files" ||
             active === "tables" ||
-            active === "deployments",
+            active === "deployments" ||
+            active === "overview",
     );
 
     const fullBleed = $derived(
         active === "logs" ||
             active === "terminal" ||
             active === "deployments" ||
+            active === "overview" ||
             active === "files" ||
             active === "settings" ||
             active === "config" ||
@@ -242,6 +255,10 @@
 
     const deploymentsTab = new Lazy(
         () => import("./canvas-deployments.svelte"),
+    );
+
+    const overviewTab = new Lazy(
+        () => import("./canvas-imported.svelte"),
     );
 
     const deploymentLogs = new Lazy(
@@ -311,6 +328,8 @@
 
     const activeSlot = $derived.by(() => {
         switch (active) {
+            case "overview":
+                return overviewTab;
             case "files":
                 return bucketFiles;
             case "deployments":
@@ -403,7 +422,7 @@
                     </span>
                 {/if}
             </h2>
-            {#if isManifests}
+            {#if isManifests && !resource.imported}
                 <Menu>
                     <MenuTrigger
                         class="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -478,6 +497,7 @@
                 active === "logs" ||
                 active === "terminal" ||
                 active === "deployments" ||
+                active === "overview" ||
                 active === "files" ||
                 active === "tables" ||
                 active === "compose"
@@ -513,6 +533,15 @@
                         </div>
                     </Skeleton>
                 </div>
+            {:else if active === "overview"}
+                {#if overviewTab.current}
+                    <overviewTab.current
+                        {clusterId}
+                        {resource}
+                        {services}
+                        {workload}
+                    />
+                {/if}
             {:else if active === "files"}
                 {#if bucketFiles.current}
                     <bucketFiles.current

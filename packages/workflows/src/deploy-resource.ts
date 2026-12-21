@@ -134,17 +134,27 @@ export async function deployResource(
                     namespace: string | null;
                     groupId: string | null;
                     preview: boolean;
+                    imported: boolean;
                 }
             >(
                 `SELECT r.id AS "resourceId", r.name AS "resourceName",
                         p.id AS "projectId", p.name AS "projectName",
                         r.environment_id AS "environmentId", e.namespace, r.group_id AS "groupId",
-                        e.pull_request IS NOT NULL AS preview
+                        e.pull_request IS NOT NULL AS preview, r.imported
                  FROM resources r JOIN projects p ON p.id = r.project_id
                  JOIN environments e ON e.id = r.environment_id
                  WHERE r.id = $1`,
                 [resourceId],
             );
+
+            // The last line behind the API's checks: an imported workload is only shown, and
+            // deploying it would take over what something else runs.
+            if (identity?.imported) {
+                const reason = `"${identity.resourceName}" is imported from the cluster. Clowder never deploys it.`;
+
+                await log(reason, "error", "attempt-failed");
+                throw new DeploymentError(reason);
+            }
 
             const deployedSpec = identity?.preview ? previewCompose(savedSpec) : savedSpec;
 

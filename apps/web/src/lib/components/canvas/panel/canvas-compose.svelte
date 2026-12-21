@@ -36,7 +36,8 @@
 
     // Until the project loads, nothing is editable, so a managed resource never flashes its edit controls.
     const readOnly = $derived(
-        !projectQuery.isSuccess ||
+        resource.imported ||
+            !projectQuery.isSuccess ||
             projectQuery.data.managedResourceId === resource.id,
     );
 
@@ -66,8 +67,14 @@
 
     let view = $state<EditorView>();
 
+    // An imported workload has no draft: it shows the snapshot taken when it was imported.
+    const saved = $derived(
+        (resource.imported ? details?.spec : details?.draftSpec) ??
+            "",
+    );
+
     // Follows the saved draft until edited; saving resets it.
-    let compose = $derived(details?.draftSpec ?? "");
+    let compose = $derived(saved);
 
     let saving = $state(false);
 
@@ -188,7 +195,7 @@
             <!-- Nodes' pulled images need `list nodes` on Kubernetes, so manifests get registry sizes. -->
             <EditorImageSizes
                 {view}
-                text={details?.draftSpec ?? ""}
+                text={saved}
                 clusterId={manifests ? "" : clusterId}
                 projectId={resource.projectId}
             />

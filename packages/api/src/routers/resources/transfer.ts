@@ -90,8 +90,9 @@ async function transferProjects(
 const transferableTypes = [...composeResourceTypes, "manifests"];
 
 // Buckets own provider keys, and sandboxes and volume cards hold data on their cluster; each has its own flow.
+// An imported workload isn't Clowder's to copy: a copy would deploy another one.
 function assertTransferable(resource: Resource) {
-    if (!transferableTypes.some((type) => type === resource.type))
+    if (resource.imported || !transferableTypes.some((type) => type === resource.type))
         throw new ORPCError("BAD_REQUEST", {
             message: `"${resource.name}" can't be moved or copied.`,
         });

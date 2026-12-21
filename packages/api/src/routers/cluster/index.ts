@@ -46,6 +46,7 @@ import { machinesRouter } from "./machines";
 import { metricsRouter } from "./metrics";
 import { observabilityRouter } from "./observability";
 import { provisioningRouter, provisioningStatus } from "./provisioning";
+import { workloadsRouter } from "./workloads";
 import { scrapeIntervalOf } from "@clowder/uncloud/scrape-interval";
 
 const clusterInput = v.object({
@@ -260,6 +261,7 @@ export const clusterRouter = {
     ...domainRouter,
     ...gatewaysRouter,
     ...namespacesRouter,
+    ...workloadsRouter,
     ...provisioningRouter,
     ...machinesRouter,
     ...buildersRouter,

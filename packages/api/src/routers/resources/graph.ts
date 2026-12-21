@@ -144,6 +144,7 @@ export const resourceGraphRouter = {
                     draftSpec: resources.draftSpec,
                     draftConfigFiles: resources.draftConfigFiles,
                     pendingDelete: resources.pendingDelete,
+                    imported: resources.imported,
                     settings: resources.settings,
                     gitSource: resources.gitSource,
                     gitConnectionId: resources.gitConnectionId,

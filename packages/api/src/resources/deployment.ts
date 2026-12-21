@@ -94,6 +94,12 @@ export async function insertResourceDeployment(
     metadata: DeploymentMetadata,
     configFiles: Record<string, string> = {},
 ): Promise<string> {
+    // Imported workloads are only shown. Every path that queues a deploy comes through here.
+    if (resource.imported)
+        throw new ORPCError("BAD_REQUEST", {
+            message: `"${resource.name}" is imported from the cluster. Clowder never deploys it.`,
+        });
+
     const spec = resource.draftSpec;
 
     const manifests = resource.type === "manifests";

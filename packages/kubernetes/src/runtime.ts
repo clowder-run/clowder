@@ -116,7 +116,11 @@ export function podContainers(pod: Pod, service: string): RuntimeContainer[] {
  * A workload with no pods to show: exited when stopped (no replicas, or a suspended CronJob), else
  * a CronJob waiting for its schedule.
  */
-function workloadPlaceholder(kind: string, name: string, stopped: boolean): RuntimeContainer {
+export function workloadPlaceholder(
+    kind: string,
+    name: string,
+    stopped: boolean,
+): RuntimeContainer {
     return {
         container: {
             Id: `${kind}/${name}`,

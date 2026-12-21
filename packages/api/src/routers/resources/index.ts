@@ -40,6 +40,7 @@ import { assertEnvironmentAccess, assertWrittenReferencesAllowed, scope } from "
 import { referenceEnv } from "@clowder/workflows/references";
 import { parseManifests, stopBlocker, type KubernetesObject } from "@clowder/kubernetes/manifests";
 import { runtimeContainers, setWorkloadsRunning } from "@clowder/kubernetes/runtime";
+import { importedContainers } from "@clowder/kubernetes/workloads";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import { formatComposeFile, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { composeResourceTypes } from "../../databases";
@@ -64,6 +65,7 @@ import { resourceMoveRouter } from "./move";
 import { resourceMountsRouter } from "./mounts";
 import { resourceGraphRouter } from "./graph";
 import { resourceCreateRouter } from "./create";
+import { resourceImportRouter } from "./import";
 import { resourceConnectionRouter } from "./connection";
 
 const MAX_ENV_LENGTH = 256 * 1024;
@@ -122,6 +124,15 @@ function deployedObjects(resource: Resource, snapshot: DeployedSnapshot | undefi
     return parseManifests(snapshot?.spec ?? resource.spec ?? "");
 }
 
+/** The objects an imported resource's snapshot shows; none when it no longer parses. */
+function importedObjects(resource: Resource) {
+    try {
+        return parseManifests(resource.spec ?? "");
+    } catch {
+        return [];
+    }
+}
+
 function unreachableCluster(error: Error): never {
     throw new ORPCError("BAD_GATEWAY", {
         message: `Could not reach the Kubernetes cluster: ${error.message}`,
@@ -161,6 +172,7 @@ function serviceNamesFor(
 export const resourcesRouter = {
     ...resourceGitRouter,
     ...resourceTransferRouter,
+    ...resourceImportRouter,
     ...resourceGroupsRouter,
     ...resourceDiscardRouter,
     ...resourceMetricsRouter,
@@ -493,6 +505,8 @@ export const resourcesRouter = {
                     environmentId: resources.environmentId,
                     namespace: environments.namespace,
                     groupId: resources.groupId,
+                    // A workload Clowder didn't deploy: the canvas shows it read-only.
+                    imported: resources.imported,
                     gitBranch: sql<string | null>`${resources.gitSource}->>'branch'`,
                     // Null with a branch is a public repository, which never takes commits.
                     gitConnectionId: resources.gitConnectionId,
@@ -607,6 +621,16 @@ export const resourcesRouter = {
         .use(clusterMiddleware)
         .use(resourceReadMiddleware)
         .handler(async ({ context: { db, resource, target } }) => {
+            if ("kubernetes" in target && resource.imported) {
+                const containers = await importedContainers(
+                    target.kubernetes,
+                    [{ id: resource.id, objects: importedObjects(resource) }],
+                    AbortSignal.timeout(15_000),
+                ).catch(unreachableCluster);
+
+                return containers.get(resource.id) ?? [];
+            }
+
             if ("kubernetes" in target) {
                 const snapshot = (await deployedSnapshots(db, [resource.id])).get(resource.id);
                 let objects: KubernetesObject[] = [];
@@ -732,28 +756,44 @@ export const resourcesRouter = {
 
                 if (list.length === 0) return {};
 
+                // Imported workloads run in their own namespaces, under their own labels.
+                const owned = list.filter((resource) => !resource.imported);
+                const imported = list.filter((resource) => resource.imported);
+
                 const snapshots = await deployedSnapshots(
                     db,
-                    list.map((resource) => resource.id),
+                    owned.map((resource) => resource.id),
                 );
 
-                const containers = await runtimeContainers(
-                    target.kubernetes,
-                    await namespaceOf(db, input.environmentId ?? input.projectId),
-                    list.map((resource) => {
-                        try {
-                            return {
-                                id: resource.id,
-                                objects: deployedObjects(resource, snapshots.get(resource.id)),
-                            };
-                        } catch {
-                            return { id: resource.id, objects: [] };
-                        }
-                    }),
-                    AbortSignal.timeout(15_000),
-                ).catch(unreachableCluster);
+                const namespace = await namespaceOf(db, input.environmentId ?? input.projectId);
 
-                return Object.fromEntries(containers);
+                const [containers, shown] = await Promise.all([
+                    runtimeContainers(
+                        target.kubernetes,
+                        namespace,
+                        owned.map((resource) => {
+                            try {
+                                return {
+                                    id: resource.id,
+                                    objects: deployedObjects(resource, snapshots.get(resource.id)),
+                                };
+                            } catch {
+                                return { id: resource.id, objects: [] };
+                            }
+                        }),
+                        AbortSignal.timeout(15_000),
+                    ),
+                    importedContainers(
+                        target.kubernetes,
+                        imported.map((resource) => ({
+                            id: resource.id,
+                            objects: importedObjects(resource),
+                        })),
+                        AbortSignal.timeout(15_000),
+                    ),
+                ]).catch(unreachableCluster);
+
+                return Object.fromEntries([...containers, ...shown]);
             }
 
             const { uc } = target;

@@ -349,17 +349,23 @@ export async function removeResources(
     if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
 
     if (cluster.kind === "kubernetes") {
+        // An imported workload was never Clowder's: removing it deletes only its row, whatever
+        // labels it carries, and its claims stay where they are.
+        const owned = removed.filter((resource) => !resource.imported);
+
         const namespaces = await namespacesOf(
             tx,
-            removed.map((resource) => resource.environmentId),
+            owned.map((resource) => resource.environmentId),
         );
 
-        const claims = await removeKubernetesObjects(tx, clusterId, removed, namespaces);
+        const claims = owned.length
+            ? await removeKubernetesObjects(tx, clusterId, owned, namespaces)
+            : new Map<string, string[]>();
 
         await tx.delete(resources).where(inArray(resources.id, ids));
 
         if (keepVolumes)
-            for (const resource of removed)
+            for (const resource of owned)
                 await keepClaims(
                     tx,
                     clusterId,

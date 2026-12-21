@@ -26,11 +26,16 @@ export const [getCanvasActions, setCanvasActions] = createContext<{
     rename: (id: string, name: string) => Promise<void>;
     toggleCollapsed: (resourceId: string) => void;
     isCollapsed: (resourceId: string) => boolean;
-    /** Stages a whole resource for deletion; applying the staged changes removes it. */
+    /**
+     * Stages a whole resource for deletion; applying the staged changes removes it. An imported
+     * workload has nothing to apply, so the canvas confirms and removes it from the project at once.
+     */
     remove: (resourceId: string) => void;
     /** Undoes a staged deletion. */
     restore: (resourceId: string) => void;
     isPendingDelete: (resourceId: string) => boolean;
+    /** A workload Clowder didn't deploy, shown read-only: nothing on the canvas changes it. */
+    isImported: (resourceId: string) => boolean;
     /** A resource's type, such as "sandbox" or "volume"; null when unknown. */
     resourceType: (resourceId: string) => string | null;
     /** Asks to roll out a resource again even if nothing changed; the canvas confirms it first. */

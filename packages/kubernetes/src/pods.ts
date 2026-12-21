@@ -131,6 +131,29 @@ export async function resourcePods(
     return (await listResourcePods(client, namespace, resourceIds, signal)).items;
 }
 
+/** The pods in `namespace` whose labels include all of `labels`, as a workload's selector picks them. */
+export async function selectedPods(
+    client: KubernetesClient,
+    namespace: string,
+    labels: Record<string, string>,
+    signal?: AbortSignal,
+) {
+    const selector = Object.entries(labels)
+        .map(([key, value]) => `${key}=${value}`)
+        .join(",");
+
+    if (!selector) return [];
+
+    const { items } = await client.json(
+        podListSchema,
+        "GET",
+        `/api/v1/namespaces/${encodeURIComponent(namespace)}/pods?labelSelector=${encodeURIComponent(selector)}`,
+        { signal },
+    );
+
+    return items;
+}
+
 const watchEventSchema = v.object({
     type: v.string(),
     // An ERROR's object is a Status.

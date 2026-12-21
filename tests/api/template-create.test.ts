@@ -184,6 +184,7 @@ describe("creating templates on Kubernetes (PostgreSQL)", () => {
                     gateways: false,
                     ingress: false,
                     observability: false,
+                    workloads: false,
                 },
             });
             await db.insert(projects).values({ id, clusterId, name: "Apps" });

@@ -79,6 +79,13 @@
 
     let stopError = $state("");
 
+    // An imported workload leaves the canvas at once: nothing in the cluster changes, so nothing is staged.
+    let pendingImportedRemove = $state<CanvasResource>();
+
+    let removingImported = $state(false);
+
+    let importedRemoveError = $state("");
+
     export function askRemoveVolume(nodeId: string) {
         const { resourceId, volume } = parseNodeId(nodeId);
 
@@ -117,6 +124,13 @@
             (resource) => resource.id === resourceId,
         );
         stopError = "";
+    }
+
+    export function askRemoveImported(resourceId: string) {
+        pendingImportedRemove = resources.find(
+            (resource) => resource.id === resourceId,
+        );
+        importedRemoveError = "";
     }
 
     // Starting needs no confirmation; a failure goes to the canvas notice.
@@ -255,6 +269,45 @@
         }
     }
 
+    // Deletes only the resource: Clowder never applies anything for an imported workload.
+    async function removeImported() {
+        if (!pendingImportedRemove) return;
+
+        const resourceId = pendingImportedRemove.id;
+
+        removingImported = true;
+        importedRemoveError = "";
+
+        try {
+            await client.resources.deleteResource({
+                projectId,
+                resourceIds: [resourceId],
+            });
+
+            if (
+                selected &&
+                parseNodeId(selected).resourceId === resourceId
+            )
+                onclose();
+
+            pendingImportedRemove = undefined;
+            await Promise.all([
+                refreshGraph(),
+                // The import dialog shows which project each workload is in.
+                queryClient.invalidateQueries({
+                    queryKey: orpc.cluster.listWorkloads.key(),
+                }),
+            ]);
+        } catch (error) {
+            importedRemoveError =
+                error instanceof Error
+                    ? error.message
+                    : "It could not be removed from the canvas.";
+        } finally {
+            removingImported = false;
+        }
+    }
+
     async function redeployResource() {
         if (!pendingRedeploy) return;
 
@@ -383,6 +436,24 @@
         pending={redeploying}
         error={redeployError}
         onconfirm={() => void redeployResource()}
+    />
+{/if}
+
+{#if pendingImportedRemove}
+    <ConfirmDialog
+        bind:open={
+            () => pendingImportedRemove !== undefined,
+            (open) => {
+                if (!open && !removingImported)
+                    pendingImportedRemove = undefined;
+            }
+        }
+        title={`Remove ${pendingImportedRemove.name} from the canvas?`}
+        description="It keeps running in the cluster as it is. You can import it again from the cluster's page."
+        confirmLabel="Remove"
+        pending={removingImported}
+        error={importedRemoveError}
+        onconfirm={() => void removeImported()}
     />
 {/if}
 

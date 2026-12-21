@@ -76,7 +76,13 @@ export type ClusterKind = "uncloud" | "kubernetes";
 export type KubernetesDistribution = "k3s" | "rke2" | "gke" | "eks" | "kubernetes";
 
 /** Optional features a Kubernetes cluster may support, each gated on its own check. */
-export type KubernetesCapability = "exec" | "volumes" | "gateways" | "ingress" | "observability";
+export type KubernetesCapability =
+    | "exec"
+    | "volumes"
+    | "gateways"
+    | "ingress"
+    | "observability"
+    | "workloads";
 
 export const clusters = t.pgTable(
     "clusters",
@@ -388,6 +394,9 @@ export const resources = t.pgTable(
         draftConfigFiles: t.jsonb("draft_config_files").$type<Record<string, string>>(),
         // Staged for deletion: removed when the staged changes are applied, cleared by discard.
         pendingDelete: t.boolean("pending_delete").notNull().default(false),
+        // A workload Clowder didn't deploy, shown read-only: `spec` is a snapshot of it, and Clowder
+        // never applies, changes or deletes it in the cluster. Removing it removes only the row.
+        imported: t.boolean("imported").notNull().default(false),
         settings: t.jsonb("settings"),
         // Migration makes this FK deferred so organization-wide cascades can finish.
         gitConnectionId: t

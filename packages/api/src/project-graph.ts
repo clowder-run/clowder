@@ -11,6 +11,7 @@ import { NAMED_VOLUME, volumeMounts } from "@clowder/uncloud/compose-volumes";
 import { environmentNamespace, WORKLOAD_KINDS } from "@clowder/kubernetes/manifests";
 import { manifestVolumes } from "@clowder/kubernetes/documents";
 import { manifestServices } from "@clowder/kubernetes/services";
+import { importedWorkload } from "@clowder/kubernetes/workloads";
 import type { Template } from "./templates";
 
 const volumeSchema = v.union([
@@ -119,6 +120,8 @@ export type GraphResourceInput = {
     branchConfigFiles?: Record<string, string> | null;
     /** Staged for deletion: the next apply removes the whole resource. */
     pendingDelete?: boolean;
+    /** A workload Clowder didn't deploy, shown from the snapshot in `spec`, in its own namespace. */
+    imported?: boolean;
     settings: unknown;
     /** The `.env` and name prefix of the latest successful deploy; null if it never deployed. */
     deployed: { env: string; prefix: string } | null;
@@ -376,6 +379,7 @@ export function buildProjectGraph(
         // The canvas shows staged edits, like Railway: the draft wins, and what changed is flagged.
         const compose = row.draftSpec?.trim() ? row.draftSpec : row.spec?.trim() ? row.spec : null;
         const deployed = deployedServiceNames(row.spec, row.type);
+        const workload = row.imported ? importedWorkload(compose) : null;
         let services: GraphService[] = [];
         let volumes: GraphVolume[] = [];
         let configs: GraphConfig[] = [];
@@ -386,14 +390,16 @@ export function buildProjectGraph(
                 volumes = manifestGraphVolumes(compose);
                 services = manifestServices(
                     compose,
-                    environmentNamespace(row.environmentId, row.namespace),
+                    row.imported
+                        ? (workload?.namespace ?? "")
+                        : environmentNamespace(row.environmentId, row.namespace),
                 ).map((service) => ({
                     ...service,
                     isNew: deployed !== undefined && !deployed.has(service.name),
                     template: images.get(imageRepository(service.image) ?? ""),
-                    // Only a deployed workload's Service answers at that name.
+                    // Only a deployed workload's Service answers at that name; an imported one runs.
                     internalHostname:
-                        row.deployed && deployed?.has(service.name)
+                        (row.deployed || row.imported) && deployed?.has(service.name)
                             ? service.internalHostname
                             : null,
                     dependsOn: [],
@@ -509,6 +515,9 @@ export function buildProjectGraph(
 
         return {
             id: row.id,
+            imported: row.imported ?? false,
+            // What an imported resource runs, as its snapshot records it; null on any other.
+            importedWorkload: workload,
             draftOnly,
             pendingDelete: row.pendingDelete ?? false,
             // Anything the next deploy would change: a first deploy, Compose edits, variables,

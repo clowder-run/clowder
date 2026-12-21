@@ -57,6 +57,12 @@
                 domainHints[distribution ?? "kubernetes"],
         },
         {
+            capabilities: ["workloads"],
+            name: "Importing workloads",
+            needs: "Needs get and list on pods, Services, Deployments, StatefulSets, DaemonSets, CronJobs and Ingresses in every namespace.",
+            hint: () => "",
+        },
+        {
             capabilities: ["observability"],
             name: "Metrics and stored logs",
             needs: "Needs Clowder's monitoring components, from Install monitoring, and services/proxy in clowder-system.",
@@ -74,6 +80,7 @@
         AlertTitle,
     } from "$lib/components/ui/alert";
     import clusterReads from "@clowder/kubernetes/cluster-reads.yaml?raw";
+    import clusterWorkloads from "@clowder/kubernetes/cluster-workloads.yaml?raw";
     import serviceAccount from "@clowder/kubernetes/service-account.yaml?raw";
     import { limitServiceAccount } from "$lib/kubernetes-connect";
     import Info from "phosphor-svelte/lib/InfoIcon";
@@ -105,9 +112,22 @@
             : [],
     );
 
+    // Reading workloads in every namespace, which a limited token gets from its own ClusterRole.
+    const missingWorkloads = $derived(
+        namespaces
+            ? missingOptional.filter((access) =>
+                  /^(?:get|list) (?:pods|services|apps\/(?:deployments|statefulsets|daemonsets)|batch\/cronjobs|networking\.k8s\.io\/ingresses)$/u.test(
+                      access,
+                  ),
+              )
+            : [],
+    );
+
     const missingRole = $derived(
         missingOptional.filter(
-            (access) => !missingReads.includes(access),
+            (access) =>
+                !missingReads.includes(access) &&
+                !missingWorkloads.includes(access),
         ),
     );
 
@@ -149,6 +169,21 @@
                     <ConnectionField
                         label="Allow reading them"
                         value={`kubectl apply -f - <<'CLOWDER_YAML'\n${clusterReads}CLOWDER_YAML`}
+                    />
+                </div>
+            {/if}
+            {#if missingWorkloads.length > 0}
+                <div class="mt-3 w-full space-y-3">
+                    <p class="text-sm text-muted-foreground">
+                        Importing workloads reads them in every
+                        namespace, with their pods, Services and
+                        Ingresses. This command grants that and
+                        nothing else. Reload this page after running
+                        it.
+                    </p>
+                    <ConnectionField
+                        label="Allow reading workloads"
+                        value={`kubectl apply -f - <<'CLOWDER_YAML'\n${clusterWorkloads}CLOWDER_YAML`}
                     />
                 </div>
             {/if}

@@ -13,6 +13,7 @@
     import ClusterSummaryStrip from "$lib/components/clusters/cluster-summary-strip.svelte";
     import EditSidecarDialog from "$lib/components/clusters/edit-sidecar-dialog.svelte";
     import InitializeClusterDialog from "$lib/components/clusters/initialize-cluster-dialog.svelte";
+    import ImportWorkloadsDialog from "$lib/components/clusters/import-workloads-dialog.svelte";
     import KubernetesMonitoringDialog from "$lib/components/clusters/kubernetes-monitoring-dialog.svelte";
     import KubernetesGatewayCard from "$lib/components/clusters/kubernetes-gateway-card.svelte";
     import KubernetesNamespacesCard from "$lib/components/clusters/kubernetes-namespaces-card.svelte";
@@ -289,6 +290,7 @@
             | "remove-domain"
             | "add-machine"
             | "install-monitoring"
+            | "import-workloads"
             | "sidecar"
             | "delete-cluster",
     ) {
@@ -373,6 +375,16 @@
                 >
                     <ChartLine aria-hidden="true" />
                     <span class="max-sm:hidden">Observability</span>
+                </Button>
+            {/if}
+            {#if kubernetes && cluster.kubernetes?.capabilities.workloads}
+                <Button
+                    variant="outline"
+                    size="sm"
+                    onclick={() => openDialog("import-workloads")}
+                >
+                    Import
+                    <span class="max-sm:hidden">workloads</span>
                 </Button>
             {/if}
             {#if kubernetes}
@@ -745,6 +757,17 @@
     onInitialized={openDeployment}
 />
 {#if kubernetes}
+    <ImportWorkloadsDialog
+        bind:open={
+            () => dialog.current === "import-workloads",
+            (open) => {
+                if (!open && dialog.current === "import-workloads")
+                    void dialog.set(null);
+            }
+        }
+        {clusterId}
+        namespaces={cluster?.kubernetes?.namespaces ?? null}
+    />
     <KubernetesMonitoringDialog
         bind:open={
             () => dialog.current === "install-monitoring",

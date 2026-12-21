@@ -963,6 +963,7 @@ describe("capabilityMissing", () => {
         gateways: false,
         ingress: false,
         observability: false,
+        workloads: false,
     };
 
     it("passes a capability the cluster has", () => {

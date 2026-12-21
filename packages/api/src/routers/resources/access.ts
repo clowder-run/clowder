@@ -42,10 +42,11 @@ export function editableProject(
 }
 
 /**
- * Excludes the resources Clowder manages itself: the monitoring stack, which it versions and
- * redeploys. The rest of an internal project, like Caddy, is edited like any resource.
+ * Excludes what users can't change: the monitoring stack, which Clowder versions and redeploys
+ * itself, and imported workloads, which it only shows and never applies, changes or deletes. The
+ * rest of an internal project, like Caddy, is edited like any resource.
  */
-export const editableResource = sql`${resources.id} not in (select ${clusterMonitoring.resourceId} from ${clusterMonitoring})`;
+export const editableResource = sql`(${resources.id} not in (select ${clusterMonitoring.resourceId} from ${clusterMonitoring}) and not ${resources.imported})`;
 
 /** The project, as a subquery, when it belongs to the organization, internal ones included. */
 export function organizationProject(

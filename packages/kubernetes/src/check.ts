@@ -50,6 +50,21 @@ const LIMITED_RESOURCES: Omit<Access, "verb">[] = [
     ...MANAGED_KINDS,
 ];
 
+// What the optional workloads view reads in every namespace (`cluster-workloads.yaml`). A limited
+// token may hold these reads cluster-wide and stay limited: they change nothing and reach no
+// Secret, ConfigMap, log or shell.
+const OBSERVED_RESOURCES: Omit<Access, "verb">[] = [
+    { group: "", resource: "pods" },
+    { group: "", resource: "services" },
+    { group: "apps", resource: "deployments" },
+    { group: "apps", resource: "statefulsets" },
+    { group: "apps", resource: "daemonsets" },
+    { group: "batch", resource: "jobs" },
+    { group: "batch", resource: "cronjobs" },
+    { group: "networking.k8s.io", resource: "ingresses" },
+    { group: "gateway.networking.k8s.io", resource: "httproutes" },
+];
+
 const READ_VERBS = ["get", "list", "watch"];
 
 const WRITE_VERBS = ["create", "update", "patch", "delete", "deletecollection"];
@@ -90,6 +105,15 @@ const OPTIONAL_ACCESS: Record<KubernetesCapability, Access[]> = {
     ],
     // Listing them, so Ingresses name a class the cluster has.
     ingress: [{ verb: "list", group: "networking.k8s.io", resource: "ingressclasses" }],
+    // Reading what runs in every namespace, to import workloads onto a canvas without deploying them.
+    workloads: OBSERVED_RESOURCES.flatMap((resource) =>
+        resource.resource === "jobs" || resource.resource === "httproutes"
+            ? []
+            : [
+                  { verb: "get", ...resource },
+                  { verb: "list", ...resource },
+              ],
+    ),
     // Reading the monitoring database: a Role in clowder-system, scoped to greptime:4000.
     observability: [
         {
@@ -110,6 +134,7 @@ const PREREQUISITES: Record<KubernetesCapability, string | null> = {
     gateways: "the Gateway API",
     ingress: "an Ingress controller with an IngressClass",
     observability: "Clowder's monitoring components running in clowder-system",
+    workloads: null,
 };
 
 // The components stack's log and metrics collector.
@@ -141,7 +166,18 @@ function accessName(access: Access) {
     return `${access.verb} ${access.group ? `${access.group}/` : ""}${access.resource}${access.subresource ? `/${access.subresource}` : ""}`;
 }
 
-/** Whether a cluster-wide rule gives any access to `LIMITED_RESOURCES`, or more than reading namespaces. */
+/** Whether reading `resource` everywhere is part of the workloads view, which a limited token may have. */
+function observed({ group, resource, subresource }: Omit<Access, "verb">) {
+    return (
+        !subresource &&
+        OBSERVED_RESOURCES.some((item) => item.group === group && item.resource === resource)
+    );
+}
+
+/**
+ * Whether a cluster-wide rule gives access to `LIMITED_RESOURCES` beyond reading what the workloads
+ * view reads, or more than reading namespaces.
+ */
 function crossesLimit({ verbs, apiGroups, resources }: v.InferOutput<typeof ruleSchema>) {
     const covers = ({ group, resource, subresource }: Omit<Access, "verb">) => {
         const names = subresource
@@ -154,10 +190,11 @@ function crossesLimit({ verbs, apiGroups, resources }: v.InferOutput<typeof rule
         );
     };
 
+    const writes = verbs.some((verb) => !READ_VERBS.includes(verb));
+
     return (
-        LIMITED_RESOURCES.some(covers) ||
-        (covers({ group: "", resource: "namespaces" }) &&
-            verbs.some((verb) => !READ_VERBS.includes(verb)))
+        LIMITED_RESOURCES.some((resource) => covers(resource) && (writes || !observed(resource))) ||
+        (covers({ group: "", resource: "namespaces" }) && writes)
     );
 }
 
@@ -308,10 +345,11 @@ export async function checkCluster(
         // access. One verb at a time, as API servers limit bursts.
         for (const verb of [...READ_VERBS, ...WRITE_VERBS]) {
             const resources: Omit<Access, "verb">[] = [
-                ...LIMITED_RESOURCES.map((resource) => ({
-                    ...resource,
-                    namespace: UNBOUND_NAMESPACE,
-                })),
+                ...LIMITED_RESOURCES.flatMap((resource) =>
+                    READ_VERBS.includes(verb) && observed(resource)
+                        ? []
+                        : [{ ...resource, namespace: UNBOUND_NAMESPACE }],
+                ),
                 ...(WRITE_VERBS.includes(verb) ? [{ group: "", resource: "namespaces" }] : []),
             ];
 
@@ -360,8 +398,8 @@ export async function checkCluster(
         }
     };
 
-    const [missing, exec, unlimited, volumes, gateways, ingress, observability] = await Promise.all(
-        [
+    const [missing, exec, unlimited, volumes, gateways, ingress, observability, workloads] =
+        await Promise.all([
             namespaces
                 ? lackingIn(namespaces, LIMITED_ACCESS)
                 : lacking([...CREATE_NAMESPACE_ACCESS, ...REQUIRED_ACCESS]),
@@ -378,8 +416,8 @@ export async function checkCluster(
                 : lacking(OPTIONAL_ACCESS.gateways),
             lacking(OPTIONAL_ACCESS.ingress),
             lacking(OPTIONAL_ACCESS.observability),
-        ],
-    );
+            lacking(OPTIONAL_ACCESS.workloads),
+        ]);
 
     const skipped = { ok: false, failed: false };
 
@@ -418,6 +456,7 @@ export async function checkCluster(
         gateways: gatewaysProbe.ok,
         ingress: ingressProbe.ok,
         observability: observabilityProbe.ok,
+        workloads: workloads.length === 0,
     };
 
     return {
@@ -425,7 +464,14 @@ export async function checkCluster(
         distribution: kubernetesDistribution(gitVersion),
         missing,
         capabilities,
-        missingOptional: [...exec, ...volumes, ...gateways, ...ingress, ...observability],
+        missingOptional: [
+            ...exec,
+            ...volumes,
+            ...gateways,
+            ...ingress,
+            ...observability,
+            ...workloads,
+        ],
         failed,
         unlimited,
     };
