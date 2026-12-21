@@ -2,7 +2,6 @@
      behind it, and for work in progress (`live`). -->
 <script lang="ts">
     import { clamp, ditherPixels, noise } from "$lib/dither";
-    import { theme } from "$lib/theme.svelte";
     import { prefersReducedMotion } from "svelte/motion";
 
     const patterns = {
@@ -66,18 +65,18 @@
 
         if (!context || !columns || !rows) return;
 
+        let color = getComputedStyle(canvas).color;
+        const imageData = new ImageData(columns, rows);
+
         const paint = (seconds: number) => {
             const pixels = ditherPixels(columns, rows, (x, y) =>
                 patterns[pattern](x, y, columns, rows, seconds),
             );
 
-            context.putImageData(
-                new ImageData(pixels, columns, rows),
-                0,
-                0,
-            );
+            imageData.data.set(pixels);
+            context.putImageData(imageData, 0, 0);
             context.globalCompositeOperation = "source-in";
-            context.fillStyle = getComputedStyle(canvas).color;
+            context.fillStyle = color;
             context.fillRect(0, 0, columns, rows);
         };
 
@@ -85,21 +84,69 @@
 
         if (pattern !== "live") return;
 
-        if (prefersReducedMotion.current) {
-            // Paints the still frame again when the theme changes: the monochrome accent follows it.
-            void theme.current;
+        let seconds = 0;
 
-            return;
+        const refreshColor = () => {
+            const next = getComputedStyle(canvas).color;
+
+            if (next === color) return;
+
+            color = next;
+            paint(seconds);
+        };
+
+        const observer = new MutationObserver(refreshColor);
+        observer.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ["class"],
+        });
+
+        const media = window.matchMedia(
+            "(prefers-color-scheme: dark)",
+        );
+
+        media.addEventListener("change", refreshColor);
+
+        if (prefersReducedMotion.current) {
+            return () => {
+                observer.disconnect();
+                media.removeEventListener("change", refreshColor);
+            };
         }
 
         const start = performance.now();
 
-        const timer = setInterval(
-            () => paint((performance.now() - start) / 1000),
-            120,
-        );
+        let timer: ReturnType<typeof setInterval> | undefined;
 
-        return () => clearInterval(timer);
+        const stop = () => {
+            if (timer === undefined) return;
+            clearInterval(timer);
+            timer = undefined;
+        };
+
+        const tick = () => {
+            seconds = (performance.now() - start) / 1000;
+            paint(seconds);
+        };
+
+        const sync = () => {
+            if (document.hidden) {
+                stop();
+            } else if (timer === undefined) {
+                tick();
+                timer = setInterval(tick, 120);
+            }
+        };
+
+        sync();
+        document.addEventListener("visibilitychange", sync);
+
+        return () => {
+            stop();
+            document.removeEventListener("visibilitychange", sync);
+            observer.disconnect();
+            media.removeEventListener("change", refreshColor);
+        };
     }
 </script>
 

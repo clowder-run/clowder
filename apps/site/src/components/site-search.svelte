@@ -43,23 +43,26 @@
 
         status = "searching";
 
-        client.search(term).then(
-            (found) => {
-                if (!current) return;
+        const timer = window.setTimeout(() => {
+            client.search(term).then(
+                (found) => {
+                    if (!current) return;
 
-                results = found;
-                status = "done";
-            },
-            () => {
-                if (!current) return;
+                    results = found;
+                    status = "done";
+                },
+                () => {
+                    if (!current) return;
 
-                results = [];
-                status = "failed";
-            },
-        );
+                    results = [];
+                    status = "failed";
+                },
+            );
+        }, 150);
 
         return () => {
             current = false;
+            window.clearTimeout(timer);
         };
     });
 

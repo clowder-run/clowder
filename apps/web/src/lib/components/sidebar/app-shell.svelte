@@ -1,10 +1,18 @@
 <script lang="ts">
+    import { afterNavigate } from "$app/navigation";
     import { page } from "$app/state";
     import { projectHref } from "$lib/api/hrefs";
     import { orpc } from "$lib/api/orpc";
-    import EditProjectDialog from "$lib/components/projects/edit-project-dialog.svelte";
-    import ProjectActivity from "$lib/components/projects/project-activity.svelte";
+    import { Lazy } from "$lib/lazy.svelte";
+    import LazyError from "$lib/components/shared/lazy-error.svelte";
     import { Button } from "$lib/components/ui/button";
+    import {
+        Dialog,
+        DialogContent,
+        DialogHeader,
+        DialogPanel,
+        DialogTitle,
+    } from "$lib/components/ui/dialog";
     import { Separator } from "$lib/components/ui/separator";
     import {
         SidebarInset,
@@ -289,6 +297,8 @@
 
     const projectView = $derived(isProjectView(page.route.id));
 
+    let contentContainer = $state<HTMLDivElement>();
+
     let contentWidth = $state(0);
 
     // The panel, the gap and the 900px under which the canvas turns into its phone list.
@@ -301,6 +311,57 @@
             .withDefault(false)
             .withOptions({ shallow: true, scroll: false }),
     );
+
+    const projectActivity = new Lazy(
+        () =>
+            import("$lib/components/projects/project-activity.svelte"),
+    );
+
+    const editProjectDialog = new Lazy(
+        () =>
+            import("$lib/components/projects/edit-project-dialog.svelte"),
+    );
+
+    $effect(() => {
+        if (projectView && projectId && activityOpen.current)
+            projectActivity.load();
+    });
+
+    $effect(() => {
+        if (project && editProjectOpen.current)
+            editProjectDialog.load();
+    });
+
+    $effect(() => {
+        if (
+            !contentContainer ||
+            !projectView ||
+            !activityOpen.current
+        )
+            return;
+
+        contentWidth = contentContainer.clientWidth;
+
+        const observer = new ResizeObserver((entries) => {
+            const entry = entries[0];
+
+            if (entry) contentWidth = entry.contentRect.width;
+        });
+
+        observer.observe(contentContainer);
+
+        return () => observer.disconnect();
+    });
+
+    afterNavigate(({ from, to, type }) => {
+        if (
+            scroller &&
+            type !== "popstate" &&
+            from?.url.pathname !== to?.url.pathname
+        ) {
+            scroller.scrollTop = 0;
+        }
+    });
 
     let sidebarOpen = $state(page.data.sidebarOpen ?? true);
 
@@ -393,46 +454,75 @@
         </header>
         <!--
             The shell is a Frame: the inset is its surround, the header its FrameHeader and this its
-            panel. Keyed so every page starts at the top. The end padding leaves room for the 6px
-            scrollbar gutter.
+            panel. The end padding leaves room for the 6px scrollbar gutter.
         -->
         <div
-            bind:clientWidth={contentWidth}
+            bind:this={contentContainer}
             class="relative flex min-h-0 flex-1 gap-2"
         >
-            {#key page.url.pathname}
+            <div
+                bind:this={scroller}
+                class={[
+                    "relative min-h-0 min-w-0 flex-1 rounded-t-xl border-t bg-background bg-clip-padding shadow-xs/5 md:rounded-xl md:border",
+                    bleed
+                        ? "flex flex-col overflow-hidden"
+                        : "overflow-y-auto ps-4 pe-2.5 pb-4 [scrollbar-gutter:stable]",
+                    fullHeight && "xl:flex xl:flex-col",
+                ]}
+            >
                 <div
-                    bind:this={scroller}
-                    class={[
-                        "relative min-h-0 min-w-0 flex-1 rounded-t-xl border-t bg-background bg-clip-padding shadow-xs/5 md:rounded-xl md:border",
-                        bleed
-                            ? "flex flex-col overflow-hidden"
-                            : "overflow-y-auto ps-4 pe-2.5 pb-4 [scrollbar-gutter:stable]",
-                        fullHeight && "xl:flex xl:flex-col",
-                    ]}
+                    class={fullWidth || bleed
+                        ? "contents"
+                        : "mx-auto w-full max-w-312"}
                 >
-                    <div
-                        class={fullWidth || bleed
-                            ? "contents"
-                            : "mx-auto w-full max-w-312"}
-                    >
-                        {@render children?.()}
-                    </div>
+                    {@render children?.()}
                 </div>
-            {/key}
+            </div>
             {#if projectView && projectId && activityOpen.current}
-                <ProjectActivity
-                    {projectId}
-                    docked={contentWidth >= dockedActivityWidth}
-                    onclose={() => void activityOpen.set(null)}
-                />
+                {#if projectActivity.error}
+                    <aside
+                        class={[
+                            "flex w-80 shrink-0 flex-col rounded-xl border bg-background p-4 shadow-xs/5",
+                            contentWidth < dockedActivityWidth &&
+                                "absolute top-0 right-0 bottom-0 z-20",
+                        ]}
+                        aria-label="Project activity"
+                    >
+                        <LazyError
+                            error={projectActivity.error}
+                            onretry={() => projectActivity.retry()}
+                        />
+                    </aside>
+                {:else if projectActivity.current}
+                    <projectActivity.current
+                        {projectId}
+                        docked={contentWidth >= dockedActivityWidth}
+                        onclose={() => void activityOpen.set(null)}
+                    />
+                {/if}
             {/if}
         </div>
     </SidebarInset>
 </SidebarProvider>
 {#if project}
-    <EditProjectDialog
-        bind:open={editProjectOpen.current}
-        {project}
-    />
+    {#if editProjectDialog.current}
+        <editProjectDialog.current
+            bind:open={editProjectOpen.current}
+            {project}
+        />
+    {:else if editProjectDialog.error && editProjectOpen.current}
+        <Dialog bind:open={editProjectOpen.current}>
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>Edit project</DialogTitle>
+                </DialogHeader>
+                <DialogPanel>
+                    <LazyError
+                        error={editProjectDialog.error}
+                        onretry={() => editProjectDialog.retry()}
+                    />
+                </DialogPanel>
+            </DialogContent>
+        </Dialog>
+    {/if}
 {/if}

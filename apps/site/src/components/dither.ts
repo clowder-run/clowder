@@ -131,11 +131,23 @@ const patterns = new Map<string, Pattern>([
     ],
 ]);
 
+const maskCache = new Map<string, string>();
+
 class DitherField extends HTMLElement {
     connectedCallback() {
-        const pattern = patterns.get(this.getAttribute("pattern") ?? "");
+        const name = this.getAttribute("pattern") ?? "";
+        const pattern = patterns.get(name);
 
-        if (pattern) this.style.maskImage = ditherMask(...pattern);
+        if (!pattern) return;
+
+        let mask = maskCache.get(name);
+
+        if (mask === undefined) {
+            mask = ditherMask(...pattern);
+            maskCache.set(name, mask);
+        }
+
+        this.style.maskImage = mask;
     }
 }
 

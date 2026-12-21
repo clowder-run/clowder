@@ -59,12 +59,29 @@
         resourcesQuery.data?.map((resource) => resource.id).join(","),
     );
 
+    let seenScope: string | undefined;
+
     let seenIds: string | undefined;
 
     $effect(() => {
-        if (seenIds !== undefined && resourceIds !== seenIds)
+        const scope = `${projectId}:${environmentId ?? ""}`;
+
+        if (seenScope !== scope) {
+            seenScope = scope;
+            seenIds = resourceIds;
+
+            return;
+        }
+
+        if (
+            seenIds !== undefined &&
+            resourceIds !== undefined &&
+            resourceIds !== seenIds
+        )
             void queryClient.invalidateQueries({
-                queryKey: orpc.resources.getProjectGraph.key(),
+                queryKey: orpc.resources.getProjectGraph.queryKey({
+                    input: { projectId, environmentId },
+                }),
             });
 
         seenIds = resourceIds;
@@ -147,17 +164,41 @@
                 ),
             () => {
                 watchToast.clear();
+
+                if (!projectId) return;
+
                 void queryClient.invalidateQueries({
-                    queryKey: orpc.resources.listResources.key(),
+                    queryKey: orpc.resources.listResources.queryKey({
+                        input: { projectId, environmentId },
+                    }),
                 });
                 void queryClient.invalidateQueries({
-                    queryKey: orpc.resources.getProjectGraph.key(),
+                    queryKey: orpc.resources.getProjectGraph.queryKey(
+                        {
+                            input: { projectId, environmentId },
+                        },
+                    ),
                 });
                 void queryClient.invalidateQueries({
-                    queryKey: orpc.cluster.listAllDeployments.key(),
+                    queryKey: orpc.cluster.listAllDeployments.key({
+                        input: { projectId },
+                    }),
                 });
+
+                for (const resource of resourcesQuery.data ?? []) {
+                    void queryClient.invalidateQueries({
+                        queryKey: orpc.cluster.listAllDeployments.key(
+                            {
+                                input: { resourceId: resource.id },
+                            },
+                        ),
+                    });
+                }
+
                 void queryClient.invalidateQueries({
-                    queryKey: orpc.projects.listActivity.key(),
+                    queryKey: orpc.projects.listActivity.key({
+                        input: { projectId },
+                    }),
                 });
             },
             (streamError, reconnecting) =>
@@ -188,19 +229,23 @@
     {:else}
         <div class="relative min-h-0 flex-1 overflow-hidden">
             {#if loaded}
-                <ProjectCanvas
-                    {projectId}
-                    clusterId={loaded.project.clusterId}
-                    kubernetes={loaded.project.clusterKind ===
-                        "kubernetes"}
-                    capabilities={loaded.project.clusterCapabilities}
-                    isInternal={loaded.project.isInternal === true}
-                    resources={loaded.resources}
-                    graph={loaded.graph.resources}
-                    groups={loaded.groups}
-                    logos={loaded.graph.logos}
-                    layout={loaded.project.canvasLayout ?? {}}
-                />
+                {#key projectId}
+                    <ProjectCanvas
+                        {projectId}
+                        clusterId={loaded.project.clusterId}
+                        kubernetes={loaded.project.clusterKind ===
+                            "kubernetes"}
+                        capabilities={loaded.project
+                            .clusterCapabilities}
+                        isInternal={loaded.project.isInternal ===
+                            true}
+                        resources={loaded.resources}
+                        graph={loaded.graph.resources}
+                        groups={loaded.groups}
+                        logos={loaded.graph.logos}
+                        layout={loaded.project.canvasLayout ?? {}}
+                    />
+                {/key}
             {:else}
                 <!-- The exact SVG Svelte Flow draws for project-canvas's dots (gap 24, size 0.6, default #91919a), behind one card shaped like card-node. -->
                 <div

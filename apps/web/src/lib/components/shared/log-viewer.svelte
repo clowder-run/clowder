@@ -11,6 +11,7 @@
         EmptyHeader,
         EmptyTitle,
     } from "$lib/components/ui/empty";
+    import { Skeleton } from "$lib/components/ui/skeleton";
     import { logTime } from "$lib/format";
     import {
         logActivity,
@@ -312,7 +313,7 @@
             <WrapText class="size-3.5" aria-hidden="true" />
         </Button>
         <Button
-            variant={!clean ? "secondary" : "ghost"}
+            variant={clean ? "secondary" : "ghost"}
             size="icon-xs"
             aria-label="Hide duplicate timestamps and levels in messages"
             title="Hide duplicate timestamps and levels"
@@ -340,27 +341,29 @@
     onscroll={onViewportScroll}
 >
     {#if loading}
-        <div class="flex h-full min-h-0 flex-col" aria-hidden="true">
-            {#each Array(16) as _, index (index)}
-                <div
-                    class="log-row log-placeholder min-h-0 basis-[38px] grid-rows-2 items-center px-1.5 font-mono text-xs md:basis-5 md:grid-rows-1"
-                >
-                    <span
-                        class="h-3/5 max-h-3 w-[11ch] rounded-xs"
-                    ></span>
-                    <span
-                        class="h-3/5 max-h-3 w-[5ch] rounded-xs"
-                    ></span>
-                    {#if source}<span
-                            class="h-3/5 max-h-3 w-3/4 rounded-xs"
-                        ></span>{/if}
-                    <span
-                        class="log-message h-3/5 max-h-3 rounded-xs"
-                        style:width={`${35 + ((index * 19) % 60)}%`}
-                    ></span>
-                </div>
-            {/each}
-        </div>
+        <Skeleton loading label="Loading logs" class="h-full">
+            <div class="flex h-full min-h-0 flex-col">
+                {#each Array(16) as _, index (index)}
+                    <div
+                        class="log-row log-placeholder min-h-0 basis-[38px] grid-rows-2 items-center px-1.5 font-mono text-xs md:basis-5 md:grid-rows-1"
+                    >
+                        <span class="whitespace-nowrap tabular-nums">
+                            00:00:00.000
+                        </span>
+                        <span class="uppercase">INFO</span>
+                        {#if source}
+                            <span class="truncate">service-name</span>
+                        {/if}
+                        <span
+                            class="log-message truncate"
+                            style:width={`${35 + ((index * 19) % 60)}%`}
+                        >
+                            Loading log output line placeholder
+                        </span>
+                    </div>
+                {/each}
+            </div>
+        </Skeleton>
     {:else if !visibleLogs.length && logs.length && (level || bucket)}
         <Empty class="h-full">
             <EmptyHeader>

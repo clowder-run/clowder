@@ -7,6 +7,7 @@
     import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
     import Moon from "phosphor-svelte/lib/MoonIcon";
     import Sun from "phosphor-svelte/lib/SunIcon";
+    import { onMount } from "svelte";
     import { fade } from "svelte/transition";
     import ClowderLogo from "$lib/components/clowder-logo.svelte";
     import { buttonVariants } from "$lib/components/ui/button";
@@ -91,7 +92,7 @@
 
     const loadSearch = () => import("./site-search.svelte");
 
-    let scrollY = $state(0);
+    let scrolled = $state(false);
 
     let docsOpen = $state(false);
 
@@ -100,13 +101,28 @@
     let searchOpen = $state(false);
 
     // Stays mounted once opened, so closing animates and reopening is instant.
-    let searchUsed = $state(false);
+    let searchPromise = $state<ReturnType<typeof loadSearch>>();
+
+    function ensureSearch() {
+        searchPromise ??= loadSearch();
+    }
 
     function openSearch() {
         menu?.close();
-        searchUsed = true;
+        ensureSearch();
         searchOpen = true;
     }
+
+    onMount(() => {
+        const update = () => {
+            scrolled = window.scrollY >= 8;
+        };
+
+        update();
+        window.addEventListener("scroll", update, { passive: true });
+
+        return () => window.removeEventListener("scroll", update);
+    });
 
     /** Saved where the docs' theme provider (next-themes) keeps it; Layout.astro applies it on load. */
     function toggleTheme() {
@@ -131,7 +147,6 @@
 </script>
 
 <svelte:window
-    bind:scrollY
     onkeydown={(event) => {
         if (event.key === "Escape") docsOpen = false;
 
@@ -187,8 +202,8 @@
         aria-haspopup="dialog"
         aria-keyshortcuts="Control+K Meta+K"
         class={className}
-        onpointerenter={loadSearch}
-        onfocus={loadSearch}
+        onpointerenter={ensureSearch}
+        onfocus={ensureSearch}
         onclick={openSearch}
     >
         <Search weight="bold" aria-hidden="true" />
@@ -216,7 +231,7 @@
         pattern="edge"
         class={[
             "transition-opacity duration-200",
-            scrollY < 8 && "opacity-0",
+            !scrolled && "opacity-0",
         ]}
     ></dither-field>
     <nav
@@ -398,8 +413,44 @@
     </div>
 </dialog>
 
-{#if searchUsed}
-    {#await loadSearch() then { default: SiteSearch }}
+{#if searchPromise}
+    {#await searchPromise then { default: SiteSearch }}
         <SiteSearch bind:open={searchOpen} />
+    {:catch}
+        {#if searchOpen}
+            <div
+                role="alert"
+                class="fixed right-4 bottom-4 z-50 flex items-center gap-3 rounded-xl border bg-popover px-4 py-3 text-sm shadow-lg"
+            >
+                <span>Unable to load search.</span>
+                <button
+                    type="button"
+                    class={buttonVariants({
+                        size: "sm",
+                        variant: "outline",
+                    })}
+                    onclick={() => {
+                        searchPromise = loadSearch();
+                    }}
+                >
+                    Retry
+                </button>
+                <button
+                    type="button"
+                    aria-label="Dismiss"
+                    class="text-muted-foreground hover:text-foreground"
+                    onclick={() => {
+                        searchOpen = false;
+                        searchPromise = undefined;
+                    }}
+                >
+                    <Close
+                        weight="bold"
+                        class="size-4"
+                        aria-hidden="true"
+                    />
+                </button>
+            </div>
+        {/if}
     {/await}
 {/if}

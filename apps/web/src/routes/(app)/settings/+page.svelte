@@ -1,6 +1,7 @@
 <script lang="ts">
     import { Lazy } from "$lib/lazy.svelte";
     import LazyError from "$lib/components/shared/lazy-error.svelte";
+    import { Skeleton } from "$lib/components/ui/skeleton";
     import {
         activeSection,
         sectionParser,
@@ -131,6 +132,29 @@
 </script>
 
 <svelte:head><title>Settings / Clowder</title></svelte:head>
+{#snippet sectionSkeleton()}
+    <Skeleton loading label="Loading settings">
+        <div class="space-y-6">
+            <div class="space-y-1.5">
+                <p class="text-lg font-semibold">Settings section</p>
+                <p class="text-sm text-muted-foreground">
+                    Manage your settings and preferences.
+                </p>
+            </div>
+            <div class="space-y-4">
+                <div class="space-y-2">
+                    <p class="text-sm font-medium">Field label</p>
+                    <div class="h-9 rounded-lg border"></div>
+                </div>
+                <div class="space-y-2">
+                    <p class="text-sm font-medium">Another field</p>
+                    <div class="h-9 rounded-lg border"></div>
+                </div>
+            </div>
+        </div>
+    </Skeleton>
+{/snippet}
+
 <div class="mx-auto w-full max-w-2xl pt-6 sm:pt-8">
     {#if activeSlot?.error}
         <LazyError
@@ -145,17 +169,29 @@
                 }
             }}
         />
-    {:else if active === "profile" && profile.current}
-        <profile.current user={data.user} />
-    {:else if active === "preferences" && preferences.current}
-        <preferences.current />
+    {:else if active === "profile"}
+        {#if profile.current}
+            <profile.current user={data.user} />
+        {:else}
+            {@render sectionSkeleton()}
+        {/if}
+    {:else if active === "preferences"}
+        {#if preferences.current}
+            <preferences.current />
+        {:else}
+            {@render sectionSkeleton()}
+        {/if}
     {:else if active === "security"}
         <div class="space-y-10">
             {#if password.current}
                 <password.current />
+            {:else}
+                {@render sectionSkeleton()}
             {/if}
             {#if sessions.current}
                 <sessions.current />
+            {:else}
+                {@render sectionSkeleton()}
             {/if}
         </div>
     {:else if organization}
@@ -179,6 +215,8 @@
             <orgAuditLog.current />
         {:else if active === "danger" && orgDanger.current}
             <orgDanger.current {organization} />
+        {:else}
+            {@render sectionSkeleton()}
         {/if}
     {/if}
 </div>

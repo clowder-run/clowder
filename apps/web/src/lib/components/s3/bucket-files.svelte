@@ -39,6 +39,9 @@
     // Folders being listed right now; their rows show a spinner.
     const loading = new SvelteSet<string>();
 
+    // Next page cursor per prefix when a listing is truncated.
+    const cursors = new SvelteMap<string, string>();
+
     // Bumped on bucket switch so a slow listing for the old bucket is dropped.
     let generation = 0;
 
@@ -93,6 +96,33 @@
         (m) => m.getVisibleCount() === 0,
     );
 
+    const expandedFolders = useFileTreeSelector(model, (m) => {
+        const open = new Set<string>();
+
+        for (const prefix of cursors.keys()) {
+            if (!prefix) continue;
+
+            const item = m.getItem(prefix);
+
+            // SAFETY: isDirectory() is true only on directory handles.
+            if (
+                item?.isDirectory() &&
+                (item as FileTreeDirectoryHandle).isExpanded()
+            ) {
+                open.add(prefix);
+            }
+        }
+
+        return open;
+    });
+
+    const visibleCursors = $derived(
+        [...cursors.entries()].filter(
+            ([prefix]) =>
+                prefix === "" || expandedFolders.current.has(prefix),
+        ),
+    );
+
     const selected = $derived(
         file.current ? objects.get(file.current) : undefined,
     );
@@ -113,52 +143,59 @@
         retry: false,
     }));
 
-    async function load(prefix: string) {
+    async function load(prefix: string, cursor?: string) {
         const current = generation;
-        unloaded.delete(prefix);
+
+        if (!cursor) unloaded.delete(prefix);
         loading.add(prefix);
 
-        const items = [];
-        const prefixes = [];
+        let page;
 
         try {
-            // S3 returns at most 100 entries per page, so follow the cursor to the end.
-            let cursor: string | undefined;
+            page = await client.buckets.listFiles({
+                projectId,
+                resourceId,
+                prefix,
+                cursor,
+            });
 
-            do {
-                const page = await client.buckets.listFiles({
-                    projectId,
-                    resourceId,
-                    prefix,
-                    cursor,
-                });
-
-                if (current !== generation) return;
-
-                items.push(...page.items);
-                prefixes.push(...page.prefixes);
-                cursor = page.cursor ?? undefined;
-            } while (cursor);
+            if (current !== generation) return;
         } finally {
             loading.delete(prefix);
         }
 
-        for (const item of items) objects.set(item.key, item);
+        if (page.cursor) cursors.set(prefix, page.cursor);
+        else cursors.delete(prefix);
 
-        for (const folder of prefixes) unloaded.add(folder);
+        for (const item of page.items) objects.set(item.key, item);
+
+        for (const folder of page.prefixes) unloaded.add(folder);
 
         model.batch([
-            ...prefixes.map((path) => ({
+            ...page.prefixes.map((path) => ({
                 type: "add" as const,
                 path,
             })),
             // S3 may return the folder's own marker object; it isn't a file.
-            ...items.flatMap((item) =>
+            ...page.items.flatMap((item) =>
                 item.key === prefix
                     ? []
                     : [{ type: "add" as const, path: item.key }],
             ),
         ]);
+    }
+
+    async function loadMore(prefix: string, cursor: string) {
+        const current = generation;
+        error = "";
+
+        try {
+            await load(prefix, cursor);
+        } catch (cause) {
+            if (current !== generation) return;
+
+            error = message(cause);
+        }
     }
 
     async function expand(folder: string) {
@@ -206,6 +243,7 @@
         objects.clear();
         unloaded.clear();
         loading.clear();
+        cursors.clear();
         model.resetPaths([]);
         status = "loading";
         error = "";
@@ -272,6 +310,26 @@
                 : 'hidden'}"
             style="--trees-bg-override:var(--card);--trees-fg-override:var(--foreground);--trees-fg-muted-override:var(--muted-foreground);--trees-bg-muted-override:var(--accent);--trees-selected-bg-override:var(--accent);--trees-border-color-override:var(--border);--trees-accent-override:var(--primary);--trees-focus-ring-color-override:var(--primary);--trees-font-family-override:inherit;"
         />
+        {#if status === "ready" && visibleCursors.length > 0}
+            <div
+                class="flex max-h-24 shrink-0 flex-col gap-1 overflow-y-auto border-t p-2"
+            >
+                {#each visibleCursors as [prefix, cursor] (prefix)}
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        class="w-full shrink-0"
+                        loading={loading.has(prefix)}
+                        disabled={loading.has(prefix)}
+                        onclick={() => void loadMore(prefix, cursor)}
+                    >
+                        {prefix
+                            ? `Load more in ${prefix}`
+                            : "Load more"}
+                    </Button>
+                {/each}
+            </div>
+        {/if}
     </FramePanel>
     <FramePanel
         class="flex min-w-0 flex-1 flex-col overflow-hidden bg-card p-0"

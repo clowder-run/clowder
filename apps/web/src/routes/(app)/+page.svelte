@@ -58,6 +58,7 @@
         parseAsStringLiteral,
         useQueryStates,
     } from "nuqs-svelte";
+    import { Debounced, watch } from "runed";
     import { onMount } from "svelte";
 
     const params = useQueryStates(
@@ -73,6 +74,25 @@
             ]).withDefault("attention"),
         },
         { shallow: true, scroll: false },
+    );
+
+    let search = $state(params.q.current);
+
+    const debouncedSearch = new Debounced(() => search, 300);
+
+    watch(
+        () => debouncedSearch.current,
+        (q) => {
+            if (q !== params.q.current)
+                void params.set({ q: q || null });
+        },
+    );
+
+    watch(
+        () => params.q.current,
+        (q) => {
+            if (q !== search) search = q;
+        },
     );
 
     function deploymentsHref(projectId: string, resourceId: string) {
@@ -116,7 +136,7 @@
     const projects = $derived(projectsQuery.data ?? []);
 
     const filtered = $derived.by(() => {
-        const q = params.q.current.trim().toLowerCase();
+        const q = search.trim().toLowerCase();
 
         const matches = projects.filter(
             (project) =>
@@ -282,12 +302,7 @@
                 type="search"
                 placeholder="Search projects…"
                 aria-label="Search projects"
-                bind:value={
-                    () => params.q.current,
-                    (q) => {
-                        void params.set({ q: q || null });
-                    }
-                }
+                bind:value={search}
             />
             <InputGroupAddon align="inline-start">
                 <Search aria-hidden="true" />
@@ -412,8 +427,8 @@
                         size="xs"
                         class="text-muted-foreground"
                         variant="ghost"
-                        href="/projects{params.q.current
-                            ? `?q=${encodeURIComponent(params.q.current)}`
+                        href="/projects{search
+                            ? `?q=${encodeURIComponent(search)}`
                             : ''}"
                     >
                         View all {filtered.length} projects
@@ -587,6 +602,7 @@
                     size="sm"
                     variant="ghost"
                     onclick={() => {
+                        search = "";
                         void params.set({
                             q: null,
                             cluster: null,

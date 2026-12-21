@@ -4,6 +4,7 @@
     import { useHeaderActions } from "$lib/components/sidebar/header-actions";
     import {
         Alert,
+        AlertAction,
         AlertDescription,
     } from "$lib/components/ui/alert";
     import { Button } from "$lib/components/ui/button";
@@ -35,7 +36,10 @@
         placeholderDeployment,
     } from "$lib/deployments/list";
     import { useLiveDeployments } from "$lib/deployments/live-list.svelte";
-    import { deploymentStatusLabel } from "$lib/deployments/status";
+    import {
+        deploymentStatusLabel,
+        isActiveDeploymentStatus,
+    } from "$lib/deployments/status";
     import {
         listPageSize,
         pageParser,
@@ -100,7 +104,11 @@
         }),
     );
 
-    const live = useLiveDeployments();
+    const live = useLiveDeployments(undefined, () =>
+        (deploymentsQuery.data?.items ?? []).some((item) =>
+            isActiveDeploymentStatus(item.status),
+        ),
+    );
 
     const days = $derived(
         groupByDay(deploymentsQuery.data?.items ?? [], live.now),
@@ -200,6 +208,16 @@
                 Unable to load deployments: {deploymentsQuery.error
                     .message}
             </AlertDescription>
+            <AlertAction>
+                <Button
+                    size="sm"
+                    variant="outline"
+                    loading={deploymentsQuery.isFetching}
+                    onclick={() => void deploymentsQuery.refetch()}
+                >
+                    Retry
+                </Button>
+            </AlertAction>
         </Alert>
     {:else if deploymentsQuery.isPending}
         {@render list(

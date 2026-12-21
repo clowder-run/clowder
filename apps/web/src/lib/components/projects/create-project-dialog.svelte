@@ -68,6 +68,7 @@
                 includeDiagnostics: false,
                 includeSettingUp: false,
             },
+            enabled: open,
         }),
     );
 
