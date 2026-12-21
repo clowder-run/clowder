@@ -80,6 +80,22 @@ html > body[data-scroll-locked] {
     }
 }
 
+/* The sidebar's collapse buttons take no class, so this makes them the web app's `icon-sm` button. */
+#nd-sidebar button[aria-label="Collapse Sidebar"],
+[data-sidebar-panel] > button {
+    display: grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border-radius: var(--radius-lg);
+
+    & > svg {
+        width: 1rem;
+        height: 1rem;
+    }
+}
+
 /* The footer's dither, climbing out of it under the TOC. Its upper half sticks to the bottom of the window
    and its lower half is the footer's, whose own dither it replaces. */
 #docs-climb {

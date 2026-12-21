@@ -3,8 +3,9 @@ import { DocsBody } from "fumadocs-ui/layouts/docs/page";
 import { CodeBlock, Pre } from "fumadocs-ui/components/codeblock";
 import { ImageZoom } from "fumadocs-ui/components/image-zoom";
 import { TypeTable } from "fumadocs-ui/components/type-table";
-import type { ComponentProps } from "react";
+import { cloneElement, type ComponentProps, isValidElement } from "react";
 import type { MDXComponents } from "mdx/types";
+import { buttonVariants } from "$lib/components/ui/button/button-variants";
 
 // Uncloud's logo in one colour: the "UC" is cut out of the rounded square.
 const uncloudIcon =
@@ -22,9 +23,26 @@ function fileIcon(title?: string) {
     if (title.startsWith(".env")) return keyIcon;
 }
 
+const copyButton = buttonVariants({
+    variant: "ghost",
+    size: "icon-xs",
+    class: "text-muted-foreground",
+});
+
+/** Fumadocs makes the copy button and passes it as the child; this gives it the web app's look. */
+function CodeBlockActions({ className, children }: ComponentProps<"div">) {
+    return (
+        <div className={className}>
+            {isValidElement<{ className?: string }>(children)
+                ? cloneElement(children, { className: copyButton })
+                : children}
+        </div>
+    );
+}
+
 function CodeBlockPre(props: ComponentProps<"pre"> & { icon?: string }) {
     return (
-        <CodeBlock {...props} icon={fileIcon(props.title) ?? props.icon}>
+        <CodeBlock {...props} icon={fileIcon(props.title) ?? props.icon} Actions={CodeBlockActions}>
             <Pre>{props.children}</Pre>
         </CodeBlock>
     );

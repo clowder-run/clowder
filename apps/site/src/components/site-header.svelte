@@ -580,7 +580,10 @@
                 <button
                     type="button"
                     aria-label="Dismiss"
-                    class="text-muted-foreground hover:text-foreground"
+                    class={buttonVariants({
+                        size: "icon-sm",
+                        variant: "ghost",
+                    })}
                     onclick={() => {
                         searchOpen = false;
                         searchPromise = undefined;

@@ -8,9 +8,10 @@ import {
     MarkdownCopyButton,
     ViewOptionsPopover,
 } from "fumadocs-ui/layouts/docs/page";
+import { buttonVariants } from "$lib/components/ui/button/button-variants";
 import { Provider, type ProviderProps } from "@/components/provider";
 import type { RepoStats } from "@/lib/shared";
-import { docsOptions } from "@/lib/layout.shared";
+import { docsOptions, sidebarOptions } from "@/lib/layout.shared";
 
 export interface DocsProps extends ProviderProps {
     tree: SerializedPageTree;
@@ -21,6 +22,13 @@ export interface DocsProps extends ProviderProps {
     githubUrl: string;
     repoStats: RepoStats | null;
 }
+
+// The web app's button over Fumadocs' own, whose icons are dimmed.
+const pageAction = buttonVariants({
+    variant: "outline",
+    size: "sm",
+    class: "[&_svg]:text-current",
+});
 
 /**
  * The React island of docs pages, the content is passed as children.
@@ -40,7 +48,11 @@ export function Docs({
 
     return (
         <Provider {...props}>
-            <DocsLayout {...docsOptions(repoStats)} tree={data.tree}>
+            <DocsLayout
+                {...docsOptions(repoStats)}
+                sidebar={sidebarOptions(data.tree)}
+                tree={data.tree}
+            >
                 <DocsPage toc={toc}>
                     <div className="flex flex-wrap justify-between gap-x-4 border-b">
                         <div className="flex-1 basis-80">
@@ -48,8 +60,12 @@ export function Docs({
                             <DocsDescription>{description}</DocsDescription>
                         </div>
                         <div className="flex shrink-0 flex-row gap-2 items-center -mt-4 pb-6">
-                            <MarkdownCopyButton markdownUrl={markdownUrl} />
-                            <ViewOptionsPopover markdownUrl={markdownUrl} githubUrl={githubUrl} />
+                            <MarkdownCopyButton markdownUrl={markdownUrl} className={pageAction} />
+                            <ViewOptionsPopover
+                                markdownUrl={markdownUrl}
+                                githubUrl={githubUrl}
+                                className={pageAction}
+                            />
                         </div>
                     </div>
                     {children}
