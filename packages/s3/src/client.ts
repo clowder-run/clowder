@@ -1,8 +1,9 @@
 import { S3Client, S3ServiceException } from "@aws-sdk/client-s3";
+import { isBlockedAddress } from "@clowder/config/blocked-address";
 import { NodeHttpHandler } from "@smithy/node-http-handler";
 import { lookup } from "node:dns";
 import { Agent } from "node:https";
-import { BlockList, isIP } from "node:net";
+import { isIP } from "node:net";
 
 export type S3Credentials = { accessKey: string; secretKey: string };
 
@@ -17,47 +18,6 @@ export type S3Target = {
     credentials: S3Credentials;
 };
 
-const blocked = new BlockList();
-
-for (const [address, prefix] of [
-    ["0.0.0.0", 8],
-    ["100.64.0.0", 10],
-    ["127.0.0.0", 8],
-    ["169.254.0.0", 16],
-    ["192.0.0.0", 24],
-    ["192.0.2.0", 24],
-    ["198.18.0.0", 15],
-    ["198.51.100.0", 24],
-    ["203.0.113.0", 24],
-    ["224.0.0.0", 3],
-] satisfies [string, number][]) {
-    blocked.addSubnet(address, prefix);
-}
-
-blocked.addAddress("168.63.129.16");
-
-// Private networks (RFC1918, IPv6 ULA) are allowed: self-hosted S3 often lives on the LAN.
-// Loopback, link-local, cloud metadata, transition and special-use ranges never are.
-export function isAllowedS3Address(address: string) {
-    if (isIP(address) === 4) return !blocked.check(address);
-
-    if (isIP(address) !== 6) return false;
-    const normalized = new URL(`https://[${address}]`).hostname.slice(1, -1);
-    const first = Number.parseInt(normalized.split(":")[0]!, 16);
-    const second = Number.parseInt(normalized.split(":")[1] || "0", 16);
-
-    if (normalized === "fd00:ec2::254" || normalized === "fd20:ce::254") return false;
-
-    if ((first & 0xfe00) === 0xfc00) return true;
-
-    return (
-        first >= 0x2000 &&
-        first < 0x3fff &&
-        first !== 0x2002 &&
-        !(first === 0x2001 && (second < 0x200 || second === 0xdb8))
-    );
-}
-
 export function normalizeS3Endpoint(value: string) {
     const url = new URL(value);
     const hostname = url.hostname.replace(/^\[|\]$/g, "");
@@ -69,7 +29,7 @@ export function normalizeS3Endpoint(value: string) {
         url.search ||
         url.hash ||
         url.pathname !== "/" ||
-        (isIP(hostname) && !isAllowedS3Address(hostname))
+        (isIP(hostname) && isBlockedAddress(hostname))
     ) {
         throw new Error(
             "Use an HTTPS endpoint without a bucket path, credentials, query, or fragment.",
@@ -87,7 +47,7 @@ export function guardedHttpsAgent() {
                 if (
                     error ||
                     !addresses.length ||
-                    addresses.some(({ address }) => !isAllowedS3Address(address))
+                    addresses.some(({ address }) => isBlockedAddress(address))
                 ) {
                     callback(new Error("S3 endpoint address is not permitted"), [], undefined);
 

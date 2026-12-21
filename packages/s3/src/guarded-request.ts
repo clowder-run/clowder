@@ -1,8 +1,9 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
+import { isBlockedAddress } from "@clowder/config/blocked-address";
 // Imported, not defined here, so tests can swap the agent for one that trusts their own CA.
-import { guardedHttpsAgent, isAllowedS3Address } from "./client";
+import { guardedHttpsAgent } from "./client";
 
 // Registry manifests, tokens and S3 admin replies are a few KB; an image index stays well under this.
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -22,7 +23,7 @@ export function guardedHttpsRequest(
 ) {
     const hostname = url.hostname.replace(/^\[|\]$/g, "");
 
-    if (url.protocol !== "https:" || (isIP(hostname) && !isAllowedS3Address(hostname)))
+    if (url.protocol !== "https:" || (isIP(hostname) && isBlockedAddress(hostname)))
         return Promise.reject(new Error(`${url.host} is not a permitted address.`));
 
     return new Promise<GuardedResponse>((resolve, reject) => {
