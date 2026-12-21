@@ -137,13 +137,15 @@ export async function getR2BucketUsage(
     accountId: string,
     apiToken: string,
     bucket: string,
+    signal?: AbortSignal,
 ): Promise<S3BucketUsage | null> {
     const now = new Date();
+    const timeout = AbortSignal.timeout(10_000);
 
     const response = await fetch(`${API}/graphql`, {
         method: "POST",
         headers: { authorization: `Bearer ${apiToken}`, "content-type": "application/json" },
-        signal: AbortSignal.timeout(10_000),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         body: JSON.stringify({
             query: `query ($accountTag: String, $filter: R2StorageAdaptiveGroupsFilter_InputObject) {
                 viewer {

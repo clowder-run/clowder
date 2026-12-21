@@ -9,8 +9,8 @@ import { getS3BucketUsage } from "@clowder/s3";
 // Like the cluster page's check: one slow API server mustn't hold up the others.
 const CLUSTER_CHECK_TIMEOUT_MS = 10_000;
 
-// One hung S3 provider mustn't stall the health check or block audit-log pruning.
-const BUCKET_MEASURE_TIMEOUT_MS = 15_000;
+// Generous per-bucket budget so large generic S3 scans can finish; individual requests/pages time out in 10-15s.
+const BUCKET_MEASURE_TIMEOUT_MS = 120_000;
 
 const BUCKET_MEASURE_CONCURRENCY = 4;
 

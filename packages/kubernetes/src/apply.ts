@@ -241,6 +241,8 @@ export async function prunableTypes(
             .filter((apiVersion) => API_VERSION.test(apiVersion)),
     ];
 
+    let complete = true;
+
     const lists = await Promise.all(
         versions.map((apiVersion) => {
             const group = apiVersion.includes("/") ? apiVersion.split("/")[0]! : "";
@@ -267,7 +269,11 @@ export async function prunableTypes(
                 )
                 .catch((error: Error) => {
                     // An aggregated API that is down (often metrics.k8s.io) can't hold our objects now.
-                    if (error instanceof KubernetesApiError) return [];
+                    if (error instanceof KubernetesApiError) {
+                        complete = false;
+
+                        return [];
+                    }
 
                     throw error;
                 });
@@ -276,7 +282,7 @@ export async function prunableTypes(
 
     const types = lists.flat();
 
-    if (cacheKey) {
+    if (cacheKey && complete) {
         prunableTypesCache.delete(cacheKey);
         prunableTypesCache.set(cacheKey, { types, expiresAt: Date.now() + PRUNABLE_TYPES_TTL_MS });
 

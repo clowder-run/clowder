@@ -461,29 +461,25 @@ async function* bodyLines(
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let pending = "";
-    let onAbort: (() => void) | undefined;
 
-    const aborted = signal
-        ? new Promise<never>((_, reject) => {
-              if (signal.aborted) {
-                  reject(signal.reason);
+    const onAbort = () => {
+        void reader.cancel().catch(() => {});
+    };
 
-                  return;
-              }
+    if (signal) {
+        if (signal.aborted) {
+            onAbort();
+            throw signal.reason;
+        }
 
-              onAbort = () => reject(signal.reason);
-              signal.addEventListener("abort", onAbort, { once: true });
-          })
-        : undefined;
-
-    // Avoid unhandled rejection if the stream ends before `signal` aborts.
-    aborted?.catch(() => {});
+        signal.addEventListener("abort", onAbort, { once: true });
+    }
 
     try {
         while (true) {
-            const { done, value } = aborted
-                ? await Promise.race([reader.read(), aborted])
-                : await reader.read();
+            const { done, value } = await reader.read();
+
+            if (signal?.aborted) throw signal.reason;
 
             if (done) break;
 
@@ -497,7 +493,7 @@ async function* bodyLines(
 
         if (pending) yield pending;
     } finally {
-        if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+        signal?.removeEventListener("abort", onAbort);
         await reader.cancel().catch(() => {});
         reader.releaseLock();
     }

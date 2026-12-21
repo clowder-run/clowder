@@ -453,7 +453,7 @@ async function listBucketUsage(
         do {
             const result = await client.send(
                 new ListObjectsV2Command({ Bucket: bucket, ContinuationToken: cursor }),
-                { abortSignal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) },
+                { abortSignal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) },
             );
 
             for (const item of result.Contents ?? []) {
@@ -477,12 +477,12 @@ export async function getS3BucketUsage(
     signal: AbortSignal,
 ): Promise<S3BucketUsage | null> {
     if (connection.provider === "rustfs")
-        return getRustfsBucketUsage(s3ConnectionTarget(connection), bucket);
+        return getRustfsBucketUsage(s3ConnectionTarget(connection), bucket, signal);
 
     if (connection.provider === "r2") {
         const { accountId, token } = r2ApiToken(connection);
 
-        return getR2BucketUsage(accountId, token, bucket);
+        return getR2BucketUsage(accountId, token, bucket, signal);
     }
 
     return listBucketUsage(s3ConnectionTarget(connection), bucket, signal);

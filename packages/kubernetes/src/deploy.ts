@@ -50,10 +50,10 @@ async function runBounded<T>(
     if (items.length === 0) return;
 
     let next = 0;
-    let failed = false;
+    let firstError: Error | undefined;
 
     const worker = async () => {
-        while (!failed && next < items.length) {
+        while (!firstError && next < items.length) {
             const index = next++;
             const item = items[index];
 
@@ -62,13 +62,16 @@ async function runBounded<T>(
             try {
                 await run(item, index);
             } catch (error) {
-                failed = true;
-                throw error;
+                firstError ??= error instanceof Error ? error : new Error(String(error));
+
+                return;
             }
         }
     };
 
     await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+
+    if (firstError) throw firstError;
 }
 
 /** What the worker records about a resource's PersistentVolumeClaims while it deploys. */
@@ -363,38 +366,59 @@ export async function deployToKubernetes(
         const rolloutController = new AbortController();
         const rolloutSignal = AbortSignal.any([signal, rolloutController.signal]);
         let ready = 0;
+        let firstFailure: Error | undefined;
 
-        await Promise.all(
+        const results = await Promise.allSettled(
             workloads.map(async ({ object, type }) => {
-                await log(`Waiting for ${objectName(object)} to roll out.`);
+                try {
+                    await log(`Waiting for ${objectName(object)} to roll out.`);
 
-                const { state, reason } = await waitForRollout(
-                    client,
-                    type,
-                    namespace,
-                    object.metadata.name,
-                    ROLLOUT_TIMEOUT_MS,
-                    rolloutSignal,
-                );
-
-                if (state === "failed") {
-                    rolloutController.abort();
-
-                    const problems = [
-                        ...(reason ? [reason] : []),
-                        ...podProblems(await resourcePods(client, namespace, [resourceId], signal)),
-                    ];
-
-                    return fail(
-                        `${objectName(object)} didn't roll out${problems.length ? `: ${problems.join("; ")}` : "."}`,
+                    const { state, reason } = await waitForRollout(
+                        client,
+                        type,
+                        namespace,
+                        object.metadata.name,
+                        ROLLOUT_TIMEOUT_MS,
+                        rolloutSignal,
                     );
-                }
 
-                ready++;
-                await log(`${objectName(object)} is ready.`);
-                await attempt.setProgress(40 + Math.round((55 * ready) / workloads.length));
+                    if (state === "failed") {
+                        rolloutController.abort();
+
+                        const problems = [
+                            ...(reason ? [reason] : []),
+                            ...podProblems(
+                                await resourcePods(client, namespace, [resourceId], signal),
+                            ),
+                        ];
+
+                        const message = `${objectName(object)} didn't roll out${problems.length ? `: ${problems.join("; ")}` : "."}`;
+
+                        if (!firstFailure) {
+                            await log(message, "error", "attempt-failed");
+                            firstFailure = new DeploymentError(message);
+                        }
+
+                        return;
+                    }
+
+                    ready++;
+                    await log(`${objectName(object)} is ready.`);
+                    await attempt.setProgress(40 + Math.round((55 * ready) / workloads.length));
+                } catch (error) {
+                    if (rolloutController.signal.aborted && !signal.aborted) return;
+
+                    rolloutController.abort();
+                    throw error;
+                }
             }),
         );
+
+        if (firstFailure) throw firstFailure;
+
+        for (const result of results) {
+            if (result.status === "rejected") throw result.reason;
+        }
     }
 
     if (objects.some((object) => object.kind === "HTTPRoute")) {

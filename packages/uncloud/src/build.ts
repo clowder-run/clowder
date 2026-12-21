@@ -58,8 +58,6 @@ const REGISTRY_PORT = 51500;
 // Deployments whose images stay on the machines, so going back to one is quick.
 const KEPT_DEPLOYMENTS = 3;
 
-const BUILD_CONCURRENCY = 2;
-
 const containerInspect = v.object({
     Id: v.string(),
     State: v.nullish(v.object({ Running: v.optional(v.boolean()) })),
@@ -351,13 +349,8 @@ export async function buildImages(
             const buildkit = await serveBuildkit(workspace, service);
 
             try {
-                const buildController = new AbortController();
-                const buildSignal = AbortSignal.any([signal, buildController.signal]);
-                let nextPlan = 0;
-
-                const buildOne = async (plan: (typeof plans)[number]) => {
-                    const { build, machines, context, dockerfile, image } = plan;
-
+                // shortcut: one image at a time, build them in parallel once logs can be told apart.
+                for (const { build, machines, context, dockerfile, image } of plans) {
                     setStep(`Building ${build.service}.`);
 
                     const contextPath = await checkoutPath(source, build, context);
@@ -389,7 +382,7 @@ export async function buildImages(
                             join(workspace.dir, "railpack", build.service),
                             secrets,
                             buildLog,
-                            buildSignal,
+                            signal,
                         );
 
                         options = railpackOptions(contextPath, plan, resourceId, secrets);
@@ -424,31 +417,10 @@ export async function buildImages(
                         // Never baked into the image.
                         secretEnv(secrets),
                         buildLog,
-                        buildSignal,
+                        signal,
                     );
                     log(`Built ${build.service} as ${image}.`);
-                };
-
-                const runWorker = async () => {
-                    while (nextPlan < plans.length) {
-                        if (buildSignal.aborted) return;
-
-                        const plan = plans[nextPlan++];
-
-                        if (!plan) return;
-
-                        try {
-                            await buildOne(plan);
-                        } catch (error) {
-                            buildController.abort();
-                            throw error;
-                        }
-                    }
-                };
-
-                await Promise.all(
-                    Array.from({ length: Math.min(BUILD_CONCURRENCY, plans.length) }, runWorker),
-                );
+                }
             } finally {
                 await buildkit.close();
             }
