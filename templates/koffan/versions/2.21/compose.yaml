@@ -1,0 +1,28 @@
+services:
+    koffan:
+        image: ghcr.io/pansalut/koffan:v2.21.0
+        restart: unless-stopped
+        x-ports:
+            - ${KOFFAN_HOST}:8080/https
+        environment:
+            APP_ENV: production
+            APP_PASSWORD: ${APP_PASSWORD}
+            MULTI_USER: ${MULTI_USER}
+            ADMIN_USER: ${ADMIN_USER}
+            PORT: "8080"
+            DB_PATH: /data/shopping.db
+        volumes:
+            - koffan_data:/data
+        healthcheck:
+            test:
+                [
+                    "CMD-SHELL",
+                    "wget --no-verbose --tries=1 --spider http://127.0.0.1:8080/login || exit 1",
+                ]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s
+
+volumes:
+    koffan_data:

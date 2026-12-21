@@ -1,7 +1,7 @@
 services:
     postgres:
         # UptimeKit stores its time series in TimescaleDB.
-        image: timescale/timescaledb:2.27.1-pg18
+        image: timescale/timescaledb:2.32.3-pg18
         restart: unless-stopped
         environment:
             POSTGRES_USER: ${POSTGRES_USER}
@@ -17,7 +17,7 @@ services:
 
     # Cluster monitoring scrapes services whose name ends in `-metrics`.
     postgres-metrics:
-        image: prometheuscommunity/postgres-exporter:v0.20.1
+        image: prometheuscommunity/postgres-exporter:v0.21.1
         restart: unless-stopped
         environment:
             DATA_SOURCE_URI: ${POSTGRES_INTERNAL_HOST}:5432/${POSTGRES_DB}?sslmode=disable

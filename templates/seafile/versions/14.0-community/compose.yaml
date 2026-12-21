@@ -1,6 +1,6 @@
 services:
     server:
-        image: seafileltd/seafile-mc:14.0.9
+        image: seafileltd/seafile-mc:14.0.12
         restart: unless-stopped
         volumes:
             - seafile_data:/shared
@@ -53,7 +53,7 @@ services:
             start_period: 10s
 
     seadoc:
-        image: seafileltd/sdoc-server:2.0.11
+        image: seafileltd/sdoc-server:2.0.15
         restart: unless-stopped
         volumes:
             - seadoc_data:/shared

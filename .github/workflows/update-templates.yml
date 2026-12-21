@@ -1,0 +1,73 @@
+name: Update Templates
+
+on:
+    schedule:
+        # Every Monday at 06:00 UTC.
+        - cron: "0 6 * * 1"
+    workflow_dispatch:
+
+permissions:
+    contents: write
+    pull-requests: write
+
+concurrency:
+    group: update-templates
+    cancel-in-progress: true
+
+env:
+    APP_SECRET: ci-secret-that-is-at-least-32-characters-long
+    APP_URL: http://localhost:3000
+    DATABASE_URL: postgresql://build:build@localhost:5432/build
+
+jobs:
+    update-templates:
+        name: Update Template Images
+        runs-on: blacksmith-4vcpu-ubuntu-2404
+        steps:
+            - name: Checkout Repo
+              uses: actions/checkout@v4
+
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v4
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 24
+                  cache: pnpm
+
+            - name: Install Dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Check for Template Updates
+              id: update
+              run: |
+                  node scripts/update-templates.mjs --summary-file /tmp/template-updates.md
+                  if [ -n "$(git status --porcelain templates/)" ]; then
+                      echo "changed=true" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "changed=false" >> "$GITHUB_OUTPUT"
+                  fi
+
+            - name: Format Templates
+              if: steps.update.outputs.changed == 'true'
+              run: pnpm exec vp fmt --write templates/
+
+            - name: Lint and Format Check
+              if: steps.update.outputs.changed == 'true'
+              run: pnpm run lint && pnpm exec vp fmt --check
+
+            - name: Run Test Suite
+              if: steps.update.outputs.changed == 'true'
+              run: pnpm run test
+
+            - name: Create Pull Request
+              if: steps.update.outputs.changed == 'true'
+              uses: peter-evans/create-pull-request@v7
+              with:
+                  branch: chore/update-templates
+                  delete-branch: true
+                  commit-message: "chore(templates): update pinned container images"
+                  title: "chore(templates): update pinned container images"
+                  body-path: /tmp/template-updates.md
+                  base: master

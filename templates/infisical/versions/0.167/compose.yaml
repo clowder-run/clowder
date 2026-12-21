@@ -1,0 +1,26 @@
+services:
+    infisical:
+        image: infisical/infisical:v0.167.29
+        restart: unless-stopped
+        x-ports:
+            - ${INFISICAL_HOST}:8080/https
+        environment:
+            NODE_ENV: production
+            SITE_URL: https://${INFISICAL_HOST}
+            ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+            AUTH_SECRET: ${AUTH_SECRET}
+            DB_CONNECTION_URI: postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
+            REDIS_URL: redis://:${REDIS_PASSWORD}@${REDIS_HOST}:6379
+            TELEMETRY_ENABLED: ${TELEMETRY_ENABLED}
+        healthcheck:
+            test:
+                [
+                    "CMD",
+                    "node",
+                    "-e",
+                    "fetch('http://127.0.0.1:8080/api/status').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+                ]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s

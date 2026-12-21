@@ -1,0 +1,35 @@
+services:
+    homeassistant:
+        image: ghcr.io/home-assistant/home-assistant:2026.12.3
+        restart: unless-stopped
+        x-ports:
+            - ${HOMEASSISTANT_HOST}:8123/https
+        environment:
+            TZ: ${TZ}
+        volumes:
+            - homeassistant_config:/config
+        configs:
+            - source: homeassistant_conf
+              target: /config/configuration.yaml
+        stop_grace_period: 60s
+        healthcheck:
+            test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8123/manifest.json"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s
+
+volumes:
+    homeassistant_config:
+
+configs:
+    homeassistant_conf:
+        content: |
+            default_config:
+
+            http:
+              use_x_forwarded_for: true
+              trusted_proxies:
+                - 10.210.0.0/16
+                - 127.0.0.1
+                - ::1

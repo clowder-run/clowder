@@ -1,0 +1,6 @@
+{
+    "name": "Koffan",
+    "description": "Lightweight real-time grocery and shopping list app for families and shared households.",
+    "type": "compose",
+    "tags": ["productivity"]
+}

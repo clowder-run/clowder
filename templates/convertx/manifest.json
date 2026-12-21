@@ -1,0 +1,6 @@
+{
+    "name": "ConvertX",
+    "description": "Self-hosted online file converter supporting over a thousand document, image, audio, and video formats.",
+    "type": "compose",
+    "tags": ["productivity", "media"]
+}

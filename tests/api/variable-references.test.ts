@@ -462,9 +462,17 @@ describe("variable references API (PostgreSQL)", () => {
 
     describe("createResource from a template with companions", () => {
         it("creates the database beside the app and links the app's Variables to it", async () => {
+            const forgejoVersion = Object.keys(
+                templates.find((entry) => entry.appId === "forgejo")?.versions ?? {},
+            )[0]!;
+
             const app = await call(
                 resourcesRouter.createResource,
-                { projectId, name: "Git", template: { appId: "forgejo", version: "16" } },
+                {
+                    projectId,
+                    name: "Git",
+                    template: { appId: "forgejo", version: forgejoVersion },
+                },
                 { context },
             );
 

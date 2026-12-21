@@ -1,0 +1,6 @@
+{
+    "name": "Copyparty",
+    "description": "Portable file server with resumable uploads, WebDAV, deduplication, and media thumbnails.",
+    "type": "compose",
+    "tags": ["storage", "media"]
+}

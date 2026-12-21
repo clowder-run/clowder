@@ -1,0 +1,6 @@
+{
+    "name": "Ocular",
+    "description": "Privacy-focused personal budgeting and finance app with multi-year overview and built-in storage.",
+    "type": "compose",
+    "tags": ["finance"]
+}

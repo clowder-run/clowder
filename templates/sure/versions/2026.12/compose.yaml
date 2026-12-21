@@ -1,0 +1,52 @@
+services:
+    sure:
+        image: ghcr.io/we-promise/sure:2026.12.9
+        restart: unless-stopped
+        x-ports:
+            - ${SURE_HOST}:3000/https
+        environment:
+            SECRET_KEY_BASE: ${SECRET_KEY_BASE}
+            SELF_HOSTED: "true"
+            RAILS_FORCE_SSL: "false"
+            RAILS_ASSUME_SSL: "true"
+            DB_HOST: ${DB_HOST}
+            DB_PORT: "5432"
+            POSTGRES_USER: ${DB_USER}
+            POSTGRES_PASSWORD: ${DB_PASSWORD}
+            POSTGRES_DB: ${DB_NAME}
+            REDIS_URL: redis://:${REDIS_PASSWORD}@${REDIS_HOST}:6379/1
+        volumes:
+            - sure_storage:/rails/storage
+        healthcheck:
+            test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/up"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s
+
+    sure-worker:
+        image: ghcr.io/we-promise/sure:2026.12.9
+        command: ["bundle", "exec", "sidekiq"]
+        restart: unless-stopped
+        environment:
+            SECRET_KEY_BASE: ${SECRET_KEY_BASE}
+            SELF_HOSTED: "true"
+            RAILS_FORCE_SSL: "false"
+            RAILS_ASSUME_SSL: "true"
+            DB_HOST: ${DB_HOST}
+            DB_PORT: "5432"
+            POSTGRES_USER: ${DB_USER}
+            POSTGRES_PASSWORD: ${DB_PASSWORD}
+            POSTGRES_DB: ${DB_NAME}
+            REDIS_URL: redis://:${REDIS_PASSWORD}@${REDIS_HOST}:6379/1
+        volumes:
+            - sure_storage:/rails/storage
+        healthcheck:
+            test: ["CMD-SHELL", "pgrep -f sidekiq >/dev/null"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s
+
+volumes:
+    sure_storage:

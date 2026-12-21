@@ -1,0 +1,16 @@
+{
+    "name": "Sure",
+    "description": "Personal finance and wealth management app for tracking accounts, budgets, investments, and net worth.",
+    "type": "compose",
+    "tags": ["finance"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        },
+        "redis": {
+            "name": "Redis",
+            "engine": "redis"
+        }
+    }
+}
