@@ -1,6 +1,6 @@
 ---
 import { buttonVariants } from '$lib/components/ui/button/button-variants';
-import { curl, methodColor, type Operation, type Schema, typeName } from '@/lib/api-reference';
+import { bodyNote, curl, methodColor, type Operation, type Schema, typeName } from '@/lib/api-reference';
 import Fields from './fields.astro';
 
 interface Props {
@@ -24,6 +24,8 @@ const inputs = [
   ['Query', parameters('query')],
   ['Body', operation.requestBody?.content['application/json'].schema ?? {}],
 ] as const;
+
+const note = bodyNote(operation);
 
 const responses = Object.entries(operation.responses);
 
@@ -56,6 +58,7 @@ const result = success?.content['application/json'].schema;
       {inputs.map(([label, schema]) => Object.keys(schema.properties ?? {}).length > 0 && (
         <div>
           <h4 class="border-b pb-2 text-sm font-medium">{label}</h4>
+          {label === 'Body' && note && <p class="mt-2.5 text-sm text-pretty">{note}</p>}
           <Fields schema={schema} request />
         </div>
       ))}

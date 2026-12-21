@@ -31,6 +31,13 @@ it("describes limits, also those of a nullable value", () => {
     expect(limits({ type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER })).toEqual([
         "at least 1",
     ]);
+    expect(
+        limits({ type: "array", items: { type: "string" }, minItems: 1, maxItems: 256 }),
+    ).toEqual(["1 to 256 items"]);
+    expect(limits({ type: "string", maxLength: 55, pattern: "^[a-z]+$" })).toEqual([
+        "up to 55 characters",
+        "matches ^[a-z]+$",
+    ]);
     expect(limits({ type: "boolean", default: false })).toEqual(["default false"]);
 });
 
@@ -52,5 +59,19 @@ it("writes requests with only what's required", () => {
     // Nothing is required, but an empty patch would change nothing.
     expect(curl(operation("tag/projects/PATCH/projects/{projectId}"))).toContain(
         `"name": "<name>"`,
+    );
+});
+
+it("adds what the API requires but the schema leaves optional", () => {
+    const connection = curl(operation("tag/s3-connections/POST/s3-connections"));
+
+    expect(connection).toContain('"accessKey": "<accessKey>"');
+    expect(connection).toContain('"secretKey": "<secretKey>"');
+    // Replacing one keeps the credentials it has.
+    expect(curl(operation("tag/s3-connections/PUT/s3-connections/{connectionId}"))).not.toContain(
+        "accessKey",
+    );
+    expect(curl(operation("tag/sandboxes/POST/projects/{projectId}/sandboxes"))).toContain(
+        '"authorizedKeys": "<authorizedKeys>"',
     );
 });

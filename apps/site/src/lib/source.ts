@@ -29,7 +29,7 @@ function apiReference(): LoaderPlugin {
                     summary,
                     createElement(
                         "span",
-                        { className: `ms-auto font-mono text-xs ${methodColor(method)}` },
+                        { className: `ms-auto shrink-0 font-mono text-xs ${methodColor(method)}` },
                         method,
                     ),
                 ),
