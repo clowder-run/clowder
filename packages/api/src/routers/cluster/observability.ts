@@ -40,6 +40,7 @@ import {
     uncloudClient,
     uncloudOnly,
 } from "../..";
+import { scope } from "../../scopes";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { pinnedVolumeName } from "@clowder/uncloud/compose-volumes";
 import {
@@ -774,8 +775,9 @@ async function kubernetesServices(
 }
 
 export const observabilityRouter = {
-    listObservableClusters: organizationProcedure.handler(
-        async ({ context: { db, organizationId } }) => {
+    listObservableClusters: organizationProcedure
+        .meta(scope("clusters", "read"))
+        .handler(async ({ context: { db, organizationId } }) => {
             const rows = await db
                 .select({
                     id: clusters.id,
@@ -799,9 +801,9 @@ export const observabilityRouter = {
                 ...row,
                 scrapeIntervalSeconds: scrapeIntervalOf(configuration),
             }));
-        },
-    ),
+        }),
     getObservabilityMachines: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(clusterInput)
         .use(monitoringMiddleware)
         .handler(({ context: { cluster, target } }) =>
@@ -818,6 +820,7 @@ export const observabilityRouter = {
             }),
         ),
     getObservabilityServices: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(clusterInput)
         .use(monitoringMiddleware)
         .handler(({ context: { db, cluster, target } }) =>
@@ -935,6 +938,7 @@ export const observabilityRouter = {
             ),
         ),
     getHttpSummary: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(
             v.object({
                 ...clusterInput.entries,
@@ -948,6 +952,7 @@ export const observabilityRouter = {
         ),
     // Each service's ingress hostnames, so the browser can sum the raw host series per service.
     getHttpRoutes: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(clusterInput)
         .use(monitoringMiddleware)
         .handler(async ({ context: { cluster, target } }) => {
@@ -963,6 +968,7 @@ export const observabilityRouter = {
         }),
     // HTTP, DNS, and database metrics share this procedure to stay within tsc's router type serialization limit.
     getObservabilityMetric: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(
             v.object({
                 ...clusterInput.entries,

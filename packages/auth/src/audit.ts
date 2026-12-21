@@ -10,7 +10,7 @@ import {
 } from "@clowder/db/audit";
 import type { AuditAction, AuditTargetType } from "@clowder/db/audit-actions";
 import { getOrganizationMembership } from "@clowder/db/organizations";
-import { apikey, invitation, member, organization, user } from "@clowder/db/schema/auth";
+import { invitation, member, organization, user } from "@clowder/db/schema/auth";
 import { and, eq, or } from "drizzle-orm";
 import { z } from "zod";
 
@@ -19,9 +19,6 @@ import { CLIENT_IP_HEADER } from "./client-ip";
 // The organization endpoints that change something. Better Auth serves them itself, so the audit
 // log of `organizationProcedure` never sees them.
 const actions = {
-    "/api-key/create": ["api_key.create", "api_key"],
-    "/api-key/update": ["api_key.update", "api_key"],
-    "/api-key/delete": ["api_key.delete", "api_key"],
     "/organization/create": ["organization.create", "organization"],
     "/organization/update": ["organization.update", "organization"],
     "/organization/delete": ["organization.delete", "organization"],
@@ -93,23 +90,9 @@ async function findSubject(
             : undefined;
     }
 
-    const changesKey = path === "/api-key/update" || path === "/api-key/delete";
-
-    const [key] = changesKey
-        ? await database
-              .select()
-              .from(apikey)
-              .where(eq(apikey.id, body.keyId ?? ""))
-              .limit(1)
-        : [];
-
-    if (changesKey && !key) return undefined;
-
     // `||` like Better Auth, which falls back to the active organization on an empty id too.
     const organizationId =
-        key?.referenceId ||
-        body.organizationId ||
-        z.string().safeParse(session.session.activeOrganizationId).data;
+        body.organizationId || z.string().safeParse(session.session.activeOrganizationId).data;
 
     // Nobody writes to the log of an organization they aren't in.
     if (
@@ -117,8 +100,6 @@ async function findSubject(
         !(await getOrganizationMembership(database, session.user.id, organizationId))
     )
         return undefined;
-
-    if (key) return { organizationId, target: { id: key.id, name: key.name } };
 
     switch (type) {
         case "organization": {
@@ -186,7 +167,12 @@ const idSchema = z.object({ id: z.string() });
  * Records organization, member and API key changes in the audit log. Like `organizationProcedure`,
  * the entry is written before the endpoint runs, and its outcome after.
  */
-export function auditPlugin(database: Database) {
+export type AuditPlugin = {
+    id: string;
+    hooks: BetterAuthPlugin["hooks"];
+};
+
+export function auditPlugin(database: Database): AuditPlugin {
     return {
         id: "clowder-audit",
         hooks: {
@@ -252,10 +238,7 @@ export function auditPlugin(database: Database) {
                                 database,
                                 data.auditIds,
                                 null,
-                                ctx.path === "/api-key/create" ||
-                                    ctx.path === "/organization/invite-member"
-                                    ? created
-                                    : undefined,
+                                ctx.path === "/organization/invite-member" ? created : undefined,
                             );
                     }),
                 },

@@ -16,6 +16,7 @@ import { and, asc, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { clusterUc, organizationProcedure, resourceReadMiddleware } from "../..";
+import { assertEnvironmentAccess, canListReferenceTarget, scope } from "../../scopes";
 import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { templates } from "../../templates";
 import { assertProjectVisible } from "./access";
@@ -31,14 +32,20 @@ export const resourceGraphRouter = {
     // Services and same-project references for the project canvas; status comes from
     // `listResources`. Only resource ids leave the server, never `.env` values.
     getProjectGraph: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(
             v.object({
                 projectId: v.pipe(v.string(), v.uuid()),
                 environmentId: environmentIdInput,
             }),
         )
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             await assertProjectVisible(db, organizationId, input.projectId);
+            assertEnvironmentAccess(
+                apiKey,
+                input.projectId,
+                input.environmentId ?? input.projectId,
+            );
 
             const inEnvironment = and(
                 eq(resources.projectId, input.projectId),
@@ -272,6 +279,7 @@ export const resourceGraphRouter = {
     // Railway's "Details" on staged changes: what is live next to what the next deploy ships.
     // Variables are included because getResource already shows them to the same readers.
     getPendingChanges: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(
             v.object({
                 projectId: v.pipe(v.string(), v.uuid()),
@@ -360,6 +368,7 @@ export const resourceGraphRouter = {
 
     // Railway's "variables added by Railway": the built-ins this resource's Compose sees.
     listSystemVariables: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(
             v.object({
                 projectId: v.pipe(v.string(), v.uuid()),
@@ -426,13 +435,15 @@ export const resourceGraphRouter = {
 
     // Keys only: values never leave the server for autocomplete.
     listVariableReferences: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(
             v.object({
                 projectId: v.pipe(v.string(), v.uuid()),
                 resourceId: v.pipe(v.string(), v.uuid()),
             }),
         )
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .use(resourceReadMiddleware)
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             const [project] = await db
                 .select({ clusterId: projects.clusterId })
                 .from(projects)
@@ -450,7 +461,7 @@ export const resourceGraphRouter = {
             const targets = await referenceTargets(db, project.clusterId);
 
             return targets.flatMap((target) =>
-                target.id === input.resourceId
+                target.id === input.resourceId || !canListReferenceTarget(apiKey, target)
                     ? []
                     : [
                           {

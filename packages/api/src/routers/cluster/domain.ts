@@ -4,6 +4,7 @@ import { isClusterDomain } from "@clowder/uncloud/ingress";
 import * as v from "valibot";
 import { audit } from "../../audit";
 import { organizationProcedure, uncloudMiddleware } from "../..";
+import { scope } from "../../scopes";
 
 const clusterId = v.pipe(v.string(), v.uuid());
 
@@ -56,6 +57,7 @@ async function clearDomain(uc: UcClient, current: Domain, confirmed: boolean) {
 
 export const domainRouter = {
     getDomain: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(v.object({ clusterId }))
         .use(uncloudMiddleware)
         .handler(async ({ context: { uc }, signal }) => {
@@ -72,6 +74,7 @@ export const domainRouter = {
 
     // Uncloud keeps one domain, so a different one replaces it.
     setDomain: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("cluster.set_domain", "cluster", ["domain"]))
         .input(v.object({ clusterId, domain: domainName, release }))
         .use(uncloudMiddleware)
@@ -88,6 +91,7 @@ export const domainRouter = {
         }),
 
     clearDomain: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("cluster.clear_domain", "cluster"))
         .input(v.object({ clusterId, release }))
         .use(uncloudMiddleware)

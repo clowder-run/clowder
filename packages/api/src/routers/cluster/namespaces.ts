@@ -8,6 +8,7 @@ import * as v from "valibot";
 import { audit } from "../../audit";
 import { lockNamespaces, namespaceName } from "../../environments";
 import { clusterMiddleware, organizationProcedure } from "../..";
+import { scope } from "../../scopes";
 
 const id = v.pipe(v.string(), v.uuid());
 
@@ -62,6 +63,7 @@ export async function checkAccess(client: KubernetesClient, namespaces: string[]
 export const namespacesRouter = {
     /** The namespaces a Kubernetes cluster is limited to and what uses each; empty without a limit. */
     listNamespaces: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(v.object({ clusterId: id }))
         .handler(async ({ context: { db, organizationId }, input }) => {
             const [cluster] = await db
@@ -98,6 +100,7 @@ export const namespacesRouter = {
 
     /** Replaces the namespaces of a cluster limited to some, keeping those in use. */
     setNamespaces: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("cluster.set_namespaces", "cluster"))
         .input(v.object({ clusterId: id, namespaces: namespacesInput }))
         .use(clusterMiddleware)

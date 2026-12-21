@@ -40,6 +40,7 @@ import {
     requireAuth,
     resourceReadMiddleware,
 } from "../..";
+import { scope } from "../../scopes";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { greptimeProxy } from "@clowder/kubernetes/monitoring";
 import { describePod, resourcePods, workloadOf } from "@clowder/kubernetes/pods";
@@ -945,6 +946,7 @@ async function* followServiceEvents(
 }
 
 const logProcedure = organizationProcedure
+    .meta(scope("resources", "read"))
     .input(v.object(scopeInput))
     .use(resourceReadMiddleware)
     .use(async ({ context, next }) => {

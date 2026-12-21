@@ -8,6 +8,7 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
+import { assertEnvironmentAccess, scope } from "../../scopes";
 import { deployTarget } from "./deploy";
 import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { getBoundGitRepository } from "../connections";
@@ -24,6 +25,7 @@ import {
 export const resourceMoveRouter = {
     // Drag a service onto another resource on the canvas: both drafts change, nothing deploys.
     moveService: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(
             audit("resource.move_service", "project", [
                 "service",
@@ -42,7 +44,7 @@ export const resourceMoveRouter = {
                 removeEmptySource: v.optional(v.boolean(), false),
             }),
         )
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             if (input.fromResourceId === input.toResourceId)
                 throw new ORPCError("BAD_REQUEST", { message: "The service is already there." });
 
@@ -51,6 +53,13 @@ export const resourceMoveRouter = {
                 projectId: input.projectId,
                 resourceId: input.fromResourceId,
             });
+
+            if (preview)
+                assertEnvironmentAccess(
+                    apiKey,
+                    preview.resource.projectId,
+                    preview.resource.environmentId,
+                );
 
             const { gitSource = null, gitConnectionId = null } = preview?.resource ?? {};
             const draft = preview?.resource.draftSpec ?? preview?.resource.spec;
@@ -97,6 +106,13 @@ export const resourceMoveRouter = {
                     .for("update", { of: resources });
 
                 const from = rows.find((row) => row.resource.id === input.fromResourceId);
+
+                for (const row of rows)
+                    assertEnvironmentAccess(
+                        apiKey,
+                        row.resource.projectId,
+                        row.resource.environmentId,
+                    );
 
                 const existing = rows.find((row) => row.resource.id === input.toResourceId);
 

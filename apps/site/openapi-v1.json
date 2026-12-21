@@ -76,6 +76,27 @@
                     "message"
                 ]
             },
+            "Forbidden": {
+                "title": "FORBIDDEN",
+                "type": "object",
+                "properties": {
+                    "defined": {
+                        "const": true
+                    },
+                    "code": {
+                        "const": "FORBIDDEN"
+                    },
+                    "message": {
+                        "type": "string"
+                    },
+                    "data": {}
+                },
+                "required": [
+                    "defined",
+                    "code",
+                    "message"
+                ]
+            },
             "BadRequest": {
                 "title": "BAD_REQUEST",
                 "type": "object",
@@ -325,6 +346,23 @@
                                 }
                             }
                         }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -453,6 +491,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -535,6 +590,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -629,6 +701,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -776,6 +865,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -955,6 +1061,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -1116,6 +1239,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -1207,6 +1347,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -1383,6 +1540,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -1520,6 +1694,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -1641,6 +1832,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -1782,6 +1990,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -1891,6 +2116,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -2211,6 +2453,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -2561,6 +2820,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -2859,6 +3135,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -3208,6 +3501,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -3376,6 +3686,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -3519,6 +3846,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -3745,6 +4089,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -3857,6 +4218,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -4130,6 +4508,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "409": {
                         "description": "The request conflicts with the current state.",
                         "content": {
@@ -4267,6 +4662,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -4568,6 +4980,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -4676,6 +5105,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -4926,6 +5372,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -5108,6 +5571,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -5316,6 +5796,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -5437,6 +5934,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -5540,6 +6054,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -5790,6 +6321,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -6131,6 +6679,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -6419,6 +6984,23 @@
                             }
                         }
                     },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "Not found.",
                         "content": {
@@ -6524,6 +7106,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -6693,6 +7292,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -6974,6 +7590,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"
@@ -7272,6 +7905,23 @@
                                     "oneOf": [
                                         {
                                             "$ref": "#/components/schemas/Unauthorized"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/UndefinedError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "This API key doesn't have permission for this action.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Forbidden"
                                         },
                                         {
                                             "$ref": "#/components/schemas/UndefinedError"

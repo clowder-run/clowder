@@ -18,6 +18,7 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
+import { assertEnvironmentAccess, scope } from "../../scopes";
 import { resourceEnv } from "@clowder/uncloud/compose";
 import { unpinVolumeNames } from "@clowder/uncloud/compose-move";
 import { renameObjects, retargetNamespace } from "@clowder/kubernetes/copy";
@@ -365,9 +366,10 @@ export function remapReferences(settings: Resource["settings"], copies: Map<stri
 export const resourceTransferRouter = {
     // On Uncloud its names come from its slug, never its project, so it keeps running as it is.
     moveResource: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.move", "resource", ["toProjectId"]))
         .input(v.object(transferInput))
-        .handler(async ({ context: { db, organizationId }, input }) =>
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 if (input.toProjectId === input.projectId)
                     throw new ORPCError("BAD_REQUEST", {
@@ -382,6 +384,8 @@ export const resourceTransferRouter = {
                 );
 
                 const resource = await lockedResource(tx, input.projectId, input.resourceId);
+                assertEnvironmentAccess(apiKey, from.id, resource.environmentId);
+                assertEnvironmentAccess(apiKey, to.id, to.id);
 
                 if (from.kind === "kubernetes" || from.clusterId !== to.clusterId)
                     await assertNotDeployed(tx, [resource], from.kind);
@@ -421,9 +425,10 @@ export const resourceTransferRouter = {
 
     // Railway's Duplicate, into any project: the configuration as a new draft, never volume data.
     copyResource: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.copy", "resource", ["toProjectId", "name"]))
         .input(v.object({ ...transferInput, name: copyName }))
-        .handler(async ({ context: { db, organizationId }, input }) =>
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const { from, to } = await transferProjects(
                     tx,
@@ -433,6 +438,12 @@ export const resourceTransferRouter = {
                 );
 
                 const resource = await lockedResource(tx, input.projectId, input.resourceId);
+                assertEnvironmentAccess(apiKey, from.id, resource.environmentId);
+                assertEnvironmentAccess(
+                    apiKey,
+                    to.id,
+                    from.id === to.id ? resource.environmentId : to.id,
+                );
 
                 const issue =
                     from.clusterId === to.clusterId
@@ -466,9 +477,10 @@ export const resourceTransferRouter = {
 
     // The group and everything in it, as they are; references between them keep resolving.
     moveGroup: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("group.move", "group", ["toProjectId"]))
         .input(v.object(groupTransferInput))
-        .handler(async ({ context: { db, organizationId }, input }) =>
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 if (input.toProjectId === input.projectId)
                     throw new ORPCError("BAD_REQUEST", {
@@ -483,6 +495,8 @@ export const resourceTransferRouter = {
                 );
 
                 const { group, members } = await lockedGroup(tx, input.projectId, input.groupId);
+                assertEnvironmentAccess(apiKey, from.id, group.environmentId);
+                assertEnvironmentAccess(apiKey, to.id, to.id);
                 const ids = members.map((member) => member.id);
 
                 if (from.kind === "kubernetes" || from.clusterId !== to.clusterId)
@@ -528,9 +542,10 @@ export const resourceTransferRouter = {
 
     // Duplicate for a whole group: a new group of copies that reference each other.
     copyGroup: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("group.copy", "group", ["toProjectId", "name"]))
         .input(v.object({ ...groupTransferInput, name: copyName }))
-        .handler(async ({ context: { db, organizationId }, input }) =>
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const { from, to } = await transferProjects(
                     tx,
@@ -540,6 +555,12 @@ export const resourceTransferRouter = {
                 );
 
                 const { group, members } = await lockedGroup(tx, input.projectId, input.groupId);
+                assertEnvironmentAccess(apiKey, from.id, group.environmentId);
+                assertEnvironmentAccess(
+                    apiKey,
+                    to.id,
+                    from.id === to.id ? group.environmentId : to.id,
+                );
                 const ids = members.map((member) => member.id);
 
                 if (from.clusterId !== to.clusterId)

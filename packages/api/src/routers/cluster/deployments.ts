@@ -1,6 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import { cache } from "@clowder/cache";
 import type { Database } from "@clowder/db";
+import { loadActiveApiKey, type VerifiedApiKey } from "@clowder/db/api-keys";
 import {
     cancelDeployment as cancelDeploymentRow,
     deleteSettledDeployment,
@@ -21,25 +22,56 @@ import { getOrganizationMembership } from "@clowder/db/organizations";
 import { interpolateComposeVariables } from "@clowder/uncloud/ingress";
 import { cancelDeploymentJob } from "@clowder/workflows/runtime";
 import { markSandboxFailed } from "@clowder/db/sandboxes";
-import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { parseEnv } from "node:util";
 import * as v from "valibot";
 import YAML from "yaml";
 import { audit } from "../../audit";
-import type { Context } from "../../context";
+import type { ApiKeyContext, Context } from "../../context";
 import { organizationProcedure } from "../..";
+import { assertEnvironmentAccess, canAccessEnvironment, hasScope, scope } from "../../scopes";
 import { cancellableStream } from "../../stream";
 
 const STREAM_AUTH_RECHECK_MS = 60_000;
 
 const MAX_OWNED_CLUSTER_CACHE = 500;
 
+async function canAccessDeployment(
+    db: Database,
+    apiKey: VerifiedApiKey,
+    resourceId: string | null,
+): Promise<boolean> {
+    if (apiKey.targets.scope === "all") return true;
+
+    if (!resourceId) return false;
+
+    const [resource] = await db
+        .select({ projectId: resources.projectId, environmentId: resources.environmentId })
+        .from(resources)
+        .where(eq(resources.id, resourceId))
+        .limit(1);
+
+    if (!resource) return false;
+
+    return canAccessEnvironment(apiKey, resource.projectId, resource.environmentId);
+}
+
 async function isStreamAuthorized(
     db: Database,
     organizationId: string,
     session: Context["session"],
+    apiKey: ApiKeyContext | null | undefined,
+    checkKey: (liveKey: VerifiedApiKey) => Promise<boolean> | boolean,
 ): Promise<boolean> {
-    if (!session?.user) return true;
+    if (apiKey) {
+        const liveKey = await loadActiveApiKey(db, apiKey.id);
+
+        if (!liveKey || liveKey.organizationId !== organizationId) return false;
+
+        return checkKey(liveKey);
+    }
+
+    if (!session?.user) return false;
 
     const membership = await getOrganizationMembership(db, session.user.id, organizationId);
 
@@ -76,6 +108,48 @@ async function requireOrgCluster(db: Database, organizationId: string, clusterId
     return cluster;
 }
 
+async function assertDeploymentAccess(
+    db: Database,
+    apiKey: ApiKeyContext | null | undefined,
+    resourceId: string | null,
+) {
+    if (!apiKey || !apiKey.targets || apiKey.targets.scope === "all") return;
+
+    if (!resourceId)
+        throw new ORPCError("FORBIDDEN", {
+            message: "This API key is restricted to selected projects.",
+        });
+
+    const [resource] = await db
+        .select({ projectId: resources.projectId, environmentId: resources.environmentId })
+        .from(resources)
+        .where(eq(resources.id, resourceId))
+        .limit(1);
+
+    if (!resource) throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
+
+    assertEnvironmentAccess(apiKey, resource.projectId, resource.environmentId);
+}
+
+/** SQL condition limiting resource deployments to a targeted key's allowed projects & environments. */
+function allowedDeploymentResourcesCondition(apiKey: ApiKeyContext | null | undefined) {
+    if (!apiKey || !apiKey.targets || apiKey.targets.scope === "all") return undefined;
+
+    const conditions = [...apiKey.targets.projects.entries()].flatMap(([projectId, envs]) => {
+        if (envs === null) return [eq(resources.projectId, projectId)];
+
+        const envList = [...envs];
+
+        return envList.length
+            ? [and(eq(resources.projectId, projectId), inArray(resources.environmentId, envList))]
+            : [];
+    });
+
+    if (conditions.length === 0) return sql`false`;
+
+    return conditions.length === 1 ? conditions[0] : or(...conditions);
+}
+
 const imagesSchema = v.object({
     services: v.record(v.string(), v.fallback(v.object({ image: v.optional(v.string()) }), {})),
 });
@@ -108,16 +182,20 @@ function deployedImages(spec: string | null, envText: string | null) {
 
 export const deploymentsRouter = {
     streamDeployment: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(
             v.object({
                 deploymentId: v.pipe(v.string(), v.uuid()),
                 afterId: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
             }),
         )
-        .handler(({ context: { db, organizationId, session }, input, signal }) =>
+        .handler(({ context: { apiKey, db, organizationId, session }, input, signal }) =>
             cancellableStream(async function* (streamSignal) {
                 const [deployment] = await db
-                    .select({ clusterId: deployments.clusterId })
+                    .select({
+                        clusterId: deployments.clusterId,
+                        resourceId: deployments.resourceId,
+                    })
                     .from(deployments)
                     .where(eq(deployments.id, input.deploymentId));
 
@@ -125,6 +203,7 @@ export const deploymentsRouter = {
                     throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
 
                 await requireOrgCluster(db, organizationId, deployment.clusterId);
+                await assertDeploymentAccess(db, apiKey, deployment.resourceId);
 
                 const authAbort = new AbortController();
                 let lastAuthCheck = Date.now();
@@ -132,7 +211,17 @@ export const deploymentsRouter = {
                 const checkAuth = async () => {
                     lastAuthCheck = Date.now();
 
-                    if (!(await isStreamAuthorized(db, organizationId, session))) authAbort.abort();
+                    const allowed = await isStreamAuthorized(
+                        db,
+                        organizationId,
+                        session,
+                        apiKey,
+                        async (liveKey) =>
+                            hasScope(liveKey, { domain: "resources", action: "read" }) &&
+                            (await canAccessDeployment(db, liveKey, deployment.resourceId)),
+                    );
+
+                    if (!allowed) authAbort.abort();
                 };
 
                 const timer = setInterval(() => {
@@ -160,8 +249,9 @@ export const deploymentsRouter = {
             }, signal),
         ),
 
-    watchDeployments: organizationProcedure.handler(
-        ({ context: { db, organizationId, session }, signal }) =>
+    watchDeployments: organizationProcedure
+        .meta(scope("resources", "read", { orgWideOnly: true }))
+        .handler(({ context: { apiKey, db, organizationId, session }, signal }) =>
             cancellableStream(async function* (streamSignal) {
                 // A cluster never changes organization, so each one is checked once per stream.
                 const owned = new Map<string, boolean>();
@@ -171,7 +261,20 @@ export const deploymentsRouter = {
                 const checkAuth = async () => {
                     lastAuthCheck = Date.now();
 
-                    if (!(await isStreamAuthorized(db, organizationId, session))) authAbort.abort();
+                    const allowed = await isStreamAuthorized(
+                        db,
+                        organizationId,
+                        session,
+                        apiKey,
+                        (liveKey) =>
+                            hasScope(liveKey, {
+                                domain: "resources",
+                                action: "read",
+                                orgWideOnly: true,
+                            }),
+                    );
+
+                    if (!allowed) authAbort.abort();
                 };
 
                 const timer = setInterval(() => {
@@ -185,7 +288,7 @@ export const deploymentsRouter = {
                         signal: AbortSignal.any([streamSignal, authAbort.signal]),
                         includeLogs: false,
                     })) {
-                        if (Date.now() - lastAuthCheck >= STREAM_AUTH_RECHECK_MS) {
+                        if (apiKey || Date.now() - lastAuthCheck >= STREAM_AUTH_RECHECK_MS) {
                             await checkAuth();
 
                             if (authAbort.signal.aborted) return;
@@ -220,9 +323,10 @@ export const deploymentsRouter = {
                     clearInterval(timer);
                 }
             }, signal),
-    ),
+        ),
 
     listDeployments: organizationProcedure
+        .meta(scope("clusters", "read", { orgWideOnly: true }))
         .input(
             v.object({
                 clusterId: v.pipe(v.string(), v.uuid()),
@@ -236,8 +340,9 @@ export const deploymentsRouter = {
         }),
 
     getDeployment: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(v.object({ deploymentId: v.pipe(v.string(), v.uuid()) }))
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             const key = `deployment:${input.deploymentId}`;
 
             // Terminal deployments are immutable, so a cached copy stays valid.
@@ -247,6 +352,7 @@ export const deploymentsRouter = {
 
             if (cached && isTerminalStatus(cached.status)) {
                 await requireOrgCluster(db, organizationId, cached.clusterId);
+                await assertDeploymentAccess(db, apiKey, cached.resourceId);
 
                 return cached;
             }
@@ -255,6 +361,7 @@ export const deploymentsRouter = {
 
             if (!deployment) throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
             await requireOrgCluster(db, organizationId, deployment.clusterId);
+            await assertDeploymentAccess(db, apiKey, deployment.resourceId);
 
             if (isTerminalStatus(deployment.status)) await cache.setItem(key, deployment);
 
@@ -262,9 +369,10 @@ export const deploymentsRouter = {
         }),
 
     cancelDeployment: organizationProcedure
+        .meta(scope("resources", "deploy"))
         .meta(audit("deployment.cancel", "deployment"))
         .input(v.object({ deploymentId: v.pipe(v.string(), v.uuid()) }))
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             const [deployment] = await db
                 .select({
                     id: deployments.id,
@@ -279,6 +387,7 @@ export const deploymentsRouter = {
 
             if (!deployment) throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
             await requireOrgCluster(db, organizationId, deployment.clusterId);
+            await assertDeploymentAccess(db, apiKey, deployment.resourceId);
             // Freeze first so a concurrent worker cannot overwrite cancellation.
             const cancelled = await cancelDeploymentRow(db, deployment.id);
 
@@ -325,9 +434,10 @@ export const deploymentsRouter = {
         }),
 
     deleteDeployment: organizationProcedure
+        .meta(scope("resources", "deploy"))
         .meta(audit("deployment.delete", "deployment"))
         .input(v.object({ deploymentId: v.pipe(v.string(), v.uuid()) }))
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             const [deployment] = await db
                 .select({
                     clusterId: deployments.clusterId,
@@ -340,6 +450,7 @@ export const deploymentsRouter = {
 
             if (!deployment) throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
             await requireOrgCluster(db, organizationId, deployment.clusterId);
+            await assertDeploymentAccess(db, apiKey, deployment.resourceId);
 
             // The running services carry this deploy's names and env, which built-in variables,
             // drafts and removal read back; without it they'd read an older deploy's instead.
@@ -385,6 +496,7 @@ export const deploymentsRouter = {
         }),
 
     listAllDeployments: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(
             v.optional(
                 v.object({
@@ -400,12 +512,13 @@ export const deploymentsRouter = {
                 }),
             ),
         )
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             const limit = input?.limit ?? 25;
             const offset = input?.offset ?? 0;
 
             const where = and(
                 eq(clusters.organizationId, organizationId),
+                allowedDeploymentResourcesCondition(apiKey),
                 input?.status ? eq(deployments.status, input.status) : undefined,
                 input?.resourceId ? eq(deployments.resourceId, input.resourceId) : undefined,
                 input?.projectId ? eq(resources.projectId, input.projectId) : undefined,

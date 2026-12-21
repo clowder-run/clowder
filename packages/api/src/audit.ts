@@ -12,11 +12,17 @@ import * as v from "valibot";
 
 import type { Context } from "./context";
 
+type AuditDetailValue = string | number | boolean;
+
+type AuditDetailSummarizer = <TInput>(rawInput: TInput) => Record<string, AuditDetailValue> | null;
+
 type AuditMeta = {
     action: AuditAction;
     target: AuditTargetType;
     /** Input fields worth keeping. Never one that can hold a secret, like a spec or a URL. */
     details: readonly string[];
+    /** Optional safe summary for structured fields (never secrets). */
+    summarize?: AuditDetailSummarizer;
 };
 
 const [auditMeta, getAuditMeta] = defineMeta("audit", (incoming: AuditMeta) => incoming);
@@ -26,14 +32,16 @@ export function audit(
     action: AuditAction,
     target: AuditTargetType,
     details: readonly string[] = [],
+    summarize?: AuditDetailSummarizer,
 ) {
-    return auditMeta({ action, target, details });
+    return auditMeta({ action, target, details, summarize });
 }
 
 export { getAuditMeta };
 
 // The input field holding each target's id. A target that isn't there yet takes the output's id.
 const targetKeys: Partial<Record<AuditTargetType, string>> = {
+    api_key: "keyId",
     bucket: "resourceId",
     builder: "builderId",
     cluster: "clusterId",
@@ -121,7 +129,7 @@ async function readTargets(
     input: Fields,
 ): Promise<AuditTarget[]> {
     const key = targetKeys[type];
-    const single = read(key ? input[key] : undefined, uuid);
+    const single = read(key ? input[key] : undefined, type === "api_key" ? text : uuid);
     const many = type === "resource" ? v.safeParse(v.array(uuid), input.resourceIds) : undefined;
     const ids = single ? [single] : many?.success ? [...new Set(many.output)] : [];
 
@@ -138,14 +146,28 @@ async function readTargets(
     return ids.map((id) => ({ id, name: names.get(id) }));
 }
 
-function readDetails(keys: readonly string[], input: Fields): AuditEntry["details"] {
-    const details = keys.flatMap((key) => {
+function readDetails<TInput>(
+    meta: AuditMeta,
+    input: Fields,
+    rawInput: TInput,
+): AuditEntry["details"] {
+    const entries: [string, AuditDetailValue][] = meta.details.flatMap((key) => {
         const parsed = v.safeParse(detail, input[key]);
 
-        return parsed.success ? [[key, parsed.output] as const] : [];
+        return parsed.success ? [[key, parsed.output]] : [];
     });
 
-    return details.length ? Object.fromEntries(details) : null;
+    const extra = meta.summarize?.(rawInput);
+
+    if (extra) {
+        for (const [key, value] of Object.entries(extra)) {
+            const parsed = v.safeParse(detail, value);
+
+            if (parsed.success) entries.push([key, parsed.output]);
+        }
+    }
+
+    return entries.length ? Object.fromEntries(entries) : null;
 }
 
 function actor({ apiKey, session }: Context) {
@@ -195,7 +217,7 @@ export async function runAudited<TOutput, TResult extends { output: TOutput }, T
             ipAddress: context.ipAddress,
             action: meta.action,
             targetType: meta.target,
-            details: readDetails(meta.details, input),
+            details: readDetails(meta, input, rawInput),
             projectId: read(input.projectId, uuid),
         },
         targets,

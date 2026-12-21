@@ -7,6 +7,7 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { organizationProcedure, requireAuth } from "../..";
+import { scope } from "../../scopes";
 import { gitWebhookSecret, gitWebhookUrl } from "../../git/webhook";
 import {
     type GitCredentials,
@@ -376,10 +377,11 @@ export async function registerGitWebhook(
 }
 
 export const connectionsRouter = {
-    oauthSetup: organizationProcedure.handler(() => ({
+    oauthSetup: organizationProcedure.meta(scope("git_connections", "read")).handler(() => ({
         callbackUrl: getGitOAuthCallbackUrl(),
     })),
     createOAuthProvider: organizationProcedure
+        .meta(scope("git_connections", "write"))
         .meta(audit("git_oauth_provider.create", "git_oauth_provider", ["provider"]))
         .use(requireAuth)
         .use(async ({ next }) => {
@@ -430,18 +432,21 @@ export const connectionsRouter = {
                 configuration,
             );
         }),
-    list: organizationProcedure.handler(async ({ context: { db, organizationId } }) => ({
-        organizationId,
-        connections: (
-            await db
-                .select()
-                .from(gitConnections)
-                .where(eq(gitConnections.organizationId, organizationId))
-                .orderBy(asc(gitConnections.name))
-        ).map(publicConnection),
-        oauthProviders: await getPublicOrganizationGitOAuthProviders(db, organizationId),
-    })),
+    list: organizationProcedure
+        .meta(scope("git_connections", "read"))
+        .handler(async ({ context: { db, organizationId } }) => ({
+            organizationId,
+            connections: (
+                await db
+                    .select()
+                    .from(gitConnections)
+                    .where(eq(gitConnections.organizationId, organizationId))
+                    .orderBy(asc(gitConnections.name))
+            ).map(publicConnection),
+            oauthProviders: await getPublicOrganizationGitOAuthProviders(db, organizationId),
+        })),
     testConnection: organizationProcedure
+        .meta(scope("git_connections", "read"))
         .input(
             v.union([
                 v.object(accountInput),
@@ -474,6 +479,7 @@ export const connectionsRouter = {
             };
         }),
     create: organizationProcedure
+        .meta(scope("git_connections", "write"))
         .meta(audit("git_connection.create", "git_connection", ["provider"]))
         .input(v.object({ name, ...accountInput }))
         .handler(async ({ context: { db, organizationId }, input }) => {
@@ -503,6 +509,7 @@ export const connectionsRouter = {
             return publicConnection(connection!);
         }),
     update: organizationProcedure
+        .meta(scope("git_connections", "write"))
         .meta(audit("git_connection.update", "git_connection"))
         .input(
             v.object({
@@ -554,6 +561,7 @@ export const connectionsRouter = {
             return publicConnection(updated);
         }),
     delete: organizationProcedure
+        .meta(scope("git_connections", "write"))
         .meta(audit("git_connection.delete", "git_connection"))
         .input(v.object({ connectionId: id }))
         .handler(async ({ context: { db, organizationId }, input }) =>
@@ -590,6 +598,7 @@ export const connectionsRouter = {
         ),
     // Paste both into the repository's push webhook so pushes deploy without waiting for a poll.
     webhook: organizationProcedure
+        .meta(scope("git_connections", "read"))
         .input(v.object({ connectionId: id }))
         .handler(async ({ context: { db, organizationId }, input }) => {
             const [connection] = await db
@@ -608,6 +617,7 @@ export const connectionsRouter = {
             return { url: gitWebhookUrl(connection.id), secret: gitWebhookSecret(connection.id) };
         }),
     getRepositories: organizationProcedure
+        .meta(scope("git_connections", "read"))
         .input(v.object({ connectionId: id }))
         .handler(async ({ context: { db, organizationId }, input }) => {
             const { connection, credentials } = await db.transaction((tx) =>
@@ -617,6 +627,7 @@ export const connectionsRouter = {
             return repositoriesFor(connection, credentials);
         }),
     listFiles: organizationProcedure
+        .meta(scope("git_connections", "read"))
         // A null connection reads a public repository.
         .input(v.object({ connectionId: v.nullable(id), repositoryUrl: url, branch }))
         .handler(async ({ context: { db, organizationId }, input }) =>
@@ -631,6 +642,7 @@ export const connectionsRouter = {
             ),
         ),
     readFile: organizationProcedure
+        .meta(scope("git_connections", "read"))
         .input(
             v.object({
                 connectionId: v.nullable(id),
@@ -652,6 +664,7 @@ export const connectionsRouter = {
             ),
         ),
     pushFile: organizationProcedure
+        .meta(scope("git_connections", "write"))
         .meta(audit("git_connection.push_file", "git_connection", ["branch", "path"]))
         .use(requireAuth)
         .input(

@@ -10,6 +10,7 @@ import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import * as v from "valibot";
 
 import { organizationProcedure } from "../..";
+import { assertWholeProjectAccess, scope } from "../../scopes";
 import { assertProjectVisible } from "../resources/access";
 
 const PAGE_SIZE = 30;
@@ -98,6 +99,7 @@ function position(at: SQL<Date>, id: SQL, after: v.InferOutput<typeof cursor> | 
 export const activityRouter = {
     /** What happened in a project, newest first: its deployments and the changes members made. */
     listActivity: organizationProcedure
+        .meta(scope("projects", "read"))
         .input(
             v.object({
                 projectId: uuid,
@@ -106,8 +108,9 @@ export const activityRouter = {
                 cursor: v.optional(cursor),
             }),
         )
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             await assertProjectVisible(db, organizationId, input.projectId);
+            assertWholeProjectAccess(apiKey, input.projectId);
 
             const { kind, resourceId } = input;
 

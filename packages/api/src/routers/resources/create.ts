@@ -14,6 +14,8 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { capabilityMissing, organizationProcedure, uncloudClient } from "../..";
+import { assertEnvironmentAccess, assertWrittenReferencesAllowed, scope } from "../../scopes";
+import { referenceEnv } from "@clowder/workflows/references";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import {
     expandSecrets,
@@ -31,6 +33,7 @@ import { environmentIdInput, projectEnvironment } from "../../environments";
 
 export const resourceCreateRouter = {
     createResource: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.create", "resource", ["type"]))
         .input(
             v.object({
@@ -70,7 +73,7 @@ export const resourceCreateRouter = {
                 ),
             }),
         )
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             const template = templates.find((t) => t.appId === input.template?.appId);
             const version = input.template && template?.versions[input.template.version];
 
@@ -105,6 +108,7 @@ export const resourceCreateRouter = {
             const [project] = await db
                 .select({
                     id: projects.id,
+                    clusterId: projects.clusterId,
                     kind: clusters.kind,
                     sidecarUrl: clusters.sidecarUrl,
                     sidecarToken: clusters.sidecarToken,
@@ -184,12 +188,36 @@ export const resourceCreateRouter = {
 
             const description = input.description?.trim() ? input.description.trim() : null;
             const environmentId = await projectEnvironment(db, project.id, input.environmentId);
+            assertEnvironmentAccess(apiKey, project.id, environmentId);
 
-            const source = input.git
+            const loadedGit = input.git
                 ? await loadGitSource(db, organizationId, input.git, kubernetes, project.id)
-                : {};
+                : null;
+
+            const source = loadedGit ?? {};
 
             const pasted = input.compose ? moveComposeEnvironment(input.compose, "") : undefined;
+
+            if (apiKey) {
+                if (pasted?.env)
+                    await assertWrittenReferencesAllowed(db, apiKey, project.clusterId, pasted.env);
+
+                if (input.manifests !== undefined)
+                    await assertWrittenReferencesAllowed(
+                        db,
+                        apiKey,
+                        project.clusterId,
+                        referenceEnv({ type: "manifests", settings: null }, input.manifests),
+                    );
+
+                if (kubernetes && loadedGit?.draftSpec)
+                    await assertWrittenReferencesAllowed(
+                        db,
+                        apiKey,
+                        project.clusterId,
+                        referenceEnv({ type: "manifests", settings: null }, loadedGit.draftSpec),
+                    );
+            }
 
             const icon =
                 !template && input.logoImage ? await fetchDockerHubLogo(input.logoImage) : null;
@@ -315,10 +343,11 @@ export const resourceCreateRouter = {
 
     // The browser can't reach Docker Hub's search (no CORS), so the server asks for it.
     searchDockerImages: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(v.object({ query: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)) }))
         .handler(({ input }) => searchDockerHub(input.query, 8)),
 
-    listTemplates: organizationProcedure.handler(() =>
+    listTemplates: organizationProcedure.meta(scope("resources", "read")).handler(() =>
         templates.map(({ versions, ...template }) => ({
             ...template,
             versions: Object.entries(versions)

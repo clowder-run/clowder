@@ -25,6 +25,8 @@ const unaudited = [
     "admin.listOrganizations",
     "admin.listUsers",
     "admin.overview",
+    "apiKeys.list",
+    "apiKeys.listTargets",
     "audit.actors",
     "audit.list",
     "buckets.downloadUrl",
@@ -317,14 +319,12 @@ describe("audit log (PostgreSQL)", () => {
         expect(await db.select().from(projects).where(eq(projects.id, projectId))).toHaveLength(1);
     });
 
-    it("records member and API key changes Better Auth handles", async () => {
-        const created = await post(
-            "/api-key/create",
-            { name: "ci", organizationId: owner.organizationId },
-            owner.headers,
+    it("records member and API key changes", async () => {
+        const key = await call(
+            appRouter.apiKeys.create,
+            { name: "ci" },
+            { context: owner.context },
         );
-
-        const key = v.parse(v.object({ id: v.string(), key: v.string() }), await created.json());
 
         const invited = await post(
             "/organization/invite-member",
@@ -339,11 +339,26 @@ describe("audit log (PostgreSQL)", () => {
                 .status,
         ).toBe(200);
 
+        const strangerSession = await auth.api.getSession({ headers: stranger.headers });
+
+        const strangerInOwnerOrg: Context = {
+            db,
+            ipAddress: "198.51.100.5",
+            session: {
+                ...strangerSession!,
+                session: {
+                    ...strangerSession!.session,
+                    activeOrganizationId: owner.organizationId,
+                },
+            },
+        };
+
         // A plain member may not delete keys; the attempt still shows.
-        expect((await post("/api-key/delete", { keyId: key.id }, stranger.headers)).status).toBe(
-            403,
-        );
-        expect((await post("/api-key/delete", { keyId: key.id }, owner.headers)).status).toBe(200);
+        await expect(
+            call(appRouter.apiKeys.delete, { keyId: key.id }, { context: strangerInOwnerOrg }),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        await call(appRouter.apiKeys.delete, { keyId: key.id }, { context: owner.context });
 
         expect(
             (
@@ -367,7 +382,7 @@ describe("audit log (PostgreSQL)", () => {
             [owner.email, "api_key.delete", "ci", "success"],
             [owner.email, "member.remove", stranger.email, "success"],
         ]);
-        expect(rows[0]).toMatchObject({ targetId: key.id, ipAddress: "203.0.113.7" });
+        expect(rows[0]).toMatchObject({ targetId: key.id, ipAddress: "198.51.100.4" });
         expect(rows[1]).toMatchObject({ targetId: invitationId, details: { role: "member" } });
         expect(JSON.stringify(rows)).not.toContain(key.key);
         expect(rows.every((row) => row.organizationId === owner.organizationId)).toBe(true);
@@ -492,13 +507,12 @@ describe("audit log (PostgreSQL)", () => {
             owner.headers,
         );
 
-        const { id: invitationId } = v.parse(v.object({ id: v.string() }), await invited.json());
+        expect(invited.status).toBe(200);
         await db.delete(auditLogs);
 
         const own = { organizationId: guest.organizationId };
 
         for (const [path, body] of [
-            ["/api-key/create", { ...own, name: "sneaky", invitationId, keyId: "nope" }],
             [
                 "/organization/invite-member",
                 {
@@ -512,7 +526,6 @@ describe("audit log (PostgreSQL)", () => {
             expect((await post(path, body, guest.headers)).status).toBe(200);
 
         expect(await entries()).toMatchObject([
-            { ...own, action: "api_key.create", targetName: "sneaky", outcome: "success" },
             { ...own, action: "invitation.create", targetName: "a@example.test" },
         ]);
     });

@@ -1,7 +1,6 @@
-import { apiKey } from "@better-auth/api-key";
 import type { Database } from "@clowder/db";
 import * as schema from "@clowder/db/schema/auth";
-import { betterAuth, type BetterAuthPlugin } from "better-auth";
+import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import { getSignupsEnabled } from "@clowder/db/settings";
@@ -29,8 +28,10 @@ export type AuthConfig = {
 
 export { CLIENT_IP_HEADER };
 
-// Named so tsc emits a reference instead of inlining the plugin's huge type (TS7056).
-interface ApiKeyPlugin extends ReturnType<typeof apiKey> {}
+// Exported so tsc emits a named reference instead of inlining better-auth's plugin types (TS7056).
+export interface AdminPlugin extends ReturnType<typeof admin<{}>> {}
+
+export interface OrganizationPlugin extends ReturnType<typeof organization> {}
 
 /**
  * `cookiePlugin` lets the host framework write cookies set by server-side auth calls
@@ -40,6 +41,23 @@ export function createAuth(env: AuthConfig, database: Database, cookiePlugin?: B
     const redisUrl = env.REDIS_URL?.trim();
     // Better Auth appends "/api/auth" verbatim, so a trailing slash would route auth to "//api/auth".
     const appUrl = env.APP_URL.replace(/\/+$/u, "");
+
+    const hooks: BetterAuthOptions["hooks"] = {
+        before: createAuthMiddleware(async (ctx) => {
+            if (ctx.path === "/sign-up/email" && !(await canSignUp(database, ctx.body?.email))) {
+                throw new APIError("FORBIDDEN", { message: "User signups are disabled." });
+            }
+        }),
+        after: createAuthMiddleware(async (ctx) => {
+            // Creating an organization makes it active; reissue the session cookie so the
+            // browser carries the switched session right away.
+            if (ctx.path !== "/organization/create") return;
+
+            const session = await getSessionFromCtx(ctx, { disableCookieCache: true });
+
+            if (session) await setSessionCookie(ctx, session);
+        }),
+    };
 
     return betterAuth({
         database: drizzleAdapter(database, {
@@ -88,25 +106,7 @@ export function createAuth(env: AuthConfig, database: Database, cookiePlugin?: B
             },
         },
         trustedOrigins: [appUrl],
-        hooks: {
-            before: createAuthMiddleware(async (ctx) => {
-                if (
-                    ctx.path === "/sign-up/email" &&
-                    !(await canSignUp(database, ctx.body?.email))
-                ) {
-                    throw new APIError("FORBIDDEN", { message: "User signups are disabled." });
-                }
-            }),
-            after: createAuthMiddleware(async (ctx) => {
-                // Creating an organization makes it active; reissue the session cookie so the
-                // browser carries the switched session right away.
-                if (ctx.path !== "/organization/create") return;
-
-                const session = await getSessionFromCtx(ctx, { disableCookieCache: true });
-
-                if (session) await setSessionCookie(ctx, session);
-            }),
-        },
+        hooks,
         emailAndPassword: { enabled: true },
         // Clowder never verifies emails, so Better Auth's default would stop an SSO sign-in from
         // ever reaching an existing account. Each provider's `linkAccounts` decides instead.
@@ -132,6 +132,7 @@ export function createAuth(env: AuthConfig, database: Database, cookiePlugin?: B
         // header every client shares one rate-limit bucket.
         advanced: { ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] } },
         plugins: [
+            // SAFETY: OrganizationPlugin extends organization's return type without adding members.
             organization({
                 organizationHooks: {
                     beforeDeleteOrganization: async ({ organization }) => {
@@ -142,18 +143,12 @@ export function createAuth(env: AuthConfig, database: Database, cookiePlugin?: B
                             });
                     },
                 },
-            }),
-            admin(),
+            }) as OrganizationPlugin,
+            // SAFETY: AdminPlugin extends admin's return type without adding members.
+            admin() as AdminPlugin,
             oidcPlugin(database),
             auditPlugin(database),
             instanceAdminPlugin(database),
-            // Org-owned keys, sent as `x-api-key`. Only org owners can manage them by default.
-            // SAFETY: ApiKeyPlugin extends apiKey's return type without adding members.
-            apiKey({
-                references: "organization",
-                defaultPrefix: "clowder_",
-                rateLimit: { enabled: false },
-            }) as ApiKeyPlugin,
             ...(cookiePlugin ? [cookiePlugin] : []),
         ],
     });

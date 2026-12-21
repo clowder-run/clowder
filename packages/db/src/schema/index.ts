@@ -3,7 +3,7 @@ import * as t from "drizzle-orm/pg-core";
 import type { AuditAction, AuditTargetType } from "../audit-actions";
 import { encryptedText } from "../secret-column";
 import { resourceSlug } from "../slug";
-import { organization, user } from "./auth";
+import { apikey, organization, user } from "./auth";
 
 export type MonitoringStorage = { type: "volume" | "bind"; source: string };
 
@@ -1020,5 +1020,60 @@ export const auditLogs = t.pgTable(
             "audit_logs_outcome_check",
             sql`${table.outcome} in ('started', 'success', 'failure')`,
         ),
+    ],
+);
+
+/**
+ * Projects a targeted API key (`apikey.target_scope = 'selected'`) may access.
+ * `allEnvironments = true` grants every environment in the project, including future ones;
+ * `false` restricts access to the rows in `api_key_environments`.
+ */
+export const apiKeyProjects = t.pgTable(
+    "api_key_projects",
+    {
+        apiKeyId: t
+            .text("api_key_id")
+            .notNull()
+            .references(() => apikey.id, { onDelete: "cascade" }),
+        projectId: t
+            .uuid("project_id")
+            .notNull()
+            .references(() => projects.id, { onDelete: "cascade" }),
+        allEnvironments: t.boolean("all_environments").notNull().default(true),
+    },
+    (table) => [
+        t.primaryKey({ columns: [table.apiKeyId, table.projectId] }),
+        t.index("api_key_projects_project_idx").on(table.projectId),
+    ],
+);
+
+/** Specific environments a targeted API key may access when `all_environments` is false. */
+export const apiKeyEnvironments = t.pgTable(
+    "api_key_environments",
+    {
+        apiKeyId: t
+            .text("api_key_id")
+            .notNull()
+            .references(() => apikey.id, { onDelete: "cascade" }),
+        projectId: t
+            .uuid("project_id")
+            .notNull()
+            .references(() => projects.id, { onDelete: "cascade" }),
+        environmentId: t
+            .uuid("environment_id")
+            .notNull()
+            .references(() => environments.id, { onDelete: "cascade" }),
+    },
+    (table) => [
+        t.primaryKey({ columns: [table.apiKeyId, table.environmentId] }),
+        t
+            .foreignKey({
+                columns: [table.apiKeyId, table.projectId],
+                foreignColumns: [apiKeyProjects.apiKeyId, apiKeyProjects.projectId],
+                name: "api_key_environments_project_fk",
+            })
+            .onDelete("cascade"),
+        t.index("api_key_environments_key_project_idx").on(table.apiKeyId, table.projectId),
+        t.index("api_key_environments_environment_idx").on(table.environmentId),
     ],
 );

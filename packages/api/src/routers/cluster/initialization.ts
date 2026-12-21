@@ -17,6 +17,7 @@ import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import * as v from "valibot";
 import { audit } from "../../audit";
 import { organizationProcedure, uncloudClient, uncloudMiddleware } from "../..";
+import { scope } from "../../scopes";
 
 const clusterInput = v.object({ clusterId: v.pipe(v.string(), v.uuid()) });
 
@@ -65,6 +66,7 @@ export const initializationConfigurationInput = v.pipe(
 
 export const initializationRouter = {
     getInitializationOptions: organizationProcedure
+        .meta(scope("clusters", "read"))
         .input(clusterInput)
         .use(uncloudMiddleware)
         .handler(async ({ context: { db, uc, organizationId }, input }) => {
@@ -96,6 +98,7 @@ export const initializationRouter = {
             };
         }),
     initializeCluster: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("cluster.initialize", "cluster"))
         .input(
             v.object({
@@ -167,6 +170,7 @@ export const initializationRouter = {
             return result;
         }),
     retryInitialization: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("cluster.retry_initialization", "cluster"))
         .input(
             v.object({
@@ -287,6 +291,7 @@ export const initializationRouter = {
             return result;
         }),
     updateRetention: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("cluster.update_retention", "cluster", ["retentionDays"]))
         .input(
             v.object({
@@ -385,6 +390,7 @@ export const initializationRouter = {
             return { retentionDays: input.retentionDays };
         }),
     updateScrapeInterval: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("cluster.update_scrape_interval", "cluster", ["scrapeIntervalSeconds"]))
         .input(
             v.object({
@@ -482,6 +488,7 @@ function dashboardUrlFor(ingestUrl: string | null) {
 
 export const monitoringRouter = {
     getMonitoringConnection: organizationProcedure
+        .meta(scope("clusters", "write"))
         .meta(audit("cluster.reveal_monitoring", "cluster"))
         .input(clusterInput)
         .handler(async ({ context: { db, organizationId }, input }) => {

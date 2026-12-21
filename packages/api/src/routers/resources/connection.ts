@@ -15,6 +15,7 @@ import {
 import { namespaceOf } from "../../environment-kind";
 import { manifestServices } from "@clowder/kubernetes/services";
 import { audit } from "../../audit";
+import type { ApiKeyContext } from "../../context";
 import {
     clusterMiddleware,
     organizationProcedure,
@@ -22,6 +23,7 @@ import {
     resourceReadMiddleware,
     type ClusterTarget,
 } from "../..";
+import { scope } from "../../scopes";
 import {
     composePublishedPorts,
     enablePostgresPort,
@@ -125,6 +127,7 @@ async function kubernetesConnection(
     target: KubernetesTarget,
     clusterId: string,
     resource: Resource,
+    apiKey?: ApiKeyContext | null,
 ) {
     if (databaseEngine(resource) !== "postgresql" || !resource.draftSpec) return null;
 
@@ -143,7 +146,7 @@ async function kubernetesConnection(
 
     if (!database || !host) return null;
 
-    const env = await manifestPostgresEnv(db, clusterId, resource, resource.draftSpec);
+    const env = await manifestPostgresEnv(db, clusterId, resource, resource.draftSpec, apiKey);
     const internal = postgresUrl(env, host, POSTGRES_PORT);
 
     if (!database.external)
@@ -195,6 +198,7 @@ async function kubernetesConnection(
 export const resourceConnectionRouter = {
     /** Opens a PostgreSQL database to clients outside the cluster in its draft. */
     enableExternalConnection: organizationProcedure
+        .meta(scope("resources", "write"))
         .meta(audit("resource.expose", "resource"))
         .input(connectionInput)
         .use(resourceMiddleware)
@@ -302,6 +306,7 @@ export const resourceConnectionRouter = {
 
     /** The database's URLs, from inside the cluster and, once opened, from outside it. */
     getConnection: organizationProcedure
+        .meta(scope("resources", "read"))
         .input(
             v.object({
                 clusterId: v.pipe(v.string(), v.uuid()),
@@ -311,9 +316,9 @@ export const resourceConnectionRouter = {
         )
         .use(clusterMiddleware)
         .use(resourceReadMiddleware)
-        .handler(async ({ context: { db, resource, target }, input }) => {
+        .handler(async ({ context: { apiKey, db, resource, target }, input }) => {
             if ("kubernetes" in target)
-                return kubernetesConnection(db, target, input.clusterId, resource);
+                return kubernetesConnection(db, target, input.clusterId, resource, apiKey);
 
             const { uc } = target;
 
@@ -337,6 +342,7 @@ export const resourceConnectionRouter = {
                 resource,
                 resource.draftSpec,
                 service.name,
+                apiKey,
             );
 
             const url = (host: string, port: number) => postgresUrl(env, host, port);

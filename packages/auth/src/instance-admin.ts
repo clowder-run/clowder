@@ -116,7 +116,12 @@ async function leaveOrganizations(database: Database, userId: string) {
  * Guards and records what instance admins do to accounts. Better Auth already refuses banning or
  * deleting yourself; refusing to demote yourself too means an install always keeps an admin.
  */
-export function instanceAdminPlugin(database: Database) {
+export type InstanceAdminPlugin = {
+    id: string;
+    hooks: BetterAuthPlugin["hooks"];
+};
+
+export function instanceAdminPlugin(database: Database): InstanceAdminPlugin {
     return {
         id: "clowder-instance-admin",
         hooks: {
