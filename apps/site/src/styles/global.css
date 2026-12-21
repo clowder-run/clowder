@@ -11,8 +11,8 @@
 @source not "../components/install-command.svelte";
 @source not "../pages/*.astro";
 
-/* The web app's components the header and its search render. */
-@source "../../../web/src/lib/components/ui/{button,command,input,kbd,popover,scroll-area,toggle,toggle-group}";
+/* The web app's components the docs, the header and its search use. */
+@source "../../../web/src/lib/components/ui/{alert,button,command,input,kbd,popover,scroll-area,table,toggle,toggle-group}";
 
 /* The site's header, which Fumadocs' sticky parts and anchors stay below. */
 :root {
@@ -80,6 +80,46 @@ html > body[data-scroll-locked] {
     }
 }
 
+/* Markdown tables as the web app's card table. Its cells hold prose here, so they wrap. */
+.prose [data-variant="card"] {
+    & > table {
+        margin: 0;
+        border: 0;
+        border-radius: 0;
+        background: none;
+        font-size: 0.875rem;
+        line-height: 1.5rem;
+    }
+
+    & :is(th, td) {
+        border-inline-start: 0;
+        padding: 0.625rem 0.875rem;
+    }
+
+    & th {
+        background: none;
+        color: var(--muted-foreground);
+        font-weight: 500;
+        white-space: nowrap;
+    }
+}
+
+/* The sidebar's collapse buttons take no class, so this makes them the web app's `icon-sm` button. */
+#nd-sidebar button[aria-label="Collapse Sidebar"],
+[data-sidebar-panel] > button {
+    display: grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border-radius: var(--radius-lg);
+
+    & > svg {
+        width: 1rem;
+        height: 1rem;
+    }
+}
+
 /* The footer's dither, climbing out of it under the TOC. Its upper half sticks to the bottom of the window
    and its lower half is the footer's, whose own dither it replaces. */
 #docs-climb {
@@ -109,23 +149,7 @@ html > body[data-scroll-locked] {
     }
 }
 
-/* Scalar (components/api-reference.tsx) in the docs' fonts and colors, following the theme and accent. */
-.scalar-app {
-    --scalar-custom-header-height: var(--fd-banner-height);
-    --scalar-font: var(--font-sans);
-    --scalar-font-code: var(--font-mono);
-    --scalar-background-1: var(--color-fd-background);
-    --scalar-background-2: var(--color-fd-card);
-    --scalar-background-3: var(--color-fd-secondary);
-    --scalar-background-accent: color-mix(in oklab, var(--color-fd-primary) 10%, transparent);
-    --scalar-color-1: var(--color-fd-foreground);
-    --scalar-color-2: var(--color-fd-muted-foreground);
-    --scalar-color-3: color-mix(in oklab, var(--color-fd-muted-foreground) 70%, transparent);
-    --scalar-color-accent: var(--color-fd-primary);
-    --scalar-border-color: var(--color-fd-border);
-    --scalar-button-1: var(--color-fd-primary);
-    --scalar-button-1-color: var(--color-fd-primary-foreground);
-    --scalar-button-1-hover: color-mix(in oklab, var(--color-fd-primary) 90%, black);
-    --scalar-link-color: var(--color-fd-primary);
-    --scalar-focus-color: var(--color-fd-ring);
+/* The code theme's comments are too dim to read on the docs' dark background. */
+.dark .shiki span[style*="--shiki-dark:#6A737D"] {
+    --shiki-dark: #8b949e !important;
 }

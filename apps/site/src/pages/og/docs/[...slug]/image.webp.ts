@@ -12,7 +12,7 @@ export const getStaticPaths = (() => [
             description: page.data.description,
         } satisfies OGImageProps,
     })),
-    // The Scalar page (pages/docs/api.astro), outside the docs source.
+    // The API reference (pages/docs/api.astro), outside the docs source.
     {
         params: { slug: "api" },
         props: {

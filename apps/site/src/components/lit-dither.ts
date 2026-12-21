@@ -91,16 +91,27 @@ class LitDither extends HTMLElement {
     // The squares are painted in the accent color, so they need painting again when it changes.
     appearance = new MutationObserver(() => this.paint());
 
+    // Drawn when it's about to show, which the footer pattern the docs hide never is.
+    nearby = new IntersectionObserver(
+        ([entry]) => {
+            if (!entry?.isIntersecting) return;
+
+            this.nearby.disconnect();
+            this.paint();
+            this.appearance.observe(document.documentElement, {
+                attributeFilter: ["class", "data-accent"],
+            });
+        },
+        { rootMargin: "50%" },
+    );
+
     connectedCallback() {
         if (!this.pattern) return;
 
         this.canvas.width = this.pattern.columns;
         this.canvas.height = this.pattern.rows;
         this.replaceChildren(this.canvas);
-        this.paint();
-        this.appearance.observe(document.documentElement, {
-            attributeFilter: ["class", "data-accent"],
-        });
+        this.nearby.observe(this);
 
         // The docs' pattern sits beside the footer it belongs to.
         const area =
@@ -117,6 +128,7 @@ class LitDither extends HTMLElement {
 
     disconnectedCallback() {
         this.listeners.abort();
+        this.nearby.disconnect();
         this.appearance.disconnect();
         cancelAnimationFrame(this.frame);
         this.frame = 0;

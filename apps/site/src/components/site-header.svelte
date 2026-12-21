@@ -8,7 +8,7 @@
     import Monitor from "phosphor-svelte/lib/MonitorIcon";
     import Moon from "phosphor-svelte/lib/MoonIcon";
     import Sun from "phosphor-svelte/lib/SunIcon";
-    import { onMount } from "svelte";
+    import { onMount, tick } from "svelte";
     import { fade } from "svelte/transition";
     import ClowderLogo from "$lib/components/clowder-logo.svelte";
     import { buttonVariants } from "$lib/components/ui/button";
@@ -155,6 +155,9 @@
 
     let menu = $state<HTMLDialogElement>();
 
+    // Its content is built when it first opens: hydrating it with the page would slow every page down.
+    let menuUsed = $state(false);
+
     let searchOpen = $state(false);
 
     // Stays mounted once opened, so closing animates and reopening is instant.
@@ -162,6 +165,13 @@
 
     function ensureSearch() {
         searchPromise ??= loadSearch();
+    }
+
+    async function openMenu() {
+        menuUsed = true;
+        // The dialog focuses its first button as it opens.
+        await tick();
+        menu?.showModal();
     }
 
     function openSearch() {
@@ -498,7 +508,7 @@
                 aria-label="Open menu"
                 aria-haspopup="dialog"
                 class={[iconButton, "-me-2 lg:hidden"]}
-                onclick={() => menu?.showModal()}
+                onclick={openMenu}
             >
                 <Menu weight="bold" aria-hidden="true" />
             </button>
@@ -512,47 +522,51 @@
     aria-label="Menu"
     class="isolate m-0 h-dvh max-h-none w-full max-w-none flex-col overflow-hidden bg-background text-foreground open:flex"
 >
-    <dither-field pattern="menu"></dither-field>
-    <div class="flex h-16 shrink-0 items-center justify-between px-6">
-        {@render brand()}
-        <button
-            type="button"
-            aria-label="Close menu"
-            class={[iconButton, "-me-2"]}
-            onclick={() => menu?.close()}
+    {#if menuUsed}
+        <dither-field pattern="menu"></dither-field>
+        <div
+            class="flex h-16 shrink-0 items-center justify-between px-6"
         >
-            <Close weight="bold" aria-hidden="true" />
-        </button>
-    </div>
-    <ul class="flex-1 overflow-y-auto px-6 py-4">
-        {#each [{ text: "Docs", url: docsRoute }, ...links, { text: "GitHub", url: github }] as link (link.url)}
-            <li>
-                <a
-                    href={link.url}
-                    class="flex items-center gap-2 py-2 text-3xl font-semibold tracking-tight"
-                    {...newTab(link.url)}
-                >
-                    {link.text}
-                    {@render externalIcon(link.url, "size-5")}
-                </a>
-            </li>
-        {/each}
-    </ul>
-    <div class="flex shrink-0 flex-col gap-3 px-6">
-        {@render appearance()}
-    </div>
-    <div class="flex shrink-0 gap-2 p-6">
-        <a
-            href={quickstart}
-            class={buttonVariants({
-                size: "xl",
-                class: "flex-1 sm:h-11",
-            })}
-        >
-            Get started
-        </a>
-        {@render searchButton(menuButton)}
-    </div>
+            {@render brand()}
+            <button
+                type="button"
+                aria-label="Close menu"
+                class={[iconButton, "-me-2"]}
+                onclick={() => menu?.close()}
+            >
+                <Close weight="bold" aria-hidden="true" />
+            </button>
+        </div>
+        <ul class="flex-1 overflow-y-auto px-6 py-4">
+            {#each [{ text: "Docs", url: docsRoute }, ...links, { text: "GitHub", url: github }] as link (link.url)}
+                <li>
+                    <a
+                        href={link.url}
+                        class="flex items-center gap-2 py-2 text-3xl font-semibold tracking-tight"
+                        {...newTab(link.url)}
+                    >
+                        {link.text}
+                        {@render externalIcon(link.url, "size-5")}
+                    </a>
+                </li>
+            {/each}
+        </ul>
+        <div class="flex shrink-0 flex-col gap-3 px-6">
+            {@render appearance()}
+        </div>
+        <div class="flex shrink-0 gap-2 p-6">
+            <a
+                href={quickstart}
+                class={buttonVariants({
+                    size: "xl",
+                    class: "flex-1 sm:h-11",
+                })}
+            >
+                Get started
+            </a>
+            {@render searchButton(menuButton)}
+        </div>
+    {/if}
 </dialog>
 
 {#if searchPromise}
@@ -580,7 +594,10 @@
                 <button
                     type="button"
                     aria-label="Dismiss"
-                    class="text-muted-foreground hover:text-foreground"
+                    class={buttonVariants({
+                        size: "icon-sm",
+                        variant: "ghost",
+                    })}
                     onclick={() => {
                         searchOpen = false;
                         searchPromise = undefined;
