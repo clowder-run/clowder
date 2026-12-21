@@ -137,7 +137,7 @@ describe("templates", () => {
     });
 
     it("points the mariadb metrics exporter at the prefixed database service", () => {
-        const version = templates.find(({ appId }) => appId === "mariadb")?.versions["13.0"];
+        const version = templates.find(({ appId }) => appId === "mariadb")?.versions["13.1"];
         const env = expandSecrets(version!.env, "abc.uncld.dev");
 
         const out = YAML.parse(

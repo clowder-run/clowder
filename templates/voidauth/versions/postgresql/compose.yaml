@@ -1,6 +1,6 @@
 services:
     voidauth:
-        image: voidauth/voidauth:1.18.0
+        image: voidauth/voidauth:1.19.5
         restart: unless-stopped
         x-ports:
             - ${VOIDAUTH_HOST}:3000/https

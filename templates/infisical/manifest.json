@@ -1,0 +1,16 @@
+{
+    "name": "Infisical",
+    "description": "Open-source secret management platform for syncing environment variables, certificates, and credentials.",
+    "type": "compose",
+    "tags": ["development", "auth"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        },
+        "redis": {
+            "name": "Redis",
+            "engine": "redis"
+        }
+    }
+}

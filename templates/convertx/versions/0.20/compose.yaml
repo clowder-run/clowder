@@ -1,0 +1,24 @@
+services:
+    convertx:
+        image: ghcr.io/c4illin/convertx:v0.20.0
+        restart: unless-stopped
+        x-ports:
+            - ${CONVERTX_HOST}:3000/https
+        environment:
+            JWT_SECRET: ${JWT_SECRET}
+            ACCOUNT_REGISTRATION: ${ACCOUNT_REGISTRATION}
+            HTTP_ALLOWED: "false"
+            ALLOW_UNAUTHENTICATED: "false"
+            AUTO_DELETE_EVERY_N_HOURS: ${AUTO_DELETE_EVERY_N_HOURS}
+            TZ: ${TZ}
+        volumes:
+            - convertx_data:/app/data
+        healthcheck:
+            test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 30s
+
+volumes:
+    convertx_data:

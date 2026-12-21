@@ -1,0 +1,25 @@
+services:
+    ocular:
+        image: ghcr.io/simonwep/ocular:v2.5.0
+        restart: unless-stopped
+        x-ports:
+            - ${OCULAR_HOST}:80/https
+        environment:
+            GENESIS_JWT_SECRET: ${GENESIS_JWT_SECRET}
+            GENESIS_JWT_COOKIE_ALLOW_HTTP: "false"
+            GENESIS_JWT_TOKEN_EXPIRATION: ${GENESIS_JWT_TOKEN_EXPIRATION}
+        volumes:
+            - ocular_data:/data/genesis
+        healthcheck:
+            test:
+                [
+                    "CMD-SHELL",
+                    "wget --no-verbose --tries=1 --spider http://127.0.0.1:8080/health || exit 1",
+                ]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s
+
+volumes:
+    ocular_data:

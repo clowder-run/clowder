@@ -1,0 +1,45 @@
+services:
+    copyparty:
+        image: ghcr.io/9001/copyparty-ac:1.20.29
+        restart: unless-stopped
+        x-ports:
+            - ${COPYPARTY_HOST}:3923/https
+        environment:
+            PYTHONUNBUFFERED: "1"
+        volumes:
+            - copyparty_data:/w
+            - copyparty_cfg:/cfg
+        configs:
+            - source: copyparty_conf
+              target: /cfg/copyparty.conf
+        stop_grace_period: 15s
+        healthcheck:
+            test: ["CMD-SHELL", "wget --spider -q 127.0.0.1:3923/?reset=/._"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s
+
+volumes:
+    copyparty_data:
+    copyparty_cfg:
+
+configs:
+    copyparty_conf:
+        content: |
+            [global]
+              p: 3923
+              e2dsa
+              e2ts
+              ansi
+              rproxy: 1
+              xff-hdr: x-forwarded-for
+              hist: /cfg/hists/
+
+            [accounts]
+              ${COPYPARTY_ADMIN_USER}: ${COPYPARTY_ADMIN_PASSWORD}
+
+            [/]
+              /w
+              accs:
+                rwmda: ${COPYPARTY_ADMIN_USER}
