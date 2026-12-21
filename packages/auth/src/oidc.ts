@@ -12,6 +12,7 @@ import { APIError, createAuthEndpoint, createAuthMiddleware } from "better-auth/
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { isAdmin } from "./instance-admin";
 
 type AuthContext = Parameters<NonNullable<BetterAuthPlugin["init"]>>[0];
 
@@ -111,7 +112,7 @@ async function assertPasswordAllowed(database: Database, email: string | undefin
         .where(eq(sql`lower(${user.email})`, email.trim().toLowerCase()))
         .limit(1);
 
-    if (existing?.role === "admin") return;
+    if (isAdmin(existing?.role)) return;
 
     throw new APIError("FORBIDDEN", {
         message: `Password sign-in is turned off for this domain. Continue with ${provider.name}.`,

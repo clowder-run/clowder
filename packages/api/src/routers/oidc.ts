@@ -1,4 +1,5 @@
 import { ORPCError } from "@orpc/server";
+import { isAdmin } from "@clowder/auth/instance-admin";
 import { oidcDiscoveryUrl } from "@clowder/auth/oidc";
 import { appUrl } from "@clowder/config/env";
 import { oidcProviderPrefix } from "@clowder/db/oidc";
@@ -57,7 +58,7 @@ const providerColumns = {
  * configure them, and never through an API key.
  */
 const instanceAdminProcedure = organizationProcedure.use(({ context, next }) => {
-    if (context.apiKey || context.session?.user.role !== "admin")
+    if (context.apiKey || !isAdmin(context.session?.user.role))
         throw new ORPCError("FORBIDDEN", {
             message: "Only instance admins manage single sign-on.",
         });

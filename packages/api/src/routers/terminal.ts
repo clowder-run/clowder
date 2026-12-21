@@ -1,5 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
+import { getOrganizationMembership } from "@clowder/db/organizations";
 import { getSandboxWork, SANDBOX_PREFIX } from "@clowder/db/sandboxes";
 import { kubernetesCredentials } from "@clowder/db/clusters";
 import { clusters, kubernetesClusters, projects, resources } from "@clowder/db/schema/index";
@@ -36,9 +37,24 @@ type Shell = {
     close: () => void;
 };
 
+const TERMINAL_IDLE_TIMEOUT_MS = 30 * 60_000;
+
+const MAX_USER_TERMINAL_SESSIONS = 10;
+
 // shortcut: shells live in this process, so input must reach the server that opened them; share
 // sessions across processes before running several web replicas.
-const sessions = new Map<string, Shell & { userId: string }>();
+const sessions = new Map<
+    string,
+    Shell & { userId: string; organizationId: string; touch: () => void }
+>();
+
+function userSessionCount(userId: string) {
+    let count = 0;
+
+    for (const entry of sessions.values()) if (entry.userId === userId) count++;
+
+    return count;
+}
 
 const id = v.pipe(v.string(), v.uuid());
 
@@ -249,11 +265,24 @@ async function sandboxShell(db: Database, resourceId: string, cols: number, rows
 async function* shellEvents(
     shell: Shell,
     userId: string,
+    organizationId: string,
     signal: AbortSignal,
+    onAbort: () => void,
 ): AsyncGenerator<TerminalEvent> {
     const sessionId = randomUUID();
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-    sessions.set(sessionId, { ...shell, userId });
+    const touch = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+
+        idleTimer = setTimeout(() => {
+            shell.close();
+        }, TERMINAL_IDLE_TIMEOUT_MS);
+        idleTimer.unref();
+    };
+
+    sessions.set(sessionId, { ...shell, userId, organizationId, touch });
+    touch();
 
     try {
         yield { type: "open", id: sessionId };
@@ -261,12 +290,16 @@ async function* shellEvents(
         // Keeps characters split across chunks whole.
         const decoder = new TextDecoder();
 
-        for await (const chunk of shell.output)
+        for await (const chunk of shell.output) {
+            touch();
             yield { type: "output", data: decoder.decode(chunk, { stream: true }) };
+        }
     } catch (error) {
         // Leaving the tab destroys the shell mid-read; that is no failure.
         if (!signal.aborted) throw error;
     } finally {
+        if (idleTimer) clearTimeout(idleTimer);
+        signal.removeEventListener("abort", onAbort);
         sessions.delete(sessionId);
         shell.close();
     }
@@ -288,20 +321,27 @@ export const terminalRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, resource, session }, input, signal }) => {
+        .handler(async ({ context: { db, organizationId, resource, session }, input, signal }) => {
+            if (userSessionCount(session.user.id) >= MAX_USER_TERMINAL_SESSIONS)
+                throw new ORPCError("TOO_MANY_REQUESTS", {
+                    message: "Too many open terminal sessions. Close one before opening another.",
+                });
+
             // Opened before streaming, so a failure fails the call, which is what gets audited.
             const shell =
                 resource.type === "sandbox"
                     ? await sandboxShell(db, resource.id, input.cols, input.rows)
                     : await containerShell(db, resource, input.service, input.cols, input.rows);
 
-            return cancellableStream((signal) => {
+            return cancellableStream((streamSignal) => {
+                const onAbort = () => shell.close();
+
                 // Closing the shell ends the loop below when the client goes away, and frees it
                 // when that happens before anything was read.
-                if (signal.aborted) shell.close();
-                else signal.addEventListener("abort", shell.close);
+                if (streamSignal.aborted) onAbort();
+                else streamSignal.addEventListener("abort", onAbort, { once: true });
 
-                return shellEvents(shell, session.user.id, signal);
+                return shellEvents(shell, session.user.id, organizationId, streamSignal, onAbort);
             }, signal);
         }),
 
@@ -315,11 +355,26 @@ export const terminalRouter = {
                 size: v.optional(v.tuple([size, size])),
             }),
         )
-        .handler(({ context: { session }, input }) => {
+        .handler(async ({ context: { db, session }, input }) => {
             const shell = sessions.get(input.id);
 
-            if (shell?.userId !== session.user.id)
+            if (!shell || shell.userId !== session.user.id)
                 throw new ORPCError("NOT_FOUND", { message: "This terminal has closed." });
+
+            const membership = await getOrganizationMembership(
+                db,
+                session.user.id,
+                shell.organizationId,
+            );
+
+            if (!membership) {
+                shell.close();
+                throw new ORPCError("FORBIDDEN", {
+                    message: "Select an organization you belong to.",
+                });
+            }
+
+            shell.touch();
 
             if (input.data) shell.write(input.data);
 

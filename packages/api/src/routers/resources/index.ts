@@ -64,6 +64,8 @@ import { resourceGraphRouter } from "./graph";
 import { resourceCreateRouter } from "./create";
 import { resourceConnectionRouter } from "./connection";
 
+const MAX_ENV_LENGTH = 256 * 1024;
+
 // The Uncloud services a resource runs: the last ready deploy's, or the draft's before one.
 async function resourceServiceNames(db: Database, resource: Resource) {
     const monitoring = await isMonitoringResource(db, resource.id);
@@ -207,9 +209,9 @@ export const resourcesRouter = {
             v.object({
                 projectId: v.pipe(v.string(), v.uuid()),
                 resourceId: v.pipe(v.string(), v.uuid()),
-                env: v.string(),
+                env: v.pipe(v.string(), v.maxLength(MAX_ENV_LENGTH)),
                 // The Variables the edit started from; a save over someone else's change is refused.
-                expectedEnv: v.optional(v.string()),
+                expectedEnv: v.optional(v.pipe(v.string(), v.maxLength(MAX_ENV_LENGTH))),
             }),
         )
         .handler(async ({ context: { db, organizationId }, input }) => {

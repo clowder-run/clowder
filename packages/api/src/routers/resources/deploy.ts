@@ -2,7 +2,6 @@ import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
 import {
     clusters,
-    deployments,
     gitConnections,
     projects,
     resources,
@@ -24,6 +23,7 @@ import {
     deploymentSource,
     insertResourceDeployment,
     readComposeConfigFiles,
+    validateResourceDeployment,
 } from "../../resources/deployment";
 import { pushGitFile, readGitHead } from "../../git";
 
@@ -112,6 +112,75 @@ export const resourceDeployRouter = {
                       )
                     : {};
 
+            // Validate and push to Git before opening the DB transaction so external Git I/O
+            // never holds a pool connection or row lock open.
+            let pushed: Awaited<ReturnType<typeof pushGitFile>> | null = null;
+
+            if (expected && repo && session?.user) {
+                const [fresh] = await deployTarget(db, organizationId, input);
+
+                if (!fresh)
+                    throw new ORPCError("NOT_FOUND", { message: "Compose resource not found." });
+
+                if (fresh.resource.pendingDelete)
+                    throw new ORPCError("CONFLICT", {
+                        message: "This resource is staged for deletion. Undo the delete first.",
+                    });
+
+                const freshUnpushed = unpushedGitSource(fresh.resource);
+
+                if (
+                    !freshUnpushed?.connectionId ||
+                    freshUnpushed.connectionId !== expected.connectionId ||
+                    freshUnpushed.source.repositoryUrl !== expected.source.repositoryUrl ||
+                    freshUnpushed.source.branch !== expected.source.branch ||
+                    freshUnpushed.source.revision !== expected.source.revision ||
+                    fresh.resource.draftSpec !== draft
+                )
+                    throw new ORPCError("CONFLICT", {
+                        message: "The Git source changed. Reload the resource before deploying.",
+                    });
+
+                const activeFiles = new Set(composeConfigFiles(fresh.resource.draftSpec ?? ""));
+
+                const freshStagedFiles = Object.fromEntries(
+                    Object.entries(fresh.resource.draftConfigFiles ?? {}).filter(([file]) =>
+                        activeFiles.has(file),
+                    ),
+                );
+
+                // Validate draft, references, builder, and active deployments before pushing.
+                await validateResourceDeployment(db, fresh.resource, fresh.clusterId, {
+                    ...configFiles,
+                    ...freshStagedFiles,
+                });
+
+                const { source } = freshUnpushed;
+
+                // The watched tree vouches only for configs inside it. With one outside, the push
+                // must not move onto a newer head: the configs above were read at this revision.
+                const configsOutside =
+                    source.watchPath !== "." &&
+                    composeConfigFiles(freshUnpushed.content).some(
+                        (file) =>
+                            !configFilePath(source.path, file).startsWith(`${source.watchPath}/`),
+                    );
+
+                pushed = await pushGitFile(repo, {
+                    path: source.path,
+                    content: freshUnpushed.content,
+                    files: Object.entries(freshUnpushed.files).map(([file, content]) => ({
+                        path: configFilePath(source.path, file),
+                        content,
+                    })),
+                    expectedRevision: forcedRevision ?? source.revision,
+                    message: input.message ?? `Deploy ${fresh.resource.name} from Clowder`,
+                    author: { name: session.user.name, email: session.user.email },
+                    watchPath: source.watchPath,
+                    expectedTree: configsOutside ? undefined : source.tree,
+                });
+            }
+
             const id = await db.transaction(async (tx) => {
                 const [row] = await deployTarget(tx, organizationId, input).for("update", {
                     of: resources,
@@ -145,6 +214,22 @@ export const resourceDeployRouter = {
 
                 const unpushed = unpushedGitSource(resource);
                 const commits = Boolean(committing && unpushed?.connectionId);
+
+                if (commits) {
+                    if (
+                        !pushed ||
+                        !unpushed?.connectionId ||
+                        unpushed.connectionId !== expected?.connectionId ||
+                        unpushed.source.repositoryUrl !== expected.source.repositoryUrl ||
+                        unpushed.source.branch !== expected.source.branch ||
+                        unpushed.source.revision !== expected.source.revision
+                    )
+                        throw new ORPCError("CONFLICT", {
+                            message:
+                                "The Git source changed. Reload the resource before deploying.",
+                        });
+                }
+
                 const active = new Set(composeConfigFiles(resource.draftSpec ?? ""));
 
                 const stagedFiles = Object.fromEntries(
@@ -156,22 +241,26 @@ export const resourceDeployRouter = {
                 // Files shipped differently from Git are overrides; a commit replaces the branch versions.
                 const overrides = commits
                     ? []
-                    : Object.entries(stagedFiles)
-                          .filter(
-                              ([file, content]) =>
-                                  configFiles[file] !== undefined && configFiles[file] !== content,
-                          )
-                          .map(([file]) => file);
+                    : Object.entries(stagedFiles).flatMap(([file, content]) =>
+                          configFiles[file] !== undefined && configFiles[file] !== content
+                              ? [file]
+                              : [],
+                      );
 
-                const baseMetadata: DeploymentMetadata = resource.gitSource
+                const effectiveGitSource =
+                    commits && pushed && unpushed
+                        ? { ...unpushed.source, ...pushed }
+                        : resource.gitSource;
+
+                const baseMetadata: DeploymentMetadata = effectiveGitSource
                     ? {
                           source: deploymentSource(connection?.provider ?? "generic"),
                           trigger: "manual",
                           // Sources synced before messages were recorded have none yet.
-                          commit: resource.gitSource.message
+                          commit: effectiveGitSource.message
                               ? {
-                                    sha: resource.gitSource.revision,
-                                    message: resource.gitSource.message,
+                                    sha: effectiveGitSource.revision,
+                                    message: effectiveGitSource.message,
                                 }
                               : undefined,
                       }
@@ -187,15 +276,17 @@ export const resourceDeployRouter = {
                 const deploymentId = await insertResourceDeployment(
                     tx,
                     db,
-                    resource,
+                    effectiveGitSource === resource.gitSource
+                        ? resource
+                        : { ...resource, gitSource: effectiveGitSource },
                     clusterId,
                     input.recreate,
                     metadata,
-                    // Edited files ship as edited; the push below commits them when committing.
+                    // Edited files ship as edited; the push above already committed them when committing.
                     { ...configFiles, ...stagedFiles },
                 );
 
-                if (!unpushed?.connectionId || !committing) {
+                if (!commits || !pushed || !unpushed?.connectionId) {
                     const remaining = Object.fromEntries(
                         Object.entries(stagedFiles).filter(
                             ([file, content]) => configFiles[file] !== content,
@@ -218,57 +309,10 @@ export const resourceDeployRouter = {
 
                 const { source } = unpushed;
 
-                if (
-                    !repo ||
-                    !session?.user ||
-                    unpushed.connectionId !== expected?.connectionId ||
-                    source.repositoryUrl !== expected.source.repositoryUrl ||
-                    source.branch !== expected.source.branch ||
-                    source.revision !== expected.source.revision
-                )
-                    throw new ORPCError("CONFLICT", {
-                        message: "The Git source changed. Reload the resource before deploying.",
-                    });
-
-                // The watched tree vouches only for configs inside it. With one outside, the push
-                // must not move onto a newer head: the configs above were read at this revision.
-                const configsOutside =
-                    source.watchPath !== "." &&
-                    composeConfigFiles(unpushed.content).some(
-                        (file) =>
-                            !configFilePath(source.path, file).startsWith(`${source.watchPath}/`),
-                    );
-
-                // A rejected push rolls back the deployment, so Git and the deployed draft agree.
-                const pushed = await pushGitFile(repo, {
-                    path: source.path,
-                    content: unpushed.content,
-                    files: Object.entries(unpushed.files).map(([file, content]) => ({
-                        path: configFilePath(source.path, file),
-                        content,
-                    })),
-                    expectedRevision: forcedRevision ?? source.revision,
-                    message: input.message ?? `Deploy ${resource.name} from Clowder`,
-                    author: { name: session.user.name, email: session.user.email },
-                    watchPath: source.watchPath,
-                    expectedTree: configsOutside ? undefined : source.tree,
-                });
-
                 await tx
                     .update(resources)
                     .set({ gitSource: { ...source, ...pushed }, draftConfigFiles: null })
                     .where(eq(resources.id, resource.id));
-
-                // The deployment ships the commit just pushed, not the one the draft started from,
-                // and so does its Git snapshot, when it has one.
-                await tx
-                    .update(deployments)
-                    .set({
-                        metadata: sql`jsonb_set(${deployments.metadata} || ${JSON.stringify({
-                            commit: { sha: pushed.revision, message: pushed.message },
-                        })}::jsonb, '{git,revision}', ${JSON.stringify(pushed.revision)}::jsonb, false)`,
-                    })
-                    .where(eq(deployments.id, deploymentId));
 
                 // Other Compose files in the same watched directory were at the old head too; their
                 // own files are untouched, so they follow the branch instead of looking conflicted.

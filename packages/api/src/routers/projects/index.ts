@@ -493,9 +493,18 @@ export const projectsRouter = {
         .input(
             v.object({
                 projectId: v.pipe(v.string(), v.uuid()),
-                layout: v.record(
-                    v.pipe(v.string(), v.maxLength(100)),
-                    v.object({ x: v.number(), y: v.number() }),
+                layout: v.pipe(
+                    v.record(
+                        v.pipe(v.string(), v.maxLength(100)),
+                        v.object({
+                            x: v.pipe(v.number(), v.finite()),
+                            y: v.pipe(v.number(), v.finite()),
+                        }),
+                    ),
+                    v.check(
+                        (entries) => Object.keys(entries).length <= 500,
+                        "Canvas layout cannot have more than 500 entries.",
+                    ),
                 ),
             }),
         )

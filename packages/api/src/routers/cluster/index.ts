@@ -123,7 +123,20 @@ async function checkSidecar(
     }
 }
 
-async function fetchClusterDiagnostics(cluster: SidecarColumns) {
+const LIST_DIAGNOSTICS_TIMEOUT_MS = 4_000;
+
+const LIST_DIAGNOSTICS_TTL_MS = 15_000;
+
+const LIST_DIAGNOSTICS_CONCURRENCY = 6;
+
+const LIST_DIAGNOSTICS_CACHE_MAX = 500;
+
+const listDiagnosticsCache = new Map<
+    string,
+    { value: ClusterDiagnostics | null; expiresAt: number }
+>();
+
+async function fetchClusterDiagnostics(cluster: SidecarColumns, timeoutMs = 10_000) {
     // Kubernetes clusters have no sidecar to diagnose.
     const uc = clusterUc(cluster);
 
@@ -131,7 +144,7 @@ async function fetchClusterDiagnostics(cluster: SidecarColumns) {
 
     try {
         const diagnostics = await unwrap(
-            uc.GET("/api/v1/cluster/diagnostics", { signal: AbortSignal.timeout(10_000) }),
+            uc.GET("/api/v1/cluster/diagnostics", { signal: AbortSignal.timeout(timeoutMs) }),
         );
 
         return { diagnostics, error: null };
@@ -146,8 +159,23 @@ async function fetchClusterDiagnostics(cluster: SidecarColumns) {
     }
 }
 
-async function getClusterDiagnostics(cluster: SidecarColumns) {
-    return (await fetchClusterDiagnostics(cluster)).diagnostics;
+async function getCachedListDiagnostics(clusterId: string, cluster: SidecarColumns) {
+    const now = Date.now();
+    const cached = listDiagnosticsCache.get(clusterId);
+
+    if (cached && cached.expiresAt > now) return cached.value;
+
+    const { diagnostics } = await fetchClusterDiagnostics(cluster, LIST_DIAGNOSTICS_TIMEOUT_MS);
+
+    if (listDiagnosticsCache.size >= LIST_DIAGNOSTICS_CACHE_MAX)
+        listDiagnosticsCache.delete(listDiagnosticsCache.keys().next().value!);
+
+    listDiagnosticsCache.set(clusterId, {
+        value: diagnostics,
+        expiresAt: Date.now() + LIST_DIAGNOSTICS_TTL_MS,
+    });
+
+    return diagnostics;
 }
 
 /** A Kubernetes cluster's health in the sidecar's diagnostics shape: degraded while the token lacks access. */
@@ -229,7 +257,7 @@ export const clusterRouter = {
         .input(
             v.optional(
                 v.object({
-                    q: v.optional(v.string()),
+                    q: v.optional(v.pipe(v.string(), v.maxLength(200))),
                     includeDiagnostics: v.optional(v.boolean(), true),
                     // Pickers leave out clusters that can't be used until their setup finishes.
                     includeSettingUp: v.optional(v.boolean(), true),
@@ -244,8 +272,9 @@ export const clusterRouter = {
             const limit = input?.limit ?? 25;
             const offset = input?.offset ?? 0;
             const q = input?.q;
+            const includeDiagnostics = input?.includeDiagnostics !== false;
 
-            const pattern = q ? `%${q.replace(/([%_])/g, "\\$1")}%` : null;
+            const pattern = q ? `%${q.replace(/([%_\\])/g, "\\$1")}%` : null;
 
             const conditions = and(
                 eq(clusters.organizationId, organizationId),
@@ -253,33 +282,60 @@ export const clusterRouter = {
                 input?.includeSettingUp === false ? isNull(clusters.provisioning) : undefined,
             );
 
-            // Connection credentials must never be included in the browser response.
-            const items = await db
-                .select({
-                    id: clusters.id,
-                    name: clusters.name,
-                    organizationId: clusters.organizationId,
-                    kind: clusters.kind,
-                    distribution: kubernetesClusters.distribution,
-                    capabilities: kubernetesClusters.capabilities,
-                    initializedAt: clusters.initializedAt,
-                    createdAt: clusters.createdAt,
-                    updatedAt: clusters.updatedAt,
-                    sidecarUrl: clusters.sidecarUrl,
-                    sidecarToken: clusters.sidecarToken,
-                    sidecarCertificate: clusters.sidecarCertificate,
-                    provisioning: clusters.provisioning,
-                    projectCount: sql<number>`count(${projects.id}) filter (where ${projects.isInternal} is not true)::int`,
-                })
-                .from(clusters)
-                .leftJoin(projects, eq(projects.clusterId, clusters.id))
-                .leftJoin(kubernetesClusters, eq(kubernetesClusters.clusterId, clusters.id))
-                .where(conditions)
-                // The primary keys determine every other column.
-                .groupBy(clusters.id, kubernetesClusters.clusterId)
-                .orderBy(asc(clusters.createdAt))
-                .limit(limit)
-                .offset(offset);
+            const baseColumns = {
+                id: clusters.id,
+                name: clusters.name,
+                organizationId: clusters.organizationId,
+                kind: clusters.kind,
+                distribution: kubernetesClusters.distribution,
+                capabilities: kubernetesClusters.capabilities,
+                initializedAt: clusters.initializedAt,
+                createdAt: clusters.createdAt,
+                updatedAt: clusters.updatedAt,
+                provisioning: clusters.provisioning,
+                projectCount: sql<number>`count(${projects.id}) filter (where ${projects.isInternal} is not true)::int`,
+            };
+
+            // Connection credentials must never be included in the browser response, and
+            // `sidecarToken` is only selected (and decrypted) when diagnostics are requested.
+            const items = includeDiagnostics
+                ? await db
+                      .select({
+                          ...baseColumns,
+                          sidecarUrl: clusters.sidecarUrl,
+                          sidecarToken: clusters.sidecarToken,
+                          sidecarCertificate: clusters.sidecarCertificate,
+                      })
+                      .from(clusters)
+                      .leftJoin(projects, eq(projects.clusterId, clusters.id))
+                      .leftJoin(kubernetesClusters, eq(kubernetesClusters.clusterId, clusters.id))
+                      .where(conditions)
+                      // The primary keys determine every other column.
+                      .groupBy(clusters.id, kubernetesClusters.clusterId)
+                      .orderBy(asc(clusters.createdAt))
+                      .limit(limit)
+                      .offset(offset)
+                : (
+                      await db
+                          .select(baseColumns)
+                          .from(clusters)
+                          .leftJoin(projects, eq(projects.clusterId, clusters.id))
+                          .leftJoin(
+                              kubernetesClusters,
+                              eq(kubernetesClusters.clusterId, clusters.id),
+                          )
+                          .where(conditions)
+                          // The primary keys determine every other column.
+                          .groupBy(clusters.id, kubernetesClusters.clusterId)
+                          .orderBy(asc(clusters.createdAt))
+                          .limit(limit)
+                          .offset(offset)
+                  ).map((item) => ({
+                      ...item,
+                      sidecarUrl: null,
+                      sidecarToken: null,
+                      sidecarCertificate: null,
+                  }));
 
             const attempts = await latestProvisioningDeployments(
                 db,
@@ -291,39 +347,59 @@ export const clusterRouter = {
                 .from(clusters)
                 .where(conditions);
 
-            const itemsWithDiagnostics = await Promise.all(
-                items.map(
-                    async ({
-                        sidecarUrl,
-                        sidecarToken,
-                        sidecarCertificate,
-                        provisioning,
-                        ...item
-                    }) => {
-                        // A cluster still being set up has no sidecar to ask yet.
-                        const diagnostics =
-                            input?.includeDiagnostics === false || provisioning
-                                ? null
-                                : await getClusterDiagnostics({
-                                      sidecarUrl,
-                                      sidecarToken,
-                                      sidecarCertificate,
-                                  });
+            const diagnosticsById = new Map<string, ClusterDiagnostics | null>();
 
-                        const setup = provisioning
-                            ? {
-                                  host: provisioning.host,
-                                  status: provisioningStatus(
-                                      provisioning,
-                                      attempts.get(item.id)?.status,
-                                  ),
-                                  deploymentId: attempts.get(item.id)?.id ?? null,
-                              }
-                            : null;
+            if (includeDiagnostics) {
+                const toCheck = items.filter((item) => !item.provisioning);
+                let nextIndex = 0;
 
-                        return { ...item, setup, diagnostics };
-                    },
-                ),
+                const worker = async () => {
+                    while (nextIndex < toCheck.length) {
+                        const item = toCheck[nextIndex++]!;
+
+                        const diagnostics = await getCachedListDiagnostics(item.id, {
+                            sidecarUrl: item.sidecarUrl,
+                            sidecarToken: item.sidecarToken,
+                            sidecarCertificate: item.sidecarCertificate,
+                        });
+
+                        diagnosticsById.set(item.id, diagnostics);
+                    }
+                };
+
+                await Promise.all(
+                    Array.from(
+                        { length: Math.min(LIST_DIAGNOSTICS_CONCURRENCY, toCheck.length) },
+                        worker,
+                    ),
+                );
+            }
+
+            const itemsWithDiagnostics = items.map(
+                ({
+                    sidecarUrl: _sidecarUrl,
+                    sidecarToken: _sidecarToken,
+                    sidecarCertificate: _sidecarCertificate,
+                    provisioning,
+                    ...item
+                }) => {
+                    const setup = provisioning
+                        ? {
+                              host: provisioning.host,
+                              status: provisioningStatus(
+                                  provisioning,
+                                  attempts.get(item.id)?.status,
+                              ),
+                              deploymentId: attempts.get(item.id)?.id ?? null,
+                          }
+                        : null;
+
+                    return {
+                        ...item,
+                        setup,
+                        diagnostics: diagnosticsById.get(item.id) ?? null,
+                    };
+                },
             );
 
             return {
@@ -538,6 +614,8 @@ export const clusterRouter = {
                     sidecarUrl: clusters.sidecarUrl,
                     updatedAt: clusters.updatedAt,
                 });
+
+            listDiagnosticsCache.delete(cluster.id);
 
             return updated!;
         }),
@@ -768,6 +846,7 @@ export const clusterRouter = {
                     });
 
                 await tx.delete(clusters).where(eq(clusters.id, cluster.id));
+                listDiagnosticsCache.delete(cluster.id);
 
                 return { id: cluster.id };
             }),

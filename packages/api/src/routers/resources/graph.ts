@@ -12,7 +12,7 @@ import {
 } from "@clowder/db/schema/index";
 import { composeSystemVariables } from "@clowder/uncloud/compose";
 import { referenceTargets, referenceKeys } from "@clowder/workflows/references";
-import { and, asc, desc, eq, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { clusterUc, organizationProcedure, resourceReadMiddleware } from "../..";
@@ -79,7 +79,16 @@ export const resourceGraphRouter = {
                     resourceDeploymentInputs,
                     eq(resourceDeploymentInputs.deploymentId, deployments.id),
                 )
-                .where(and(eq(deployments.name, "DeployResource"), eq(deployments.status, "ready")))
+                .where(
+                    and(
+                        eq(deployments.name, "DeployResource"),
+                        eq(deployments.status, "ready"),
+                        inArray(
+                            deployments.resourceId,
+                            db.select({ id: resources.id }).from(resources).where(inEnvironment),
+                        ),
+                    ),
+                )
                 .orderBy(
                     deployments.resourceId,
                     sql`${deployments.finishedAt} desc nulls last`,
@@ -108,6 +117,10 @@ export const resourceGraphRouter = {
                     and(
                         eq(deployments.name, "DeployResource"),
                         ne(deployments.status, "cancelled"),
+                        inArray(
+                            deployments.resourceId,
+                            db.select({ id: resources.id }).from(resources).where(inEnvironment),
+                        ),
                     ),
                 )
                 .orderBy(deployments.resourceId, desc(deployments.createdAt))
@@ -146,18 +159,34 @@ export const resourceGraphRouter = {
                 .orderBy(asc(resources.createdAt));
 
             // Only read branch config files when a shipped override is no longer in the draft.
-            const branchConfigs = new Map<string, Record<string, string> | null>();
+            const rowsNeedingConfig = rows.filter(
+                (row) =>
+                    row.gitSource !== null &&
+                    (row.attemptedMetadata?.configOverrides ?? []).some(
+                        (file) => !(file in (row.draftConfigFiles ?? {})),
+                    ),
+            );
 
-            for (const row of rows) {
-                const missingOverride = (row.attemptedMetadata?.configOverrides ?? []).some(
-                    (file) => !(file in (row.draftConfigFiles ?? {})),
+            const branchConfigs = new Map<string, Record<string, string> | null>();
+            const CONFIG_READ_CONCURRENCY = 5;
+
+            for (
+                let index = 0;
+                index < rowsNeedingConfig.length;
+                index += CONFIG_READ_CONCURRENCY
+            ) {
+                const batch = rowsNeedingConfig.slice(index, index + CONFIG_READ_CONCURRENCY);
+
+                const results = await Promise.all(
+                    batch.map(async (row) => {
+                        const compose = row.spec?.trim() ? row.spec : (row.draftSpec ?? "");
+                        const files = await readBranchConfigFiles(db, organizationId, row, compose);
+
+                        return [row.id, files] as const;
+                    }),
                 );
 
-                if (!missingOverride || !row.gitSource) continue;
-
-                const compose = row.spec?.trim() ? row.spec : (row.draftSpec ?? "");
-                const files = await readBranchConfigFiles(db, organizationId, row, compose);
-                branchConfigs.set(row.id, files);
+                for (const [id, files] of results) branchConfigs.set(id, files);
             }
 
             // Sandboxes and volume cards have no Compose; their volume rows say what to draw.

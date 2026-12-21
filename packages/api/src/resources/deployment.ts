@@ -85,15 +85,12 @@ export function deploymentSource(provider: GitProvider): DeploymentMetadata["sou
     return provider === "generic" ? "git" : provider;
 }
 
-export async function insertResourceDeployment(
-    tx: Transaction,
-    _db: Database,
+export async function validateResourceDeployment(
+    db: Pick<Database, "select" | "execute">,
     resource: typeof resources.$inferSelect,
     clusterId: string,
-    recreate: boolean,
-    metadata: DeploymentMetadata,
     configFiles: Record<string, string> = {},
-): Promise<string> {
+) {
     const spec = resource.draftSpec;
 
     const manifests = resource.type === "manifests";
@@ -138,9 +135,9 @@ export async function insertResourceDeployment(
 
     // Fail fast on broken references; the worker resolves them again at deploy time.
     try {
-        if (manifests) await checkManifestReferences(tx, clusterId, resource.id, spec);
+        if (manifests) await checkManifestReferences(db, clusterId, resource.id, spec);
         else {
-            await checkVariableReferences(tx, clusterId, resource.id, spec, env);
+            await checkVariableReferences(db, clusterId, resource.id, spec, env);
             builds = composeBuilds(spec).length > 0;
         }
     } catch (error) {
@@ -154,24 +151,12 @@ export async function insertResourceDeployment(
                 "Services with `build` need the resource connected to a Git repository. Connect one in its settings, or set `image` instead.",
         });
 
-    if (builds && !(await resourceBuilder(tx, clusterId, resource.id)))
+    if (builds && !(await resourceBuilder(db, clusterId, resource.id)))
         throw new ORPCError("BAD_REQUEST", {
             message: "Add a builder on the cluster page to build this resource's images.",
         });
 
-    // The source may change before the worker gets to it. Saved even when `builds` is false: the
-    // worker decides after interpolation, where `pull_policy: ${POLICY}` may still turn on a build.
-    const git = resource.gitSource
-        ? {
-              connectionId: resource.gitConnectionId,
-              repositoryUrl: resource.gitSource.repositoryUrl,
-              branch: resource.gitSource.branch,
-              path: composePath(resource.gitSource),
-              revision: resource.gitSource.revision,
-          }
-        : undefined;
-
-    const [active] = await tx
+    const [active] = await db
         .select({ id: deployments.id })
         .from(deployments)
         .where(
@@ -186,6 +171,37 @@ export async function insertResourceDeployment(
         throw new ORPCError("CONFLICT", {
             message: "This resource already has an active deployment.",
         });
+
+    return { spec, prefix, env };
+}
+
+export async function insertResourceDeployment(
+    tx: Transaction,
+    _db: Database,
+    resource: typeof resources.$inferSelect,
+    clusterId: string,
+    recreate: boolean,
+    metadata: DeploymentMetadata,
+    configFiles: Record<string, string> = {},
+): Promise<string> {
+    const { spec, prefix, env } = await validateResourceDeployment(
+        tx,
+        resource,
+        clusterId,
+        configFiles,
+    );
+
+    // The source may change before the worker gets to it. Saved even when `builds` is false: the
+    // worker decides after interpolation, where `pull_policy: ${POLICY}` may still turn on a build.
+    const git = resource.gitSource
+        ? {
+              connectionId: resource.gitConnectionId,
+              repositoryUrl: resource.gitSource.repositoryUrl,
+              branch: resource.gitSource.branch,
+              path: composePath(resource.gitSource),
+              revision: resource.gitSource.revision,
+          }
+        : undefined;
 
     const deploymentId = randomUUID();
     await tx.insert(deployments).values({

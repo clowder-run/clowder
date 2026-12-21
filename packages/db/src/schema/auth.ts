@@ -118,6 +118,7 @@ export const member = pgTable(
     (table) => [
         index("member_organizationId_idx").on(table.organizationId),
         index("member_userId_idx").on(table.userId),
+        index("member_userId_organizationId_idx").on(table.userId, table.organizationId),
     ],
 );
 
