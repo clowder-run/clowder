@@ -30,7 +30,7 @@ claude mcp add --transport http clowder https://clowder.example.com/mcp \
 }
 ```
 
-The server uses the Streamable HTTP transport and keeps no sessions. A request without a valid key gets a `401`. The key has full access to its organization, so give each agent its own key and delete it when you're done.
+The server uses the Streamable HTTP transport and keeps no sessions. A request without a valid key gets a `401`. The agent only sees the tools its key has permission for, so give each agent its own key with [the access it needs](/docs/organization/api-keys#create-one) and delete it when you're done.
 
 ## Tools
 

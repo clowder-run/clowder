@@ -4,18 +4,31 @@ icon: Key
 description: Create API keys for scripts, CI, Alchemy and AI agents
 ---
 
-An API key lets scripts, CI, [Alchemy](/docs/iac/alchemy) and AI agents call Clowder's API for one organization.
+An API key lets scripts, CI, [Alchemy](/docs/iac/alchemy) and AI agents call Clowder's API for one organization, with the access you choose.
 
 ## Create one
 
-Organization owners create keys under **Settings → API keys → Create API key**. Give it a name, like `CI deploys`, and copy the key: it starts with `clowder_` and isn't shown again.
+Organization owners create keys under **Settings → API keys → Create API key**. Give it a name, like `CI deploys`, and choose:
 
-**Delete** in a key's menu revokes it; anything using it stops working.
+- **Expiration**: never, after 7 days to a year, or on a date you pick.
+- **Project access**: every project, or only the projects and environments you select. A key for selected projects can't create projects.
+- **Permissions**: start from a preset, then change single permissions if you need to.
+
+| Preset          | What the key can do                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------- |
+| **Full access** | Everything the API offers                                                                               |
+| **CI / Deploy** | Read projects and environments, and edit and deploy resources                                           |
+| **Read-only**   | Read everything, including resources' variables, but not bucket credentials                             |
+| **Sandboxes**   | Read projects and environments, and manage [sandboxes](/docs/deploy/sandboxes) and run commands in them |
+
+Copy the key when it's created: it starts with `clowder_` and isn't shown again.
+
+**Edit** in a key's menu changes all of this right away, without a new key. **Delete** revokes it; anything using it stops working.
 
 <Callout type="warn">
-    A key has full access to its organization's projects, clusters, connections and buckets, and
-    doesn't expire. Keep it in a secret store and use one key per consumer, so you can revoke one
-    without breaking the others.
+    A new key has full access to its organization and never expires unless you change that. Keep it
+    in a secret store, give it only the access it needs, and use one key per consumer, so you can
+    revoke one without breaking the others.
 </Callout>
 
 ## Use it
@@ -27,6 +40,8 @@ curl -H "x-api-key: $CLOWDER_API_KEY" https://clowder.example.com/api/v1/project
 # or
 curl -H "Authorization: Bearer $CLOWDER_API_KEY" https://clowder.example.com/api/v1/projects
 ```
+
+A request the key has no permission for gets a `403`.
 
 `/api/v1` is the stable, versioned API: see the [API reference](/docs/api), or fetch its OpenAPI document from `/api/v1/openapi.json` on your install. The [MCP server](/docs/mcp) at `/mcp` serves the same routes as tools. Both only accept API keys, never session cookies.
 
