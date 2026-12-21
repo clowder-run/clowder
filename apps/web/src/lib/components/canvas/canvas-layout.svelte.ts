@@ -14,7 +14,7 @@ export class CanvasLayout {
 
     #future = $state.raw<Positions[]>([]);
 
-    #pending: Positions | undefined;
+    #pending: { projectId: string; positions: Positions } | undefined;
 
     #timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -32,8 +32,11 @@ export class CanvasLayout {
         return this.#future.length > 0;
     }
 
-    /** Shows a saved layout, like on a project switch: no undo step and nothing to save. */
+    /** Shows a saved layout, like on a project switch: flushes any prior save and clears undo history. */
     load(next: Positions) {
+        this.flush();
+        this.#past = [];
+        this.#future = [];
         this.positions = next;
     }
 
@@ -69,14 +72,14 @@ export class CanvasLayout {
         this.place(next);
     }
 
-    /** Writes the pending snapshot now, as the canvas unmounts. */
+    /** Writes the pending snapshot now, as the canvas unmounts or switches projects. */
     flush() {
         clearTimeout(this.#timer);
+        this.#timer = undefined;
 
         if (!this.#pending) return;
 
-        const saved = this.#pending;
-        const savedFor = this.#projectId();
+        const { projectId: savedFor, positions: saved } = this.#pending;
 
         this.#pending = undefined;
 
@@ -95,8 +98,12 @@ export class CanvasLayout {
     }
 
     #persist(next: Positions) {
-        savePositions(this.#projectId(), next);
-        this.#pending = next;
+        const projectId = this.#projectId();
+
+        if (this.#pending && this.#pending.projectId !== projectId) this.flush();
+
+        savePositions(projectId, next);
+        this.#pending = { projectId, positions: next };
         clearTimeout(this.#timer);
         this.#timer = setTimeout(() => this.flush(), 500);
     }
