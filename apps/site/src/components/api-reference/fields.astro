@@ -17,8 +17,8 @@ const { schema, request = false } = Astro.props;
         <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[13px]">
           <code class="font-medium">{name}</code>
           <code class="text-fd-muted-foreground wrap-anywhere">{typeName(field)}</code>
-          {request && required.includes(name) && <span class="text-lit">required</span>}
-          {request && limits(field).map((limit) => <span class="text-fd-muted-foreground">{limit}</span>)}
+          {request && required.includes(name) && <span>required</span>}
+          {request && limits(field).map((limit) => <span class="text-fd-muted-foreground wrap-anywhere">{limit}</span>)}
         </div>
         {field.description && <p class="mt-1 text-sm text-pretty text-fd-muted-foreground">{field.description}</p>}
         {objects(field).length > 0 && (

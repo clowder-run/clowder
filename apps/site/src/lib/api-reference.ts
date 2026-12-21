@@ -20,6 +20,8 @@ export interface Schema {
     maxLength?: number;
     minimum?: number;
     maximum?: number;
+    minItems?: number;
+    maxItems?: number;
     default?: boolean | string | null;
 }
 
@@ -28,6 +30,7 @@ interface Content {
 }
 
 interface OperationSpec {
+    operationId: string;
     summary: string;
     description?: string;
     tags: string[];
@@ -62,12 +65,32 @@ export const operations: Operation[] = Object.entries(paths).flatMap(([path, ite
     }),
 );
 
+/** What the API requires of a body that its schema can't say. `fields` go in the example. */
+const extraRules = new Map([
+    [
+        "s3Connections.create",
+        {
+            fields: ["accessKey", "secretKey"],
+            note: "A new connection needs every credential its provider lists.",
+        },
+    ],
+    [
+        "sandboxes.create",
+        {
+            fields: ["authorizedKeys"],
+            note: "Send authorizedKeys, password or both.",
+        },
+    ],
+]);
+
+export const bodyNote = ({ operationId }: Operation) => extraRules.get(operationId)?.note;
+
 const methodColors = new Map([
-    ["GET", "text-green-600 dark:text-green-400"],
+    ["GET", "text-green-700 dark:text-green-400"],
     ["POST", "text-blue-600 dark:text-blue-400"],
-    ["PUT", "text-yellow-600 dark:text-yellow-400"],
-    ["PATCH", "text-orange-600 dark:text-orange-400"],
-    ["DELETE", "text-red-600 dark:text-red-400"],
+    ["PUT", "text-yellow-700 dark:text-yellow-400"],
+    ["PATCH", "text-orange-700 dark:text-orange-400"],
+    ["DELETE", "text-red-700 dark:text-red-400"],
 ]);
 
 export const methodColor = (method: string) =>
@@ -108,10 +131,13 @@ function range(min: number | undefined, max: number | undefined) {
 export function limits(schema: Schema): string[] {
     const length = range(schema.minLength, schema.maxLength);
     const size = range(schema.minimum, schema.maximum);
+    const items = range(schema.minItems, schema.maxItems);
 
     return [
         ...(length ? [`${length} characters`] : []),
         ...(size ? [size] : []),
+        ...(items ? [`${items} items`] : []),
+        ...(schema.pattern ? [`matches ${schema.pattern}`] : []),
         ...(schema.default === undefined ? [] : [`default ${JSON.stringify(schema.default)}`]),
         ...(schema.anyOf ?? []).flatMap(limits),
     ];
@@ -128,26 +154,26 @@ export function objects(schema: Schema): Schema[] {
 
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
-/** The smallest value the schema accepts, with `<name>` where the reader fills one in. */
-function sample(name: string, schema: Schema): Json {
+/** The smallest value the schema accepts, plus `also`'s fields, with `<name>` where the reader fills one in. */
+function sample(name: string, schema: Schema, also: string[]): Json {
     const [option] = schema.anyOf ?? schema.oneOf ?? [];
 
-    if (option) return sample(name, option);
+    if (option) return sample(name, option, also);
 
     if (schema.const !== undefined) return schema.const;
 
     if (schema.enum?.[0] !== undefined) return schema.enum[0];
 
-    if (schema.items) return [sample(name, schema.items)];
+    if (schema.items) return [sample(name, schema.items, also)];
 
     if (schema.properties) {
         const { properties, required = [] } = schema;
 
         return Object.fromEntries(
-            required.flatMap((key) => {
+            [...new Set([...required, ...also])].flatMap((key) => {
                 const property = properties[key];
 
-                return property ? [[key, sample(key, property)]] : [];
+                return property ? [[key, sample(key, property, also)]] : [];
             }),
         );
     }
@@ -160,7 +186,7 @@ function sample(name: string, schema: Schema): Json {
 }
 
 /** A request with only what the operation requires. */
-export function curl({ method, path, requestBody }: Operation) {
+export function curl({ operationId, method, path, requestBody }: Operation) {
     const url = path.replace(
         /\{(\w+)\}/g,
         (_, name: string) => `$${name.replace(/[A-Z]/g, "_$&").toUpperCase()}`,
@@ -174,15 +200,17 @@ export function curl({ method, path, requestBody }: Operation) {
     const schema = requestBody?.content["application/json"].schema;
 
     if (schema) {
+        const also = extraRules.get(operationId)?.fields ?? [];
+
         // A patch that requires nothing still has to change something.
         const required =
             schema.required ??
             (method === "PATCH" ? Object.keys(schema.properties ?? {}).slice(0, 1) : []);
 
-        if (required.length > 0)
+        if (required.length + also.length > 0)
             lines.push(
                 `-H "content-type: application/json"`,
-                `-d '${JSON.stringify(sample("body", { ...schema, required }), null, 2)}'`,
+                `-d '${JSON.stringify(sample("body", { ...schema, required }, also), null, 2)}'`,
             );
     }
 
