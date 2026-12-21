@@ -18,6 +18,7 @@ import { and, eq } from "drizzle-orm";
 import { runAudited } from "./audit";
 import type { Context } from "./context";
 import { apiKeyGrants } from "./grants";
+import { hideResourceValues } from "./secrets";
 import { editableResource } from "./routers/resources/access";
 import {
     accessFor,
@@ -91,7 +92,7 @@ export const organizationProcedure = organizationBase
     .use(({ context, next, procedure }, input) =>
         runAudited(context, context.organizationId, procedure, input, () => next()),
     )
-    .use(({ context, next, procedure }, input) => {
+    .use(async ({ context, next, procedure }, input) => {
         if (context.skipScopeCheck) return next();
 
         const meta = getScopeMeta(procedure);
@@ -103,7 +104,10 @@ export const organizationProcedure = organizationBase
 
         enforceTargetInput(context.access, procedure, input);
 
-        return next();
+        const result = await next();
+
+        // Most edits return the resource they changed, whole.
+        return { ...result, output: hideResourceValues(context.access, result.output) };
     });
 
 /** For Uncloud-only features, which need the sidecar Kubernetes clusters don't have. */

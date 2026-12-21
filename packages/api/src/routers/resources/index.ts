@@ -42,6 +42,7 @@ import {
     canReadEveryReference,
     scope,
 } from "../../scopes";
+import { assertNothingHidden, canReadSecrets, hideSpecValues } from "../../secrets";
 import { referenceEnv } from "@clowder/workflows/references";
 import { parseManifests, stopBlocker, type KubernetesObject } from "@clowder/kubernetes/manifests";
 import { runtimeContainers, setWorkloadsRunning } from "@clowder/kubernetes/runtime";
@@ -202,6 +203,7 @@ export const resourcesRouter = {
         .handler(async ({ context: { access, db }, input }) =>
             db.transaction(async (tx) => {
                 const locked = await lockedComposeResource(tx, input);
+                assertNothingHidden(access, locked, input.spec);
 
                 // A Git source would put them back on the next sync, so its file stays as written.
                 // Manifests keep their env too; drafts are only checked on deploy.
@@ -254,6 +256,8 @@ export const resourcesRouter = {
         )
         .use(resourceMiddleware)
         .handler(async ({ context: { access, db, organizationId, resource: current }, input }) => {
+            assertNothingHidden(access, current, input.env);
+
             if (!canReadEveryReference(access)) {
                 const [project] = await db
                     .select({ clusterId: projects.clusterId })
@@ -932,7 +936,7 @@ export const resourcesRouter = {
             }),
         )
         .use(resourceReadMiddleware)
-        .handler(({ context: { resource } }) => {
+        .handler(({ context: { access, resource } }) => {
             if (!resource.draftSpec) {
                 throw new ORPCError("NOT_FOUND", { message: "Resource has no compose draft." });
             }
@@ -940,7 +944,12 @@ export const resourcesRouter = {
             const prefix = resourceComposePrefix(resource);
 
             try {
-                const formatted = formatComposeFile(resource.draftSpec, prefix);
+                const formatted = formatComposeFile(
+                    canReadSecrets(access, resource)
+                        ? resource.draftSpec
+                        : hideSpecValues(resource.draftSpec),
+                    prefix,
+                );
 
                 return { ...formatted, prefix };
             } catch (error) {

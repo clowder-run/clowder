@@ -15,6 +15,7 @@ import {
     member,
     memberGrants,
     projects,
+    resourceDeploymentInputs,
     resources,
 } from "@clowder/db/schema/index";
 import { eq, inArray } from "drizzle-orm";
@@ -27,6 +28,7 @@ import * as webServices from "../../apps/web/src/services";
 import type { Context } from "../../packages/api/src/context";
 import { organizationProcedure } from "../../packages/api/src";
 import { requireGitOAuthMember } from "../../packages/api/src/git/oauth";
+import { publicRouter } from "../../packages/api/src/public-api";
 import { appRouter } from "../../packages/api/src/routers";
 import { summarizeVersion, templates } from "../../packages/api/src/templates";
 import { dropTestDatabase } from "../database";
@@ -46,6 +48,18 @@ function plainTemplate() {
                 return { appId, version };
 
     throw new Error("Every template asks for something.");
+}
+
+/** Every procedure of the app's router, by its path. */
+function procedures() {
+    const found: [string, AnyProcedure][] = [];
+
+    walkProcedureContractsSync(appRouter, (procedure, path) => {
+        // SAFETY: appRouter holds procedures, which are what its contracts are read from.
+        found.push([path.join("."), procedure as AnyProcedure]);
+    });
+
+    return found;
 }
 
 /** An empty database, migrated with the folders of `from`. */
@@ -165,16 +179,7 @@ describe("member grants", () => {
     it("refuses a member without grants on every procedure", async () => {
         // Not of an organization, or answering for a shell its own caller opened.
         const others = new Set(["healthCheck", "terminal.send"]);
-        const procedures: [string, AnyProcedure][] = [];
-
-        walkProcedureContractsSync(appRouter, (procedure, path) => {
-            const name = path.join(".");
-
-            if (others.has(name)) return;
-
-            // SAFETY: appRouter holds procedures, which are what its contracts are read from.
-            procedures.push([name, procedure as AnyProcedure]);
-        });
+        const checked = procedures().filter(([name]) => !others.has(name));
 
         const input = {
             projectId: shop,
@@ -185,7 +190,7 @@ describe("member grants", () => {
         };
 
         const outcomes = await Promise.all(
-            procedures.map(([name, procedure]) =>
+            checked.map(([name, procedure]) =>
                 call(procedure, input, { context }).then(
                     () => `${name}: allowed`,
                     (error: { code?: string }) => `${name}: ${error.code}`,
@@ -193,9 +198,127 @@ describe("member grants", () => {
             ),
         );
 
-        expect(procedures.length).toBeGreaterThan(150);
+        expect(checked.length).toBeGreaterThan(150);
         expect(outcomes.filter((outcome) => !outcome.endsWith(": FORBIDDEN"))).toEqual([]);
     }, 20_000);
+
+    it("shows no value to a member who may do everything but see them", async () => {
+        const hidden = randomUUID();
+        const deployment = randomUUID();
+        const env = "PASSWORD=hunter2\n";
+
+        const spec =
+            "services:\n  api:\n    image: nginx\n    environment:\n      INLINE: hunter2\n";
+
+        await db.insert(resources).values({
+            id: hidden,
+            projectId: shop,
+            environmentId: shop,
+            name: "hidden",
+            draftSpec: spec,
+            spec,
+            settings: { env },
+        });
+        await db.insert(deployments).values({
+            id: deployment,
+            jobId: randomUUID(),
+            clusterId,
+            resourceId: hidden,
+            name: "DeployResource",
+            status: "ready",
+            spec,
+        });
+        await db
+            .insert(resourceDeploymentInputs)
+            .values({ deploymentId: deployment, env, prefix: "", configFiles: {} });
+
+        const { resources: actions, buckets: _, ...rest } = memberScopeCatalog;
+        await grant({ ...rest, resources: actions.filter((action) => action !== "secrets") });
+
+        const input = {
+            projectId: shop,
+            environmentId: shop,
+            resourceId: hidden,
+            deploymentId: deployment,
+            clusterId,
+        };
+
+        const answers: [string, string][] = [];
+
+        const reads = /^(get|list|describe|test|webhook|compose$)/u;
+
+        for (const [name, procedure] of procedures()) {
+            if (!reads.test(name.split(".").at(-1)!)) continue;
+
+            // Failing is fine here: only what comes back matters.
+            const answer = await call(procedure, input, { context }).catch(() => null);
+
+            answers.push([name, JSON.stringify(answer) ?? ""]);
+        }
+
+        const stream = await call(
+            appRouter.cluster.streamDeployment,
+            { deploymentId: deployment },
+            { context },
+        );
+
+        answers.push(["cluster.streamDeployment", JSON.stringify(await stream.next())]);
+        await stream.return(undefined);
+
+        const publicly = await call(
+            publicRouter.resources.get,
+            { resourceId: hidden },
+            {
+                context: {
+                    db,
+                    session: null,
+                    apiKey: {
+                        id: "key",
+                        name: null,
+                        organizationId,
+                        permissions: { projects: ["read"], resources: ["read"] },
+                    },
+                },
+            },
+        );
+
+        answers.push(["public resources.get", JSON.stringify(publicly)]);
+
+        expect(answers.filter(([, answer]) => answer.includes("hunter2"))).toEqual([]);
+
+        // The ones that hold values did answer.
+        for (const name of [
+            "resources.getResource",
+            "resources.getPendingChanges",
+            "resources.getFormattedCompose",
+            "cluster.getDeployment",
+            "cluster.listAllDeployments",
+            "cluster.listDeployments",
+            "cluster.streamDeployment",
+            "public resources.get",
+        ])
+            expect(new Map(answers).get(name), name).toContain("(hidden)");
+
+        await expect(
+            call(
+                appRouter.resources.updateVariables,
+                { projectId: shop, resourceId: hidden, env: "PASSWORD=(hidden)\n" },
+                { context },
+            ),
+        ).rejects.toMatchObject(forbidden);
+
+        // Edits return the resource too.
+        const edited = await call(
+            appRouter.resources.updateDetails,
+            { projectId: shop, resourceId: hidden, name: "renamed" },
+            { context },
+        );
+
+        expect(edited).toMatchObject({ name: "renamed", settings: { env: "PASSWORD=(hidden)\n" } });
+        expect(JSON.stringify(edited)).not.toContain("hunter2");
+
+        await db.delete(resources).where(eq(resources.id, hidden));
+    }, 30_000);
 
     it("refuses a procedure nobody tagged, even to an owner", async () => {
         const untagged = organizationProcedure.handler(() => "ran");
@@ -695,15 +818,44 @@ describe("member grants migration", () => {
         const db = await testDatabase(admin, name, before);
 
         try {
-            await insertUserWithOrganization(db, "owner", "Owner", "owner@x.test");
+            const organization = await insertUserWithOrganization(
+                db,
+                "owner",
+                "Owner",
+                "owner@x.test",
+            );
+
+            await db.$client.query(
+                `INSERT INTO apikey (id, reference_id, key, permissions, created_at, updated_at) VALUES
+                 ('reads', $1, 'a', '{"resources":["read","deploy"]}', now(), now()),
+                 ('writes', $1, 'b', '{"resources":["write"]}', now(), now()),
+                 ('broken', $1, 'c', 'not json', now(), now()),
+                 ('everything', $1, 'd', NULL, now(), now())`,
+                [organization],
+            );
             await migrate(db, { migrationsFolder: migrations });
 
             expect(await db.select().from(memberGrants)).toEqual([
                 expect.objectContaining({
                     projectId: null,
                     environmentId: null,
-                    permissions: memberScopeCatalog,
+                    permissions: {
+                        ...memberScopeCatalog,
+                        resources: expect.arrayContaining([...memberScopeCatalog.resources]),
+                    },
                 }),
+            ]);
+
+            const { rows } = await db.$client.query(
+                "SELECT id, permissions FROM apikey ORDER BY id",
+            );
+
+            // Whatever could read a resource keeps seeing its values.
+            expect(rows).toEqual([
+                { id: "broken", permissions: "not json" },
+                { id: "everything", permissions: null },
+                { id: "reads", permissions: '{"resources": ["read", "secrets", "deploy"]}' },
+                { id: "writes", permissions: '{"resources":["write"]}' },
             ]);
         } finally {
             await db.$client.end();

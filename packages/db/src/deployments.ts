@@ -315,6 +315,7 @@ export async function getDeploymentWithLogs(db: Database, id: string) {
             resourceName: resources.name,
             projectId: projects.id,
             projectName: projects.name,
+            environmentId: resources.environmentId,
         })
         .from(deployments)
         .leftJoin(resources, eq(deployments.resourceId, resources.id))

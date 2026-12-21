@@ -45,8 +45,9 @@ export class DeploymentStream {
     origin = $state<{
         projectId: string | null;
         projectName: string | null;
+        environmentId: string | null;
         resourceName: string | null;
-    }>({ projectId: null, projectName: null, resourceName: null });
+    }>({ projectId: null, projectName: null, environmentId: null, resourceName: null });
 
     rows = $state.raw<DeploymentRow[]>([]);
 
@@ -117,7 +118,12 @@ export class DeploymentStream {
         if (!id) return;
 
         this.deployment = null;
-        this.origin = { projectId: null, projectName: null, resourceName: null };
+        this.origin = {
+            projectId: null,
+            projectName: null,
+            environmentId: null,
+            resourceName: null,
+        };
         this.rows = [];
         this.cancelAllowed = true;
         this.streamError = "";
@@ -214,12 +220,13 @@ export class DeploymentStream {
                     logs: snapshotLogs,
                     projectId,
                     projectName,
+                    environmentId,
                     resourceName,
                     ...snapshotDeployment
                 } = snapshot;
 
                 this.deployment = snapshotDeployment;
-                this.origin = { projectId, projectName, resourceName };
+                this.origin = { projectId, projectName, environmentId, resourceName };
                 this.rows = snapshotLogs.map(toRow);
                 rawLogs.push(...snapshotLogs);
                 afterId = snapshotLogs.at(-1)?.id ?? 0;

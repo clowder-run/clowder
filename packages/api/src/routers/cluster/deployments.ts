@@ -38,6 +38,7 @@ import {
     scope,
     type Access,
 } from "../../scopes";
+import { canReadSecrets, hideSpecValues } from "../../secrets";
 import { cancellableStream } from "../../stream";
 
 const STREAM_AUTH_RECHECK_MS = 60_000;
@@ -153,6 +154,34 @@ function deployedImages(spec: string | null, envText: string | null) {
     return images;
 }
 
+/** A deployment without the values in what it ran, for someone they're hidden from. */
+function hideDeploymentValues<Row extends { spec: string | null; buildSpec?: string | null }>(
+    access: Access,
+    row: Row,
+    place?: { projectId: string | null; environmentId: string | null },
+): Row {
+    const readable =
+        place?.projectId && place.environmentId
+            ? canReadSecrets(access, {
+                  projectId: place.projectId,
+                  environmentId: place.environmentId,
+              })
+            : // A cluster's own deployments, like its monitoring stack's, belong to no project.
+              hasScope(access.grants, {
+                  domain: "resources",
+                  action: "secrets",
+                  orgWideOnly: true,
+              });
+
+    if (readable) return row;
+
+    return {
+        ...row,
+        spec: row.spec && hideSpecValues(row.spec),
+        ...(row.buildSpec && { buildSpec: hideSpecValues(row.buildSpec) }),
+    };
+}
+
 export const deploymentsRouter = {
     streamDeployment: organizationProcedure
         .meta(scope("resources", "read"))
@@ -168,8 +197,11 @@ export const deploymentsRouter = {
                     .select({
                         clusterId: deployments.clusterId,
                         resourceId: deployments.resourceId,
+                        projectId: resources.projectId,
+                        environmentId: resources.environmentId,
                     })
                     .from(deployments)
+                    .leftJoin(resources, eq(resources.id, deployments.resourceId))
                     .where(eq(deployments.id, input.deploymentId));
 
                 if (!deployment)
@@ -177,6 +209,7 @@ export const deploymentsRouter = {
 
                 await requireOrgCluster(db, organizationId, deployment.clusterId);
                 await assertDeploymentAccess(db, access, deployment.resourceId);
+                let current = access;
 
                 const authAbort = new AbortController();
                 let lastAuthCheck = Date.now();
@@ -187,12 +220,11 @@ export const deploymentsRouter = {
                     const allowed = await isStreamAuthorized(
                         { apiKey, db, session },
                         organizationId,
-                        (grants) =>
-                            canAccessDeployment(
-                                db,
-                                accessFor(grants, { domain: "resources", action: "read" }),
-                                deployment.resourceId,
-                            ),
+                        (grants) => {
+                            current = accessFor(grants, { domain: "resources", action: "read" });
+
+                            return canAccessDeployment(db, current, deployment.resourceId);
+                        },
                     );
 
                     if (!allowed) authAbort.abort();
@@ -215,7 +247,10 @@ export const deploymentsRouter = {
                             if (authAbort.signal.aborted) return;
                         }
 
-                        yield event;
+                        yield {
+                            ...event,
+                            deployment: hideDeploymentValues(current, event.deployment, deployment),
+                        };
                     }
                 } finally {
                     clearInterval(timer);
@@ -305,10 +340,11 @@ export const deploymentsRouter = {
                 limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(50))),
             }),
         )
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const cluster = await requireOrgCluster(db, organizationId, input.clusterId);
+            const rows = await listDeployments(db, cluster.id, input.limit ?? 20);
 
-            return listDeployments(db, cluster.id, input.limit ?? 20);
+            return rows.map((row) => hideDeploymentValues(access, row));
         }),
 
     getDeployment: organizationProcedure
@@ -326,7 +362,7 @@ export const deploymentsRouter = {
                 await requireOrgCluster(db, organizationId, cached.clusterId);
                 await assertDeploymentAccess(db, access, cached.resourceId);
 
-                return cached;
+                return hideDeploymentValues(access, cached, cached);
             }
 
             const deployment = await getDeploymentWithLogs(db, input.deploymentId);
@@ -337,7 +373,7 @@ export const deploymentsRouter = {
 
             if (isTerminalStatus(deployment.status)) await cache.setItem(key, deployment);
 
-            return deployment;
+            return hideDeploymentValues(access, deployment, deployment);
         }),
 
     cancelDeployment: organizationProcedure
@@ -514,6 +550,7 @@ export const deploymentsRouter = {
                     resourceIcon: resources.icon,
                     projectId: projects.id,
                     projectName: projects.name,
+                    environmentId: resources.environmentId,
                     env: resourceDeploymentInputs.env,
                 })
                 .from(deployments)
@@ -539,7 +576,7 @@ export const deploymentsRouter = {
             // The Variables never leave the server; only the images they resolve do.
             return {
                 items: items.map(({ env, ...item }) => ({
-                    ...item,
+                    ...hideDeploymentValues(access, item, item),
                     images: item.metadata?.images ?? deployedImages(item.spec, env),
                 })),
                 total: row?.count ?? 0,

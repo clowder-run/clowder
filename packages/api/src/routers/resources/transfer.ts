@@ -19,6 +19,7 @@ import * as v from "valibot";
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import { assertEnvironmentAccess, scope } from "../../scopes";
+import { assertValuesStayHidden } from "../../secrets";
 import { resourceEnv } from "@clowder/uncloud/compose";
 import { unpinVolumeNames } from "@clowder/uncloud/compose-move";
 import { renameObjects, retargetNamespace } from "@clowder/kubernetes/copy";
@@ -387,6 +388,14 @@ export const resourceTransferRouter = {
                 const resource = await lockedResource(tx, input.projectId, input.resourceId);
                 assertEnvironmentAccess(access, from.id, resource.environmentId);
                 assertEnvironmentAccess(access, to.id, to.id);
+                assertValuesStayHidden(
+                    access,
+                    { projectId: from.id, environmentId: resource.environmentId },
+                    {
+                        projectId: to.id,
+                        environmentId: to.id,
+                    },
+                );
 
                 if (from.kind === "kubernetes" || from.clusterId !== to.clusterId)
                     await assertNotDeployed(tx, [resource], from.kind);
@@ -445,6 +454,14 @@ export const resourceTransferRouter = {
                     to.id,
                     from.id === to.id ? resource.environmentId : to.id,
                 );
+                assertValuesStayHidden(
+                    access,
+                    { projectId: from.id, environmentId: resource.environmentId },
+                    {
+                        projectId: to.id,
+                        environmentId: from.id === to.id ? resource.environmentId : to.id,
+                    },
+                );
 
                 const issue =
                     from.clusterId === to.clusterId
@@ -498,6 +515,14 @@ export const resourceTransferRouter = {
                 const { group, members } = await lockedGroup(tx, input.projectId, input.groupId);
                 assertEnvironmentAccess(access, from.id, group.environmentId);
                 assertEnvironmentAccess(access, to.id, to.id);
+                assertValuesStayHidden(
+                    access,
+                    { projectId: from.id, environmentId: group.environmentId },
+                    {
+                        projectId: to.id,
+                        environmentId: to.id,
+                    },
+                );
                 const ids = members.map((member) => member.id);
 
                 if (from.kind === "kubernetes" || from.clusterId !== to.clusterId)
@@ -561,6 +586,14 @@ export const resourceTransferRouter = {
                     access,
                     to.id,
                     from.id === to.id ? group.environmentId : to.id,
+                );
+                assertValuesStayHidden(
+                    access,
+                    { projectId: from.id, environmentId: group.environmentId },
+                    {
+                        projectId: to.id,
+                        environmentId: from.id === to.id ? group.environmentId : to.id,
+                    },
                 );
                 const ids = members.map((member) => member.id);
 

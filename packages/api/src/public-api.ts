@@ -42,6 +42,7 @@ import {
     scope,
     type Access,
 } from "./scopes";
+import { assertNothingHidden, canReadSecrets, HIDDEN_VALUE, hideSpecValues } from "./secrets";
 import { bucketsRouter } from "./routers/buckets";
 import { environmentName, environmentsRouter } from "./routers/environments";
 import { projectsRouter } from "./routers/projects";
@@ -514,6 +515,20 @@ async function builtinVariables(
     return Object.fromEntries(system.map(({ key, value }) => [key, value]));
 }
 
+/** A resource's specs and Variables, whose values take their own permission. */
+function visibleValues(row: Resource, access: Access) {
+    const variables = variablesOf(row);
+
+    if (canReadSecrets(access, row))
+        return { spec: row.draftSpec, deployedSpec: row.spec, variables };
+
+    return {
+        spec: row.draftSpec && hideSpecValues(row.draftSpec),
+        deployedSpec: row.spec && hideSpecValues(row.spec),
+        variables: Object.fromEntries(Object.keys(variables).map((key) => [key, HIDDEN_VALUE])),
+    };
+}
+
 async function publicResources(db: Database, rows: Resource[], access: Access) {
     const latest = rows.length
         ? await db
@@ -597,9 +612,7 @@ async function publicResources(db: Database, rows: Resource[], access: Access) {
         description: row.description,
         // SAFETY: callers only select rows whose type is one of resourceTypes.
         type: row.type as (typeof resourceTypes)[number],
-        spec: row.draftSpec,
-        deployedSpec: row.spec,
-        variables: variablesOf(row),
+        ...visibleValues(row, access),
         builtins: builtins.get(row.id)!,
         git: snapshot(row).expectedSource,
         latestDeployment: deployment.get(row.id) ?? null,
@@ -1308,6 +1321,12 @@ export const publicRouter = {
                 // Checked before any part saves. Like updateComposeSpec, a Compose spec without Git
                 // moves its `environment` into the Variables that `variables` then replaces.
                 if (newSpec !== undefined) validateSpec(newSpec, manifests);
+
+                assertNothingHidden(
+                    context.access,
+                    resource,
+                    [newSpec, ...Object.values(input.variables ?? {})].join("\n"),
+                );
 
                 const baseEnv =
                     newSpec !== undefined && !manifests

@@ -285,8 +285,9 @@ export const resourceMountsRouter = {
         ),
 
     // A Git config file: its staged edit if there is one, and what the branch has.
+    // The files services read their configuration from often hold passwords.
     readConfigFile: organizationProcedure
-        .meta(scope("resources", "read"))
+        .meta(scope("resources", "secrets"))
         .input(v.object(configFileInput))
         .use(resourceMiddleware)
         .handler(async ({ context: { db, organizationId, resource }, input }) => {

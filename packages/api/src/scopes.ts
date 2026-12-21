@@ -259,11 +259,13 @@ type ReferenceTargetAccess = Pick<ReferenceTarget, "id" | "projectId" | "environ
 
 const readResources: ScopeMeta = { domain: "resources", action: "read" };
 
+const readSecrets: ScopeMeta = { domain: "resources", action: "secrets" };
+
 const readCredentials: ScopeMeta = { domain: "buckets", action: "credentials" };
 
 /** Whether the caller can read everything a reference may point at, so none needs checking. */
 export function canReadEveryReference({ grants }: Access): boolean {
-    return [readResources, readCredentials].every((meta) =>
+    return [readSecrets, readCredentials].every((meta) =>
         hasScope(grants, { ...meta, orgWideOnly: true }),
     );
 }
@@ -276,7 +278,7 @@ export function canReadReferenceTarget(
 ): boolean {
     if (ownResourceId && target.id === ownResourceId) return true;
 
-    return hasScopeIn(access, target.type === "bucket" ? readCredentials : readResources, target);
+    return hasScopeIn(access, target.type === "bucket" ? readCredentials : readSecrets, target);
 }
 
 /** Whether the caller may list autocomplete keys for a reference target (keys only, no values). */

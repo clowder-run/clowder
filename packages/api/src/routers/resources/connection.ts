@@ -305,7 +305,7 @@ export const resourceConnectionRouter = {
 
     /** The database's URLs, from inside the cluster and, once opened, from outside it. */
     getConnection: organizationProcedure
-        .meta(scope("resources", "read"))
+        .meta(scope("resources", "secrets"))
         .input(
             v.object({
                 clusterId: v.pipe(v.string(), v.uuid()),

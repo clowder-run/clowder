@@ -32,6 +32,7 @@ import {
     hasScopeIn,
     scope,
 } from "../scopes";
+import { assertValuesStayHidden } from "../secrets";
 import { composeResourceTypes } from "../databases";
 import { assertNamespaceFree, namespaceInput, removeAllResources } from "../environments";
 import { registerGitWebhook } from "./connections";
@@ -598,6 +599,11 @@ export const environmentsRouter = {
                     throw new ORPCError("FORBIDDEN", {
                         message: "You don't have access to the parent environment's resources.",
                     });
+
+                assertValuesStayHidden(access, parent, {
+                    projectId: environment.projectId,
+                    environmentId: environment.id,
+                });
 
                 await pullFromParent(tx, environment, environment.parentId);
 

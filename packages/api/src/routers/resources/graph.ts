@@ -18,6 +18,7 @@ import * as v from "valibot";
 import { clusterUc, organizationProcedure, resourceReadMiddleware } from "../..";
 import { assertEnvironmentAccess, canListReferenceTarget, scope } from "../../scopes";
 import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
+import { canReadSecrets, HIDDEN_VALUE, hideEnvValues, hideSpecValues } from "../../secrets";
 import { templates } from "../../templates";
 import { assertProjectVisible } from "./access";
 import { getBoundGitRepository } from "../connections";
@@ -278,7 +279,6 @@ export const resourceGraphRouter = {
         }),
 
     // Railway's "Details" on staged changes: what is live next to what the next deploy ships.
-    // Variables are included because getResource already shows them to the same readers.
     getPendingChanges: organizationProcedure
         .meta(scope("resources", "read"))
         .input(
@@ -288,7 +288,7 @@ export const resourceGraphRouter = {
             }),
         )
         .use(resourceReadMiddleware)
-        .handler(async ({ context: { db, organizationId, resource } }) => {
+        .handler(async ({ context: { access, db, organizationId, resource } }) => {
             const edited = resource.draftConfigFiles ?? {};
             const { gitSource, gitConnectionId } = resource;
 
@@ -346,19 +346,26 @@ export const resourceGraphRouter = {
                 // An unreadable `.env` shows as empty; the Variables page reports it.
             }
 
+            const readable = canReadSecrets(access, resource);
+            const spec = (text: string) => (readable ? text : hideSpecValues(text));
+            const variables = (text: string) => (readable ? text : hideEnvValues(text));
+            const file = (text: string) => (readable || !text ? text : HIDDEN_VALUE);
+
             return {
                 firstDeploy: !resource.spec?.trim(),
                 compose: {
-                    live: resource.spec ?? "",
-                    next: resource.draftSpec ?? resource.spec ?? "",
+                    live: spec(resource.spec ?? ""),
+                    next: spec(resource.draftSpec ?? resource.spec ?? ""),
                 },
-                env: { live: live?.env ?? "", next: env },
-                configFiles: [...configFiles].flatMap((file) => {
-                    const branch = committed[file] ?? "";
-                    const liveText = live?.configFiles?.[file] ?? branch;
-                    const next = edited[file] ?? branch;
+                env: { live: variables(live?.env ?? ""), next: variables(env) },
+                configFiles: [...configFiles].flatMap((name) => {
+                    const branch = committed[name] ?? "";
+                    const liveText = live?.configFiles?.[name] ?? branch;
+                    const next = edited[name] ?? branch;
 
-                    return liveText === next ? [] : [{ file, live: liveText, next }];
+                    return liveText === next
+                        ? []
+                        : [{ file: name, live: file(liveText), next: file(next) }];
                 }),
                 prefix: {
                     live: live?.prefix ?? null,

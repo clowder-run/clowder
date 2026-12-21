@@ -8,6 +8,7 @@ import * as v from "valibot";
 import { audit } from "../../audit";
 import { clusterUc, organizationProcedure, requireAuth, resourceMiddleware } from "../..";
 import { assertWrittenReferencesAllowed, canReadEveryReference, scope } from "../../scopes";
+import { assertNothingHidden, hideSpecValues } from "../../secrets";
 import { referenceEnv } from "@clowder/workflows/references";
 import { unwrap } from "@clowder/uncloud";
 import { appCompose } from "@clowder/uncloud/build-spec";
@@ -322,7 +323,11 @@ function assertComposeSnapshot(
 ) {
     const { expectedSpec, expectedSource } = input;
 
-    if (resource.draftSpec !== expectedSpec) {
+    // Someone its values are hidden from sends back the draft they were shown.
+    if (
+        resource.draftSpec !== expectedSpec &&
+        (!resource.draftSpec || hideSpecValues(resource.draftSpec) !== expectedSpec)
+    ) {
         throw new ORPCError("CONFLICT", {
             message: "The saved draft changed. Reload the resource before replacing or pushing it.",
         });
@@ -597,6 +602,7 @@ export const resourceGitRouter = {
             const source = input.expectedSource;
             assertPushable(resource.type, source.path, resource.gitSource?.app);
             assertConnected(source.connectionId);
+            assertNothingHidden(access, resource, input.spec);
             validateSpec(input.spec, resource.type === "manifests");
 
             if (source.revision !== input.expectedRevision)
