@@ -75,6 +75,7 @@ describe("deployment retention (PostgreSQL)", () => {
         status: DeploymentStatus,
         age: number,
         extra: Partial<typeof deployments.$inferInsert> = {},
+        text = "line",
     ) {
         const id = randomUUID();
         const at = new Date(Date.now() - age * 86_400_000);
@@ -90,7 +91,7 @@ describe("deployment retention (PostgreSQL)", () => {
             finishedAt: status === "queued" || status === "running" ? null : at,
             ...extra,
         });
-        await db.insert(deploymentLogs).values({ deploymentId: id, text: "line" });
+        await db.insert(deploymentLogs).values({ deploymentId: id, text });
         await db.insert(resourceDeploymentInputs).values({ deploymentId: id, prefix: "x" });
 
         return id;
@@ -127,6 +128,8 @@ describe("deployment retention (PostgreSQL)", () => {
             await seed(app, "failed", 310, { progress: 5 }),
             await seed(app, "cancelled", 120),
             await seed(app, "cancelled", 310, { progress: 5 }),
+            // Reached the cluster before progress was recorded; the log viewer reads its services.
+            await seed(app, "failed", 320, {}, "Deploying Compose to the cluster."),
             // Within the retention, though newer ones replaced it.
             await seed(recent, "ready", 89),
             await seed(recent, "ready", 10),
