@@ -211,7 +211,7 @@ export const resourcesRouter = {
                 resourceId: v.pipe(v.string(), v.uuid()),
                 env: v.pipe(v.string(), v.maxLength(MAX_ENV_LENGTH)),
                 // The Variables the edit started from; a save over someone else's change is refused.
-                expectedEnv: v.optional(v.pipe(v.string(), v.maxLength(MAX_ENV_LENGTH))),
+                expectedEnv: v.optional(v.string()),
             }),
         )
         .handler(async ({ context: { db, organizationId }, input }) => {

@@ -125,6 +125,8 @@ async function checkSidecar(
 
 const LIST_DIAGNOSTICS_TIMEOUT_MS = 4_000;
 
+const LIST_DIAGNOSTICS_BUDGET_MS = 5_000;
+
 const LIST_DIAGNOSTICS_TTL_MS = 15_000;
 
 const LIST_DIAGNOSTICS_CONCURRENCY = 6;
@@ -159,21 +161,28 @@ async function fetchClusterDiagnostics(cluster: SidecarColumns, timeoutMs = 10_0
     }
 }
 
-async function getCachedListDiagnostics(clusterId: string, cluster: SidecarColumns) {
+async function getCachedListDiagnostics(
+    clusterId: string,
+    cluster: SidecarColumns,
+    timeoutMs: number,
+) {
     const now = Date.now();
     const cached = listDiagnosticsCache.get(clusterId);
 
     if (cached && cached.expiresAt > now) return cached.value;
 
-    const { diagnostics } = await fetchClusterDiagnostics(cluster, LIST_DIAGNOSTICS_TIMEOUT_MS);
+    const { diagnostics } = await fetchClusterDiagnostics(cluster, timeoutMs);
 
-    if (listDiagnosticsCache.size >= LIST_DIAGNOSTICS_CACHE_MAX)
-        listDiagnosticsCache.delete(listDiagnosticsCache.keys().next().value!);
+    // Don't poison the cache with a null caused by a shortened remaining budget.
+    if (diagnostics !== null || timeoutMs >= LIST_DIAGNOSTICS_TIMEOUT_MS) {
+        if (listDiagnosticsCache.size >= LIST_DIAGNOSTICS_CACHE_MAX)
+            listDiagnosticsCache.delete(listDiagnosticsCache.keys().next().value!);
 
-    listDiagnosticsCache.set(clusterId, {
-        value: diagnostics,
-        expiresAt: Date.now() + LIST_DIAGNOSTICS_TTL_MS,
-    });
+        listDiagnosticsCache.set(clusterId, {
+            value: diagnostics,
+            expiresAt: Date.now() + LIST_DIAGNOSTICS_TTL_MS,
+        });
+    }
 
     return diagnostics;
 }
@@ -350,18 +359,40 @@ export const clusterRouter = {
             const diagnosticsById = new Map<string, ClusterDiagnostics | null>();
 
             if (includeDiagnostics) {
-                const toCheck = items.filter((item) => !item.provisioning);
+                const now = Date.now();
+                const toCheck: typeof items = [];
+
+                for (const item of items) {
+                    if (item.provisioning) continue;
+
+                    const cached = listDiagnosticsCache.get(item.id);
+
+                    if (cached && cached.expiresAt > now)
+                        diagnosticsById.set(item.id, cached.value);
+                    else toCheck.push(item);
+                }
+
+                const deadline = Date.now() + LIST_DIAGNOSTICS_BUDGET_MS;
                 let nextIndex = 0;
 
                 const worker = async () => {
                     while (nextIndex < toCheck.length) {
-                        const item = toCheck[nextIndex++]!;
+                        const remaining = deadline - Date.now();
 
-                        const diagnostics = await getCachedListDiagnostics(item.id, {
-                            sidecarUrl: item.sidecarUrl,
-                            sidecarToken: item.sidecarToken,
-                            sidecarCertificate: item.sidecarCertificate,
-                        });
+                        if (remaining <= 0) break;
+
+                        const item = toCheck[nextIndex++]!;
+                        const timeoutMs = Math.min(LIST_DIAGNOSTICS_TIMEOUT_MS, remaining);
+
+                        const diagnostics = await getCachedListDiagnostics(
+                            item.id,
+                            {
+                                sidecarUrl: item.sidecarUrl,
+                                sidecarToken: item.sidecarToken,
+                                sidecarCertificate: item.sidecarCertificate,
+                            },
+                            timeoutMs,
+                        );
 
                         diagnosticsById.set(item.id, diagnostics);
                     }

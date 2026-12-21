@@ -7,6 +7,7 @@ import {
     kubernetesClusters,
     projectFavorites,
     projects,
+    resourceGroups,
     resources,
     s3Buckets,
     type CanvasLayout,
@@ -502,33 +503,69 @@ export const projectsRouter = {
                         }),
                     ),
                     v.check(
-                        (entries) => Object.keys(entries).length <= 500,
-                        "Canvas layout cannot have more than 500 entries.",
+                        (entries) => Object.keys(entries).length <= 5_000,
+                        "Canvas layout payload is too large.",
                     ),
                 ),
             }),
         )
         .handler(async ({ context: { db, organizationId }, input }) => {
-            const [project] = await db
-                .update(projects)
-                .set({
-                    canvasLayout: input.layout,
-                    // Dragging a card is not project activity.
-                    updatedAt: sql`${projects.updatedAt}`,
-                })
+            const [owned] = await db
+                .select({ id: projects.id })
+                .from(projects)
+                .innerJoin(clusters, eq(projects.clusterId, clusters.id))
                 .where(
                     and(
                         eq(projects.id, input.projectId),
                         sql`${projects.isInternal} is not true`,
-                        inArray(
-                            projects.clusterId,
-                            db
-                                .select({ id: clusters.id })
-                                .from(clusters)
-                                .where(eq(clusters.organizationId, organizationId)),
-                        ),
+                        eq(clusters.organizationId, organizationId),
                     ),
                 )
+                .limit(1);
+
+            if (!owned) {
+                throw new ORPCError("NOT_FOUND", { message: "Project not found." });
+            }
+
+            // Prune stale positions left behind by deleted cards before enforcing the cap.
+            const [projectResources, projectGroups] = await Promise.all([
+                db
+                    .select({ id: resources.id })
+                    .from(resources)
+                    .where(eq(resources.projectId, input.projectId)),
+                db
+                    .select({ id: resourceGroups.id })
+                    .from(resourceGroups)
+                    .where(eq(resourceGroups.projectId, input.projectId)),
+            ]);
+
+            const liveIds = new Set([
+                ...projectResources.map((row) => row.id),
+                ...projectGroups.map((row) => row.id),
+            ]);
+
+            const prunedLayout = Object.fromEntries(
+                Object.entries(input.layout).filter(([key]) => {
+                    const [first, second] = key.split(/[:/#]/u);
+                    const targetId = first === "group" ? second : first;
+
+                    return targetId !== undefined && liveIds.has(targetId);
+                }),
+            );
+
+            if (Object.keys(prunedLayout).length > 500)
+                throw new ORPCError("BAD_REQUEST", {
+                    message: "Canvas layout cannot have more than 500 entries.",
+                });
+
+            const [project] = await db
+                .update(projects)
+                .set({
+                    canvasLayout: prunedLayout,
+                    // Dragging a card is not project activity.
+                    updatedAt: sql`${projects.updatedAt}`,
+                })
+                .where(eq(projects.id, input.projectId))
                 .returning({ id: projects.id });
 
             if (!project) {

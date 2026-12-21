@@ -45,15 +45,36 @@ const MAX_USER_TERMINAL_SESSIONS = 10;
 // sessions across processes before running several web replicas.
 const sessions = new Map<
     string,
-    Shell & { userId: string; organizationId: string; touch: () => void }
+    Shell & {
+        userId: string;
+        organizationId: string;
+        touch: () => void;
+        writeQueue: Promise<void>;
+    }
 >();
 
-function userSessionCount(userId: string) {
-    let count = 0;
+// Tracks both in-flight opens and active sessions synchronously so concurrent opens
+// cannot bypass the per-user session cap.
+const activeUserSessions = new Map<string, number>();
 
-    for (const entry of sessions.values()) if (entry.userId === userId) count++;
+function reserveUserSession(userId: string): (() => void) | null {
+    const count = activeUserSessions.get(userId) ?? 0;
 
-    return count;
+    if (count >= MAX_USER_TERMINAL_SESSIONS) return null;
+
+    activeUserSessions.set(userId, count + 1);
+
+    let released = false;
+
+    return () => {
+        if (released) return;
+
+        released = true;
+        const current = activeUserSessions.get(userId) ?? 0;
+
+        if (current <= 1) activeUserSessions.delete(userId);
+        else activeUserSessions.set(userId, current - 1);
+    };
 }
 
 const id = v.pipe(v.string(), v.uuid());
@@ -268,6 +289,7 @@ async function* shellEvents(
     organizationId: string,
     signal: AbortSignal,
     onAbort: () => void,
+    releaseSlot: () => void,
 ): AsyncGenerator<TerminalEvent> {
     const sessionId = randomUUID();
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -281,7 +303,13 @@ async function* shellEvents(
         idleTimer.unref();
     };
 
-    sessions.set(sessionId, { ...shell, userId, organizationId, touch });
+    sessions.set(sessionId, {
+        ...shell,
+        userId,
+        organizationId,
+        touch,
+        writeQueue: Promise.resolve(),
+    });
     touch();
 
     try {
@@ -302,6 +330,7 @@ async function* shellEvents(
         signal.removeEventListener("abort", onAbort);
         sessions.delete(sessionId);
         shell.close();
+        releaseSlot();
     }
 }
 
@@ -322,26 +351,45 @@ export const terminalRouter = {
         )
         .use(resourceMiddleware)
         .handler(async ({ context: { db, organizationId, resource, session }, input, signal }) => {
-            if (userSessionCount(session.user.id) >= MAX_USER_TERMINAL_SESSIONS)
+            const releaseSlot = reserveUserSession(session.user.id);
+
+            if (!releaseSlot)
                 throw new ORPCError("TOO_MANY_REQUESTS", {
                     message: "Too many open terminal sessions. Close one before opening another.",
                 });
 
-            // Opened before streaming, so a failure fails the call, which is what gets audited.
-            const shell =
-                resource.type === "sandbox"
-                    ? await sandboxShell(db, resource.id, input.cols, input.rows)
-                    : await containerShell(db, resource, input.service, input.cols, input.rows);
+            let shell: Shell;
+
+            try {
+                // Opened before streaming, so a failure fails the call, which is what gets audited.
+                shell =
+                    resource.type === "sandbox"
+                        ? await sandboxShell(db, resource.id, input.cols, input.rows)
+                        : await containerShell(db, resource, input.service, input.cols, input.rows);
+            } catch (error) {
+                releaseSlot();
+                throw error;
+            }
 
             return cancellableStream((streamSignal) => {
-                const onAbort = () => shell.close();
+                const onAbort = () => {
+                    shell.close();
+                    releaseSlot();
+                };
 
                 // Closing the shell ends the loop below when the client goes away, and frees it
                 // when that happens before anything was read.
                 if (streamSignal.aborted) onAbort();
                 else streamSignal.addEventListener("abort", onAbort, { once: true });
 
-                return shellEvents(shell, session.user.id, organizationId, streamSignal, onAbort);
+                return shellEvents(
+                    shell,
+                    session.user.id,
+                    organizationId,
+                    streamSignal,
+                    onAbort,
+                    releaseSlot,
+                );
             }, signal);
         }),
 
@@ -361,23 +409,34 @@ export const terminalRouter = {
             if (!shell || shell.userId !== session.user.id)
                 throw new ORPCError("NOT_FOUND", { message: "This terminal has closed." });
 
-            const membership = await getOrganizationMembership(
-                db,
-                session.user.id,
-                shell.organizationId,
-            );
+            // Serialize per-shell writes so async membership checks never reorder keystrokes.
+            const run = shell.writeQueue.then(async () => {
+                const membership = await getOrganizationMembership(
+                    db,
+                    session.user.id,
+                    shell.organizationId,
+                );
 
-            if (!membership) {
-                shell.close();
-                throw new ORPCError("FORBIDDEN", {
-                    message: "Select an organization you belong to.",
-                });
-            }
+                if (!membership) {
+                    shell.close();
+                    throw new ORPCError("FORBIDDEN", {
+                        message: "Select an organization you belong to.",
+                    });
+                }
 
-            shell.touch();
+                if (sessions.get(input.id) !== shell)
+                    throw new ORPCError("NOT_FOUND", { message: "This terminal has closed." });
 
-            if (input.data) shell.write(input.data);
+                shell.touch();
 
-            if (input.size) shell.resize(...input.size);
+                if (input.data) shell.write(input.data);
+
+                if (input.size) shell.resize(...input.size);
+            });
+
+            // Keep subsequent sends moving even if one call rejects.
+            shell.writeQueue = run.catch(() => {});
+
+            await run;
         }),
 };

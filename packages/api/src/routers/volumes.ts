@@ -127,15 +127,6 @@ async function deleteKubernetesClaim(
     await deleteClaim(client, namespace, claim, signal).catch(unreachable);
 }
 
-async function deleteVolumeData(
-    db: Pick<Database, "select">,
-    volume: SidecarColumns & { clusterId: string; kind: string; name: string },
-    releaseMs: number,
-) {
-    if (volume.kind === "kubernetes") await deleteKubernetesClaim(db, volume, releaseMs);
-    else await deleteDockerVolume(volume);
-}
-
 /**
  * Deletes volume cards and their data: a Docker volume from every machine that has one by its
  * name, or a PersistentVolumeClaim. Callers check the cards are the organization's and run this
@@ -163,7 +154,10 @@ export async function removeVolumeCards(
         .where(inArray(volumes.resourceId, resourceIds))
         .for("update", { of: volumes });
 
-    for (const volume of found) await deleteVolumeData(tx, volume, releaseMs);
+    for (const volume of found) {
+        if (volume.kind === "kubernetes") await deleteKubernetesClaim(tx, volume, releaseMs);
+        else await deleteDockerVolume(volume);
+    }
 
     await tx.delete(volumes).where(inArray(volumes.resourceId, resourceIds));
     await tx.delete(resources).where(inArray(resources.id, resourceIds));
@@ -231,49 +225,28 @@ export const volumesRouter = {
     remove: organizationProcedure
         .meta(audit("volume.delete", "resource"))
         .input(v.object({ projectId: id, resourceId: id }))
-        .handler(async ({ context: { db, organizationId }, input }) => {
-            const [volume] = await db
-                .select({
-                    id: volumes.id,
-                    name: volumes.name,
-                    clusterId: volumes.clusterId,
-                    kind: clusters.kind,
-                    sidecarUrl: clusters.sidecarUrl,
-                    sidecarToken: clusters.sidecarToken,
-                    sidecarCertificate: clusters.sidecarCertificate,
-                })
-                .from(volumes)
-                .innerJoin(resources, eq(resources.id, volumes.resourceId))
-                .innerJoin(projects, eq(projects.id, resources.projectId))
-                .innerJoin(clusters, eq(clusters.id, volumes.clusterId))
-                .where(
-                    and(
-                        eq(volumes.resourceId, input.resourceId),
-                        eq(projects.id, input.projectId),
-                        sql`${projects.isInternal} is not true`,
-                        eq(clusters.organizationId, organizationId),
-                    ),
-                )
-                .limit(1);
-
-            if (!volume) throw new ORPCError("NOT_FOUND", { message: "Volume not found." });
-
-            // Perform cluster/sidecar deletion outside the DB transaction so long HTTP I/O
-            // doesn't hold a pool connection or row lock open.
-            await deleteVolumeData(db, volume, 0);
-
-            await db.transaction(async (tx) => {
-                const [locked] = await tx
+        .handler(({ context: { db, organizationId }, input }) =>
+            db.transaction(async (tx) => {
+                const [volume] = await tx
                     .select({ id: volumes.id })
                     .from(volumes)
-                    .where(eq(volumes.resourceId, input.resourceId))
+                    .innerJoin(resources, eq(resources.id, volumes.resourceId))
+                    .innerJoin(projects, eq(projects.id, resources.projectId))
+                    .innerJoin(clusters, eq(clusters.id, volumes.clusterId))
+                    .where(
+                        and(
+                            eq(volumes.resourceId, input.resourceId),
+                            eq(projects.id, input.projectId),
+                            sql`${projects.isInternal} is not true`,
+                            eq(clusters.organizationId, organizationId),
+                        ),
+                    )
                     .for("update", { of: volumes });
 
-                if (!locked) return;
+                if (!volume) throw new ORPCError("NOT_FOUND", { message: "Volume not found." });
 
-                await tx.delete(volumes).where(eq(volumes.resourceId, input.resourceId));
-                await tx.delete(resources).where(eq(resources.id, input.resourceId));
+                await removeVolumeCards(tx, [input.resourceId]);
                 await deleteEmptyGroups(tx, [input.projectId]);
-            });
-        }),
+            }),
+        ),
 };
