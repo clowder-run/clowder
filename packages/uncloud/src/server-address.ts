@@ -1,4 +1,3 @@
-import { isAllowedS3Address } from "@clowder/s3/client";
 import { BlockList, isIP } from "node:net";
 
 const privateNetworks = new BlockList();
@@ -18,9 +17,4 @@ export function isPrivateServerAddress(address: string) {
     const version = isIP(address);
 
     return version !== 0 && privateNetworks.check(address, version === 6 ? "ipv6" : "ipv4");
-}
-
-/** Same policy as S3 endpoints and Git hosts (loopback, link-local and metadata never). */
-export function isAllowedServerAddress(address: string) {
-    return isAllowedS3Address(address);
 }

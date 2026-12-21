@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import { ORPCError } from "@orpc/server";
-import { isBlockedAddress } from "@clowder/workflows/blocked-address";
+import { isBlockedAddress } from "@clowder/config/blocked-address";
 import * as v from "valibot";
 
 export type GitCredentials = {

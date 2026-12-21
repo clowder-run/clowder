@@ -1,7 +1,8 @@
 import { isIP } from "node:net";
 
-// Private networks (RFC1918, IPv6 ULA) are allowed: Git servers and notification targets often live
-// on the LAN. Loopback, link-local, cloud metadata, transition and special-use ranges never are.
+// The one address policy for outbound connections (Git, notifications, clusters, servers, S3 and
+// registries). Private networks (RFC1918, IPv6 ULA) are allowed: self-hosted targets often live on
+// the LAN. Loopback, link-local, cloud metadata, transition and special-use ranges never are.
 export function isBlockedAddress(address: string): boolean {
     if (isIP(address) === 4) {
         const [a = 0, b = 0, c = 0] = address.split(".").map(Number);
