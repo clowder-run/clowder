@@ -10,6 +10,7 @@
         reconnecting,
         failures,
         searchError,
+        discarded = 0,
     }: {
         live: boolean;
         streamError: string;
@@ -21,6 +22,8 @@
             message?: string;
         }[];
         searchError: string;
+        /** Live lines dropped from the front of the capped tail. */
+        discarded?: number;
     } = $props();
 </script>
 
@@ -40,6 +43,15 @@
                     "Stream unavailable. Reconnect to retry."}
             </p>{/each}
     </div>
+{/if}
+{#if live && discarded}
+    <p
+        class="shrink-0 border-b px-3 py-1.5 text-xs text-muted-foreground"
+        role="status"
+    >
+        Showing the newest lines only; {discarded.toLocaleString()} older
+        ones were dropped. Search a time range to read them.
+    </p>
 {/if}
 {#if searchError}<Alert
         variant="error"

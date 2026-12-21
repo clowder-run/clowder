@@ -593,6 +593,10 @@
                         reconnecting={active.some(
                             (source) => source.reconnecting,
                         )}
+                        discarded={active.reduce(
+                            (sum, source) => sum + source.discarded,
+                            0,
+                        )}
                         failures={active.flatMap(
                             (source) => source.failures,
                         )}
