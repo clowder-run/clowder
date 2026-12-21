@@ -243,13 +243,19 @@ async function getSandbox(
 export type SandboxSummary = Awaited<ReturnType<typeof getSandbox>>;
 
 // The volume to reuse: one on the same cluster that stands on the canvas as a card, mounted by nothing.
-async function getFreeVolume(db: Database, clusterId: string, volumeId: string) {
+async function getFreeVolume(
+    db: Database,
+    clusterId: string,
+    volumeId: string,
+    apiKey: ApiKeyContext | null | undefined,
+) {
     const [volume] = await db
         .select({
             id: volumes.id,
             machine: volumes.machine,
             card: volumes.resourceId,
             cardProjectId: resources.projectId,
+            cardEnvironmentId: resources.environmentId,
         })
         .from(volumes)
         .leftJoin(resources, eq(resources.id, volumes.resourceId))
@@ -258,8 +264,11 @@ async function getFreeVolume(db: Database, clusterId: string, volumeId: string) 
 
     if (!volume) throw new ORPCError("NOT_FOUND", { message: "Volume not found on this cluster." });
 
-    if (!volume.card || !volume.cardProjectId)
+    if (!volume.card || !volume.cardProjectId || !volume.cardEnvironmentId)
         throw new ORPCError("CONFLICT", { message: "Another sandbox is using this volume." });
+
+    // Mounting a volume hands over its data.
+    assertEnvironmentAccess(apiKey, volume.cardProjectId, volume.cardEnvironmentId);
 
     return { ...volume, card: volume.card, cardProjectId: volume.cardProjectId };
 }
@@ -558,7 +567,7 @@ export const sandboxesRouter = {
             }
 
             const volume = input.volumeId
-                ? await getFreeVolume(db, clusterId, input.volumeId)
+                ? await getFreeVolume(db, clusterId, input.volumeId, apiKey)
                 : null;
 
             // Uncloud volumes live on one machine, so a reused one decides where the sandbox runs.
@@ -571,7 +580,7 @@ export const sandboxesRouter = {
 
             const check = () =>
                 assertSlugFree(db, organizationId, clusterId, sandboxName, volume?.id).then(() =>
-                    volume ? getFreeVolume(db, clusterId, volume.id) : null,
+                    volume ? getFreeVolume(db, clusterId, volume.id, apiKey) : null,
                 );
 
             await check();

@@ -13,6 +13,7 @@ import {
     resources,
     s3Buckets,
     s3Connections,
+    volumes,
 } from "@clowder/db/schema/index";
 import { setSignupsEnabled } from "@clowder/db/settings";
 import { desc, eq } from "drizzle-orm";
@@ -834,5 +835,71 @@ describe("organization API keys (PostgreSQL)", () => {
             await call(appRouter.apiKeys.delete, { keyId: key.id }, { context: ownerContext });
             await db.delete(environments).where(eq(environments.id, watchedEnvId));
         }
+    });
+
+    it("keeps a targeted key off other projects' unused volumes", async () => {
+        const ownVolumeId = randomUUID();
+        const otherVolumeId = randomUUID();
+        const otherCardId = randomUUID();
+        const ownCardId = randomUUID();
+
+        await db.insert(resources).values([
+            { id: ownCardId, projectId: projectAId, environmentId: projectAId, name: "own-data" },
+            { id: otherCardId, projectId: projectBId, environmentId: projectBId, name: "b-data" },
+        ]);
+
+        await db.insert(volumes).values([
+            { id: ownVolumeId, clusterId, resourceId: ownCardId, name: "own-data" },
+            { id: otherVolumeId, clusterId, resourceId: otherCardId, name: "b-data" },
+        ]);
+
+        const key = await call(
+            appRouter.apiKeys.create,
+            {
+                name: "Alpha sandboxes",
+                permissions: { sandboxes: ["read", "write"], volumes: ["read"] },
+                targets: {
+                    scope: "selected",
+                    projects: [{ projectId: projectAId, environmentIds: null }],
+                },
+            },
+            { context: ownerContext },
+        );
+
+        const context = await keyContext(key.key);
+
+        const input = {
+            projectId: projectAId,
+            clusterId,
+            // Already pinned, so creating never reaches a registry.
+            image: `pkg.bar/sandbox:latest@sha256:${"a".repeat(64)}`,
+            password: "test-password",
+        };
+
+        for (const router of [appRouter, publicRouter]) {
+            await expect(
+                call(router.sandboxes.create, { ...input, volumeId: otherVolumeId }, { context }),
+            ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        }
+
+        await expect(
+            db.select().from(volumes).where(eq(volumes.id, otherVolumeId)),
+        ).resolves.toMatchObject([{ resourceId: otherCardId }]);
+        await expect(
+            db.select().from(resources).where(eq(resources.id, otherCardId)),
+        ).resolves.toHaveLength(1);
+
+        await expect(
+            call(appRouter.volumes.listUnused, { clusterId }, { context }),
+        ).resolves.toMatchObject([{ id: ownVolumeId }]);
+        await expect(
+            call(appRouter.volumes.listUnused, { clusterId }, { context: ownerContext }),
+        ).resolves.toHaveLength(2);
+
+        await expect(
+            call(publicRouter.sandboxes.create, { ...input, volumeId: ownVolumeId }, { context }),
+        ).resolves.toMatchObject({ projectId: projectAId });
+
+        await call(appRouter.apiKeys.delete, { keyId: key.id }, { context: ownerContext });
     });
 });
