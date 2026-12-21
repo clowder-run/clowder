@@ -31,7 +31,7 @@ import {
 import type { Context } from "../../packages/api/src/context";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
 import type { ResourceLog, ResourceLogEvent } from "../../packages/api/src/routers/resources/logs";
-import { insertUserWithOrganization } from "../users";
+import { grantMembers, insertUserWithOrganization } from "../users";
 
 // Greptime's SQL API reports failures in the body.
 const greptimeResult = v.looseObject({ error: v.optional(v.string()) });
@@ -246,6 +246,7 @@ describe("resource logs backend", () => {
             SELECT 'log-member', $1, 'logger', 'member', now() WHERE NOT EXISTS (SELECT 1 FROM member WHERE user_id = 'logger')`,
             [organizationId],
         );
+        await grantMembers(db);
         await db.$client.query(
             `INSERT INTO session (id, token, user_id, active_organization_id, expires_at, updated_at)
             VALUES ('log-session', 'log-token', 'logger', $1, now() + interval '1 hour', now())`,

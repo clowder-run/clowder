@@ -22,7 +22,7 @@ import type { Context } from "../../packages/api/src/context";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
 import { projectsRouter } from "../../packages/api/src/routers/projects";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
-import { insertUserWithOrganization } from "../users";
+import { grantMembers, insertUserWithOrganization } from "../users";
 
 // A healthy one-machine cluster; the sidecar's HTTP client is the only fake.
 const sidecar = {
@@ -696,6 +696,7 @@ describe("cluster initialization API (PostgreSQL)", () => {
             `INSERT INTO member (id, user_id, organization_id, role, created_at) VALUES ($1, $2, $3, $4, now())`,
             [randomUUID(), userId, organizationId, role],
         );
+        await grantMembers(db);
         await db.insert(clusters).values({
             id: clusterId,
             organizationId,

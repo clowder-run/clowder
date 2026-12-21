@@ -9,6 +9,7 @@ import * as v from "valibot";
 
 import { audit } from "../audit";
 import { organizationProcedure } from "..";
+import { unscoped } from "../scopes";
 
 const text = (max: number) => v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(max));
 
@@ -57,7 +58,7 @@ const providerColumns = {
  * Whoever controls a provider can sign in as any user on its domains, so only instance admins
  * configure them, and never through an API key.
  */
-const instanceAdminProcedure = organizationProcedure.use(({ context, next }) => {
+const instanceAdminProcedure = organizationProcedure.meta(unscoped()).use(({ context, next }) => {
     if (context.apiKey || !isAdmin(context.session?.user.role))
         throw new ORPCError("FORBIDDEN", {
             message: "Only instance admins manage single sign-on.",

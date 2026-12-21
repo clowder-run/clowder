@@ -14,6 +14,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { generate } from "selfsigned";
 import { GenericContainer, Wait } from "testcontainers";
 import { dockerGateway } from "../docker-gateway";
+import { grantMembers } from "../users";
 import { startFakeSidecar } from "./fake-sidecar";
 import { startGitServer } from "./git-server";
 import {
@@ -212,6 +213,7 @@ export default async function globalSetup() {
              SELECT gen_random_uuid()::text, $1, id, 'member', now() FROM "user" WHERE email = $2`,
             [organizationId, member.email],
         );
+        await grantMembers(db);
         await signIn(baseUrl, member, memberStorageState);
 
         process.env.E2E_BASE_URL = baseUrl;

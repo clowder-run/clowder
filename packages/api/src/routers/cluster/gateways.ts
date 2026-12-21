@@ -66,10 +66,10 @@ export const gatewaysRouter = {
             v.object({ clusterId: id, projectId: v.optional(id), environmentId: v.optional(id) }),
         )
         .use(clusterMiddleware)
-        .handler(async ({ context: { apiKey, db, target }, input, signal }) => {
+        .handler(async ({ context: { access, db, target }, input, signal }) => {
             if (input.projectId)
                 assertEnvironmentAccess(
-                    apiKey,
+                    access,
                     input.projectId,
                     input.environmentId ?? input.projectId,
                 );

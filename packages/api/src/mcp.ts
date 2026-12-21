@@ -3,6 +3,7 @@ import { McpRegistrar } from "@orpc/mcp";
 import { onError } from "@orpc/server";
 
 import type { Context } from "./context";
+import { apiKeyGrants } from "./grants";
 import { publicRouter } from "./public-api";
 import { getScopeMeta, hasScope } from "./scopes";
 
@@ -33,7 +34,7 @@ export function createMcpServer(version: string, logError: (error: Error) => voi
                 { status: 401 },
             );
 
-        const apiKey = context.apiKey;
+        const grants = apiKeyGrants(context.apiKey);
 
         // Bucket credentials stay out of a model's context; other tools are filtered to the key's scopes.
         const registrar = new McpRegistrar(publicRouter, {
@@ -42,7 +43,7 @@ export function createMcpServer(version: string, logError: (error: Error) => voi
 
                 const meta = getScopeMeta(procedure);
 
-                return !meta || hasScope(apiKey, meta);
+                return !meta || hasScope(grants, meta);
             },
             interceptors,
         });

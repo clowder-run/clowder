@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Database } from "@clowder/db";
+import { grantEverything } from "@clowder/db/member-grants";
+import { member } from "@clowder/db/schema/index";
 
 /**
  * Inserts a user who owns a new organization, as after /setup. Sign-up alone no longer
@@ -29,4 +31,14 @@ export async function insertUserWithOrganization(
     );
 
     return organizationId;
+}
+
+/**
+ * Lets every member inserted so far do everything, like joining through an invitation does. Members
+ * without grants can do nothing.
+ */
+export async function grantMembers(db: Database) {
+    const members = await db.select({ id: member.id }).from(member);
+
+    for (const { id } of members) await grantEverything(db, id);
 }

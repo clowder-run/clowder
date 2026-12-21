@@ -229,7 +229,7 @@ export const volumesRouter = {
         .meta(scope("volumes", "write"))
         .meta(audit("volume.delete", "resource"))
         .input(v.object({ projectId: id, resourceId: id }))
-        .handler(({ context: { apiKey, db, organizationId }, input }) =>
+        .handler(({ context: { access, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const [volume] = await tx
                     .select({ id: volumes.id, environmentId: resources.environmentId })
@@ -249,7 +249,7 @@ export const volumesRouter = {
 
                 if (!volume) throw new ORPCError("NOT_FOUND", { message: "Volume not found." });
 
-                assertEnvironmentAccess(apiKey, input.projectId, volume.environmentId);
+                assertEnvironmentAccess(access, input.projectId, volume.environmentId);
 
                 await removeVolumeCards(tx, [input.resourceId]);
                 await deleteEmptyGroups(tx, [input.projectId]);

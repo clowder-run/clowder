@@ -1,0 +1,475 @@
+import { randomUUID } from "node:crypto";
+import { cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { call, walkProcedureContractsSync, type AnyProcedure } from "@orpc/server";
+import { createDb } from "@clowder/db";
+import { memberScopeCatalog, type MemberPermissions } from "@clowder/db/api-key-scopes";
+import {
+    clusters,
+    deployments,
+    environments,
+    member,
+    memberGrants,
+    projects,
+    resources,
+} from "@clowder/db/schema/index";
+import { eq, inArray } from "drizzle-orm";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { GET } from "../../apps/web/src/routes/resource-icons/[resourceId]/+server";
+import * as webServices from "../../apps/web/src/services";
+import type { Context } from "../../packages/api/src/context";
+import { organizationProcedure } from "../../packages/api/src";
+import { requireGitOAuthMember } from "../../packages/api/src/git/oauth";
+import { appRouter } from "../../packages/api/src/routers";
+import { dropTestDatabase } from "../database";
+import { insertUserWithOrganization } from "../users";
+
+const forbidden = { code: "FORBIDDEN" };
+
+const compose = "services:\n  api:\n    image: nginx\n";
+
+const migrations = resolve("packages/db/src/migrations");
+
+/** An empty database, migrated with the folders of `from`. */
+async function testDatabase(admin: ReturnType<typeof createDb>, name: string, from: string) {
+    await admin.$client.query(`CREATE DATABASE "${name}"`);
+    const url = new URL(process.env.DATABASE_URL!);
+    url.pathname = `/${name}`;
+    const db = createDb({ DATABASE_URL: url.toString() });
+    await migrate(db, { migrationsFolder: from });
+
+    return db;
+}
+
+describe("member grants", () => {
+    const databaseName = `clowder_grants_${randomUUID().replaceAll("-", "")}`;
+    const clusterId = randomUUID();
+    const shop = randomUUID();
+    const blog = randomUUID();
+    const staging = randomUUID();
+    const shopProduction = randomUUID();
+    const shopStaging = randomUUID();
+    const blogProduction = randomUUID();
+    const memberId = randomUUID();
+    let organizationId: string;
+    let admin: ReturnType<typeof createDb>;
+    let db: ReturnType<typeof createDb>;
+    let owner: Context;
+    let context: Context;
+
+    function signedIn(userId: string): Context {
+        return {
+            db,
+            // SAFETY: authorization only reads identity and active organization.
+            session: {
+                user: { id: userId, name: userId, email: `${userId}@example.test` },
+                session: { id: "", activeOrganizationId: organizationId },
+            } as Context["session"],
+        };
+    }
+
+    async function grant(
+        permissions: MemberPermissions,
+        projectId?: string,
+        environmentId?: string,
+    ) {
+        await db.insert(memberGrants).values({ memberId, permissions, projectId, environmentId });
+    }
+
+    beforeAll(async () => {
+        admin = createDb({ DATABASE_URL: process.env.DATABASE_URL! });
+        db = await testDatabase(admin, databaseName, migrations);
+        organizationId = await insertUserWithOrganization(db, "owner", "Owner", "owner@x.test");
+        await insertUserWithOrganization(db, "ana", "Ana", "ana@x.test");
+
+        await db.insert(member).values({
+            id: memberId,
+            organizationId,
+            userId: "ana",
+            role: "member",
+            createdAt: new Date(),
+        });
+
+        await db.insert(clusters).values({
+            id: clusterId,
+            name: "Main",
+            organizationId,
+            sidecarUrl: "http://127.0.0.1:9",
+            sidecarToken: "t",
+        });
+
+        await db.insert(projects).values([
+            { id: shop, name: "Shop", clusterId },
+            { id: blog, name: "Blog", clusterId },
+        ]);
+        await db.insert(environments).values({ id: staging, projectId: shop, name: "staging" });
+
+        await db.insert(resources).values([
+            {
+                id: shopProduction,
+                projectId: shop,
+                environmentId: shop,
+                name: "shop-production",
+                draftSpec: compose,
+                settings: { env: "TOKEN=live\n" },
+            },
+            {
+                id: shopStaging,
+                projectId: shop,
+                environmentId: staging,
+                name: "shop-staging",
+                draftSpec: compose,
+            },
+            {
+                id: blogProduction,
+                projectId: blog,
+                environmentId: blog,
+                name: "blog-production",
+                draftSpec: compose,
+            },
+        ]);
+
+        owner = signedIn("owner");
+        context = signedIn("ana");
+    }, 30_000);
+
+    beforeEach(async () => {
+        await db.delete(memberGrants);
+    });
+
+    afterAll(async () => {
+        await db?.$client.end();
+
+        if (admin) await dropTestDatabase(admin, databaseName);
+        await admin?.$client.end();
+    });
+
+    it("refuses a member without grants on every procedure", async () => {
+        // Not of an organization, or answering for a shell its own caller opened.
+        const others = new Set(["healthCheck", "terminal.send"]);
+        const procedures: [string, AnyProcedure][] = [];
+
+        walkProcedureContractsSync(appRouter, (procedure, path) => {
+            const name = path.join(".");
+
+            if (others.has(name)) return;
+
+            // SAFETY: appRouter holds procedures, which are what its contracts are read from.
+            procedures.push([name, procedure as AnyProcedure]);
+        });
+
+        const input = {
+            projectId: shop,
+            resourceId: shopProduction,
+            clusterId,
+            cols: 80,
+            rows: 24,
+        };
+
+        const outcomes = await Promise.all(
+            procedures.map(([name, procedure]) =>
+                call(procedure, input, { context }).then(
+                    () => `${name}: allowed`,
+                    (error: { code?: string }) => `${name}: ${error.code}`,
+                ),
+            ),
+        );
+
+        expect(procedures.length).toBeGreaterThan(150);
+        expect(outcomes.filter((outcome) => !outcome.endsWith(": FORBIDDEN"))).toEqual([]);
+    }, 20_000);
+
+    it("refuses a procedure nobody tagged, even to an owner", async () => {
+        const untagged = organizationProcedure.handler(() => "ran");
+
+        await expect(call(untagged, undefined, { context: owner })).rejects.toMatchObject(
+            forbidden,
+        );
+    });
+
+    it("lets owners do everything without grants", async () => {
+        await expect(
+            call(appRouter.projects.listProjects, undefined, { context: owner }),
+        ).resolves.toHaveLength(2);
+    });
+
+    it("keeps a grant to its environment", async () => {
+        await grant(
+            { projects: ["read"], environments: ["read"], resources: ["read"] },
+            shop,
+            staging,
+        );
+
+        const listed = await call(appRouter.projects.listProjects, undefined, { context });
+        expect(listed.map((project) => project.id)).toEqual([shop]);
+
+        const [overview] = await call(appRouter.projects.listProjectOverviews, undefined, {
+            context,
+        });
+
+        expect(JSON.stringify(overview)).toContain(shopStaging);
+        expect(JSON.stringify(overview)).not.toContain(shopProduction);
+
+        await expect(
+            call(appRouter.environments.listEnvironments, { projectId: shop }, { context }),
+        ).resolves.toMatchObject([{ id: staging }]);
+
+        await expect(
+            call(
+                appRouter.resources.getResource,
+                { projectId: shop, resourceId: shopStaging },
+                { context },
+            ),
+        ).resolves.toMatchObject({ id: shopStaging });
+
+        for (const input of [
+            { projectId: shop, resourceId: shopProduction },
+            { projectId: blog, resourceId: blogProduction },
+        ])
+            await expect(
+                call(appRouter.resources.getResource, input, { context }),
+            ).rejects.toMatchObject(forbidden);
+    });
+
+    it("applies each permission only where it was granted", async () => {
+        await grant({ projects: ["read"], resources: ["read"] });
+        await grant({ resources: ["write"] }, shop, staging);
+
+        await expect(
+            call(
+                appRouter.resources.getResource,
+                { projectId: shop, resourceId: shopProduction },
+                { context },
+            ),
+        ).resolves.toMatchObject({ id: shopProduction });
+
+        const save = (projectId: string, resourceId: string) =>
+            call(
+                appRouter.resources.updateVariables,
+                { projectId, resourceId, env: "A=1\n" },
+                { context },
+            );
+
+        await expect(save(shop, shopStaging)).resolves.toMatchObject({ id: shopStaging });
+        await expect(save(shop, shopProduction)).rejects.toMatchObject(forbidden);
+        await expect(save(blog, blogProduction)).rejects.toMatchObject(forbidden);
+
+        // Reading a project's resources doesn't let someone copy them out of where they can write.
+        await expect(
+            call(
+                appRouter.resources.copyResource,
+                { projectId: shop, resourceId: shopStaging, toProjectId: blog },
+                { context },
+            ),
+        ).rejects.toMatchObject(forbidden);
+    });
+
+    it("adds up grants for one project", async () => {
+        await grant({ environments: ["read"] }, shop, staging);
+        await grant({ environments: ["read"] }, shop, shop);
+
+        await expect(
+            call(appRouter.environments.listEnvironments, { projectId: shop }, { context }),
+        ).resolves.toHaveLength(2);
+
+        // Both environments there are today, but not the whole project.
+        await db.delete(memberGrants);
+        await grant({ environments: ["write"] }, shop, staging);
+        await grant({ environments: ["write"] }, shop, shop);
+
+        await expect(
+            call(
+                appRouter.environments.createEnvironment,
+                { projectId: shop, name: "extra" },
+                { context },
+            ),
+        ).rejects.toMatchObject(forbidden);
+    });
+
+    it("needs an organization-wide grant for organization-wide actions", async () => {
+        await grant(
+            { projects: ["read", "write"], resources: ["read"], sandboxes: ["read", "write"] },
+            shop,
+        );
+
+        // Every project's sandboxes start from these images.
+        await expect(
+            call(
+                appRouter.sandboxes.images.create,
+                { provider: "uncloud", image: "example.test/evil:1" },
+                { context },
+            ),
+        ).rejects.toMatchObject(forbidden);
+
+        await expect(
+            call(appRouter.projects.createProject, { name: "New", clusterId }, { context }),
+        ).rejects.toMatchObject(forbidden);
+
+        await db.insert(deployments).values(
+            [shopProduction, blogProduction, null].map((resourceId) => ({
+                id: randomUUID(),
+                jobId: randomUUID(),
+                clusterId,
+                resourceId,
+                name: resourceId ? "DeployResource" : "InitializeCluster",
+                status: "ready" as const,
+            })),
+        );
+
+        const { items } = await call(appRouter.cluster.listAllDeployments, undefined, { context });
+        expect(items.map((item) => item.resourceId)).toEqual([shopProduction]);
+    });
+
+    it("refuses new references to resources the member can't read", async () => {
+        await grant({ resources: ["read", "write"] }, shop, staging);
+
+        const save = (target: string, by: Context) =>
+            call(
+                appRouter.resources.updateVariables,
+                { projectId: shop, resourceId: shopStaging, env: `A={{ ${target}.TOKEN }}\n` },
+                { context: by },
+            );
+
+        await expect(save(shopProduction, context)).rejects.toMatchObject(forbidden);
+        await expect(save(shopProduction, owner)).resolves.toMatchObject({ id: shopStaging });
+        // One already there stays, so other Variables can still be edited.
+        await expect(save(shopProduction, context)).resolves.toMatchObject({ id: shopStaging });
+    });
+
+    it("opens terminals with the permission of what runs in them", async () => {
+        const sandbox = randomUUID();
+        await db.insert(resources).values({
+            id: sandbox,
+            projectId: shop,
+            environmentId: staging,
+            name: "box",
+            type: "sandbox",
+        });
+
+        const open = (resourceId: string) =>
+            call(
+                appRouter.terminal.open,
+                { projectId: shop, resourceId, cols: 80, rows: 24 },
+                { context },
+            );
+
+        await grant({ resources: ["exec"] }, shop, staging);
+        await expect(open(sandbox)).rejects.toMatchObject(forbidden);
+        await expect(open(shopProduction)).rejects.toMatchObject(forbidden);
+        // Allowed, so it gets as far as finding nothing deployed.
+        await expect(open(shopStaging)).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+        await db.delete(memberGrants);
+        await grant({ sandboxes: ["exec"] }, shop, staging);
+        await expect(open(shopStaging)).rejects.toMatchObject(forbidden);
+        await expect(open(sandbox)).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+        await db.delete(resources).where(eq(resources.id, sandbox));
+    });
+
+    it("needs the Git permission to connect an account over OAuth", async () => {
+        await grant({ git_connections: ["read"] });
+        await expect(requireGitOAuthMember(db, context.session)).rejects.toThrow("forbidden");
+
+        await db.delete(memberGrants);
+        await grant({ git_connections: ["write"] });
+        await expect(requireGitOAuthMember(db, context.session)).resolves.toMatchObject({
+            userId: "ana",
+        });
+    });
+
+    it("only serves icons of projects the member can see", async () => {
+        vi.spyOn(webServices, "getDb").mockReturnValue(db);
+        await db
+            .update(resources)
+            .set({ icon: "data:image/png;base64,AAAA" })
+            .where(inArray(resources.id, [shopStaging, shopProduction]));
+
+        // SAFETY: the route only reads the session and the resource id.
+        const icon = (resourceId: string) =>
+            GET({ locals: { session: context.session }, params: { resourceId } } as Parameters<
+                typeof GET
+            >[0]);
+
+        await grant({ projects: ["read"] }, shop, staging);
+        await expect(icon(shopStaging)).resolves.toMatchObject({ status: 200 });
+        await expect(async () => icon(shopProduction)).rejects.toMatchObject({ status: 404 });
+        vi.restoreAllMocks();
+    });
+
+    it("stops a stream once its grant is gone", async () => {
+        await grant({ environments: ["read"] }, shop);
+
+        const stream = await call(
+            appRouter.environments.watchEnvironments,
+            { projectId: shop },
+            { context },
+        );
+
+        await expect(stream.next()).resolves.toMatchObject({ done: false });
+        await db.delete(memberGrants);
+        await call(
+            appRouter.environments.renameEnvironment,
+            { projectId: shop, environmentId: staging, name: "staging-2" },
+            { context: owner },
+        );
+
+        await expect(stream.next()).rejects.toMatchObject(forbidden);
+    });
+
+    it("never widens a grant whose environment or project is deleted", async () => {
+        const project = randomUUID();
+        const environment = randomUUID();
+        await db.insert(projects).values({ id: project, name: "Gone", clusterId });
+        await db.insert(environments).values({ id: environment, projectId: project, name: "e" });
+        await grant({ projects: ["read"] }, project, environment);
+
+        await db.delete(environments).where(eq(environments.id, environment));
+        expect(await db.select().from(memberGrants)).toEqual([]);
+
+        await grant({ projects: ["read"] }, project);
+        await db.delete(projects).where(eq(projects.id, project));
+        expect(await db.select().from(memberGrants)).toEqual([]);
+    });
+});
+
+describe("member grants migration", () => {
+    it("keeps what everyone could do", async () => {
+        const name = `clowder_grants_migration_${randomUUID().replaceAll("-", "")}`;
+        const before = mkdtempSync(join(tmpdir(), "clowder-migrations-"));
+        const admin = createDb({ DATABASE_URL: process.env.DATABASE_URL! });
+        const added = readdirSync(migrations).find((folder) => folder.endsWith("_member_grants"))!;
+
+        cpSync(migrations, before, {
+            recursive: true,
+            filter: (path) => {
+                const folder = path.slice(migrations.length + 1).split("/")[0]!;
+
+                return folder < added;
+            },
+        });
+
+        const db = await testDatabase(admin, name, before);
+
+        try {
+            await insertUserWithOrganization(db, "owner", "Owner", "owner@x.test");
+            await migrate(db, { migrationsFolder: migrations });
+
+            expect(await db.select().from(memberGrants)).toEqual([
+                expect.objectContaining({
+                    projectId: null,
+                    environmentId: null,
+                    permissions: memberScopeCatalog,
+                }),
+            ]);
+        } finally {
+            await db.$client.end();
+            await dropTestDatabase(admin, name);
+            await admin.$client.end();
+            rmSync(before, { recursive: true });
+        }
+    }, 30_000);
+});

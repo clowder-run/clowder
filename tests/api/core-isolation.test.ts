@@ -30,7 +30,7 @@ import {
 import type { Context } from "../../packages/api/src/context";
 import { projectsRouter } from "../../packages/api/src/routers/projects";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
-import { insertUserWithOrganization } from "../users";
+import { grantMembers, insertUserWithOrganization } from "../users";
 
 describe("core project and resource isolation (PostgreSQL)", () => {
     const databaseName = `clowder_core_${randomUUID().replaceAll("-", "")}`;
@@ -92,6 +92,7 @@ describe("core project and resource isolation (PostgreSQL)", () => {
         );
 
         await db.$client.query(`UPDATE member SET role = 'member' WHERE user_id = 'core-member'`);
+        await grantMembers(db);
         // SAFETY: these procedures read only identity and active organization from the session.
         context = {
             db,

@@ -14,7 +14,12 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { capabilityMissing, organizationProcedure, uncloudClient } from "../..";
-import { assertEnvironmentAccess, assertWrittenReferencesAllowed, scope } from "../../scopes";
+import {
+    assertEnvironmentAccess,
+    assertWrittenReferencesAllowed,
+    canReadEveryReference,
+    scope,
+} from "../../scopes";
 import { referenceEnv } from "@clowder/workflows/references";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import {
@@ -73,7 +78,7 @@ export const resourceCreateRouter = {
                 ),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const template = templates.find((t) => t.appId === input.template?.appId);
             const version = input.template && template?.versions[input.template.version];
 
@@ -188,7 +193,7 @@ export const resourceCreateRouter = {
 
             const description = input.description?.trim() ? input.description.trim() : null;
             const environmentId = await projectEnvironment(db, project.id, input.environmentId);
-            assertEnvironmentAccess(apiKey, project.id, environmentId);
+            assertEnvironmentAccess(access, project.id, environmentId);
 
             const loadedGit = input.git
                 ? await loadGitSource(db, organizationId, input.git, kubernetes, project.id)
@@ -198,14 +203,14 @@ export const resourceCreateRouter = {
 
             const pasted = input.compose ? moveComposeEnvironment(input.compose, "") : undefined;
 
-            if (apiKey) {
+            if (!canReadEveryReference(access)) {
                 if (pasted?.env)
-                    await assertWrittenReferencesAllowed(db, apiKey, project.clusterId, pasted.env);
+                    await assertWrittenReferencesAllowed(db, access, project.clusterId, pasted.env);
 
                 if (input.manifests !== undefined)
                     await assertWrittenReferencesAllowed(
                         db,
-                        apiKey,
+                        access,
                         project.clusterId,
                         referenceEnv({ type: "manifests", settings: null }, input.manifests),
                     );
@@ -213,7 +218,7 @@ export const resourceCreateRouter = {
                 if (kubernetes && loadedGit?.draftSpec)
                     await assertWrittenReferencesAllowed(
                         db,
-                        apiKey,
+                        access,
                         project.clusterId,
                         referenceEnv({ type: "manifests", settings: null }, loadedGit.draftSpec),
                     );

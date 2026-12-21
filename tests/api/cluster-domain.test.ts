@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import type { Context } from "../../packages/api/src/context";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
-import { insertUserWithOrganization } from "../users";
+import { grantMembers, insertUserWithOrganization } from "../users";
 
 describe("cluster domain API", () => {
     const databaseName = `clowder_domain_${randomUUID().replaceAll("-", "")}`;
@@ -98,6 +98,7 @@ describe("cluster domain API", () => {
              VALUES ($1, $2, 'domain-member', 'member', now())`,
             [randomUUID(), organizationId],
         );
+        await grantMembers(db);
         owner = sessionContext("domain-owner", organizationId);
         member = sessionContext("domain-member", organizationId);
         outsider = sessionContext(

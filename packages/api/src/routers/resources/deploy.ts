@@ -66,12 +66,12 @@ export const resourceDeployRouter = {
                 commit: v.optional(v.boolean(), true),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId, session }, input }) => {
+        .handler(async ({ context: { access, db, organizationId, session }, input }) => {
             const [preview] = await deployTarget(db, organizationId, input);
 
             if (preview)
                 assertEnvironmentAccess(
-                    apiKey,
+                    access,
                     preview.resource.projectId,
                     preview.resource.environmentId,
                 );
@@ -324,12 +324,12 @@ export const resourceDeployRouter = {
                 pendingDelete: v.boolean(),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const [row] = await deployTarget(db, organizationId, input);
 
             if (!row) throw new ORPCError("NOT_FOUND", { message: "Resource not found." });
 
-            assertEnvironmentAccess(apiKey, row.resource.projectId, row.resource.environmentId);
+            assertEnvironmentAccess(access, row.resource.projectId, row.resource.environmentId);
 
             await db
                 .update(resources)
@@ -350,7 +350,7 @@ export const resourceDeployRouter = {
                 resourceIds: v.pipe(v.array(v.pipe(v.string(), v.uuid())), v.minLength(1)),
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
+        .handler(async ({ context: { access, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const rows = await tx
                     .select({ resource: resources, clusterId: projects.clusterId })
@@ -374,7 +374,7 @@ export const resourceDeployRouter = {
 
                 for (const row of rows)
                     assertEnvironmentAccess(
-                        apiKey,
+                        access,
                         row.resource.projectId,
                         row.resource.environmentId,
                     );

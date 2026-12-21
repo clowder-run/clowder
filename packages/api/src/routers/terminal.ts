@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
-import { getOrganizationMembership } from "@clowder/db/organizations";
+import { loadMemberGrants, type Grant } from "@clowder/db/member-grants";
 import { getSandboxWork, SANDBOX_PREFIX } from "@clowder/db/sandboxes";
 import { kubernetesCredentials } from "@clowder/db/clusters";
 import { clusters, kubernetesClusters, projects, resources } from "@clowder/db/schema/index";
@@ -25,6 +25,7 @@ import {
     resourceMiddleware,
     uncloudOnly,
 } from "..";
+import { accessFor, assertEnvironmentAccess, unscoped, type ScopeMeta } from "../scopes";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { cancellableStream } from "../stream";
 
@@ -37,6 +38,21 @@ type Shell = {
     close: () => void;
 };
 
+type TerminalResource = Pick<typeof resources.$inferSelect, "type" | "projectId" | "environmentId">;
+
+/** Rejects unless `grants` allow running commands in the resource, or in the sandbox it is. */
+function assertTerminalAccess(
+    grants: readonly Grant[],
+    { type, projectId, environmentId }: TerminalResource,
+) {
+    const exec: ScopeMeta = {
+        domain: type === "sandbox" ? "sandboxes" : "resources",
+        action: "exec",
+    };
+
+    assertEnvironmentAccess(accessFor(grants, exec), projectId, environmentId);
+}
+
 const TERMINAL_IDLE_TIMEOUT_MS = 30 * 60_000;
 
 const MAX_USER_TERMINAL_SESSIONS = 10;
@@ -48,6 +64,7 @@ const sessions = new Map<
     Shell & {
         userId: string;
         organizationId: string;
+        resource: TerminalResource;
         touch: () => void;
         writeQueue: Promise<void>;
     }
@@ -287,6 +304,7 @@ async function* shellEvents(
     shell: Shell,
     userId: string,
     organizationId: string,
+    resource: TerminalResource,
     signal: AbortSignal,
     onAbort: () => void,
     releaseSlot: () => void,
@@ -307,6 +325,7 @@ async function* shellEvents(
         ...shell,
         userId,
         organizationId,
+        resource,
         touch,
         writeQueue: Promise.resolve(),
     });
@@ -337,6 +356,8 @@ async function* shellEvents(
 export const terminalRouter = {
     /** Opens a shell, yielding its session ID first, then its output until it exits. */
     open: organizationProcedure
+        // Which permission it takes depends on the resource; see `assertTerminalAccess`.
+        .meta(unscoped())
         .meta(audit("resource.open_terminal", "resource", ["service"]))
         .use(requireAuth)
         .input(
@@ -350,7 +371,11 @@ export const terminalRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, organizationId, resource, session }, input, signal }) => {
+        .handler(async ({ context, input, signal }) => {
+            const { access, db, organizationId, resource, session } = context;
+
+            assertTerminalAccess(access.grants, resource);
+
             const releaseSlot = reserveUserSession(session.user.id);
 
             if (!releaseSlot)
@@ -386,6 +411,7 @@ export const terminalRouter = {
                     shell,
                     session.user.id,
                     organizationId,
+                    resource,
                     streamSignal,
                     onAbort,
                     releaseSlot,
@@ -411,17 +437,13 @@ export const terminalRouter = {
 
             // Serialize per-shell writes so async membership checks never reorder keystrokes.
             const run = shell.writeQueue.then(async () => {
-                const membership = await getOrganizationMembership(
-                    db,
-                    session.user.id,
-                    shell.organizationId,
-                );
+                const grants = await loadMemberGrants(db, session.user.id, shell.organizationId);
 
-                if (!membership) {
+                try {
+                    assertTerminalAccess(grants ?? [], shell.resource);
+                } catch (error) {
                     shell.close();
-                    throw new ORPCError("FORBIDDEN", {
-                        message: "Select an organization you belong to.",
-                    });
+                    throw error;
                 }
 
                 if (sessions.get(input.id) !== shell)

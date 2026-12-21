@@ -3,7 +3,8 @@ import * as t from "drizzle-orm/pg-core";
 import type { AuditAction, AuditTargetType } from "../audit-actions";
 import { encryptedText } from "../secret-column";
 import { resourceSlug } from "../slug";
-import { apikey, organization, user } from "./auth";
+import type { MemberPermissions } from "../api-key-scopes";
+import { apikey, member, organization, user } from "./auth";
 
 export type MonitoringStorage = { type: "volume" | "bind"; source: string };
 
@@ -1053,6 +1054,39 @@ export const apiKeyProjects = t.pgTable(
     (table) => [
         t.primaryKey({ columns: [table.apiKeyId, table.projectId] }),
         t.index("api_key_projects_project_idx").on(table.projectId),
+    ],
+);
+
+/**
+ * What a member may do, and where. Without a project a grant covers the whole organization, and
+ * without an environment the whole project, future ones included. Grants only add up, and a member
+ * without any can do nothing. Owners can do everything, whatever they have here.
+ */
+export const memberGrants = t.pgTable(
+    "member_grants",
+    {
+        id: t.uuid("id").primaryKey().defaultRandom(),
+        memberId: t
+            .text("member_id")
+            .notNull()
+            .references(() => member.id, { onDelete: "cascade" }),
+        projectId: t.uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+        environmentId: t
+            .uuid("environment_id")
+            .references(() => environments.id, { onDelete: "cascade" }),
+        permissions: t.jsonb("permissions").$type<MemberPermissions>().notNull(),
+    },
+    (table) => [
+        t
+            .unique("member_grants_target_uidx")
+            .on(table.memberId, table.projectId, table.environmentId)
+            .nullsNotDistinct(),
+        t.index("member_grants_project_idx").on(table.projectId),
+        t.index("member_grants_environment_idx").on(table.environmentId),
+        t.check(
+            "member_grants_environment_check",
+            sql`${table.environmentId} is null or ${table.projectId} is not null`,
+        ),
     ],
 );
 

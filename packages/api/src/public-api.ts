@@ -31,7 +31,7 @@ import * as v from "valibot";
 import { s3ConnectionInput, s3ExistingBucketName } from "@clowder/s3";
 
 import { clusterUc, organizationProcedure as organizationScoped } from "./index";
-import type { ApiKeyContext, Context } from "./context";
+import type { Context } from "./context";
 import { namespaceInput } from "./environments";
 import {
     allowedEnvironmentsCondition,
@@ -40,6 +40,7 @@ import {
     assertWholeProjectAccess,
     canReadReferenceTarget,
     scope,
+    type Access,
 } from "./scopes";
 import { bucketsRouter } from "./routers/buckets";
 import { environmentName, environmentsRouter } from "./routers/environments";
@@ -111,6 +112,8 @@ const organizationProcedure = organizationScoped
 
         return next();
     });
+
+type AccessContext = Context & { access: Access };
 
 /** Context for internal appRouter calls after the outer /api/v1 route checked its own scope. */
 function internalContext(context: Context): Context {
@@ -310,7 +313,7 @@ type Resource = typeof resources.$inferSelect;
  * `editable` also leaves out imported workloads, which Clowder only shows.
  */
 async function ownedResource(
-    context: Pick<Context, "db" | "apiKey">,
+    context: Pick<AccessContext, "access" | "db">,
     organizationId: string,
     resourceId: string,
     types: readonly string[],
@@ -334,7 +337,7 @@ async function ownedResource(
 
     if (!row) throw new ORPCError("NOT_FOUND", { message: "Resource not found." });
 
-    assertEnvironmentAccess(context.apiKey, row.resource.projectId, row.resource.environmentId);
+    assertEnvironmentAccess(context.access, row.resource.projectId, row.resource.environmentId);
 
     return row.resource;
 }
@@ -437,7 +440,7 @@ async function builtinReferences(
     resourceId: string,
     envText: string,
     domain: string | undefined,
-    apiKey?: ApiKeyContext | null,
+    access: Access,
 ) {
     try {
         const ids = referencedResourceIds(envText);
@@ -446,7 +449,7 @@ async function builtinReferences(
 
         const targets = await referenceTargets(db, clusterId, ids);
 
-        if (apiKey && targets.some((target) => !canReadReferenceTarget(apiKey, target, resourceId)))
+        if (targets.some((target) => !canReadReferenceTarget(access, target, resourceId)))
             return undefined;
 
         return resolveReferences(envText, targets, domain, resourceId);
@@ -466,7 +469,7 @@ async function builtinVariables(
     row: Resource,
     context: Awaited<ReturnType<typeof builtinContext>>,
     live: DeployInputs | undefined,
-    apiKey?: ApiKeyContext | null,
+    access: Access,
 ) {
     const { projectName, clusterId, domain } = context;
     // The live spec and the inputs it shipped with come from one deployment row, so a deploy
@@ -483,7 +486,7 @@ async function builtinVariables(
     };
 
     const envText = live ? live.env : resourceEnv(row);
-    const references = await builtinReferences(db, clusterId, row.id, envText, domain, apiKey);
+    const references = await builtinReferences(db, clusterId, row.id, envText, domain, access);
 
     const list = (env: string) =>
         composeSystemVariables(
@@ -511,7 +514,7 @@ async function builtinVariables(
     return Object.fromEntries(system.map(({ key, value }) => [key, value]));
 }
 
-async function publicResources(db: Database, rows: Resource[], apiKey?: ApiKeyContext | null) {
+async function publicResources(db: Database, rows: Resource[], access: Access) {
     const latest = rows.length
         ? await db
               .selectDistinctOn([deployments.resourceId], {
@@ -582,7 +585,7 @@ async function publicResources(db: Database, rows: Resource[], apiKey?: ApiKeyCo
                 row,
                 contexts.get(row.projectId)!,
                 deployedInputs.get(row.id),
-                apiKey,
+                access,
             ),
         );
 
@@ -606,7 +609,7 @@ async function publicResources(db: Database, rows: Resource[], apiKey?: ApiKeyCo
 }
 
 async function getPublicResource(
-    context: Pick<Context, "db" | "apiKey">,
+    context: Pick<AccessContext, "access" | "db">,
     organizationId: string,
     resourceId: string,
 ) {
@@ -618,7 +621,7 @@ async function getPublicResource(
         "visible",
     );
 
-    const [row] = await publicResources(context.db, [resource], context.apiKey);
+    const [row] = await publicResources(context.db, [resource], context.access);
 
     return row!;
 }
@@ -663,8 +666,8 @@ async function withNamespaces<Project extends { id: string }>(db: Database, list
     return list.map((project) => ({ ...project, namespace: namespaces.get(project.id) ?? null }));
 }
 
-async function getPublicProject(context: Context, projectId: string) {
-    assertProjectAccess(context.apiKey, projectId);
+async function getPublicProject(context: AccessContext, projectId: string) {
+    assertProjectAccess(context.access, projectId);
 
     const project = await call(
         projectsRouter.getProject,
@@ -680,7 +683,7 @@ async function getPublicProject(context: Context, projectId: string) {
 }
 
 async function getPublicEnvironment(
-    context: Pick<Context, "db" | "apiKey">,
+    context: Pick<AccessContext, "access" | "db">,
     organizationId: string,
     environmentId: string,
 ) {
@@ -704,12 +707,12 @@ async function getPublicEnvironment(
 
     if (!environment) throw new ORPCError("NOT_FOUND", { message: "Environment not found." });
 
-    assertEnvironmentAccess(context.apiKey, environment.projectId, environment.id);
+    assertEnvironmentAccess(context.access, environment.projectId, environment.id);
 
     return environment;
 }
 
-async function getPublicBucket(context: Context, organizationId: string, bucketId: string) {
+async function getPublicBucket(context: AccessContext, organizationId: string, bucketId: string) {
     const resource = await ownedResource(context, organizationId, bucketId, ["bucket"], "visible");
 
     const bucket = await call(
@@ -763,7 +766,7 @@ function formatPublicSandbox(row: SandboxSummary) {
     };
 }
 
-async function getPublicSandbox(context: Context, organizationId: string, sandboxId: string) {
+async function getPublicSandbox(context: AccessContext, organizationId: string, sandboxId: string) {
     const resource = await ownedResource(
         context,
         organizationId,
@@ -921,7 +924,7 @@ export const publicRouter = {
             .input(v.object({ projectId: id, name: v.optional(name), description }))
             .output(projectSchema)
             .handler(async ({ context, input }) => {
-                assertWholeProjectAccess(context.apiKey, input.projectId);
+                assertWholeProjectAccess(context.access, input.projectId);
                 const current = await getPublicProject(context, input.projectId);
 
                 await call(
@@ -956,7 +959,7 @@ export const publicRouter = {
             .input(v.object({ projectId: id }))
             .output(v.object({ id }))
             .handler(({ context, input }) => {
-                assertWholeProjectAccess(context.apiKey, input.projectId);
+                assertWholeProjectAccess(context.access, input.projectId);
 
                 return call(
                     projectsRouter.deleteProject,
@@ -1008,7 +1011,7 @@ export const publicRouter = {
             .input(v.object({ projectId: id, name: environmentName, namespace: namespaceInput }))
             .output(environmentSchema)
             .handler(({ context, input }) => {
-                assertWholeProjectAccess(context.apiKey, input.projectId);
+                assertWholeProjectAccess(context.access, input.projectId);
 
                 return call(environmentsRouter.createEnvironment, input, {
                     context: internalContext(context),
@@ -1123,7 +1126,7 @@ export const publicRouter = {
                             input.environmentId
                                 ? eq(resources.environmentId, input.environmentId)
                                 : allowedEnvironmentsCondition(
-                                      context.apiKey,
+                                      context.access,
                                       project.id,
                                       resources.environmentId,
                                   ),
@@ -1132,7 +1135,7 @@ export const publicRouter = {
                     )
                     .orderBy(asc(resources.createdAt));
 
-                return publicResources(context.db, rows, context.apiKey);
+                return publicResources(context.db, rows, context.access);
             }),
 
         create: organizationProcedure
@@ -1163,7 +1166,7 @@ export const publicRouter = {
             .output(resourceSchema)
             .handler(async ({ context, input }) => {
                 assertEnvironmentAccess(
-                    context.apiKey,
+                    context.access,
                     input.projectId,
                     input.environmentId ?? input.projectId,
                 );
@@ -1455,7 +1458,7 @@ export const publicRouter = {
             .errors({ BAD_REQUEST, NOT_FOUND })
             .input(v.object({ deploymentId: id }))
             .output(deploymentSchema)
-            .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+            .handler(async ({ context: { access, db, organizationId }, input }) => {
                 const [row] = await db
                     .select({
                         id: deployments.id,
@@ -1485,7 +1488,7 @@ export const publicRouter = {
 
                 if (!row) throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
 
-                assertEnvironmentAccess(apiKey, row.projectId, row.environmentId);
+                assertEnvironmentAccess(access, row.projectId, row.environmentId);
 
                 const { projectId: _projectId, environmentId: _environmentId, ...deployment } = row;
 
@@ -1624,7 +1627,7 @@ export const publicRouter = {
             .output(bucketSchema)
             .handler(async ({ context, input }) => {
                 assertEnvironmentAccess(
-                    context.apiKey,
+                    context.access,
                     input.projectId,
                     input.environmentId ?? input.projectId,
                 );
@@ -1772,7 +1775,7 @@ export const publicRouter = {
             .output(v.array(sandboxSchema))
             .handler(async ({ context, input }) => {
                 assertEnvironmentAccess(
-                    context.apiKey,
+                    context.access,
                     input.projectId,
                     input.environmentId ?? input.projectId,
                 );
@@ -1849,7 +1852,7 @@ export const publicRouter = {
             .output(sandboxSchema)
             .handler(async ({ context, input, signal }) => {
                 assertEnvironmentAccess(
-                    context.apiKey,
+                    context.access,
                     input.projectId,
                     input.environmentId ?? input.projectId,
                 );

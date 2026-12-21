@@ -353,6 +353,13 @@ describe("OIDC single sign-on (PostgreSQL)", () => {
             { organization: adminOrganization, role: "member" },
         ]);
 
+        const { rows: grants } = await db.$client.query(
+            `SELECT g.project_id FROM member_grants g JOIN member m ON m.id = g.member_id
+             JOIN "user" u ON u.id = m.user_id WHERE u.email = 'sso@corp.test'`,
+        );
+
+        expect(grants).toEqual([{ project_id: null }]);
+
         // The IdP may not vouch for addresses outside the provider's domains.
         const outside = await signInWithCode("victim@other.test");
 

@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
-import { loadActiveApiKey } from "@clowder/db/api-keys";
 import { watchChannel } from "@clowder/db/channel";
-import { getOrganizationMembership } from "@clowder/db/organizations";
 import {
     clusters,
     deployments,
@@ -24,12 +22,13 @@ import * as v from "valibot";
 
 import { audit } from "../audit";
 import { organizationProcedure } from "..";
+import { liveGrants } from "../grants";
 import {
+    accessFor,
     assertEnvironmentAccess,
     assertWholeProjectAccess,
     canAccessEnvironment,
     canAccessProject,
-    hasScope,
     scope,
 } from "../scopes";
 import { composeResourceTypes } from "../databases";
@@ -422,12 +421,12 @@ export const environmentsRouter = {
     listEnvironments: organizationProcedure
         .meta(scope("environments", "read"))
         .input(v.object({ projectId: uuid }))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             await assertProjectVisible(db, organizationId, input.projectId);
 
             const rows = await selectEnvironments(db, input.projectId);
 
-            return rows.filter((env) => canAccessEnvironment(apiKey, input.projectId, env.id));
+            return rows.filter((env) => canAccessEnvironment(access, input.projectId, env.id));
         }),
 
     /** The list on subscribing, then again whenever one is created, renamed or deleted. */
@@ -442,39 +441,17 @@ export const environmentsRouter = {
                     const authAbort = new AbortController();
 
                     const checkAuth = async () => {
-                        if (session?.user) {
-                            const membership = await getOrganizationMembership(
-                                db,
-                                session.user.id,
-                                organizationId,
-                            );
+                        const access = accessFor(
+                            (await liveGrants({ apiKey, db, session }, organizationId)) ?? [],
+                            { domain: "environments", action: "read" },
+                        );
 
-                            if (!membership)
-                                throw new ORPCError("FORBIDDEN", {
-                                    message: "You no longer belong to this organization.",
-                                });
-
-                            return null;
-                        }
-
-                        if (!apiKey)
+                        if (!canAccessProject(access, projectId))
                             throw new ORPCError("FORBIDDEN", {
-                                message: "This stream is no longer authorized.",
+                                message: "You no longer have access to these environments.",
                             });
 
-                        const liveKey = await loadActiveApiKey(db, apiKey.id);
-
-                        if (
-                            !liveKey ||
-                            liveKey.organizationId !== organizationId ||
-                            !hasScope(liveKey, { domain: "environments", action: "read" }) ||
-                            !canAccessProject(liveKey, projectId)
-                        )
-                            throw new ORPCError("FORBIDDEN", {
-                                message: "This API key no longer has access to these environments.",
-                            });
-
-                        return liveKey;
+                        return access;
                     };
 
                     const timer = setInterval(() => {
@@ -489,10 +466,10 @@ export const environmentsRouter = {
                             id: projectId,
                         })) {
                             // The stream outlives the check made when it opened.
-                            const liveKey = await checkAuth();
+                            const access = await checkAuth();
 
                             const list = (await selectEnvironments(db, projectId)).filter((env) =>
-                                canAccessEnvironment(liveKey, projectId, env.id),
+                                canAccessEnvironment(access, projectId, env.id),
                             );
 
                             // Only a deleted project has none, not even production.
@@ -516,8 +493,8 @@ export const environmentsRouter = {
                 namespace: namespaceInput,
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
-            assertWholeProjectAccess(apiKey, input.projectId);
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
+            assertWholeProjectAccess(access, input.projectId);
 
             return db.transaction(async (tx) => {
                 // Production's lock is the project's, for the name check.
@@ -588,7 +565,7 @@ export const environmentsRouter = {
         .meta(scope("environments", "write"))
         .meta(audit("environment.sync", "environment"))
         .input(v.object({ projectId: uuid, environmentId: uuid }))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
+        .handler(async ({ context: { access, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const environment = await editableEnvironment(
                     tx,
@@ -608,7 +585,7 @@ export const environmentsRouter = {
                             "Only a forked environment syncs, from the one it was forked from.",
                     });
 
-                assertEnvironmentAccess(apiKey, environment.projectId, environment.parentId);
+                assertEnvironmentAccess(access, environment.projectId, environment.parentId);
 
                 await pullFromParent(tx, environment, environment.parentId);
 
@@ -621,9 +598,9 @@ export const environmentsRouter = {
         .meta(scope("environments", "write"))
         .meta(audit("environment.set_previews", "environment"))
         .input(v.object({ projectId: uuid, environmentId: v.nullable(uuid) }))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const { projectId, environmentId } = input;
-            assertWholeProjectAccess(apiKey, projectId);
+            assertWholeProjectAccess(access, projectId);
 
             const environment = await editableEnvironment(
                 db,

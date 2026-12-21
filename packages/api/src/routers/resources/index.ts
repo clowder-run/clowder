@@ -36,7 +36,12 @@ import {
     uncloudClient,
     uncloudMiddleware,
 } from "../..";
-import { assertEnvironmentAccess, assertWrittenReferencesAllowed, scope } from "../../scopes";
+import {
+    assertEnvironmentAccess,
+    assertWrittenReferencesAllowed,
+    canReadEveryReference,
+    scope,
+} from "../../scopes";
 import { referenceEnv } from "@clowder/workflows/references";
 import { parseManifests, stopBlocker, type KubernetesObject } from "@clowder/kubernetes/manifests";
 import { runtimeContainers, setWorkloadsRunning } from "@clowder/kubernetes/runtime";
@@ -194,7 +199,7 @@ export const resourcesRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { apiKey, db }, input }) =>
+        .handler(async ({ context: { access, db }, input }) =>
             db.transaction(async (tx) => {
                 const locked = await lockedComposeResource(tx, input);
 
@@ -205,7 +210,7 @@ export const resourcesRouter = {
                         ? { compose: input.spec, env: resourceEnv(locked) }
                         : moveComposeEnvironment(input.spec, resourceEnv(locked));
 
-                if (apiKey) {
+                if (!canReadEveryReference(access)) {
                     const [project] = await tx
                         .select({ clusterId: projects.clusterId })
                         .from(projects)
@@ -214,7 +219,7 @@ export const resourcesRouter = {
                     if (project)
                         await assertWrittenReferencesAllowed(
                             tx,
-                            apiKey,
+                            access,
                             project.clusterId,
                             referenceEnv({ type: locked.type, settings: { env } }, compose),
                             referenceEnv(locked, locked.draftSpec ?? locked.spec),
@@ -248,8 +253,8 @@ export const resourcesRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { apiKey, db, organizationId, resource: current }, input }) => {
-            if (apiKey) {
+        .handler(async ({ context: { access, db, organizationId, resource: current }, input }) => {
+            if (!canReadEveryReference(access)) {
                 const [project] = await db
                     .select({ clusterId: projects.clusterId })
                     .from(projects)
@@ -258,7 +263,7 @@ export const resourcesRouter = {
                 if (project)
                     await assertWrittenReferencesAllowed(
                         db,
-                        apiKey,
+                        access,
                         project.clusterId,
                         input.env,
                         resourceEnv(current),
@@ -462,10 +467,10 @@ export const resourcesRouter = {
                 environmentId: environmentIdInput,
             }),
         )
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             await assertProjectVisible(db, organizationId, input.projectId);
             assertEnvironmentAccess(
-                apiKey,
+                access,
                 input.projectId,
                 input.environmentId ?? input.projectId,
             );
@@ -731,10 +736,10 @@ export const resourcesRouter = {
             }),
         )
         .use(clusterMiddleware)
-        .handler(async ({ context: { apiKey, db, organizationId, target }, input }) => {
+        .handler(async ({ context: { access, db, organizationId, target }, input }) => {
             const project = await assertProjectVisible(db, organizationId, input.projectId);
             assertEnvironmentAccess(
-                apiKey,
+                access,
                 input.projectId,
                 input.environmentId ?? input.projectId,
             );

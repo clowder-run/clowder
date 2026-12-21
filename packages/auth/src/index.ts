@@ -3,6 +3,7 @@ import * as schema from "@clowder/db/schema/auth";
 import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
+import { grantEverything } from "@clowder/db/member-grants";
 import { getSignupsEnabled } from "@clowder/db/settings";
 import { claimFirstAdmin, hasPendingInvitation, isSetupRequired } from "@clowder/db/setup";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
@@ -135,6 +136,9 @@ export function createAuth(env: AuthConfig, database: Database, cookiePlugin?: B
             // SAFETY: OrganizationPlugin extends organization's return type without adding members.
             organization({
                 organizationHooks: {
+                    afterAcceptInvitation: async ({ member }) => {
+                        await grantEverything(database, member.id);
+                    },
                     beforeDeleteOrganization: async ({ organization }) => {
                         if (await organizationHasInfrastructure(database, organization.id))
                             throw new APIError("BAD_REQUEST", {

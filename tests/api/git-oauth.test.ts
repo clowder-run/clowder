@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { JsonValue } from "../../packages/api/src/git/provider";
 import { createDb, type Database } from "@clowder/db";
 import * as auditLog from "@clowder/db/audit";
-import * as organizations from "@clowder/db/organizations";
+import * as memberGrants from "@clowder/db/member-grants";
 import type { Context } from "../../packages/api/src/context";
 import type { GitCredentials } from "../../packages/api/src/git";
 import {
@@ -31,7 +31,7 @@ import { GET } from "../../apps/web/src/routes/git/oauth/callback/+server";
 import * as webServices from "../../apps/web/src/services";
 
 const mocks = {
-    membership: vi.fn(),
+    grants: vi.fn<typeof memberGrants.loadMemberGrants>(),
     session: vi.fn(),
     db: { select: vi.fn(), transaction: vi.fn() },
     insert: vi.fn(),
@@ -40,6 +40,8 @@ const mocks = {
     connection: undefined as Partial<typeof gitConnections.$inferSelect> | undefined,
     stillMember: true,
 };
+
+const everything: memberGrants.Grant = { permissions: null, targets: { scope: "all" } };
 
 const identity = { userId: "user-1", sessionId: "session-1", organizationId: "org-1" };
 
@@ -98,7 +100,7 @@ beforeEach(() => {
     vi.resetAllMocks();
 
     // Armed after resetAllMocks, which puts spies back on their real implementations.
-    vi.spyOn(organizations, "getOrganizationMembership").mockImplementation(mocks.membership);
+    vi.spyOn(memberGrants, "loadMemberGrants").mockImplementation(mocks.grants);
     // SAFETY: the OAuth handlers only use the select and transaction chains faked in mocks.db.
     vi.spyOn(webServices, "getDb").mockReturnValue(mocks.db as typeof mocks.db & Database);
 
@@ -111,7 +113,7 @@ beforeEach(() => {
     vi.stubEnv("APP_SECRET", "oauth-test-secret-that-is-at-least-32-bytes");
     vi.stubEnv("APP_URL", "https://clowder.example.com");
     configure();
-    mocks.membership.mockResolvedValue({ role: "admin" });
+    mocks.grants.mockResolvedValue([everything]);
     mocks.session.mockResolvedValue(session);
     mocks.connection = undefined;
     mocks.stillMember = true;
@@ -303,9 +305,9 @@ describe("Git OAuth state and authorization", () => {
                 session: { ...session!.session, activeOrganizationId: null },
             }),
         ).rejects.toThrow("forbidden");
-        mocks.membership.mockResolvedValue(undefined);
+        mocks.grants.mockResolvedValue(null);
         await expect(requireGitOAuthMember(db, session)).rejects.toThrow("forbidden");
-        mocks.membership.mockResolvedValue({ role: "member" });
+        mocks.grants.mockResolvedValue([everything]);
         await expect(requireGitOAuthMember(db, session)).resolves.toEqual(identity);
         await db.$client.end();
     });

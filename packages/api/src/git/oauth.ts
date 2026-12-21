@@ -10,12 +10,13 @@ import {
 } from "node:crypto";
 import type { Database } from "@clowder/db";
 import { startAudit } from "@clowder/db/audit";
-import { getOrganizationMembership } from "@clowder/db/organizations";
+import { loadMemberGrants } from "@clowder/db/member-grants";
 import { gitConnections, gitOAuthProviders, member, user } from "@clowder/db/schema/index";
 import { and, asc, eq } from "drizzle-orm";
 import * as v from "valibot";
 
 import type { Context } from "../context";
+import { hasScope } from "../scopes";
 import type { GitCredentials } from "./index";
 import {
     getGitAccount,
@@ -124,6 +125,37 @@ export async function getOrganizationGitOAuthProviders(
     }
 }
 
+async function assertConnectionWriter(
+    db: Pick<Database, "select">,
+    { userId, organizationId }: Pick<GitOAuthIdentity, "userId" | "organizationId">,
+) {
+    const grants = await loadMemberGrants(db, userId, organizationId);
+
+    if (!grants || !hasScope(grants, { domain: "git_connections", action: "write" }))
+        throw new GitOAuthError("forbidden");
+}
+
+/** Holds the membership through the write so a concurrent removal cannot authorize it. */
+async function lockConnectionWriter(
+    tx: Pick<Database, "select">,
+    identity: Pick<GitOAuthIdentity, "userId" | "organizationId">,
+) {
+    const [membership] = await tx
+        .select({ id: member.id })
+        .from(member)
+        .where(
+            and(
+                eq(member.userId, identity.userId),
+                eq(member.organizationId, identity.organizationId),
+            ),
+        )
+        .for("share");
+
+    if (!membership) throw new GitOAuthError("forbidden");
+
+    await assertConnectionWriter(tx, identity);
+}
+
 export async function createOrganizationGitOAuthProvider(
     db: Database,
     identity: Pick<GitOAuthIdentity, "userId" | "organizationId">,
@@ -140,18 +172,7 @@ export async function createOrganizationGitOAuthProvider(
 
     try {
         await db.transaction(async (tx) => {
-            const [membership] = await tx
-                .select()
-                .from(member)
-                .where(
-                    and(
-                        eq(member.userId, identity.userId),
-                        eq(member.organizationId, identity.organizationId),
-                    ),
-                )
-                .for("share");
-
-            if (!membership) throw new GitOAuthError("forbidden");
+            await lockConnectionWriter(tx, identity);
             const { clientSecret, ...configuration } = provider;
             await tx.insert(gitOAuthProviders).values({
                 ...configuration,
@@ -221,9 +242,7 @@ export async function requireGitOAuthMember(
     const organizationId = session?.session.activeOrganizationId;
 
     if (!session || !organizationId) throw new GitOAuthError("forbidden");
-    const membership = await getOrganizationMembership(db, session.user.id, organizationId);
-
-    if (!membership) throw new GitOAuthError("forbidden");
+    await assertConnectionWriter(db, { userId: session.user.id, organizationId });
 
     return { userId: session.user.id, sessionId: session.session.id, organizationId };
 }
@@ -277,16 +296,7 @@ export async function saveGitOAuthConnection(
     const { provider, account, credentials } = result;
     const connectionId = flow.connectionId ?? randomUUID();
     await db.transaction(async (tx) => {
-        // Hold the membership through the write so a concurrent removal cannot authorize it.
-        const [membership] = await tx
-            .select()
-            .from(member)
-            .where(
-                and(eq(member.userId, flow.userId), eq(member.organizationId, flow.organizationId)),
-            )
-            .for("share");
-
-        if (!membership) throw new GitOAuthError("forbidden");
+        await lockConnectionWriter(tx, flow);
 
         const [actor] = await tx.select().from(user).where(eq(user.id, flow.userId)).limit(1);
 

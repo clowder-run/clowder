@@ -370,7 +370,7 @@ export const resourceTransferRouter = {
         .meta(scope("resources", "write"))
         .meta(audit("resource.move", "resource", ["toProjectId"]))
         .input(v.object(transferInput))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
+        .handler(async ({ context: { access, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 if (input.toProjectId === input.projectId)
                     throw new ORPCError("BAD_REQUEST", {
@@ -385,8 +385,8 @@ export const resourceTransferRouter = {
                 );
 
                 const resource = await lockedResource(tx, input.projectId, input.resourceId);
-                assertEnvironmentAccess(apiKey, from.id, resource.environmentId);
-                assertEnvironmentAccess(apiKey, to.id, to.id);
+                assertEnvironmentAccess(access, from.id, resource.environmentId);
+                assertEnvironmentAccess(access, to.id, to.id);
 
                 if (from.kind === "kubernetes" || from.clusterId !== to.clusterId)
                     await assertNotDeployed(tx, [resource], from.kind);
@@ -429,7 +429,7 @@ export const resourceTransferRouter = {
         .meta(scope("resources", "write"))
         .meta(audit("resource.copy", "resource", ["toProjectId", "name"]))
         .input(v.object({ ...transferInput, name: copyName }))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
+        .handler(async ({ context: { access, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const { from, to } = await transferProjects(
                     tx,
@@ -439,9 +439,9 @@ export const resourceTransferRouter = {
                 );
 
                 const resource = await lockedResource(tx, input.projectId, input.resourceId);
-                assertEnvironmentAccess(apiKey, from.id, resource.environmentId);
+                assertEnvironmentAccess(access, from.id, resource.environmentId);
                 assertEnvironmentAccess(
-                    apiKey,
+                    access,
                     to.id,
                     from.id === to.id ? resource.environmentId : to.id,
                 );
@@ -481,7 +481,7 @@ export const resourceTransferRouter = {
         .meta(scope("resources", "write"))
         .meta(audit("group.move", "group", ["toProjectId"]))
         .input(v.object(groupTransferInput))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
+        .handler(async ({ context: { access, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 if (input.toProjectId === input.projectId)
                     throw new ORPCError("BAD_REQUEST", {
@@ -496,8 +496,8 @@ export const resourceTransferRouter = {
                 );
 
                 const { group, members } = await lockedGroup(tx, input.projectId, input.groupId);
-                assertEnvironmentAccess(apiKey, from.id, group.environmentId);
-                assertEnvironmentAccess(apiKey, to.id, to.id);
+                assertEnvironmentAccess(access, from.id, group.environmentId);
+                assertEnvironmentAccess(access, to.id, to.id);
                 const ids = members.map((member) => member.id);
 
                 if (from.kind === "kubernetes" || from.clusterId !== to.clusterId)
@@ -546,7 +546,7 @@ export const resourceTransferRouter = {
         .meta(scope("resources", "write"))
         .meta(audit("group.copy", "group", ["toProjectId", "name"]))
         .input(v.object({ ...groupTransferInput, name: copyName }))
-        .handler(async ({ context: { apiKey, db, organizationId }, input }) =>
+        .handler(async ({ context: { access, db, organizationId }, input }) =>
             db.transaction(async (tx) => {
                 const { from, to } = await transferProjects(
                     tx,
@@ -556,9 +556,9 @@ export const resourceTransferRouter = {
                 );
 
                 const { group, members } = await lockedGroup(tx, input.projectId, input.groupId);
-                assertEnvironmentAccess(apiKey, from.id, group.environmentId);
+                assertEnvironmentAccess(access, from.id, group.environmentId);
                 assertEnvironmentAccess(
-                    apiKey,
+                    access,
                     to.id,
                     from.id === to.id ? group.environmentId : to.id,
                 );

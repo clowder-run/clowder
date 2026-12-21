@@ -32,7 +32,7 @@ import { connectionsRouter, getGitConnection } from "../../packages/api/src/rout
 import { POST } from "../../apps/web/src/routes/git/oauth/start/+server";
 import { GET } from "../../apps/web/src/routes/git/oauth/callback/+server";
 import * as webServices from "../../apps/web/src/services";
-import { insertUserWithOrganization } from "../users";
+import { grantMembers, insertUserWithOrganization } from "../users";
 
 type TestServices = { db: Context["db"] | null; session: Context["session"] };
 
@@ -183,6 +183,7 @@ describe("Organization OAuth apps (PostgreSQL)", () => {
                     role,
                     createdAt: new Date(),
                 });
+                await grantMembers(db);
             }
 
             // SAFETY: router authorization only reads identity and active organization.
@@ -392,6 +393,7 @@ describe("Organization OAuth apps (PostgreSQL)", () => {
             role: "admin",
             createdAt: new Date(),
         });
+        await grantMembers(db);
 
         try {
             const switched = {

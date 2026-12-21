@@ -6,11 +6,13 @@ import { isOwner } from "@clowder/db/roles";
 import * as v from "valibot";
 
 import { organizationProcedure, requireAuth } from "..";
+import { unscoped } from "../scopes";
 
 const PAGE_SIZE = 50;
 
 // Owners only, like API keys. A key can't read it, so a leaked one can't watch who is looking.
 const ownerProcedure = organizationProcedure
+    .meta(unscoped())
     .use(requireAuth)
     .use(async ({ context: { db, organizationId, session }, next }) => {
         const membership = await getOrganizationMembership(db, session.user.id, organizationId);

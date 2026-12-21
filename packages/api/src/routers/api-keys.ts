@@ -24,8 +24,10 @@ import * as v from "valibot";
 
 import { audit } from "../audit";
 import { organizationProcedure, requireAuth } from "..";
+import { unscoped } from "../scopes";
 
 const ownerProcedure = organizationProcedure
+    .meta(unscoped())
     .use(requireAuth)
     .use(async ({ context: { db, organizationId, session }, next }) => {
         const membership = await getOrganizationMembership(db, session.user.id, organizationId);
