@@ -31,11 +31,11 @@
 </script>
 
 <article
-    class="group relative flex min-w-0 items-center gap-4 rounded-xl border bg-card px-4 py-3 transition-colors hover:border-input"
+    class="group relative flex min-w-0 items-center gap-4 rounded-xl border bg-card px-4 py-3 transition-colors hover:border-input max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-y-1"
     data-slot="project-row"
 >
     <h3
-        class="w-48 min-w-0 shrink-0 truncate text-[15px] font-semibold"
+        class="min-w-0 shrink-0 truncate text-[15px] font-semibold sm:w-48 lg:w-72"
     >
         {#if href}
             <a
@@ -64,7 +64,7 @@
         {/if}
     </ul>
     <p
-        class="ms-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground"
+        class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground max-sm:row-start-2 sm:ms-auto"
     >
         <span
             class={["size-1.5 shrink-0 rounded-full", dot]}
@@ -82,5 +82,7 @@
             {/if}
         </span>
     </p>
-    <ProjectStar {name} {favorite} {onfavorite} />
+    <div class="shrink-0 max-sm:row-span-2">
+        <ProjectStar {name} {favorite} {onfavorite} />
+    </div>
 </article>

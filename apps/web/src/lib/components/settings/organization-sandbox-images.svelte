@@ -227,8 +227,9 @@
             <DialogTitle>Add sandbox image</DialogTitle>
             <DialogDescription>
                 Sandboxes pin it to its digest when they're created.
-                Debian and Ubuntu images work, as does any image with
+                Debian and Ubuntu images work, as does any with
                 <code>sshd</code>
+                installed.
             </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -263,7 +264,6 @@
                         >
                             Enter an image reference like
                             <code>registry/name:tag</code>
-                            .
                         </FieldDescription>
                     {/if}
                 </Field>

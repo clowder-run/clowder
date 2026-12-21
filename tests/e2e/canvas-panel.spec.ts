@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { rpc } from "./fixtures";
+import { ids, resourcePath, rpc } from "./fixtures";
 
 test("the details panel's divider resizes, cancels, fills the canvas and closes it", async ({
     page,
@@ -76,4 +76,30 @@ test("the details panel's divider resizes, cancels, fills the canvas and closes 
     await page.mouse.up();
     await expect(panel).toHaveCount(0);
     await expect(page).not.toHaveURL(/node=/u);
+});
+
+test("phones scroll the panel's tabs to the active one and keep the names readable", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(resourcePath(ids.shop, ids.api, "settings"));
+
+    const panel = page.getByRole("complementary", { name: "api details" });
+    const settings = panel.getByRole("tab", { name: "Settings" });
+    await expect(settings).toHaveAttribute("aria-selected", "true");
+    await expect(settings).toBeInViewport({ ratio: 1 });
+
+    const deployments = panel.getByRole("tab", { name: "Deployments" });
+    await deployments.click();
+    await expect(deployments).toBeInViewport({ ratio: 1 });
+
+    // The metrics toolbar takes its own row instead of squeezing the project's name out.
+    await page.goto(`/projects/${ids.shop}/metrics`);
+    await expect(page.getByRole("button", { name: "Switch project" })).toHaveText("Shop");
+    expect(
+        await page
+            .getByRole("button", { name: "Switch project" })
+            .locator("span")
+            .evaluate((name) => name.scrollWidth <= name.clientWidth),
+    ).toBe(true);
 });

@@ -229,8 +229,10 @@
 
 <!-- Railway's log panel: a fixed filter row, then a table whose rows are the only thing that scrolls. -->
 <div class="flex h-full min-h-0 flex-col">
-    <div class="flex shrink-0 items-center gap-2 border-b px-6 py-3">
-        <div class="relative min-w-0 flex-1">
+    <div
+        class="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-6"
+    >
+        <div class="relative min-w-0 flex-1 max-sm:basis-full">
             <Search
                 class="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
@@ -276,7 +278,7 @@
             <Select items={ranges} bind:value={() => "", chooseRange}>
                 <SelectTrigger
                     aria-label="Search stored logs"
-                    class="w-36"
+                    class="w-36 max-sm:flex-1"
                 >
                     Live
                 </SelectTrigger>

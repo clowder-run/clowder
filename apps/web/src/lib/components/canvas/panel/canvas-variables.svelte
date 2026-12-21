@@ -578,7 +578,7 @@
 <div class="space-y-4">
     {#if adding}
         <form
-            class="flex items-center gap-2"
+            class="flex items-center gap-2 max-sm:flex-wrap"
             onsubmit={(event) => {
                 event.preventDefault();
                 void add();
@@ -590,7 +590,7 @@
                 onpaste={(event) => void pasteKey(event)}
                 placeholder="VARIABLE_NAME"
                 aria-label="Variable name"
-                class="min-w-0 flex-1 font-mono"
+                class="min-w-0 flex-1 font-mono max-sm:basis-full"
                 autocomplete="off"
                 spellcheck={false}
                 autofocus

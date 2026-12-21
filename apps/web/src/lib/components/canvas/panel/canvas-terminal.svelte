@@ -118,7 +118,7 @@
         } catch (error) {
             if (!controller.signal.aborted)
                 instance.write(
-                    `\x1b[31m${error instanceof Error ? error.message : "The terminal disconnected."}\x1b[0m\r\n`,
+                    `\x1b[91m${error instanceof Error ? error.message : "The terminal disconnected."}\x1b[0m\r\n`,
                 );
         } finally {
             session = undefined;

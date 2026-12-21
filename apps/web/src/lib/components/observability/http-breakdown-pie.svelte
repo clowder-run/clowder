@@ -91,7 +91,7 @@
     );
 </script>
 
-<div class="flex h-full flex-col items-center gap-6 sm:flex-row">
+<div class="flex h-full flex-col items-center gap-6 @sm:flex-row">
     <Chart
         {definition}
         ariaLabel={label}

@@ -248,6 +248,9 @@
         new Map(series.map((item) => [item.key, item])),
     );
 
+    const isLate = (milliseconds: number) =>
+        milliseconds > (start + end) * 500;
+
     const definition = $derived(
         defineChart({
             marks: [
@@ -266,8 +269,11 @@
                         y: () => 1,
                         yScale: "marker",
                         text: "label",
-                        anchor: "start",
-                        dx: 4,
+                        // Labels past the middle read leftwards, or the plot's edge would clip them.
+                        anchor: (marker) =>
+                            isLate(marker.time) ? "end" : "start",
+                        dx: (marker) =>
+                            isLate(marker.time) ? -4 : 4,
                         dy: 6,
                         fontSize: 10,
                     }),

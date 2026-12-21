@@ -326,7 +326,7 @@
                 Deploys as <span class="font-mono">
                     clowder-monitoring
                 </span>
-                with volumes
+                and creates the
                 <span class="font-mono">
                     clowder-monitoring-greptime
                 </span>
@@ -334,7 +334,7 @@
                 <span class="font-mono">
                     clowder-monitoring-alloy
                 </span>
-                , created automatically.
+                volumes automatically.
             </AlertDescription>
         </Alert>
     </form>

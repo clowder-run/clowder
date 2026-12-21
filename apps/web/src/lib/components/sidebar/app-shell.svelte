@@ -396,7 +396,17 @@
         >
             <!-- The trail takes the spare room and truncates first; actions only drop to their own row when even a short trail would not fit. -->
             <div
-                class="flex min-w-20 flex-[999_1_0%] items-center gap-2"
+                class={[
+                    "flex flex-[999_1_0%] items-center gap-2",
+                    // A sub-page's trail starts with a menu of its parents, which needs room too.
+                    !projectView && trail.length > 1
+                        ? "min-w-32"
+                        : "min-w-20",
+                    // Leaves the middle to the canvas's centered staged changes.
+                    projectView &&
+                        bleed &&
+                        "@5xl:max-w-[calc(50%-13rem)]",
+                ]}
             >
                 <SidebarTrigger disabled={!ready} />
                 <Separator

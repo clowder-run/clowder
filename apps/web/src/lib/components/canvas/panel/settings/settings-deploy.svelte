@@ -294,10 +294,12 @@
 
 <div>
     <div class="flex items-center justify-between gap-4">
-        <SettingsTitle
-            text={"Prefix Names"}
-            description={"Changing it replaces services and starts volumes empty."}
-        />
+        <div>
+            <SettingsTitle
+                text={"Prefix Names"}
+                description={"Changing it replaces services and starts volumes empty."}
+            />
+        </div>
         <Switch
             aria-label="Prefix names"
             checked={prefixNames}
@@ -314,7 +316,9 @@
 </div>
 <div>
     {#if services.length === 1}
-        <div class="flex items-center justify-between gap-4">
+        <div
+            class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
+        >
             <div>
                 <SettingsTitle
                     text={"Update Order"}
@@ -334,7 +338,9 @@
             description={"Use stop-first for databases."}
         />
         {#each updateOrders as entry (entry.service)}
-            <div class="mt-3 flex items-center justify-between gap-4">
+            <div
+                class="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
+            >
                 <span class="truncate text-sm">
                     {entry.service}
                 </span>
@@ -356,10 +362,12 @@
 <div>
     {#if services.length === 1}
         <div class="flex items-center justify-between gap-4">
-            <SettingsTitle
-                text={"Replicas"}
-                description={"Containers to run. Applies on the next deploy."}
-            />
+            <div>
+                <SettingsTitle
+                    text={"Replicas"}
+                    description={"Containers to run. Applies on the next deploy."}
+                />
+            </div>
             {#each replicaCounts as entry (entry.service)}
                 {@render replicasField(entry.service, entry.replicas)}
             {/each}

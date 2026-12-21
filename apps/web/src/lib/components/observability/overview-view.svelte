@@ -217,7 +217,8 @@
     trend: typeof cpuTrend,
     names: MachineMetricName[],
 )}
-    <FramePanel class="flex min-w-0 flex-col p-4">
+    <!-- CPU and memory lead once the grid is too narrow to keep them in the middle. -->
+    <FramePanel class="flex min-w-0 flex-col p-4 max-xl:order-first">
         {@render header(title, levels(kind))}
         <div class="flex flex-1 items-center justify-center">
             <ArcGauge

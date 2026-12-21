@@ -379,7 +379,7 @@
     <Frame class="min-h-0 min-w-0 flex-1 overflow-hidden lg:flex-row">
         <!-- A row of fields on small screens, a filter column beside the logs from lg. -->
         <FrameHeader
-            class="grid shrink-0 gap-3 px-3 py-3 sm:grid-cols-3 lg:flex lg:w-72 lg:overflow-x-hidden lg:overflow-y-auto lg:py-4"
+            class="grid shrink-0 grid-cols-1 gap-3 px-3 py-3 sm:grid-cols-3 lg:flex lg:w-72 lg:overflow-x-hidden lg:overflow-y-auto lg:py-4"
         >
             <LogsScopePicker
                 label="Cluster"
