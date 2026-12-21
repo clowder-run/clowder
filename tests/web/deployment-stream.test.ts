@@ -2,7 +2,11 @@ import { ORPCError } from "@orpc/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { subscribeToStream } from "../../apps/web/src/lib/deployments/stream";
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+});
 
 it("reconnects with the consumed cursor only after transport failure, not completion", async () => {
     vi.useFakeTimers();
@@ -45,6 +49,7 @@ it("reconnects with the consumed cursor only after transport failure, not comple
 
 it("reconnects after an unexpected clean EOF", async () => {
     vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(1);
 
     const connect = vi.fn(async () =>
         (async function* () {
@@ -54,7 +59,7 @@ it("reconnects after an unexpected clean EOF", async () => {
 
     const onError = vi.fn();
     const stop = subscribeToStream(connect, vi.fn(), onError);
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(connect).toHaveBeenCalledTimes(2);
     expect(onError).toHaveBeenCalledWith(
         expect.objectContaining({ message: "Live stream ended unexpectedly." }),
@@ -187,4 +192,123 @@ it("retries opted-in log discovery failures but still stops on revoked access", 
     } finally {
         stop();
     }
+});
+
+it("backs off exponentially up to 30s and resets after receiving an event", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(1);
+
+    let shouldYield = false;
+
+    const connect = vi.fn(async () => {
+        if (shouldYield) {
+            shouldYield = false;
+
+            return (async function* () {
+                yield 42;
+                throw new TypeError("Dropped after event");
+            })();
+        }
+
+        throw new TypeError("Offline");
+    });
+
+    const events: number[] = [];
+    const stop = subscribeToStream(connect, (event) => events.push(event), vi.fn());
+
+    try {
+        await vi.advanceTimersByTimeAsync(0);
+        expect(connect).toHaveBeenCalledTimes(1);
+
+        for (const expectedDelay of [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]) {
+            const callsBefore = connect.mock.calls.length;
+
+            await vi.advanceTimersByTimeAsync(expectedDelay - 1);
+            expect(connect).toHaveBeenCalledTimes(callsBefore);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(connect).toHaveBeenCalledTimes(callsBefore + 1);
+        }
+
+        // Next attempt yields an event before failing, which must reset backoff back to 1000ms.
+        shouldYield = true;
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(events).toEqual([42]);
+
+        const callsAfterEvent = connect.mock.calls.length;
+
+        await vi.advanceTimersByTimeAsync(999);
+        expect(connect).toHaveBeenCalledTimes(callsAfterEvent);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(connect).toHaveBeenCalledTimes(callsAfterEvent + 1);
+    } finally {
+        stop();
+    }
+});
+
+it("pauses retries while hidden or offline, resumes on visibility/online, and cleans up listeners", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(1);
+
+    const fakeDocument = new EventTarget();
+    const winTarget = new EventTarget();
+    let hidden = true;
+    let onLine = false;
+
+    Object.defineProperty(fakeDocument, "hidden", {
+        get: () => hidden,
+        configurable: true,
+    });
+
+    const addDocListener = vi.spyOn(fakeDocument, "addEventListener");
+    const removeDocListener = vi.spyOn(fakeDocument, "removeEventListener");
+    const addWinListener = vi.spyOn(winTarget, "addEventListener");
+    const removeWinListener = vi.spyOn(winTarget, "removeEventListener");
+
+    vi.stubGlobal("document", fakeDocument);
+    vi.stubGlobal("window", winTarget);
+    vi.stubGlobal("navigator", {
+        get onLine() {
+            return onLine;
+        },
+    });
+
+    const connect = vi.fn(async (): Promise<AsyncIterable<never>> => {
+        throw new TypeError("Offline");
+    });
+
+    const stop = subscribeToStream(connect, vi.fn(), vi.fn());
+
+    try {
+        await vi.advanceTimersByTimeAsync(0);
+        expect(connect).toHaveBeenCalledTimes(1);
+        expect(addDocListener).toHaveBeenCalledWith("visibilitychange", expect.any(Function));
+        expect(addWinListener).toHaveBeenCalledWith("online", expect.any(Function));
+
+        // While hidden and offline, no retry timers run.
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(connect).toHaveBeenCalledTimes(1);
+
+        // Becoming visible while still offline keeps retries paused.
+        hidden = false;
+        fakeDocument.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(connect).toHaveBeenCalledTimes(1);
+
+        // Coming back online resumes immediately.
+        onLine = true;
+        winTarget.dispatchEvent(new Event("online"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(connect).toHaveBeenCalledTimes(2);
+    } finally {
+        stop();
+    }
+
+    expect(removeDocListener).toHaveBeenCalledWith("visibilitychange", expect.any(Function));
+    expect(removeWinListener).toHaveBeenCalledWith("online", expect.any(Function));
+
+    // Events after stop must not trigger reconnects.
+    fakeDocument.dispatchEvent(new Event("visibilitychange"));
+    winTarget.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(connect).toHaveBeenCalledTimes(2);
 });
