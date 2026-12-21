@@ -283,7 +283,7 @@
                 </EmptyMedia>
                 <EmptyTitle>No Git connections yet</EmptyTitle>
                 <EmptyDescription>
-                    "Add a connection using OAuth or an access token."
+                    Add a connection using OAuth or an access token.
                 </EmptyDescription>
             </EmptyHeader>
 

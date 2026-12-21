@@ -279,12 +279,12 @@
 </script>
 
 <div
-    class="flex h-full min-h-0 gap-1"
+    class="flex h-full min-h-0 gap-1 @max-xl:flex-col"
     role="region"
     aria-label="Files"
 >
     <FramePanel
-        class="flex w-80 shrink-0 flex-col overflow-hidden bg-card p-0"
+        class="flex min-h-0 flex-1 flex-col overflow-hidden bg-card p-0 @xl:w-80 @xl:flex-none"
     >
         {#if status === "loading"}
             <Skeleton loading label="Loading files">
@@ -332,7 +332,11 @@
         {/if}
     </FramePanel>
     <FramePanel
-        class="flex min-w-0 flex-1 flex-col overflow-hidden bg-card p-0"
+        class={[
+            "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card p-0",
+            // Narrow panels stack the preview under the list, once there is one.
+            !file.current && !error && "@max-xl:hidden",
+        ]}
     >
         {#if error && status !== "error"}
             <p

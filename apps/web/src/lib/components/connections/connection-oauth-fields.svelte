@@ -205,18 +205,18 @@
                 >
                     <li>
                         Open your server's applications settings below
-                        and find <strong>
+                        and find the <strong>
                             Create a new OAuth2 Application
                         </strong>
-                        .
+                        form.
                     </li>
                     <li>
                         Name it <strong>Clowder</strong>
-                        , paste the callback URL as its
+                        and paste the callback URL as its
                         <strong>Redirect URI</strong>
-                        , and enable
+                        with
                         <strong>Confidential Client</strong>
-                        .
+                        enabled.
                     </li>
                     <li>
                         Create the application, then enter its client

@@ -200,16 +200,21 @@
 {#snippet toolbar()}
     <!-- Nothing to range over or refresh until the cluster has monitoring. -->
     {#if cluster.reason !== "uninitialized"}
-        <RangeControls
-            {range}
-            bind:paused={paused.current}
-            {fetching}
-            disabled={!clusterId}
-            onrefresh={() => {
-                void services.refetch();
-                for (const query of metrics) void query.refetch();
-            }}
-        />
+        <!-- Phones give it a row of its own, leaving the names the first one. -->
+        <div
+            class="flex items-center gap-2 @max-xl:order-last @max-xl:basis-full"
+        >
+            <RangeControls
+                {range}
+                bind:paused={paused.current}
+                {fetching}
+                disabled={!clusterId}
+                onrefresh={() => {
+                    void services.refetch();
+                    for (const query of metrics) void query.refetch();
+                }}
+            />
+        </div>
     {/if}
 {/snippet}
 
@@ -276,7 +281,7 @@
                     >
                         <FrameTitle>{chart.title}</FrameTitle>
                         <span
-                            class="text-xs font-medium tabular-nums"
+                            class="text-xs font-medium whitespace-nowrap tabular-nums"
                         >
                             {chart.total}
                         </span>

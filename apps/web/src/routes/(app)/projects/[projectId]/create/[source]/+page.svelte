@@ -354,11 +354,11 @@
                     <img
                         src={template.logo}
                         alt=""
-                        class="size-14 shrink-0 object-contain"
+                        class="size-10 shrink-0 object-contain sm:size-14"
                     />
                 {:else}
                     <HeadingIcon
-                        class="size-14 shrink-0 text-muted-foreground"
+                        class="size-10 shrink-0 text-muted-foreground sm:size-14"
                         aria-hidden="true"
                     />
                 {/if}
@@ -371,7 +371,11 @@
                     </p>
                 </div>
             </div>
-            <Badge variant="secondary" size="lg">
+            <Badge
+                variant="secondary"
+                size="lg"
+                class="max-sm:hidden"
+            >
                 {heading.badge}
             </Badge>
         </div>

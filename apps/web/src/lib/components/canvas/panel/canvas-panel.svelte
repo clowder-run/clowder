@@ -30,6 +30,7 @@
         type CanvasService,
     } from "../graph";
     import { queryClient } from "$lib/api/orpc";
+    import { revealInScroller } from "$lib/reveal-in-scroller";
     import { clusterImageSizes } from "./cluster-image-sizes";
     import { getCanvasCluster } from "../context";
 
@@ -481,6 +482,7 @@
                             : "text-muted-foreground hover:text-foreground",
                     ]}
                     onclick={() => void tab.set(name)}
+                    {@attach active === name && revealInScroller}
                 >
                     {name === "compose" && isManifests
                         ? "Manifests"
@@ -506,7 +508,7 @@
                 !fullBleed && "px-5 py-6 sm:px-8 sm:py-8",
                 // Files and tables bring their own side-by-side panels, so this one steps aside.
                 split &&
-                    "rounded-none border-0 bg-transparent shadow-none before:hidden",
+                    "@container rounded-none border-0 bg-transparent shadow-none before:hidden",
             ]}
             role="tabpanel"
         >

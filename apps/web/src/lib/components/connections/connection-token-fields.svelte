@@ -153,10 +153,9 @@
             </Field>
             <p class="text-xs text-muted-foreground sm:col-span-2">
                 Use an unencrypted key and verified known_hosts
-                entries. For custom SSH ports use <code>
-                    [hostname]:port
-                </code>
-                . Existing SSH credentials can also be kept unchanged.
+                entries, with <code>[hostname]:port</code>
+                for custom SSH ports. Existing SSH credentials can also
+                be kept unchanged.
             </p>
         {:else}
             <Field>

@@ -335,9 +335,9 @@
     );
 </script>
 
-<div class="flex h-full min-h-0 gap-1">
+<div class="flex h-full min-h-0 gap-1 @max-xl:flex-col">
     <FramePanel
-        class="flex w-60 shrink-0 flex-col overflow-hidden bg-card p-0"
+        class="flex w-60 shrink-0 flex-col overflow-hidden bg-card p-0 @max-xl:h-52 @max-xl:w-full"
         role="navigation"
         aria-label="Tables"
     >

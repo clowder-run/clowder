@@ -970,8 +970,8 @@
                         repositories or account identities. Enter one
                         repository URL per line; at least one is
                         required to verify read access. New entries
-                        default to branch <code>main</code>
-                        ; choose the resource branch when importing.
+                        use the <code>main</code>
+                        branch; choose the resource branch when importing.
                     </p>
                 {/if}
                 <p class="text-xs text-muted-foreground">

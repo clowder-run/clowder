@@ -259,9 +259,8 @@
                     href="/admin"
                     class="underline underline-offset-4 hover:text-primary"
                 >
-                    instance settings
+                    instance settings.
                 </a>
-                .
             </p>
         {/if}
         <div class="flex flex-col gap-2">

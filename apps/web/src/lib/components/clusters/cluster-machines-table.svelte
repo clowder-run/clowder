@@ -173,7 +173,9 @@
                                     class="flex size-6 shrink-0 items-center justify-center text-muted-foreground rounded-lg"
                                     aria-hidden="true"
                                 />
-                                <span class="min-w-0">
+                                <span
+                                    class="min-w-0 max-sm:max-w-44 max-sm:whitespace-normal"
+                                >
                                     <span
                                         class="block truncate font-medium"
                                     >

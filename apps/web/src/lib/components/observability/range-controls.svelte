@@ -148,10 +148,10 @@
                 </FrameHeader>
                 <FramePanel class="flex-1 p-3">
                     <form
-                        class="space-y-3 relative h-full"
+                        class="flex h-full flex-col gap-3"
                         onsubmit={applyCustom}
                     >
-                        <div>
+                        <div class="space-y-3">
                             <div class="space-y-1.5">
                                 <Label for={`${id}-from`}>
                                     From
@@ -188,7 +188,7 @@
                         <Button
                             type="submit"
                             size="sm"
-                            class="w-full absolute bottom-0"
+                            class="mt-auto w-full"
                             disabled={!draftValid}
                         >
                             Apply range
