@@ -230,6 +230,18 @@ function forbidding(fragment: string): KubernetesClient {
     };
 }
 
+/** This test's client, except that every read whose path has `fragment` gets `body`. */
+function answering(fragment: string, body: { items: object[] }): KubernetesClient {
+    return {
+        ...client,
+        async json(schema, method, path, options) {
+            if (path.includes(fragment)) return v.parse(schema, body);
+
+            return client.json(schema, method, path, options);
+        },
+    };
+}
+
 // The test cluster has no Gateway API: this client answers every HTTPRoute list with `routes`.
 function withRoutes(routes: () => Promise<Route[]>): KubernetesClient {
     return {
@@ -449,6 +461,61 @@ describe("workloads Clowder didn't deploy", () => {
                         Status: "exited",
                         Error: expect.stringContaining("lacks the workloads permission"),
                     },
+                },
+            },
+        ]);
+    });
+
+    it("reads a pod whose container lost its earlier state", async () => {
+        const objects = parseManifests(await workloadSnapshot(client, shop, "Deployment", "web"));
+
+        // What Kubernetes reports after an eviction: the lost container's times are null.
+        const pod = {
+            metadata: { name: "web-7d9f8-abcde", uid: "pod-uid", namespace: shop },
+            spec: { containers: [{ name: "web", image: "traefik/whoami:v1.10" }] },
+            status: {
+                phase: "Running",
+                containerStatuses: [
+                    {
+                        name: "web",
+                        ready: true,
+                        restartCount: 1,
+                        state: { running: { startedAt: "2026-12-21T10:00:00Z" } },
+                        lastState: {
+                            terminated: {
+                                reason: "ContainerStatusUnknown",
+                                exitCode: 137,
+                                startedAt: null,
+                                finishedAt: null,
+                            },
+                        },
+                    },
+                ],
+            },
+        };
+
+        const containers = await importedContainers(answering("/pods", { items: [pod] }), [
+            { id: "web", objects },
+        ]);
+
+        expect(containers.get("web")).toMatchObject([
+            { service: "web", container: { State: { Status: "running" } } },
+        ]);
+    });
+
+    it("says on its own card when the API server answers with something unexpected", async () => {
+        const objects = parseManifests(await workloadSnapshot(client, shop, "Deployment", "web"));
+
+        const containers = await importedContainers(
+            answering("/pods", { items: [{ metadata: { name: "no-uid" } }] }),
+            [{ id: "web", objects }],
+        );
+
+        expect(containers.get("web")).toMatchObject([
+            {
+                service: "web",
+                container: {
+                    State: { Status: "exited", Error: expect.stringContaining("doesn't expect") },
                 },
             },
         ]);

@@ -644,7 +644,10 @@ function unknownPlaceholder(kind: string, name: string, error: string): RuntimeC
 }
 
 /** Why Clowder can't show an imported workload's state, from the API server's answer. */
-function unreadable(kind: string, name: string, error: KubernetesApiError) {
+function unreadable(kind: string, name: string, error: Error) {
+    if (!(error instanceof KubernetesApiError))
+        return `Clowder can't read it: the API server answered with something it doesn't expect (${error.message}).`;
+
     if (error.status === 404) return `${kind}/${name} isn't in the cluster any more.`;
 
     // The workloads capability went away, or the token's role reads workloads but not pods.
@@ -665,9 +668,9 @@ async function workloadContainers(
     try {
         return await liveContainers(client, kind, namespace, name, signal);
     } catch (error) {
-        // One workload Clowder can't read says why on its own card; the project's other cards
-        // still load.
-        if (error instanceof KubernetesApiError)
+        // One workload Clowder can't read says why on its own card, whether the API server refused
+        // it or answered with something unexpected; the project's other cards still load.
+        if (error instanceof KubernetesApiError || v.isValiError(error))
             return [unknownPlaceholder(kind, name, unreadable(kind, name, error))];
 
         throw error;

@@ -2,18 +2,20 @@ import * as v from "valibot";
 import { KubernetesApiError, type KubernetesClient } from "./client";
 import { parseManifests, RESOURCE_LABEL, WORKLOAD_KINDS, WORKLOAD_LABEL } from "./manifests";
 
+// The times can be null: Kubernetes leaves them unset on a container whose state it lost
+// (`ContainerStatusUnknown`, after an eviction or a lost node).
 const containerStateSchema = v.object({
     waiting: v.optional(
         v.object({ reason: v.optional(v.string()), message: v.optional(v.string()) }),
     ),
-    running: v.optional(v.object({ startedAt: v.optional(v.string()) })),
+    running: v.optional(v.object({ startedAt: v.nullish(v.string()) })),
     terminated: v.optional(
         v.object({
             reason: v.optional(v.string()),
             message: v.optional(v.string()),
             exitCode: v.optional(v.number()),
-            startedAt: v.optional(v.string()),
-            finishedAt: v.optional(v.string()),
+            startedAt: v.nullish(v.string()),
+            finishedAt: v.nullish(v.string()),
         }),
     ),
 });
@@ -373,8 +375,8 @@ type ContainerState = v.InferOutput<typeof containerStateSchema>;
 export function describePod(pod: Pod) {
     const lines: string[] = [];
 
-    const field = (label: string, value: string | number | undefined, indent = 0) => {
-        if (value === undefined || value === "") return;
+    const field = (label: string, value: string | number | null | undefined, indent = 0) => {
+        if (value === undefined || value === null || value === "") return;
         lines.push(`${" ".repeat(indent)}${`${label}:`.padEnd(20 - indent)}${value}`);
     };
 
