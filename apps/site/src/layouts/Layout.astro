@@ -132,6 +132,9 @@ const robots = noindex
       applyAppearance();
 
       document.addEventListener('astro:after-swap', applyAppearance);
+
+      // The system theme can change while the page is open.
+      matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
     </script>
   </head>
   <body class="flex flex-col min-h-screen">
