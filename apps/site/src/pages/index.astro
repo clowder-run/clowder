@@ -7,6 +7,7 @@ import IdentificationCard from 'phosphor-svelte/lib/IdentificationCardIcon';
 import Key from 'phosphor-svelte/lib/KeyIcon';
 import LockOpen from 'phosphor-svelte/lib/LockOpenIcon';
 import PlugsConnected from 'phosphor-svelte/lib/PlugsConnectedIcon';
+import Star from 'phosphor-svelte/lib/StarIcon';
 import { Button } from '$lib/components/ui/button';
 import Layout from '@/layouts/Layout.astro';
 import '@/styles/landing.css';
@@ -19,6 +20,7 @@ import Features from '@/components/features/features.svelte';
 import ClusterMap from '@/components/cluster-map/cluster-map.svelte';
 import InstallCommand from '@/components/install-command.svelte';
 import FaqList from '@/components/faq-list.astro';
+import { repoStats } from '@/lib/github';
 import { faqSchema } from '@/lib/seo';
 
 // One sentence: the words before each feature, its icon (the app's or the docs' own, where they have one), its name
@@ -90,7 +92,7 @@ const faqs = [
         <h1 class="text-5xl leading-[0.95] font-semibold tracking-[-0.035em] text-balance sm:text-7xl">
           Deploy anything on servers you own.
         </h1>
-        <div>
+        <div class="lg:row-span-2">
           <p class="max-w-md text-lg leading-7 text-pretty text-fd-muted-foreground">
             Lay out services, databases, sandboxes and buckets on a canvas, connect them, and press deploy. Clowder runs
             them on your machines, not ours.
@@ -99,9 +101,17 @@ const faqs = [
             <Button href="/docs/quickstart" size="lg">Get started</Button>
             <Button href="https://github.com/clowder-run/clowder" target="_blank" rel="noreferrer noopener" variant="outline" size="lg">
               View on GitHub
+              {repoStats && (
+                <span class="flex items-center gap-1 text-muted-foreground tabular-nums">
+                  <Star weight="fill" class="size-3.5" aria-hidden="true" />
+                  {repoStats.stars.toLocaleString('en', { notation: 'compact' })}
+                  <span class="sr-only">stars</span>
+                </span>
+              )}
             </Button>
           </div>
         </div>
+        <div class="min-w-0 lg:col-start-1 lg:row-start-2 lg:max-w-lg"><InstallCommand client:idle /></div>
       </div>
       <div class="relative isolate mt-14">
         <dither-field pattern="hero"></dither-field>
