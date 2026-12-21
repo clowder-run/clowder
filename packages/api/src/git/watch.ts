@@ -29,6 +29,12 @@ type Watched = {
     provider: (typeof gitConnections.$inferSelect)["provider"] | null;
 };
 
+const GROUP_CONCURRENCY = 4;
+
+// Of the job's 5 minutes: no group starts after this, which leaves a minute for those in flight
+// and two for syncPreviews.
+const GROUP_BUDGET_MS = 2 * 60_000;
+
 // Runs once per WatchGitSources job: every minute for all sources (public repositories included,
 // which have no webhooks), and right after a push
 // webhook for that connection only. For every resource with auto-deploy on, it checks the branch
@@ -66,17 +72,30 @@ export async function watchGitSources(db: Database, signal: AbortSignal, connect
         ]),
     );
 
-    for (const [groupKey, group] of groups.entries()) {
-        signal.throwIfAborted();
+    // Shuffled, so repositories a slow host keeps from their turn get one in a later run.
+    const turns = [...groups]
+        .map((entry) => ({ entry, order: Math.random() }))
+        .toSorted((a, b) => a.order - b.order);
 
-        try {
-            await syncGroup(db, groupKey, group, connectionId ? "webhook" : "poll", signal);
-        } catch (error) {
-            // One unreachable repository must not stop the others; the next run retries it.
-            signal.throwIfAborted();
-            console.error("Watching Git failed:", error);
+    const deadline = Date.now() + GROUP_BUDGET_MS;
+    let next = 0;
+
+    // A worker never rejects, so on abort the job still waits for every group in flight.
+    const worker = async () => {
+        while (next < turns.length && !signal.aborted && Date.now() < deadline) {
+            const [groupKey, group] = turns[next++]!.entry;
+
+            try {
+                await syncGroup(db, groupKey, group, connectionId ? "webhook" : "poll", signal);
+            } catch (error) {
+                // One unreachable repository must not stop the others; the next run retries it.
+                if (!signal.aborted) console.error("Watching Git failed:", error);
+            }
         }
-    }
+    };
+
+    await Promise.all(Array.from({ length: GROUP_CONCURRENCY }, worker));
+    signal.throwIfAborted();
 
     // Last and on a budget: a Git host that hangs must not hold up pushes.
     await syncPreviews(db, signal, connectionId);
