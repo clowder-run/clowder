@@ -6,6 +6,7 @@ import Plus from "phosphor-svelte/lib/PlusIcon";
 import RocketLaunch from "phosphor-svelte/lib/RocketLaunchIcon";
 import Stack from "phosphor-svelte/lib/StackIcon";
 import TreeStructure from "phosphor-svelte/lib/TreeStructureIcon";
+import { buttonVariants } from "$lib/components/ui/button/button-variants";
 import firstFrame from "./recording/first-frame.html?raw";
 import "./recording/dashboard.css";
 
@@ -40,9 +41,12 @@ const chapters = [
                 type="button"
                 data-chapter
                 aria-pressed={index === 0 ? "true" : "false"}
-                class="relative flex items-center gap-2 overflow-hidden rounded-lg px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+                class={buttonVariants({
+                    variant: "ghost",
+                    class: "overflow-hidden text-muted-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground",
+                })}
             >
-                <Icon class="size-4" aria-hidden="true" />
+                <Icon aria-hidden="true" />
                 <span class="max-sm:sr-only">{chapter}</span>
                 <span class="progress absolute inset-x-0 bottom-0 h-0.5 origin-left bg-primary" aria-hidden="true" />
             </button>
@@ -53,10 +57,10 @@ const chapters = [
             data-toggle-play
             aria-pressed="false"
             aria-label="Pause demo"
-            class="group flex items-center justify-center rounded-lg px-2 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
+            class={buttonVariants({ variant: "ghost", size: "icon", class: "group text-muted-foreground" })}
         >
-            <Pause class="size-4 group-aria-pressed:hidden" aria-hidden="true" />
-            <Play class="hidden size-4 group-aria-pressed:block" aria-hidden="true" />
+            <Pause class="group-aria-pressed:hidden" aria-hidden="true" />
+            <Play class="hidden group-aria-pressed:block" aria-hidden="true" />
         </button>
     </div>
 </hero-player>
