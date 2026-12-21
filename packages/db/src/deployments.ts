@@ -129,6 +129,11 @@ export async function deleteSettledDeployment(db: Database, id: string) {
     return row ?? null;
 }
 
+export type DeploymentLogEntry = {
+    text: string;
+    metadata?: DeploymentLog["metadata"];
+};
+
 export async function appendDeploymentLog(
     db: Database,
     deploymentId: string,
@@ -139,6 +144,106 @@ export async function appendDeploymentLog(
 
     if (!line) return;
     await db.insert(deploymentLogs).values({ deploymentId, text: line, metadata });
+}
+
+export async function appendDeploymentLogs(
+    db: Database,
+    deploymentId: string,
+    entries: readonly DeploymentLogEntry[],
+) {
+    const rows = entries.flatMap(({ text, metadata = {} }) => {
+        const line = text.trim();
+
+        return line ? [{ deploymentId, text: line, metadata }] : [];
+    });
+
+    if (rows.length === 0) return;
+    await db.insert(deploymentLogs).values(rows);
+}
+
+const LOG_BATCH_SIZE = 50;
+
+const LOG_FLUSH_INTERVAL_MS = 200;
+
+/**
+ * Buffers items and flushes them in order every `flushIntervalMs` or when `batchSize` items
+ * accumulate. Always await `flush()` in a `finally` block so trailing entries are written.
+ */
+export function createLogBatcher<T>(
+    write: (entries: T[]) => Promise<void>,
+    batchSize = LOG_BATCH_SIZE,
+    flushIntervalMs = LOG_FLUSH_INTERVAL_MS,
+) {
+    let buffer: T[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let pending = Promise.resolve();
+
+    const drain = () => {
+        if (timer) {
+            clearTimeout(timer);
+            timer = undefined;
+        }
+
+        if (buffer.length === 0) return pending;
+
+        const batch = buffer;
+
+        buffer = [];
+        pending = pending.then(() => write(batch).catch(() => {}));
+
+        return pending;
+    };
+
+    return {
+        push(entry: T) {
+            buffer.push(entry);
+
+            if (buffer.length >= batchSize) {
+                void drain();
+            } else if (!timer) {
+                timer = setTimeout(() => {
+                    timer = undefined;
+                    void drain();
+                }, flushIntervalMs);
+            }
+        },
+        async flush() {
+            if (timer) {
+                clearTimeout(timer);
+                timer = undefined;
+            }
+
+            while (buffer.length > 0) {
+                const batch = buffer;
+
+                buffer = [];
+                pending = pending.then(() => write(batch).catch(() => {}));
+            }
+
+            await pending;
+        },
+    };
+}
+
+/** Batches deployment log lines into multi-row inserts so verbose streams don't flood Postgres. */
+export function createDeploymentLogBatcher(
+    db: Database,
+    deploymentId: string,
+    batchSize = LOG_BATCH_SIZE,
+    flushIntervalMs = LOG_FLUSH_INTERVAL_MS,
+) {
+    const batcher = createLogBatcher<DeploymentLogEntry>(
+        (entries) => appendDeploymentLogs(db, deploymentId, entries),
+        batchSize,
+        flushIntervalMs,
+    );
+
+    return {
+        push(text: string, level: DeploymentLogLevel = "info", event?: string) {
+            batcher.push({ text, metadata: { level, ...(event && { event }) } });
+        },
+        flush: batcher.flush,
+    };
 }
 
 export function listDeployments(db: Database, clusterId: string, limit = 20) {

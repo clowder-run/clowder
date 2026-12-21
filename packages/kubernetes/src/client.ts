@@ -1,6 +1,10 @@
-import { connectionFailure, pinnedAgent } from "@clowder/config/pinned-agent";
+import { connectionFailure, pinnedAgent, streamingAgent } from "@clowder/config/pinned-agent";
+import { createHash } from "node:crypto";
 import { fetch, Headers, WebSocket } from "undici";
 import * as v from "valibot";
+
+// Default per-request timeout for non-streaming Kubernetes API calls.
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 /** How Clowder reaches a cluster: its API server, the CA that signed it, and a ServiceAccount token. */
 export type KubernetesCredentials = {
@@ -28,6 +32,8 @@ export type RequestOptions = {
     /** Sent on to what the API server proxies to; it keeps `authorization` for itself. */
     headers?: Record<string, string>;
     signal?: AbortSignal;
+    /** Long-lived stream (watch, follow=true logs): skips default timeout and uses `bodyTimeout: 0`. */
+    streaming?: boolean;
 };
 
 /**
@@ -43,6 +49,8 @@ export function kubernetesClient(credentials: KubernetesCredentials) {
         throw new TypeError("The API server URL can't include credentials, a query or a fragment.");
 
     const base = server.href.replace(/\/+$/u, "");
+    // Identifies this cluster + token pair for per-cluster caches without exposing the token.
+    const cacheKey = `${base}\0${createHash("sha256").update(credentials.token).digest("hex").slice(0, 16)}`;
 
     async function request(method: string, path: string, options: RequestOptions = {}) {
         const headers = new Headers({
@@ -53,6 +61,21 @@ export function kubernetesClient(credentials: KubernetesCredentials) {
 
         if (options.contentType) headers.set("content-type", options.contentType);
 
+        const timeout = options.streaming
+            ? undefined
+            : AbortSignal.timeout(DEFAULT_REQUEST_TIMEOUT_MS);
+
+        const signal =
+            options.signal && timeout
+                ? AbortSignal.any([options.signal, timeout])
+                : (options.signal ?? timeout);
+
+        const dispatcher = options.streaming
+            ? streamingAgent(credentials.certificate)
+            : credentials.certificate
+              ? pinnedAgent(credentials.certificate)
+              : undefined;
+
         let response: Awaited<ReturnType<typeof fetch>>;
 
         try {
@@ -60,16 +83,14 @@ export function kubernetesClient(credentials: KubernetesCredentials) {
                 method,
                 headers,
                 body: options.body,
-                signal: options.signal,
+                signal,
                 // The API server never redirects; following one would reach hosts the URL check refused.
                 redirect: "error",
-                dispatcher: credentials.certificate
-                    ? pinnedAgent(credentials.certificate)
-                    : undefined,
+                dispatcher,
             });
         } catch (error) {
             // undici reports every network failure as "fetch failed"; its cause says which.
-            if (options.signal?.aborted || !(error instanceof TypeError)) throw error;
+            if (signal?.aborted || !(error instanceof TypeError)) throw error;
 
             throw new KubernetesApiError(
                 0,
@@ -88,6 +109,7 @@ export function kubernetesClient(credentials: KubernetesCredentials) {
     }
 
     return {
+        cacheKey,
         request,
         /** Opens a websocket to `path`, such as a pod's `exec`, offering `protocols`. */
         websocket(path: string, protocols: string[]) {
@@ -120,7 +142,9 @@ export function kubernetesClient(credentials: KubernetesCredentials) {
     };
 }
 
-export type KubernetesClient = ReturnType<typeof kubernetesClient>;
+export type KubernetesClient = Omit<ReturnType<typeof kubernetesClient>, "cacheKey"> & {
+    cacheKey?: string;
+};
 
 function safeJson(text: string) {
     try {

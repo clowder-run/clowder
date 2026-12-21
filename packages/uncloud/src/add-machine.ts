@@ -4,7 +4,7 @@ import {
     markPendingMachineJoining,
     setPendingMachineJoined,
 } from "@clowder/db/clusters";
-import { appendDeploymentLog, setDeploymentStatus } from "@clowder/db/deployments";
+import { createDeploymentLogBatcher, setDeploymentStatus } from "@clowder/db/deployments";
 import type { PendingMachine } from "@clowder/db/schema/index";
 import {
     hasSidecar,
@@ -399,15 +399,11 @@ export async function addMachine(db: Database, deploymentId: string, signal: Abo
 
     if (!clusterId) return;
 
-    // Lines are written in order without holding up uc's output.
-    let pending = Promise.resolve();
+    // Lines are batched in order without holding up uc's output.
+    const logs = createDeploymentLogBatcher(db, deploymentId);
 
     const log: Log = (text, level = "info", event) => {
-        pending = pending.then(() =>
-            appendDeploymentLog(db, deploymentId, text, { level, ...(event && { event }) }).catch(
-                () => {},
-            ),
-        );
+        logs.push(text, level, event);
     };
 
     const workspace = await createWorkspace("clowder-machine-");
@@ -476,7 +472,7 @@ export async function addMachine(db: Database, deploymentId: string, signal: Abo
         );
 
         log(`${machine.name} is part of the cluster.`);
-        await pending;
+        await logs.flush();
 
         if (!(await finishAddingMachine(db, clusterId, deploymentId)))
             log("Adding the machine was cancelled before Clowder saved it. Retry to finish.");
@@ -486,12 +482,12 @@ export async function addMachine(db: Database, deploymentId: string, signal: Abo
 
         const message = error instanceof Error ? error.message : "Adding the machine failed.";
         log(message, "error");
-        await pending;
+        await logs.flush();
         await setDeploymentStatus(db, deploymentId, "failed", message);
 
         throw new Error(message);
     } finally {
-        await pending;
+        await logs.flush();
         await rm(workspace.dir, { recursive: true, force: true });
 
         // Released last, so the next attempt only starts after this one's final writes.

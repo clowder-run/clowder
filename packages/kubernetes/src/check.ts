@@ -115,6 +115,9 @@ const PREREQUISITES: Record<KubernetesCapability, string | null> = {
 // The components stack's log and metrics collector.
 const ALLOY_DAEMONSET = "/apis/apps/v1/namespaces/clowder-system/daemonsets/alloy";
 
+// Cap simultaneous SelfSubjectAccessReview requests so API server burst limits aren't tripped.
+const REVIEW_CONCURRENCY = 10;
+
 const versionSchema = v.object({ gitVersion: v.string() });
 
 const daemonSetSchema = v.object({
@@ -246,18 +249,40 @@ export async function checkCluster(
 ): Promise<ClusterCheck> {
     const { gitVersion } = await client.json(versionSchema, "GET", "/version", { signal });
 
-    const allowed = (access: Access) =>
-        client
-            .json(reviewSchema, "POST", "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews", {
-                contentType: "application/json",
-                body: JSON.stringify({
-                    apiVersion: "authorization.k8s.io/v1",
-                    kind: "SelfSubjectAccessReview",
-                    spec: { resourceAttributes: access },
-                }),
-                signal,
-            })
-            .then(({ status }) => status.allowed);
+    let activeReviews = 0;
+    const reviewQueue: (() => void)[] = [];
+
+    const allowed = async (access: Access): Promise<boolean> => {
+        if (activeReviews >= REVIEW_CONCURRENCY) {
+            await new Promise<void>((resolve) => {
+                reviewQueue.push(resolve);
+            });
+        }
+
+        activeReviews++;
+
+        try {
+            const { status } = await client.json(
+                reviewSchema,
+                "POST",
+                "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
+                {
+                    contentType: "application/json",
+                    body: JSON.stringify({
+                        apiVersion: "authorization.k8s.io/v1",
+                        kind: "SelfSubjectAccessReview",
+                        spec: { resourceAttributes: access },
+                    }),
+                    signal,
+                },
+            );
+
+            return status.allowed;
+        } finally {
+            activeReviews--;
+            reviewQueue.shift()?.();
+        }
+    };
 
     const reachesEveryNamespace = async () => {
         const { status } = await client.json(
@@ -322,19 +347,16 @@ export async function checkCluster(
         return missing;
     };
 
-    const failed: KubernetesCapability[] = [];
-
     // An optional feature's probe; a failure turns off that feature, never the whole check.
     const probe = async (capability: KubernetesCapability, run: () => Promise<boolean>) => {
         try {
-            return await run();
+            return { ok: await run(), failed: false };
         } catch (error) {
             if (signal?.aborted) throw error;
 
             console.warn(`Checking the Kubernetes ${capability} capability failed:`, error);
-            failed.push(capability);
 
-            return false;
+            return { ok: false, failed: true };
         }
     };
 
@@ -359,25 +381,43 @@ export async function checkCluster(
         ],
     );
 
+    const skipped = { ok: false, failed: false };
+
+    const [volumesProbe, gatewaysProbe, ingressProbe, observabilityProbe] = await Promise.all([
+        // Listing StorageClasses is itself optional, so an older token isn't asked to.
+        volumes.length === 0
+            ? probe("volumes", async () =>
+                  (await storageClasses(client, signal)).some((storage) => storage.isDefault),
+              )
+            : skipped,
+        gateways.length === 0
+            ? probe("gateways", () => exists(client, "/apis/gateway.networking.k8s.io/v1", signal))
+            : skipped,
+        ingress.length === 0
+            ? probe("ingress", async () => (await ingressClasses(client, signal)).length > 0)
+            : skipped,
+        observability.length === 0
+            ? probe("observability", () => collecting(client, signal))
+            : skipped,
+    ]);
+
+    const probeResults: [KubernetesCapability, { ok: boolean; failed: boolean }][] = [
+        ["volumes", volumesProbe],
+        ["gateways", gatewaysProbe],
+        ["ingress", ingressProbe],
+        ["observability", observabilityProbe],
+    ];
+
+    const failed = probeResults.flatMap(([capability, result]) =>
+        result.failed ? [capability] : [],
+    );
+
     const capabilities = {
         exec: exec.length === 0,
-        // Listing StorageClasses is itself optional, so an older token isn't asked to.
-        volumes:
-            volumes.length === 0 &&
-            (await probe("volumes", async () =>
-                (await storageClasses(client, signal)).some((storage) => storage.isDefault),
-            )),
-        gateways:
-            gateways.length === 0 &&
-            (await probe("gateways", () =>
-                exists(client, "/apis/gateway.networking.k8s.io/v1", signal),
-            )),
-        ingress:
-            ingress.length === 0 &&
-            (await probe("ingress", async () => (await ingressClasses(client, signal)).length > 0)),
-        observability:
-            observability.length === 0 &&
-            (await probe("observability", () => collecting(client, signal))),
+        volumes: volumesProbe.ok,
+        gateways: gatewaysProbe.ok,
+        ingress: ingressProbe.ok,
+        observability: observabilityProbe.ok,
     };
 
     return {

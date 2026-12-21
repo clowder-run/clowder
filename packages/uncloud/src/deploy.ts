@@ -1,5 +1,9 @@
 import type { Database } from "@clowder/db";
-import { DeploymentError, type DeploymentAttempt } from "@clowder/db/deployments";
+import {
+    createDeploymentLogBatcher,
+    DeploymentError,
+    type DeploymentAttempt,
+} from "@clowder/db/deployments";
 import type { resourceDeploymentInputs } from "@clowder/db/schema/index";
 import { parseEnv } from "node:util";
 import YAML from "yaml";
@@ -207,7 +211,7 @@ export async function deployToUncloud(
 
     // Services left by a failed deploy are in no snapshot, but still carry this resource's prefix.
     const leftovers = input.prefix
-        ? await unwrap(uc.GET("/api/v1/services", { signal })).then(
+        ? await unwrap(uc.GET("/api/v1/services", { signal: bounded(signal, 30_000) })).then(
               ({ items }) =>
                   items
                       .map((item) => item.name)
@@ -237,7 +241,7 @@ export async function deployToUncloud(
         const result = await uc
             .DELETE("/api/v1/services/{id}", {
                 params: { path: { id: name } },
-                signal,
+                signal: bounded(signal, 60_000),
             })
             .catch(() => null);
 
@@ -254,16 +258,25 @@ export async function deployToUncloud(
     attempt.setStep("Deploying Compose to the cluster.");
     await log("Deploying Compose to the cluster.");
     await attempt.setProgress(5);
-    await deployCompose(
-        uc,
-        compose.yaml,
-        bounded(signal, DEPLOY_TIMEOUT),
-        log,
-        undefined,
-        credentials,
-        attempt.setProgress,
-        input.recreate,
-    );
+
+    const deployLogs = createDeploymentLogBatcher(db, attempt.deploymentId);
+
+    try {
+        await deployCompose(
+            uc,
+            compose.yaml,
+            bounded(signal, DEPLOY_TIMEOUT),
+            async (text, level, event) => {
+                deployLogs.push(text, level, event);
+            },
+            undefined,
+            credentials,
+            attempt.setProgress,
+            input.recreate,
+        );
+    } finally {
+        await deployLogs.flush();
+    }
 
     // The new images run either way, so a machine that can't clean up doesn't fail the deploy.
     await pruneBuiltImages(db, attempt, uc, images).catch(() =>

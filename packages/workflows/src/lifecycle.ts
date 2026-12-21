@@ -1,4 +1,5 @@
 import { Cause, Effect } from "effect";
+import { disposeJobStoreRuntime } from "./store";
 
 declare global {
     // Share the stop handle across SvelteKit server-module reloads and Vite's config loader.
@@ -26,10 +27,10 @@ export function startWorker(
     );
 
     const running = {
-        stop: () => {
+        stop: async () => {
             controller.abort();
-
-            return done;
+            await done;
+            await disposeJobStoreRuntime();
         },
     };
 
@@ -65,4 +66,5 @@ export function startWorker(
 
 export async function stopWorker() {
     await globalThis.__clowderWorker?.stop();
+    await disposeJobStoreRuntime();
 }

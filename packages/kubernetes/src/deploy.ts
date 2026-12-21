@@ -40,6 +40,37 @@ const DELETE_TIMEOUT_MS = 5 * 60_000;
 // Pruning one would delete its volume's data.
 const KEPT_KINDS = new Set(["PersistentVolumeClaim"]);
 
+const K8S_CONCURRENCY = 10;
+
+async function runBounded<T>(
+    items: readonly T[],
+    concurrency: number,
+    run: (item: T, index: number) => Promise<void>,
+) {
+    if (items.length === 0) return;
+
+    let next = 0;
+    let failed = false;
+
+    const worker = async () => {
+        while (!failed && next < items.length) {
+            const index = next++;
+            const item = items[index];
+
+            if (item === undefined) return;
+
+            try {
+                await run(item, index);
+            } catch (error) {
+                failed = true;
+                throw error;
+            }
+        }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+}
+
 /** What the worker records about a resource's PersistentVolumeClaims while it deploys. */
 export type ClaimRecords = {
     /** Gets the resource's claims its manifests no longer define, before anything is pruned. */
@@ -120,6 +151,7 @@ export async function removeFromKubernetes(
     signal?: AbortSignal,
 ) {
     const typesByNamespace = new Map<string, ResourceType[]>();
+    const claimsByNamespace = new Map<string, Awaited<ReturnType<typeof namespaceClaims>>>();
     const kept = new Map<string, string[]>();
 
     for (const { namespace, resourceId } of removed) {
@@ -130,23 +162,27 @@ export async function removeFromKubernetes(
             typesByNamespace.set(namespace, types);
         }
 
-        // Listed first, so a claim is never left without anyone knowing it was this resource's.
+        let claims = claimsByNamespace.get(namespace);
+
+        if (!claims) {
+            // Listed first, so a claim is never left without anyone knowing it was this resource's.
+            claims = await namespaceClaims(client, namespace, signal);
+            claimsByNamespace.set(namespace, claims);
+        }
+
         kept.set(
             resourceId,
-            (await namespaceClaims(client, namespace, signal)).flatMap((claim) =>
-                claim.resourceId === resourceId ? [claim.name] : [],
-            ),
+            claims.flatMap((claim) => (claim.resourceId === resourceId ? [claim.name] : [])),
         );
 
-        for (const { type, names } of await appliedObjects(
-            client,
-            types,
-            namespace,
-            resourceId,
-            signal,
-        ))
-            // A zero timeout sends the deletion without waiting for it.
-            for (const name of names) await deleteObject(client, type, namespace, name, 0, signal);
+        const deletions = (
+            await appliedObjects(client, types, namespace, resourceId, signal)
+        ).flatMap(({ type, names }) => names.map((name) => ({ type, name })));
+
+        // A zero timeout sends the deletion without waiting for it.
+        await runBounded(deletions, K8S_CONCURRENCY, ({ type, name }) =>
+            deleteObject(client, type, namespace, name, 0, signal).then(() => {}),
+        );
     }
 
     return kept;
@@ -221,15 +257,9 @@ export async function deployToKubernetes(
     attempt.setStep("Checking who owns the objects.");
 
     try {
-        for (const [index, object] of objects.entries())
-            await assertOwnable(
-                client,
-                types[index]!,
-                object,
-                resourceId,
-                records.existing,
-                signal,
-            );
+        await runBounded(objects, K8S_CONCURRENCY, (object, index) =>
+            assertOwnable(client, types[index]!, object, resourceId, records.existing, signal),
+        );
     } catch (error) {
         if (error instanceof ManifestError) return fail(error.message);
 
@@ -260,24 +290,22 @@ export async function deployToKubernetes(
 
     const removable = await removableTypes(client, signal, namespace);
 
-    for (const { type, names } of await appliedObjects(
-        client,
-        removable,
-        namespace,
-        resourceId,
-        signal,
-    ))
-        for (const name of names) {
-            if (keep.has(`${resourceKey(type)}/${name}`)) continue;
+    const stale = (await appliedObjects(client, removable, namespace, resourceId, signal)).flatMap(
+        ({ type, names }) =>
+            names.flatMap((name) =>
+                keep.has(`${resourceKey(type)}/${name}`) ? [] : [{ type, name }],
+            ),
+    );
 
-            signal.throwIfAborted();
-            await log(`Removing ${type.kind}/${name}: it is no longer in the manifests.`);
+    await runBounded(stale, K8S_CONCURRENCY, async ({ type, name }) => {
+        signal.throwIfAborted();
+        await log(`Removing ${type.kind}/${name}: it is no longer in the manifests.`);
 
-            if (!(await deleteObject(client, type, namespace, name, DELETE_TIMEOUT_MS, signal)))
-                return fail(
-                    `${type.kind}/${name} is still shutting down after 5 minutes. Deploy again once it is gone.`,
-                );
-        }
+        if (!(await deleteObject(client, type, namespace, name, DELETE_TIMEOUT_MS, signal)))
+            return fail(
+                `${type.kind}/${name} is still shutting down after 5 minutes. Deploy again once it is gone.`,
+            );
+    });
 
     attempt.setStep("Applying the manifests.");
     await log(`Applying ${objects.length} object(s) to ${namespace}.`);
@@ -325,32 +353,48 @@ export async function deployToKubernetes(
         }
     }
 
-    for (const [index, { object, type }] of workloads.entries()) {
-        attempt.setStep(`Waiting for ${objectName(object)} to roll out.`);
-        await log(`Waiting for ${objectName(object)} to roll out.`);
-
-        const { state, reason } = await waitForRollout(
-            client,
-            type,
-            namespace,
-            object.metadata.name,
-            ROLLOUT_TIMEOUT_MS,
-            signal,
+    if (workloads.length > 0) {
+        attempt.setStep(
+            workloads.length === 1
+                ? `Waiting for ${objectName(workloads[0]!.object)} to roll out.`
+                : `Waiting for ${workloads.length} workloads to roll out.`,
         );
 
-        if (state === "failed") {
-            const problems = [
-                ...(reason ? [reason] : []),
-                ...podProblems(await resourcePods(client, namespace, [resourceId], signal)),
-            ];
+        const rolloutController = new AbortController();
+        const rolloutSignal = AbortSignal.any([signal, rolloutController.signal]);
+        let ready = 0;
 
-            return fail(
-                `${objectName(object)} didn't roll out${problems.length ? `: ${problems.join("; ")}` : "."}`,
-            );
-        }
+        await Promise.all(
+            workloads.map(async ({ object, type }) => {
+                await log(`Waiting for ${objectName(object)} to roll out.`);
 
-        await log(`${objectName(object)} is ready.`);
-        await attempt.setProgress(40 + Math.round((55 * (index + 1)) / workloads.length));
+                const { state, reason } = await waitForRollout(
+                    client,
+                    type,
+                    namespace,
+                    object.metadata.name,
+                    ROLLOUT_TIMEOUT_MS,
+                    rolloutSignal,
+                );
+
+                if (state === "failed") {
+                    rolloutController.abort();
+
+                    const problems = [
+                        ...(reason ? [reason] : []),
+                        ...podProblems(await resourcePods(client, namespace, [resourceId], signal)),
+                    ];
+
+                    return fail(
+                        `${objectName(object)} didn't roll out${problems.length ? `: ${problems.join("; ")}` : "."}`,
+                    );
+                }
+
+                ready++;
+                await log(`${objectName(object)} is ready.`);
+                await attempt.setProgress(40 + Math.round((55 * ready) / workloads.length));
+            }),
+        );
     }
 
     if (objects.some((object) => object.kind === "HTTPRoute")) {

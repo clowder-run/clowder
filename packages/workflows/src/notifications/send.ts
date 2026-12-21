@@ -8,7 +8,7 @@ import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import { isBlockedAddress } from "../blocked-address";
 import { SendNotification } from "../jobs";
-import { JobStoreLive } from "../store";
+import { runWithJobStore } from "../store";
 import { deploymentEvent, deploymentNotice, loadSettledDeployment, type Notice } from "./notice";
 import { type Delivery, render } from "./render";
 
@@ -114,12 +114,12 @@ export async function notifyDeploymentSettled(db: Database, deploymentId: string
 
         if (!channels.length) return;
 
-        await Effect.runPromise(
+        await runWithJobStore(
             Effect.forEach(
                 channels,
                 ({ id }) => SendNotification.enqueue({ deploymentId, channelId: id }),
                 { discard: true },
-            ).pipe(Effect.provide(JobStoreLive)),
+            ),
         );
     } catch (error) {
         console.error(`[notifications] Could not queue notifications for ${deploymentId}:`, error);

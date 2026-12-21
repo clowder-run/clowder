@@ -1,6 +1,10 @@
 import type { Database } from "@clowder/db";
 import { resourceBuilder } from "@clowder/db/builders";
-import { DeploymentError, type DeploymentAttempt } from "@clowder/db/deployments";
+import {
+    createDeploymentLogBatcher,
+    DeploymentError,
+    type DeploymentAttempt,
+} from "@clowder/db/deployments";
 import type { DeploymentMetadata } from "@clowder/db/schema/index";
 import { mkdir, realpath, rm, stat } from "node:fs/promises";
 import { join, posix, sep } from "node:path";
@@ -53,6 +57,8 @@ const REGISTRY_PORT = 51500;
 
 // Deployments whose images stay on the machines, so going back to one is quick.
 const KEPT_DEPLOYMENTS = 3;
+
+const BUILD_CONCURRENCY = 2;
 
 const containerInspect = v.object({
     Id: v.string(),
@@ -143,37 +149,39 @@ async function checkRegistries(
         }),
     );
 
-    for (const { id, name, arch, network } of machines) {
-        const group = groups.items.find(({ metadata }) => metadata?.machineId === id);
+    await Promise.all(
+        machines.map(async ({ id, name, arch, network }) => {
+            const group = groups.items.find(({ metadata }) => metadata?.machineId === id);
 
-        if (group && !group.containerdStore)
-            throw new DeploymentError(
-                `${name} doesn't use Docker's containerd image store, which built images need. Turn it on in the machine's Docker settings, then deploy again.`,
+            if (group && !group.containerdStore)
+                throw new DeploymentError(
+                    `${name} doesn't use Docker's containerd image store, which built images need. Turn it on in the machine's Docker settings, then deploy again.`,
+                );
+
+            // shortcut: images are built for the builder's CPU only, add a platform option for mixed clusters.
+            if (builder?.arch && arch && arch !== builder.arch)
+                throw new DeploymentError(
+                    `The builder makes ${builder.arch} images, but ${name} is ${arch}. Set x-machines on the service to machines like the builder's, or pick another builder.`,
+                );
+
+            if (!network?.subnet) throw new Error(`${name} has no network.`);
+
+            const [host = "", port = ""] = registryAddress(network.subnet).split(":");
+
+            const { exitCode } = await unwrap(
+                uc.POST("/api/v1/services/{id}/containers/{container}/exec", {
+                    params: { path: { id: service, container: container.Id } },
+                    body: { command: ["nc", "-z", "-w", "5", host, port] },
+                    signal: bounded(signal, 30_000),
+                }),
             );
 
-        // shortcut: images are built for the builder's CPU only, add a platform option for mixed clusters.
-        if (builder?.arch && arch && arch !== builder.arch)
-            throw new DeploymentError(
-                `The builder makes ${builder.arch} images, but ${name} is ${arch}. Set x-machines on the service to machines like the builder's, or pick another builder.`,
-            );
-
-        if (!network?.subnet) throw new Error(`${name} has no network.`);
-
-        const [host = "", port = ""] = registryAddress(network.subnet).split(":");
-
-        const { exitCode } = await unwrap(
-            uc.POST("/api/v1/services/{id}/containers/{container}/exec", {
-                params: { path: { id: service, container: container.Id } },
-                body: { command: ["nc", "-z", "-w", "5", host, port] },
-                signal: bounded(signal, 30_000),
-            }),
-        );
-
-        if (exitCode !== 0)
-            throw new DeploymentError(
-                `The builder can't reach the image registry on ${name}. Allow TCP port ${port} on ${host} from the cluster's containers in that machine's firewall, then deploy again.`,
-            );
-    }
+            if (exitCode !== 0)
+                throw new DeploymentError(
+                    `The builder can't reach the image registry on ${name}. Allow TCP port ${port} on ${host} from the cluster's containers in that machine's firewall, then deploy again.`,
+                );
+        }),
+    );
 }
 
 /** `path` inside the checkout, refusing symlinks that lead out of it. */
@@ -222,11 +230,11 @@ export async function buildImages(
         ),
     ]);
 
-    let pending = Promise.resolve();
+    const logs = createDeploymentLogBatcher(db, attempt.deploymentId);
 
-    // Lines are written in order without holding up the build.
+    // Lines are batched in order without holding up the build.
     const log = (text: string, event = "step") => {
-        pending = pending.then(() => attempt.log(redact(text), "info", event).catch(() => {}));
+        logs.push(redact(text), "info", event);
     };
 
     setStep("Preparing the builder.");
@@ -268,54 +276,66 @@ export async function buildImages(
 
     const service = prefixName(BUILDER_SERVICE, resourceComposePrefix(builder));
     const composeDirectory = posix.dirname(git.path);
-
-    const { items } = await unwrap(uc.GET("/api/v1/machines", { signal: bounded(signal, 30_000) }));
-
-    const up = items.filter(({ state, network }) => state === "Up" && network?.subnet);
-
-    const plans = builds.map((build) => {
-        const machines = serviceMachines(spec, build.service, up);
-
-        if (machines.length === 0)
-            throw new DeploymentError(`No machine that service ${build.service} can run on is up.`);
-
-        const context = repositoryPath(build.service, composeDirectory, build.context);
-
-        return {
-            build,
-            machines,
-            context,
-            dockerfile: repositoryPath(build.service, context, build.dockerfile ?? "Dockerfile"),
-            image: builtImage(resource.slug, commit, build),
-        };
-    });
-
-    const container = await builderContainer(uc, service, builder, signal);
-    const used = new Set(plans.flatMap(({ machines }) => machines));
-    const builderMachine = items.find(({ id }) => id === container.machineId);
-    await checkRegistries(uc, service, container, builderMachine, [...used], signal);
-
-    const images = Object.fromEntries(plans.map(({ build, image }) => [build.service, image]));
-
-    // Saved before building, so a failed build shows what it tried.
-    await db.$client.query("UPDATE deployments SET build_spec = $2 WHERE id = $1", [
-        attempt.deploymentId,
-        buildSpec(attempt.spec, images, commit, {
-            name: builder.name,
-            compose: builder.spec ?? "",
-        }),
-    ]);
-
     const workspace = await createWorkspace("clowder-build-");
+    let checkoutDone: Promise<void> = Promise.resolve();
 
     try {
         // BuildKit and uc report real paths, and macOS's temp directory is a symlink.
         const source = join(await realpath(workspace.dir), "source");
         await mkdir(source);
 
-        setStep("Checking out the commit.");
+        // Start checking out the commit while validating machines, builder, and registries.
         log(`Checking out ${commit.slice(0, 12)}.`);
-        await checkout(db, resourceId, git, commit, source);
+        checkoutDone = checkout(db, resourceId, git, commit, source);
+        checkoutDone.catch(() => {});
+
+        const { items } = await unwrap(
+            uc.GET("/api/v1/machines", { signal: bounded(signal, 30_000) }),
+        );
+
+        const up = items.filter(({ state, network }) => state === "Up" && network?.subnet);
+
+        const plans = builds.map((build) => {
+            const machines = serviceMachines(spec, build.service, up);
+
+            if (machines.length === 0)
+                throw new DeploymentError(
+                    `No machine that service ${build.service} can run on is up.`,
+                );
+
+            const context = repositoryPath(build.service, composeDirectory, build.context);
+
+            return {
+                build,
+                machines,
+                context,
+                dockerfile: repositoryPath(
+                    build.service,
+                    context,
+                    build.dockerfile ?? "Dockerfile",
+                ),
+                image: builtImage(resource.slug, commit, build),
+            };
+        });
+
+        const container = await builderContainer(uc, service, builder, signal);
+        const used = new Set(plans.flatMap(({ machines }) => machines));
+        const builderMachine = items.find(({ id }) => id === container.machineId);
+        await checkRegistries(uc, service, container, builderMachine, [...used], signal);
+
+        const images = Object.fromEntries(plans.map(({ build, image }) => [build.service, image]));
+
+        // Saved before building, so a failed build shows what it tried.
+        await db.$client.query("UPDATE deployments SET build_spec = $2 WHERE id = $1", [
+            attempt.deploymentId,
+            buildSpec(attempt.spec, images, commit, {
+                name: builder.name,
+                compose: builder.spec ?? "",
+            }),
+        ]);
+
+        setStep("Checking out the commit.");
+        await checkoutDone;
         signal.throwIfAborted();
 
         setStep("Connecting to the builder.");
@@ -331,8 +351,13 @@ export async function buildImages(
             const buildkit = await serveBuildkit(workspace, service);
 
             try {
-                // shortcut: one image at a time, build them in parallel once logs can be told apart.
-                for (const { build, machines, context, dockerfile, image } of plans) {
+                const buildController = new AbortController();
+                const buildSignal = AbortSignal.any([signal, buildController.signal]);
+                let nextPlan = 0;
+
+                const buildOne = async (plan: (typeof plans)[number]) => {
+                    const { build, machines, context, dockerfile, image } = plan;
+
                     setStep(`Building ${build.service}.`);
 
                     const contextPath = await checkoutPath(source, build, context);
@@ -364,7 +389,7 @@ export async function buildImages(
                             join(workspace.dir, "railpack", build.service),
                             secrets,
                             buildLog,
-                            signal,
+                            buildSignal,
                         );
 
                         options = railpackOptions(contextPath, plan, resourceId, secrets);
@@ -399,10 +424,31 @@ export async function buildImages(
                         // Never baked into the image.
                         secretEnv(secrets),
                         buildLog,
-                        signal,
+                        buildSignal,
                     );
                     log(`Built ${build.service} as ${image}.`);
-                }
+                };
+
+                const runWorker = async () => {
+                    while (nextPlan < plans.length) {
+                        if (buildSignal.aborted) return;
+
+                        const plan = plans[nextPlan++];
+
+                        if (!plan) return;
+
+                        try {
+                            await buildOne(plan);
+                        } catch (error) {
+                            buildController.abort();
+                            throw error;
+                        }
+                    }
+                };
+
+                await Promise.all(
+                    Array.from({ length: Math.min(BUILD_CONCURRENCY, plans.length) }, runWorker),
+                );
             } finally {
                 await buildkit.close();
             }
@@ -420,12 +466,13 @@ export async function buildImages(
         } finally {
             await relay.close();
         }
+
+        return withBuiltImages(spec, images);
     } finally {
-        await pending;
+        await checkoutDone.catch(() => {});
+        await logs.flush();
         await rm(workspace.dir, { recursive: true, force: true });
     }
-
-    return withBuiltImages(spec, images);
 }
 
 /**

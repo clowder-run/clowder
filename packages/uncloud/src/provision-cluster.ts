@@ -1,6 +1,6 @@
 import type { Database } from "@clowder/db";
 import { finishProvisioning, setProvisioningInitState } from "@clowder/db/clusters";
-import { appendDeploymentLog, setDeploymentStatus } from "@clowder/db/deployments";
+import { createDeploymentLogBatcher, setDeploymentStatus } from "@clowder/db/deployments";
 import type { ClusterProvisioning } from "@clowder/db/schema/index";
 import { hasSidecar, ucClient } from "./index";
 import { access, rm, writeFile } from "node:fs/promises";
@@ -253,13 +253,11 @@ export async function provisionCluster(
 
     if (!clusterId) return;
 
-    // Lines are written in order without holding up uc's output.
-    let pending = Promise.resolve();
+    // Lines are batched in order without holding up uc's output.
+    const logs = createDeploymentLogBatcher(db, deploymentId);
 
     const log: Log = (text, level = "info") => {
-        pending = pending.then(() =>
-            appendDeploymentLog(db, deploymentId, text, { level }).catch(() => {}),
-        );
+        logs.push(text, level);
     };
 
     const workspace = await createWorkspace("clowder-provision-");
@@ -329,7 +327,7 @@ export async function provisionCluster(
             await deployClusterStorageCaddy(db, clusterId, log, enqueueDeployment);
 
         log("Cluster is ready.");
-        await pending;
+        await logs.flush();
 
         if (!(await finishProvisioning(db, clusterId, deploymentId)))
             log(
@@ -341,12 +339,12 @@ export async function provisionCluster(
 
         const message = error instanceof Error ? error.message : "Setting up the cluster failed.";
         log(message, "error");
-        await pending;
+        await logs.flush();
         await setDeploymentStatus(db, deploymentId, "failed", message);
 
         throw new Error(message);
     } finally {
-        await pending;
+        await logs.flush();
         await rm(workspace.dir, { recursive: true, force: true });
 
         // Released last, so the next attempt only starts after this one's final writes.

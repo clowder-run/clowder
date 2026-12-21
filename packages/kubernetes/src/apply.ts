@@ -12,6 +12,12 @@ import {
 
 const FIELD_MANAGER = "clowder";
 
+const PRUNABLE_TYPES_TTL_MS = 5 * 60_000;
+
+const MAX_PRUNABLE_CACHE_ENTRIES = 128;
+
+const prunableTypesCache = new Map<string, { types: ResourceType[]; expiresAt: number }>();
+
 const resourceListSchema = v.object({
     resources: v.array(
         v.object({
@@ -191,6 +197,16 @@ export async function prunableTypes(
     signal?: AbortSignal,
     namespace?: string,
 ) {
+    const cacheKey = client.cacheKey ? `${client.cacheKey}\0${namespace ?? ""}` : null;
+    const cached = cacheKey ? prunableTypesCache.get(cacheKey) : undefined;
+
+    if (cacheKey && cached && cached.expiresAt > Date.now()) {
+        prunableTypesCache.delete(cacheKey);
+        prunableTypesCache.set(cacheKey, cached);
+
+        return cached.types;
+    }
+
     const [{ groups }, rules] = await Promise.all([
         client.json(groupListSchema, "GET", "/apis", { signal }),
         namespace
@@ -258,7 +274,20 @@ export async function prunableTypes(
         }),
     );
 
-    return lists.flat();
+    const types = lists.flat();
+
+    if (cacheKey) {
+        prunableTypesCache.delete(cacheKey);
+        prunableTypesCache.set(cacheKey, { types, expiresAt: Date.now() + PRUNABLE_TYPES_TTL_MS });
+
+        for (const oldest of prunableTypesCache.keys()) {
+            if (prunableTypesCache.size <= MAX_PRUNABLE_CACHE_ENTRIES) break;
+
+            prunableTypesCache.delete(oldest);
+        }
+    }
+
+    return types;
 }
 
 /**
