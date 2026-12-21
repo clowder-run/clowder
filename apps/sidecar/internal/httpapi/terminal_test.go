@@ -9,7 +9,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/psviderski/uncloud/api/pb"
 	"github.com/psviderski/uncloud/pkg/api"
@@ -133,4 +135,130 @@ func TestTerminalRequiresUpgrade(t *testing.T) {
 	_, _, response := openTerminal(t, serve(t, server), "/api/v1/services/web/terminal", "")
 	assert.Equal(t, http.StatusUpgradeRequired, response.StatusCode)
 	assert.Equal(t, "terminal", response.Header.Get("Upgrade"))
+}
+
+func TestTerminalSessionCap(t *testing.T) {
+	server, _ := newTestServer(t)
+	for range maxTerminalSessions {
+		server.terminalSessions <- struct{}{}
+	}
+
+	_, _, response := openTerminal(
+		t, serve(t, server), "/api/v1/services/web/terminal", "Connection: Upgrade\r\nUpgrade: terminal\r\n",
+	)
+	assert.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
+	assert.Contains(t, decodeResponse[ErrorResponse](t, response).Message, "too many")
+}
+
+func TestTerminalLargePasteSucceeds(t *testing.T) {
+	server, _ := newTestServer(t)
+	conn, reader, response := openTerminal(
+		t, serve(t, server), "/api/v1/services/web/terminal?container=abc", "Connection: Upgrade\r\nUpgrade: terminal\r\n",
+	)
+	require.Equal(t, http.StatusSwitchingProtocols, response.StatusCode)
+
+	// A 65,536-character paste produces >64 KiB of JSON and must not close the shell.
+	paste := strings.Repeat("a", 65536)
+	payload, err := json.Marshal(TerminalInput{Stdin: paste})
+	require.NoError(t, err)
+	_, err = io.WriteString(conn, string(payload)+`{"stdin":"exit"}`)
+	require.NoError(t, err)
+
+	output, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	assert.Equal(t, "shell in web/abc\n"+paste, string(output))
+}
+
+func TestTerminalFrameSizeLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		prefix string
+	}{
+		{name: "single oversized frame"},
+		{name: "oversized frame coalesced after valid prefix", prefix: `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, _ := newTestServer(t)
+			conn, reader, response := openTerminal(
+				t, serve(t, server), "/api/v1/services/web/terminal", "Connection: Upgrade\r\nUpgrade: terminal\r\n",
+			)
+			require.Equal(t, http.StatusSwitchingProtocols, response.StatusCode)
+
+			// Send a JSON frame larger than maxTerminalFrameBytes in a single write
+			// (optionally coalesced with a valid prefix frame so json.Decoder buffers
+			// into the oversized frame); the sidecar must drop the session.
+			oversized := tc.prefix + `{"stdin":"` + strings.Repeat("a", maxTerminalFrameBytes+1024) + `"}`
+			_, _ = io.WriteString(conn, oversized)
+
+			done := make(chan struct{})
+			go func() {
+				_, _ = io.ReadAll(reader)
+				close(done)
+			}()
+
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("oversized terminal frame did not close the session")
+			}
+			assert.Eventually(t, func() bool { return len(server.terminalSessions) == 0 }, 5*time.Second, 10*time.Millisecond)
+		})
+	}
+}
+
+func TestTerminalWriterUnblocksBlockedWriteOnExpire(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	t.Cleanup(func() {
+		_ = clientConn.Close()
+		_ = serverConn.Close()
+	})
+
+	writer := &terminalWriter{conn: serverConn, timeout: 30 * time.Second}
+	writeErr := make(chan error, 1)
+	go func() {
+		_, err := writer.Write([]byte("blocked output"))
+		writeErr <- err
+	}()
+
+	// Give the goroutine a moment to enter conn.Write, then expire both deadlines.
+	time.Sleep(20 * time.Millisecond)
+	writer.expire()
+
+	select {
+	case err := <-writeErr:
+		require.Error(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked terminal write did not unblock promptly on expire")
+	}
+
+	// Subsequent writes must fail immediately rather than extending the deadline.
+	_, err := writer.Write([]byte("after expire"))
+	assert.ErrorIs(t, err, net.ErrClosed)
+}
+
+func TestTerminalShutdownCancelsActiveSession(t *testing.T) {
+	server, _ := newTestServer(t)
+	_, reader, response := openTerminal(
+		t, serve(t, server), "/api/v1/services/web/terminal", "Connection: Upgrade\r\nUpgrade: terminal\r\n",
+	)
+	require.Equal(t, http.StatusSwitchingProtocols, response.StatusCode)
+
+	// Wait for the session to start emitting output before triggering shutdown.
+	line, err := reader.ReadString('\n')
+	require.NoError(t, err)
+	assert.Contains(t, line, "shell in web/")
+
+	server.Close()
+
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.ReadAll(reader)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("active terminal session stayed open after server shutdown")
+	}
+	assert.Eventually(t, func() bool { return len(server.terminalSessions) == 0 }, 5*time.Second, 10*time.Millisecond)
 }

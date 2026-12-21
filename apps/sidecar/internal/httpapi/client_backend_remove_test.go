@@ -115,6 +115,12 @@ func (f *fakeDocker) record(call string) {
 	f.calls = append(f.calls, call)
 }
 
+func (f *fakeDocker) recordedCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
 // targetMachine is the machine a request was proxied to, or empty for the connected machine.
 func targetMachine(ctx context.Context) string {
 	md, _ := metadata.FromIncomingContext(ctx)
@@ -224,10 +230,26 @@ func TestRemoveMachineKeepsTheMachineWhenAContainerCannotBeRemoved(t *testing.T)
 	_, err := backend.RemoveMachine(t.Context(), member(t, backend, "worker"))
 	require.ErrorContains(t, err, "container stuck-1")
 	assert.NotContains(t, err.Error(), "gone-1")
-	assert.Contains(t, docker.calls, "remove gone-1 on worker-id")
-	assert.NotContains(t, docker.calls, "remove stuck-1 on worker-id")
+	assert.NotContains(t, docker.recordedCalls(), "remove stuck-1 on worker-id")
 	assert.Empty(t, machine.resets)
 	assert.Empty(t, cluster.removed)
+}
+
+func TestRemoveMachineStillRemovesAlreadyStoppedNotFoundContainer(t *testing.T) {
+	cluster := twoMachines(pb.MachineMember_UP)
+	machine := &fakeMachineAPI{connected: "main-id"}
+	docker := &fakeDocker{
+		containers: []string{"gone-1"},
+		stopErrs: map[string]error{
+			"gone-1": status.Error(codes.NotFound, "no such container"),
+		},
+	}
+	backend := newRemovalBackend(t, cluster, machine, docker)
+
+	removed, err := backend.RemoveMachine(t.Context(), member(t, backend, "worker"))
+	require.NoError(t, err)
+	assert.Equal(t, RemoveMachineResponse{ID: "worker-id", Name: "worker", Containers: 1, Reset: true}, removed)
+	assert.Contains(t, docker.recordedCalls(), "remove gone-1 on worker-id")
 }
 
 func TestRemoveMachineKeepsTheRecordsWhenNoIngressAnswers(t *testing.T) {

@@ -71,6 +71,10 @@ const (
 // variable only so that tests do not have to wait for it.
 var sseHeartbeatInterval = 15 * time.Second
 
+// sseWriteTimeout bounds flushing a single SSE event or heartbeat to a client
+// so a blackholed peer disconnects instead of waiting on the OS TCP timeout.
+var sseWriteTimeout = 30 * time.Second
+
 type cappedBuffer struct {
 	buffer    bytes.Buffer
 	limit     int
@@ -184,6 +188,7 @@ type Config struct {
 type Server struct {
 	backend        Backend
 	app            *fiber.App
+	allowedOrigins string
 	tokenDigest    [sha256.Size]byte
 	version        string
 	machineID      string
@@ -198,6 +203,12 @@ type Server struct {
 	dialUncloud    func(context.Context) (net.Conn, error)
 	// uncloudConnections holds a slot per open /api/v1/cluster/connect connection.
 	uncloudConnections chan struct{}
+	relayIdleTimeout   time.Duration
+	// terminalSessions holds a slot per open /api/v1/services/{id}/terminal session.
+	terminalSessions chan struct{}
+	// shutdownCtx is cancelled by Close to stop relays, terminals, streams, and background walks.
+	shutdownCtx    context.Context
+	shutdownCancel context.CancelFunc
 	// removing is set while a machine is removed, until the removal ends even if its client left.
 	removing atomic.Bool
 }
@@ -238,9 +249,12 @@ func New(backend Backend, cfg Config) (*Server, error) {
 		version = "dev"
 	}
 
+	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
+
 	s := &Server{
 		volumeSizes:    &volumeSizes{hostRoot: hostRoot},
 		backend:        backend,
+		allowedOrigins: cfg.AllowedOrigins,
 		tokenDigest:    sha256.Sum256([]byte(cfg.AuthToken)),
 		version:        version,
 		machineID:      strings.TrimSpace(cfg.MachineID),
@@ -251,33 +265,22 @@ func New(backend Backend, cfg Config) (*Server, error) {
 		dialUncloud:    cfg.DialUncloud,
 
 		uncloudConnections: make(chan struct{}, maxUncloudConnections),
+		relayIdleTimeout:   defaultUncloudRelayIdleTimeout,
+		terminalSessions:   make(chan struct{}, maxTerminalSessions),
+		shutdownCtx:        shutdownCtx,
+		shutdownCancel:     shutdownCancel,
 	}
-	s.app = fiber.New(fiber.Config{
-		BodyLimit:   maxRequestBodyBytes,
-		ReadTimeout: readTimeout,
-		IdleTimeout: idleTimeout,
-		// WriteTimeout is deliberately unset: it is a connection-wide deadline in
-		// fasthttp and would terminate healthy long-lived event streams.
-		ErrorHandler: errorHandler,
-	})
-	s.app.Use(recover.New(recover.Config{EnableStackTrace: false}))
-	if cfg.AllowedOrigins != "" {
-		s.app.Use(cors.New(cors.Config{
-			AllowOrigins: strings.Split(cfg.AllowedOrigins, ","),
-			AllowHeaders: []string{"Origin", "Content-Type", "Accept", "Authorization"},
-		}))
-	}
-	s.app.Use(s.requireBearerToken)
-	s.app.Use(s.withRequestDeadline)
 
-	humaAPI := newAPI(s.app)
-	s.registerOperations(humaAPI)
+	app, humaAPI := s.buildApp()
+	s.app = app
 
 	var err error
 	if s.openapiJSON, err = json.Marshal(humaAPI.OpenAPI()); err != nil {
+		shutdownCancel()
 		return nil, fmt.Errorf("marshal OpenAPI document: %w", err)
 	}
 	if s.openapiYAML, err = humaAPI.OpenAPI().YAML(); err != nil {
+		shutdownCancel()
 		return nil, fmt.Errorf("marshal OpenAPI document as YAML: %w", err)
 	}
 	s.scalarHTML, err = scalargo.NewV2(
@@ -286,13 +289,39 @@ func New(backend Backend, cfg Config) (*Server, error) {
 		scalargo.WithDarkMode(),
 	)
 	if err != nil {
+		shutdownCancel()
 		return nil, fmt.Errorf("render Scalar API reference: %w", err)
 	}
-	s.app.Get("/openapi.json", s.openapi)
-	s.app.Get("/openapi.yaml", s.openapiYAMLDocument)
-	s.app.Get(docsPath, s.scalar)
-	s.app.Get(docsPath+"/*", s.scalar)
 	return s, nil
+}
+
+func (s *Server) buildApp() (*fiber.App, huma.API) {
+	app := fiber.New(fiber.Config{
+		BodyLimit:   maxRequestBodyBytes,
+		ReadTimeout: readTimeout,
+		IdleTimeout: idleTimeout,
+		// WriteTimeout is deliberately unset: it is a connection-wide deadline in
+		// fasthttp and would terminate healthy long-lived event streams.
+		ErrorHandler: errorHandler,
+	})
+	app.Use(recover.New(recover.Config{EnableStackTrace: false}))
+	if s.allowedOrigins != "" {
+		app.Use(cors.New(cors.Config{
+			AllowOrigins: strings.Split(s.allowedOrigins, ","),
+			AllowHeaders: []string{"Origin", "Content-Type", "Accept", "Authorization"},
+		}))
+	}
+	app.Use(s.requireBearerToken)
+	app.Use(s.withRequestDeadline)
+
+	humaAPI := newAPI(app)
+	s.registerOperations(humaAPI)
+
+	app.Get("/openapi.json", s.openapi)
+	app.Get("/openapi.yaml", s.openapiYAMLDocument)
+	app.Get(docsPath, s.scalar)
+	app.Get(docsPath+"/*", s.scalar)
+	return app, humaAPI
 }
 
 // newServiceHTTPClient keeps connections to cluster services open between
@@ -387,6 +416,20 @@ func errorHandler(c fiber.Ctx, err error) error {
 // API in another process and for in-memory HTTP tests.
 func (s *Server) App() *fiber.App {
 	return s.app
+}
+
+// NewApp creates an additional Fiber application wired to this server's routes
+// and shared state, so separate listeners (such as HTTP and TLS) do not share
+// one *fiber.App instance.
+func (s *Server) NewApp() *fiber.App {
+	app, _ := s.buildApp()
+	return app
+}
+
+// Close cancels the server's shutdown context, stopping active relays, terminal
+// sessions, event streams, and background volume measurements.
+func (s *Server) Close() {
+	s.shutdownCancel()
 }
 
 type idInput struct {
@@ -771,7 +814,7 @@ func (s *Server) ucInternalMetrics(ctx context.Context, _ *struct{}) (*metricsOu
 		contentType = fiber.MIMETextPlain + "; charset=utf-8"
 	}
 	if response.StatusCode == http.StatusOK {
-		body = append(body, s.volumeSizes.exposition(s.localVolumes)...)
+		body = append(body, s.volumeSizes.exposition(s.shutdownCtx, s.localVolumes)...)
 	}
 	return &metricsOutput{
 		Status:       response.StatusCode,
@@ -983,7 +1026,7 @@ func (s *Server) serviceLogs(ctx context.Context, input *serviceLogsInput) (*hum
 	opts := input.LogsQuery.options()
 	opts.Machines = splitQuery(input.Machines)
 
-	streamCtx, cancel := streamContext(ctx)
+	streamCtx, cancel := s.streamContext(ctx)
 	_, entries, err := s.backend.ServiceLogs(streamCtx, input.ID, opts)
 	if err != nil {
 		cancel()
@@ -994,7 +1037,7 @@ func (s *Server) serviceLogs(ctx context.Context, input *serviceLogsInput) (*hum
 		return nil, errors.New("Uncloud returned an empty service log stream")
 	}
 
-	return eventStream(cancel, entries, encodeLogEvent), nil
+	return eventStream(s.shutdownCtx.Done(), cancel, entries, encodeLogEvent), nil
 }
 
 func (s *Server) machineLogs(ctx context.Context, input *machineLogsInput) (*huma.StreamResponse, error) {
@@ -1007,7 +1050,7 @@ func (s *Server) machineLogs(ctx context.Context, input *machineLogsInput) (*hum
 	// this endpoint to a different set of machines.
 	opts.Machines = []string{input.ID}
 
-	streamCtx, cancel := streamContext(ctx)
+	streamCtx, cancel := s.streamContext(ctx)
 	entries, err := s.backend.MachineLogs(streamCtx, service, opts)
 	if err != nil {
 		cancel()
@@ -1018,7 +1061,7 @@ func (s *Server) machineLogs(ctx context.Context, input *machineLogsInput) (*hum
 		return nil, errors.New("Uncloud returned an empty machine log stream")
 	}
 
-	return eventStream(cancel, entries, encodeLogEvent), nil
+	return eventStream(s.shutdownCtx.Done(), cancel, entries, encodeLogEvent), nil
 }
 
 func (s *Server) runService(ctx context.Context, input *bodyInput[api.ServiceSpec]) (*bodyOutput[RunServiceResponse], error) {
@@ -1048,7 +1091,7 @@ func (s *Server) deployCompose(ctx context.Context, input *bodyInput[DeployCompo
 		return nil, huma.Error400BadRequest("compose file must not be empty")
 	}
 
-	streamCtx, cancel := streamContext(ctx)
+	streamCtx, cancel := s.streamContext(ctx)
 	events, err := s.backend.DeployCompose(streamCtx, ComposeDeployment{
 		Content: string(content),
 		Options: request.Options,
@@ -1062,7 +1105,7 @@ func (s *Server) deployCompose(ctx context.Context, input *bodyInput[DeployCompo
 		return nil, errors.New("Uncloud returned an empty compose deployment stream")
 	}
 
-	return eventStream(cancel, events, encodeDeployEvent), nil
+	return eventStream(s.shutdownCtx.Done(), cancel, events, encodeDeployEvent), nil
 }
 
 func (s *Server) startService(ctx context.Context, input *idInput) (*bodyOutput[StatusResponse], error) {
@@ -1084,14 +1127,14 @@ func (s *Server) spreadService(ctx context.Context, input *idInput) (*huma.Strea
 		return nil, errRemovingMachine()
 	}
 
-	streamCtx, cancel := streamContext(ctx)
+	streamCtx, cancel := s.streamContext(ctx)
 	events, err := s.backend.SpreadService(streamCtx, input.ID)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
 
-	return eventStream(cancel, events, encodeDeployEvent), nil
+	return eventStream(s.shutdownCtx.Done(), cancel, events, encodeDeployEvent), nil
 }
 
 func (s *Server) inspectContainer(ctx context.Context, input *ContainerInput) (*bodyOutput[ServiceContainerResponse], error) {
@@ -1308,12 +1351,18 @@ func (s *Server) inspectImageUpdate(ctx context.Context, input *idInput) (*bodyO
 	return reply(ItemResponse[ImageUpdateResponse]{Items: images}), nil
 }
 
-// streamContext returns the context for an event stream. It drops the
-// per-request deadline set by withRequestDeadline, because the stream keeps
-// running after the handler returns. The returned cancel function is owned by
-// the stream writer, which calls it when the stream ends.
-func streamContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithCancel(context.WithoutCancel(ctx))
+// streamContext returns the context for an event stream or terminal. It drops
+// the per-request deadline set by withRequestDeadline, because the stream keeps
+// running after the handler returns, while still cancelling on server shutdown.
+// The returned cancel function is owned by the stream writer, which calls it
+// when the stream ends.
+func (s *Server) streamContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	streamCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(s.shutdownCtx, cancel)
+	return streamCtx, func() {
+		stop()
+		cancel()
+	}
 }
 
 // execContext bounds a command execution by the configured exec timeout rather
@@ -1362,12 +1411,13 @@ func encodeSSE(name string, payload any) (sseEvent, error) {
 // package is not used because it ties each event name to one Go type, while a
 // log entry is sent as either "log" or "error", and it has no heartbeat.
 func eventStream[T any](
+	shutdownDone <-chan struct{},
 	cancel context.CancelFunc,
 	events <-chan T,
 	encode func(T) (sseEvent, error),
 ) *huma.StreamResponse {
 	return &huma.StreamResponse{Body: func(ctx huma.Context) {
-		streamSSE(humafiber.Unwrap(ctx), cancel, events, encode)
+		streamSSE(humafiber.Unwrap(ctx), shutdownDone, cancel, events, encode)
 	}}
 }
 
@@ -1382,6 +1432,7 @@ func eventStream[T any](
 // exit.
 func streamSSE[T any](
 	c fiber.Ctx,
+	shutdownDone <-chan struct{},
 	cancel context.CancelFunc,
 	events <-chan T,
 	encode func(T) (sseEvent, error),
@@ -1391,9 +1442,14 @@ func streamSSE[T any](
 	c.Set(fiber.HeaderConnection, "keep-alive")
 	c.Set("X-Accel-Buffering", "no")
 
-	serverDone := c.RequestCtx().Done()
-	c.RequestCtx().SetBodyStreamWriter(func(writer *bufio.Writer) {
+	reqCtx := c.RequestCtx()
+	serverDone := reqCtx.Done()
+	conn := reqCtx.Conn()
+	reqCtx.SetBodyStreamWriter(func(writer *bufio.Writer) {
 		defer cancel()
+		if conn != nil {
+			defer func() { _ = conn.SetWriteDeadline(time.Time{}) }()
+		}
 
 		heartbeat := time.NewTicker(sseHeartbeatInterval)
 		defer heartbeat.Stop()
@@ -1408,21 +1464,30 @@ func streamSSE[T any](
 				if err != nil {
 					return
 				}
-				if writeSSEEvent(writer, encoded) != nil {
+				if writeSSEEvent(conn, writer, encoded) != nil {
 					return
 				}
 			case <-heartbeat.C:
-				if writeSSEComment(writer) != nil {
+				if writeSSEComment(conn, writer) != nil {
 					return
 				}
 			case <-serverDone:
+				return
+			case <-shutdownDone:
 				return
 			}
 		}
 	})
 }
 
-func writeSSEEvent(writer *bufio.Writer, event sseEvent) error {
+func setSSEWriteDeadline(conn net.Conn) {
+	if conn != nil && sseWriteTimeout > 0 {
+		_ = conn.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
+	}
+}
+
+func writeSSEEvent(conn net.Conn, writer *bufio.Writer, event sseEvent) error {
+	setSSEWriteDeadline(conn)
 	if _, err := fmt.Fprintf(writer, "event: %s\ndata: %s\n\n", event.name, event.data); err != nil {
 		return err
 	}
@@ -1430,7 +1495,8 @@ func writeSSEEvent(writer *bufio.Writer, event sseEvent) error {
 }
 
 // writeSSEComment emits an SSE comment, which clients ignore.
-func writeSSEComment(writer *bufio.Writer) error {
+func writeSSEComment(conn net.Conn, writer *bufio.Writer) error {
+	setSSEWriteDeadline(conn)
 	if _, err := writer.WriteString(": heartbeat\n\n"); err != nil {
 		return err
 	}

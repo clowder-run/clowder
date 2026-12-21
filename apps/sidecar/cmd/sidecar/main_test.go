@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -9,6 +10,7 @@ import (
 	"encoding/pem"
 	"math/big"
 	"net"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -107,4 +109,62 @@ func TestConnectionSpecsKeepsCustomUnixSocket(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, specs, 1)
 	assert.Equal(t, "/tmp/custom.sock", specs[0].Unix)
+}
+
+func TestServeAppsDualListenersAndShutdown(t *testing.T) {
+	certPEM, keyPEM := selfSignedPair(t)
+	pair, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
+	require.NoError(t, err)
+
+	httpLn, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	tlsLn, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{pair},
+		MinVersion:   tls.VersionTLS12,
+	})
+	require.NoError(t, err)
+
+	server, err := httpapi.New(httpapi.NewClientBackendWithHostService(nil, ""), httpapi.Config{
+		AuthToken: strings.Repeat("a", minAuthTokenLength),
+	})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- serveApps(ctx, server, httpLn, tlsLn)
+	}()
+
+	httpClient := &http.Client{
+		Timeout: 2 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		},
+	}
+
+	require.Eventually(t, func() bool {
+		resp, err := httpClient.Get("http://" + httpLn.Addr().String() + "/healthz")
+		if err != nil {
+			return false
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	}, 5*time.Second, 20*time.Millisecond)
+
+	require.Eventually(t, func() bool {
+		resp, err := httpClient.Get("https://" + tlsLn.Addr().String() + "/healthz")
+		if err != nil {
+			return false
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	}, 5*time.Second, 20*time.Millisecond)
+
+	cancel()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("dual-listener server did not shut down cleanly")
+	}
 }

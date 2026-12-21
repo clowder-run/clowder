@@ -177,3 +177,34 @@ func TestConnectUncloudRefusals(t *testing.T) {
 		assert.Empty(t, server.uncloudConnections, "a failed dial must free its slot")
 	})
 }
+
+func TestConnectUncloudIdleTimeout(t *testing.T) {
+	dial, closed := fakeUncloud(t, func(conn net.Conn) { _, _ = io.ReadAll(conn) })
+	server, _ := newTestServerWithConfig(t, Config{DialUncloud: dial})
+	server.relayIdleTimeout = 50 * time.Millisecond
+
+	_, reader, response := connect(t, serve(t, server), testAuthToken, upgradeHeaders, "")
+	require.Equal(t, http.StatusSwitchingProtocols, response.StatusCode)
+
+	waitClosed(t, closed)
+	_, _ = io.ReadAll(reader)
+	assert.Eventually(t, func() bool { return len(server.uncloudConnections) == 0 }, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestConnectUncloudShutdownCancelsRelay(t *testing.T) {
+	dial, closed := fakeUncloud(t, func(conn net.Conn) { _, _ = io.ReadAll(conn) })
+	server, _ := newTestServerWithConfig(t, Config{DialUncloud: dial})
+	address := serve(t, server)
+
+	_, reader, response := connect(t, address, testAuthToken, upgradeHeaders, "")
+	require.Equal(t, http.StatusSwitchingProtocols, response.StatusCode)
+	assert.Eventually(t, func() bool { return len(server.uncloudConnections) == 1 }, 5*time.Second, 10*time.Millisecond)
+
+	server.Close()
+	waitClosed(t, closed)
+	_, _ = io.ReadAll(reader)
+	assert.Eventually(t, func() bool { return len(server.uncloudConnections) == 0 }, 5*time.Second, 10*time.Millisecond)
+
+	_, _, afterShutdown := connect(t, address, testAuthToken, upgradeHeaders, "")
+	assert.Equal(t, http.StatusServiceUnavailable, afterShutdown.StatusCode)
+}

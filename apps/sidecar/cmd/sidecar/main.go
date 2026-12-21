@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,6 +35,8 @@ const (
 	// the token, the private key stays out of the process list.
 	tlsCertEnv = "SIDECAR_TLS_CERT"
 	tlsKeyEnv  = "SIDECAR_TLS_KEY"
+	// shutdownTimeout bounds graceful shutdown of each HTTP listener.
+	shutdownTimeout = 10 * time.Second
 )
 
 type options struct {
@@ -169,33 +172,71 @@ func run(ctx context.Context, opts options) error {
 		return fmt.Errorf("create HTTP API: %w", err)
 	}
 
+	httpListener, err := net.Listen("tcp", opts.listen)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", opts.listen, err)
+	}
+
 	var tlsListener net.Listener
 	if tlsServerConfig != nil {
 		if tlsListener, err = tls.Listen("tcp", opts.tlsListen, tlsServerConfig); err != nil {
+			_ = httpListener.Close()
 			return fmt.Errorf("listen on %s: %w", opts.tlsListen, err)
 		}
 	}
 
-	listenErr := make(chan error, 2)
-	go func() {
-		listenErr <- server.App().Listen(opts.listen, fiber.ListenConfig{DisableStartupMessage: true})
-	}()
-	// The same app serves both: plain HTTP on the cluster network, HTTPS for a
-	// dashboard that reaches the machine directly.
+	return serveApps(ctx, server, httpListener, tlsListener)
+}
+
+func serveApps(ctx context.Context, server *httpapi.Server, httpListener, tlsListener net.Listener) error {
+	httpApp := server.App()
+	apps := []*fiber.App{httpApp}
+	listeners := []net.Listener{httpListener}
+
+	var tlsApp *fiber.App
 	if tlsListener != nil {
+		// Separate *fiber.App sharing the same *httpapi.Server routes and state:
+		// Fiber apps cannot serve two listeners concurrently.
+		tlsApp = server.NewApp()
+		apps = append(apps, tlsApp)
+		listeners = append(listeners, tlsListener)
+	}
+
+	listenErr := make(chan error, len(apps))
+	go func() {
+		listenErr <- httpApp.Listener(httpListener, fiber.ListenConfig{DisableStartupMessage: true})
+	}()
+	if tlsApp != nil {
 		go func() {
-			listenErr <- server.App().Listener(tlsListener, fiber.ListenConfig{DisableStartupMessage: true})
+			listenErr <- tlsApp.Listener(tlsListener, fiber.ListenConfig{DisableStartupMessage: true})
 		}()
+	}
+
+	shutdownAll := func() error {
+		server.Close()
+		var wg sync.WaitGroup
+		errs := make([]error, len(apps))
+		for i, app := range apps {
+			wg.Add(1)
+			go func(idx int, a *fiber.App, ln net.Listener) {
+				defer wg.Done()
+				errs[idx] = a.ShutdownWithTimeout(shutdownTimeout)
+				_ = ln.Close()
+			}(i, app, listeners[i])
+		}
+		wg.Wait()
+		return errors.Join(errs...)
 	}
 
 	select {
 	case <-ctx.Done():
-		if err := server.App().Shutdown(); err != nil {
+		if err := shutdownAll(); err != nil {
 			return fmt.Errorf("shut down HTTP API: %w", err)
 		}
 		return nil
 	case err := <-listenErr:
-		if errors.Is(err, context.Canceled) {
+		_ = shutdownAll()
+		if err == nil || errors.Is(err, context.Canceled) {
 			return nil
 		}
 		return fmt.Errorf("serve HTTP API: %w", err)
