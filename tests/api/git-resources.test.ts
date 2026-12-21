@@ -14,7 +14,16 @@ import {
 } from "@clowder/db/schema/index";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import {
+    afterAll,
+    afterEach,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from "vite-plus/test";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import type { Context } from "../../packages/api/src/context";
 import * as git from "../../packages/api/src/git";
@@ -229,6 +238,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
     const readFiles = vi.spyOn(git, "readGitFiles");
     const push = vi.spyOn(git, "pushGitFile");
     const head = vi.spyOn(git, "readGitHead");
+    const pulls = vi.spyOn(gitProvider, "listGitPullRequests");
     const source = () => ({ connectionId, repositoryUrl, branch: "release", path: "deploy/" });
 
     const expectedSource = () => ({
@@ -384,6 +394,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
             );
         push.mockReset().mockResolvedValue(pushed);
         head.mockReset().mockResolvedValue(revision);
+        pulls.mockReset().mockResolvedValue([]);
         // The watcher reads every source from one fetch; here each read goes through `read`.
         readSources
             .mockReset()
@@ -3904,6 +3915,132 @@ describe("Git connections/resources (PostgreSQL)", () => {
 
             await watchGitSources(db, new AbortController().signal, connectionId);
             expect(head).toHaveBeenCalledTimes(1);
+        });
+
+        describe("with slow repositories", () => {
+            const added: string[] = [];
+
+            // More auto-deployed resources, each on its own branch and so checked on its own.
+            const addRepositories = async (count: number) => {
+                const stored = await storedResource();
+
+                for (let index = 0; index < count; index++) {
+                    const id = randomUUID();
+                    added.push(id);
+                    await db.insert(resources).values({
+                        ...stored,
+                        id,
+                        name: `Slow ${index}`,
+                        slug: `slow-${id.slice(0, 8)}`,
+                        gitSource: { ...stored.gitSource!, branch: `slow-${index}` },
+                    });
+                }
+
+                // Rewritten last, so that going one by one would reach it after the slow ones.
+                await db
+                    .update(resources)
+                    .set({ gitSource: stored.gitSource })
+                    .where(eq(resources.id, resourceId));
+            };
+
+            beforeEach(async () => {
+                // Previews need a forge connection and a project that enables them.
+                await db
+                    .update(gitConnections)
+                    .set({ provider: "github" })
+                    .where(eq(gitConnections.id, connectionId));
+                await db
+                    .update(projects)
+                    .set({ previewEnvironmentId: projectId, previewsEnabledAt: new Date() })
+                    .where(eq(projects.id, projectId));
+            });
+
+            afterEach(async () => {
+                vi.mocked(Date.now).mockRestore?.();
+
+                for (const id of added.splice(0))
+                    await db.delete(resources).where(eq(resources.id, id));
+            });
+
+            // Slow branches answer only when released; `release` has a push.
+            const hangSlowRepositories = () => {
+                const hung: (() => void)[] = [];
+
+                head.mockImplementation((repo) =>
+                    repo.branch === "release"
+                        ? Promise.resolve(nextRevision)
+                        : new Promise((_resolve, reject) =>
+                              hung.push(() => reject(new Error("Git operation timed out"))),
+                          ),
+                );
+                read.mockResolvedValue({
+                    revision: nextRevision,
+                    message: "Update Compose",
+                    path: "deploy/compose.yaml",
+                    content: draftSpec,
+                    blob: gitBlobId(draftSpec, nextRevision),
+                    tree: "d".repeat(40),
+                });
+
+                return hung;
+            };
+
+            it("deploys a healthy one meanwhile, then syncs previews", async () => {
+                await addRepositories(3);
+                const hung = hangSlowRepositories();
+                const run = watch();
+
+                try {
+                    await vi.waitFor(async () =>
+                        expect(await resourceDeployments()).toHaveLength(1),
+                    );
+                    expect(pulls).not.toHaveBeenCalled();
+                } finally {
+                    await vi.waitFor(() => expect(hung).toHaveLength(3));
+
+                    for (const release of hung) release();
+                    await run;
+                }
+
+                expect(pulls).toHaveBeenCalled();
+            });
+
+            it("stops starting repositories in time to sync previews", async () => {
+                await addRepositories(8);
+                let now = Date.now();
+                vi.spyOn(Date, "now").mockImplementation(() => now);
+                head.mockImplementation(async () => {
+                    now += 3 * 60_000;
+                    throw new Error("Git operation timed out");
+                });
+                await watch();
+
+                // The four in flight finish; the other five wait for a later run.
+                expect(head).toHaveBeenCalledTimes(4);
+                expect(pulls).toHaveBeenCalled();
+            });
+
+            it("returns from an abort only once no repository is still being checked", async () => {
+                await addRepositories(3);
+                const hung = hangSlowRepositories();
+                const controller = new AbortController();
+                let settled = false;
+
+                const run = watchGitSources(db, controller.signal).finally(() => {
+                    settled = true;
+                });
+
+                const aborted = expect(run).rejects.toThrow("aborted");
+
+                await vi.waitFor(() => expect(hung).toHaveLength(3));
+                controller.abort();
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                expect(settled).toBe(false);
+
+                for (const release of hung) release();
+                await aborted;
+                expect(pulls).not.toHaveBeenCalled();
+            });
         });
 
         it("serializes overlapping watches across two monorepo commits with cross-resource references", async () => {
