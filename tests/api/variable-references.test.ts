@@ -464,7 +464,7 @@ describe("variable references API (PostgreSQL)", () => {
         it("creates the database beside the app and links the app's Variables to it", async () => {
             const app = await call(
                 resourcesRouter.createResource,
-                { projectId, name: "Git", template: { appId: "forgejo", version: "16" } },
+                { projectId, name: "Git", template: { appId: "forgejo", version: "17" } },
                 { context },
             );
 
