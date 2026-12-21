@@ -5,12 +5,22 @@
     import Menu from "phosphor-svelte/lib/ListIcon";
     import ArrowUpRight from "phosphor-svelte/lib/ArrowUpRightIcon";
     import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
+    import Monitor from "phosphor-svelte/lib/MonitorIcon";
     import Moon from "phosphor-svelte/lib/MoonIcon";
     import Sun from "phosphor-svelte/lib/SunIcon";
     import { onMount } from "svelte";
     import { fade } from "svelte/transition";
     import ClowderLogo from "$lib/components/clowder-logo.svelte";
     import { buttonVariants } from "$lib/components/ui/button";
+    import {
+        Popover,
+        PopoverPopup,
+        PopoverTrigger,
+    } from "$lib/components/ui/popover";
+    import {
+        ToggleGroup,
+        ToggleGroupItem,
+    } from "$lib/components/ui/toggle-group";
     import {
         apiReferenceRoute,
         appName,
@@ -92,6 +102,53 @@
 
     const loadSearch = () => import("./site-search.svelte");
 
+    // The web app's theme switcher (apps/web/src/lib/components/theme-switcher.svelte).
+    const themes = [
+        { value: "dark", label: "Dark", icon: Moon },
+        { value: "light", label: "Light", icon: Sun },
+        { value: "system", label: "System", icon: Monitor },
+    ] as const;
+
+    // Same accents and swatches as apps/web/src/lib/theme.svelte.ts; Layout.astro lists the names too.
+    const accents = [
+        {
+            value: "lime",
+            label: "Lime",
+            color: "oklch(0.86 0.2 128)",
+        },
+        {
+            value: "teal",
+            label: "Teal",
+            color: "oklch(0.9134 0.502 206.38)",
+        },
+        { value: "sky", label: "Sky", color: "oklch(0.68 0.14 240)" },
+        {
+            value: "violet",
+            label: "Violet",
+            color: "oklch(0.52 0.19 305)",
+        },
+        {
+            value: "pink",
+            label: "Pink",
+            color: "oklch(0.7 0.18 350)",
+        },
+        {
+            value: "orange",
+            label: "Orange",
+            color: "oklch(0.68 0.19 45)",
+        },
+        {
+            value: "mono",
+            label: "Monochrome",
+            color: "oklch(0.97 0 0)",
+        },
+    ];
+
+    // Read on mount, after Layout.astro's head script has applied both.
+    let theme = $state("dark");
+
+    let accent = $state("lime");
+
     let scrolled = $state(false);
 
     let docsOpen = $state(false);
@@ -119,30 +176,51 @@
         };
 
         update();
+        accent = document.documentElement.dataset.accent ?? "lime";
         window.addEventListener("scroll", update, { passive: true });
+
+        // Throws when the browser blocks storage.
+        try {
+            theme = localStorage.getItem("theme") ?? "dark";
+        } catch {}
 
         return () => window.removeEventListener("scroll", update);
     });
 
     /** Saved where the docs' theme provider (next-themes) keeps it; Layout.astro applies it on load. */
-    function toggleTheme() {
+    function setTheme(value: string) {
         const root = document.documentElement;
 
-        const theme = root.classList.contains("dark")
-            ? "light"
-            : "dark";
+        const resolved =
+            value === "system"
+                ? matchMedia("(prefers-color-scheme: dark)").matches
+                    ? "dark"
+                    : "light"
+                : value;
 
+        theme = value;
         root.classList.remove("light", "dark");
-        root.classList.add(theme);
-        root.style.colorScheme = theme;
-        localStorage.setItem("theme", theme);
+        root.classList.add(resolved);
+        root.style.colorScheme = resolved;
+
+        try {
+            localStorage.setItem("theme", value);
+        } catch {}
+
         // next-themes only hears of changes from other tabs, and the docs' React side follows it.
         dispatchEvent(
             new StorageEvent("storage", {
                 key: "theme",
-                newValue: theme,
+                newValue: value,
             }),
         );
+    }
+
+    /** Layout.astro applies it on load. */
+    function setAccent(value: string) {
+        accent = value;
+        document.documentElement.dataset.accent = value;
+        document.cookie = `accent=${value}; path=/; max-age=31536000; samesite=lax`;
     }
 </script>
 
@@ -210,20 +288,61 @@
     </button>
 {/snippet}
 
-{#snippet themeButton(className: string)}
-    <button
-        type="button"
-        aria-label="Toggle theme"
-        class={className}
-        onclick={toggleTheme}
+<!-- Like the web app's user menu (theme) and Preferences (accent). The blur is for the phone menu's dither. -->
+{#snippet appearance()}
+    <div class="flex items-center justify-between gap-6">
+        <span class="text-sm">Theme</span>
+        <ToggleGroup
+            variant="outline"
+            size="sm"
+            aria-label="Theme"
+            class="rounded-lg max-lg:backdrop-blur-md"
+            value={[theme]}
+            onValueChange={(next) => {
+                // Pressing the active button would clear the group; keep the current theme then.
+                if (next[0]) setTheme(next[0]);
+            }}
+        >
+            {#each themes as option (option.value)}
+                {@const Icon = option.icon}
+                <ToggleGroupItem
+                    value={option.value}
+                    aria-label={option.label}
+                    title={option.label}
+                >
+                    <Icon weight="bold" aria-hidden="true" />
+                </ToggleGroupItem>
+            {/each}
+        </ToggleGroup>
+    </div>
+    <div
+        class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2"
     >
-        <Sun weight="bold" class="dark:hidden" aria-hidden="true" />
-        <Moon
-            weight="bold"
-            class="not-dark:hidden"
-            aria-hidden="true"
-        />
-    </button>
+        <span class="text-sm">Accent</span>
+        <ToggleGroup
+            variant="outline"
+            size="sm"
+            aria-label="Accent color"
+            class="rounded-lg max-lg:backdrop-blur-md"
+            value={[accent]}
+            onValueChange={(next) => {
+                if (next[0]) setAccent(next[0]);
+            }}
+        >
+            {#each accents as option (option.value)}
+                <ToggleGroupItem
+                    value={option.value}
+                    aria-label={option.label}
+                    title={option.label}
+                >
+                    <span
+                        class="size-3.5 rounded-full border border-foreground/16"
+                        style:background={option.color}
+                    ></span>
+                </ToggleGroupItem>
+            {/each}
+        </ToggleGroup>
+    </div>
 {/snippet}
 
 <header id="site-header" class="sticky top-0 z-40 bg-background">
@@ -336,7 +455,28 @@
         <div class="ms-auto flex items-center gap-1">
             <div class="contents max-lg:hidden">
                 {@render searchButton(iconButton)}
-                {@render themeButton(iconButton)}
+                <Popover>
+                    <PopoverTrigger
+                        aria-label="Theme"
+                        class={iconButton}
+                    >
+                        <Sun
+                            weight="bold"
+                            class="dark:hidden"
+                            aria-hidden="true"
+                        />
+                        <Moon
+                            weight="bold"
+                            class="not-dark:hidden"
+                            aria-hidden="true"
+                        />
+                    </PopoverTrigger>
+                    <PopoverPopup align="end" class="w-80">
+                        <div class="flex flex-col gap-3">
+                            {@render appearance()}
+                        </div>
+                    </PopoverPopup>
+                </Popover>
                 <a
                     href={github}
                     target="_blank"
@@ -398,6 +538,9 @@
             </li>
         {/each}
     </ul>
+    <div class="flex shrink-0 flex-col gap-3 px-6">
+        {@render appearance()}
+    </div>
     <div class="flex shrink-0 gap-2 p-6">
         <a
             href={quickstart}
@@ -409,7 +552,6 @@
             Get started
         </a>
         {@render searchButton(menuButton)}
-        {@render themeButton(menuButton)}
     </div>
 </dialog>
 

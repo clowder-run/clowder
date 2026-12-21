@@ -9,7 +9,7 @@ import { useTheme } from "fumadocs-ui/provider/base";
 import { type MouseEvent, useEffect, useRef, useSyncExternalStore } from "react";
 import { Provider, type ProviderProps } from "@/components/provider";
 import type { RepoStats } from "@/lib/shared";
-import { docsOptions, sidebarOptions } from "@/lib/layout.shared";
+import { docsOptions } from "@/lib/layout.shared";
 
 export interface ApiReferenceProps extends ProviderProps {
     tree: SerializedPageTree;
@@ -121,7 +121,7 @@ export function ApiReference({ tree, specUrl, repoStats, ...props }: ApiReferenc
         <Provider {...props}>
             <DocsLayout
                 {...docsOptions(repoStats)}
-                sidebar={{ ...sidebarOptions, components: { Item: OperationItem } }}
+                sidebar={{ components: { Item: OperationItem } }}
                 tree={data.tree}
             >
                 <DocsPage full breadcrumb={{ enabled: false }} footer={{ enabled: false }}>
