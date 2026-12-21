@@ -445,7 +445,7 @@
                     </Button>
                 {/if}
             </div>
-            <div class="flex w-full gap-2 sm:w-auto">
+            <div class="flex w-full flex-wrap gap-2 sm:w-auto">
                 <Select
                     items={clusterItems}
                     bind:value={
@@ -457,7 +457,7 @@
                 >
                     <SelectTrigger
                         aria-label="Filter projects by cluster"
-                        class="min-w-0 flex-1 sm:w-40 sm:flex-none"
+                        class="min-w-34 flex-1 sm:w-40 sm:flex-none"
                     >
                         <SelectValue />
                     </SelectTrigger>
@@ -486,7 +486,7 @@
                 >
                     <SelectTrigger
                         aria-label="Sort projects"
-                        class="min-w-0 flex-1 sm:w-56 sm:flex-none"
+                        class="min-w-56 flex-1 sm:w-56 sm:flex-none"
                     >
                         <SelectValue />
                     </SelectTrigger>

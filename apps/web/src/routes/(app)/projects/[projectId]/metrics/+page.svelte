@@ -202,7 +202,7 @@
     {#if cluster.reason !== "uninitialized"}
         <!-- Phones give it a row of its own, leaving the names the first one. -->
         <div
-            class="flex items-center gap-2 @max-xl:order-last @max-xl:basis-full"
+            class="flex flex-wrap items-center gap-2 @max-xl:order-last @max-xl:basis-full"
         >
             <RangeControls
                 {range}

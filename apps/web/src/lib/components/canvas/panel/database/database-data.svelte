@@ -335,7 +335,9 @@
     );
 </script>
 
-<div class="flex h-full min-h-0 gap-1 @max-xl:flex-col">
+<div
+    class="flex h-full min-h-0 gap-1 @max-xl:flex-col @max-xl:overflow-y-auto"
+>
     <FramePanel
         class="flex w-60 shrink-0 flex-col overflow-hidden bg-card p-0 @max-xl:h-52 @max-xl:w-full"
         role="navigation"
@@ -437,7 +439,7 @@
     </FramePanel>
 
     <FramePanel
-        class="flex min-w-0 flex-1 flex-col overflow-hidden bg-card p-0"
+        class="flex min-w-0 flex-1 flex-col overflow-hidden bg-card p-0 @max-xl:min-h-80"
     >
         <div
             class="flex flex-wrap items-center gap-2 border-b px-3 py-2"
