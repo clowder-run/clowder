@@ -1,4 +1,5 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { open, seal } from "@clowder/config/aes-gcm";
+import { hkdfSync } from "node:crypto";
 
 // A pre-release build of the Clowder rename re-encrypted passwords under "clowder"; reads accept both.
 function encryptionKey(secret: string, clusterId: string, label = "stoat") {
@@ -10,17 +11,7 @@ function encryptionKey(secret: string, clusterId: string, label = "stoat") {
 }
 
 export function encryptMonitoringPassword(password: string, secret: string, clusterId: string) {
-    const nonce = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", encryptionKey(secret, clusterId), nonce);
-    cipher.setAAD(Buffer.from(clusterId));
-    const encrypted = Buffer.concat([cipher.update(password, "utf8"), cipher.final()]);
-
-    return [
-        "v1",
-        nonce.toString("base64url"),
-        cipher.getAuthTag().toString("base64url"),
-        encrypted.toString("base64url"),
-    ].join(".");
+    return `v1.${seal(encryptionKey(secret, clusterId), password, Buffer.from(clusterId))}`;
 }
 
 export function decryptMonitoringPassword(value: string, secret: string, clusterId: string) {
@@ -44,17 +35,11 @@ function openPassword(
     clusterId: string,
     label: string,
 ) {
-    const decipher = createDecipheriv(
-        "aes-256-gcm",
+    return open(
         encryptionKey(secret, clusterId, label),
         Buffer.from(nonce, "base64url"),
+        Buffer.from(tag, "base64url"),
+        Buffer.from(data, "base64url"),
+        Buffer.from(clusterId),
     );
-
-    decipher.setAAD(Buffer.from(clusterId));
-    decipher.setAuthTag(Buffer.from(tag, "base64url"));
-
-    return Buffer.concat([
-        decipher.update(Buffer.from(data, "base64url")),
-        decipher.final(),
-    ]).toString("utf8");
 }
