@@ -202,6 +202,37 @@ describe("organization authentication (PostgreSQL)", () => {
         }
     });
 
+    it("shows invitations, whose ids admit a signup, only to owners", async () => {
+        const memberId = randomUUID();
+        const invitationId = randomUUID();
+        const { organizationId } = first;
+
+        await db.$client.query(
+            `INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES ($1, $2, $3, 'member', now())`,
+            [memberId, organizationId, second.userId],
+        );
+        await db.$client.query(
+            `INSERT INTO invitation (id, organization_id, email, role, status, expires_at, inviter_id) VALUES ($1, $2, 'secret@example.test', 'member', 'pending', now() + interval '1 hour', $3)`,
+            [invitationId, organizationId, first.userId],
+        );
+
+        try {
+            for (const path of ["list-invitations", "get-full-organization"]) {
+                const url = `/organization/${path}?organizationId=${organizationId}`;
+                const owner = await request(url, undefined, first.cookie);
+                const member = await request(url, undefined, second.cookie);
+
+                expect(owner.status).toBe(200);
+                expect(await owner.text()).toContain(invitationId);
+                expect(member.status).toBe(200);
+                expect(await member.text()).not.toContain(invitationId);
+            }
+        } finally {
+            await db.$client.query("DELETE FROM member WHERE id = $1", [memberId]);
+            await db.$client.query("DELETE FROM invitation WHERE id = $1", [invitationId]);
+        }
+    });
+
     it("rejects duplicate signup without creating another organization", async () => {
         await request("/sign-up/email", {
             name: "Same Name",
