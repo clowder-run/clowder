@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { call, walkProcedureContractsSync, type AnyProcedure } from "@orpc/server";
@@ -17,6 +19,7 @@ import {
 } from "@clowder/db/schema/index";
 import { eq, inArray } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import * as v from "valibot";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { GET } from "../../apps/web/src/routes/resource-icons/[resourceId]/+server";
@@ -536,6 +539,67 @@ describe("member grants", () => {
         await expect(open(sandbox)).rejects.toMatchObject({ code: "NOT_FOUND" });
 
         await db.delete(resources).where(eq(resources.id, sandbox));
+    });
+
+    it("closes a shell once its resource leaves the grant", async () => {
+        // A sidecar that opens a shell for whoever asks, and says nothing in it.
+        const sidecar = createServer().on("upgrade", (_, socket) => {
+            socket.on("error", () => socket.destroy());
+            socket.write(
+                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: terminal\r\n\r\n",
+            );
+        });
+
+        await new Promise<void>((done) => sidecar.listen(0, "127.0.0.1", done));
+        // SAFETY: a listening TCP server's address is an AddressInfo.
+        const { port } = sidecar.address() as AddressInfo;
+        await db
+            .update(clusters)
+            .set({ sidecarUrl: `http://127.0.0.1:${port}` })
+            .where(eq(clusters.id, clusterId));
+
+        const id = randomUUID();
+        await db.insert(resources).values({
+            id,
+            projectId: shop,
+            environmentId: staging,
+            name: "moving",
+            draftSpec: compose,
+            spec: compose,
+        });
+        await grant({ resources: ["exec"] }, shop, staging);
+
+        try {
+            const shell = await call(
+                appRouter.terminal.open,
+                { projectId: shop, resourceId: id, cols: 80, rows: 24 },
+                { context },
+            );
+
+            const { value } = await shell.next();
+            const session = v.parse(v.object({ type: v.literal("open"), id: v.string() }), value);
+
+            const type = () =>
+                call(appRouter.terminal.send, { id: session.id, data: "ls\n" }, { context });
+
+            await expect(type()).resolves.toBeUndefined();
+
+            await db
+                .update(resources)
+                .set({ projectId: blog, environmentId: blog })
+                .where(eq(resources.id, id));
+
+            await expect(type()).rejects.toMatchObject(forbidden);
+            await expect(shell.next()).rejects.toThrow("Premature close");
+        } finally {
+            await db.delete(resources).where(eq(resources.id, id));
+            await db
+                .update(clusters)
+                .set({ sidecarUrl: "http://127.0.0.1:9" })
+                .where(eq(clusters.id, clusterId));
+            sidecar.closeAllConnections();
+            sidecar.close();
+        }
     });
 
     it("needs the Git permission to connect an account over OAuth", async () => {

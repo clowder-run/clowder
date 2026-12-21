@@ -40,6 +40,8 @@ type Shell = {
 
 type TerminalResource = Pick<typeof resources.$inferSelect, "type" | "projectId" | "environmentId">;
 
+type TerminalOwner = { userId: string; organizationId: string; resourceId: string };
+
 /** Rejects unless `grants` allow running commands in the resource, or in the sandbox it is. */
 function assertTerminalAccess(
     grants: readonly Grant[],
@@ -51,6 +53,28 @@ function assertTerminalAccess(
     };
 
     assertEnvironmentAccess(accessFor(grants, exec), projectId, environmentId);
+}
+
+/** `assertTerminalAccess` as things are now: grants change, and a move takes the resource elsewhere. */
+async function assertLiveTerminalAccess(
+    db: Database,
+    { userId, organizationId, resourceId }: TerminalOwner,
+) {
+    const [grants, [resource]] = await Promise.all([
+        loadMemberGrants(db, userId, organizationId),
+        db
+            .select({
+                type: resources.type,
+                projectId: resources.projectId,
+                environmentId: resources.environmentId,
+            })
+            .from(resources)
+            .where(eq(resources.id, resourceId)),
+    ]);
+
+    if (!resource) throw new ORPCError("NOT_FOUND", { message: "This resource was deleted." });
+
+    assertTerminalAccess(grants ?? [], resource);
 }
 
 const TERMINAL_IDLE_TIMEOUT_MS = 30 * 60_000;
@@ -66,7 +90,7 @@ const sessions = new Map<
     Shell & {
         userId: string;
         organizationId: string;
-        resource: TerminalResource;
+        resourceId: string;
         touch: () => void;
         writeQueue: Promise<void>;
     }
@@ -305,9 +329,7 @@ async function sandboxShell(db: Database, resourceId: string, cols: number, rows
 async function* shellEvents(
     db: Database,
     shell: Shell,
-    userId: string,
-    organizationId: string,
-    resource: TerminalResource,
+    { userId, organizationId, resourceId }: TerminalOwner,
     signal: AbortSignal,
     onAbort: () => void,
     releaseSlot: () => void,
@@ -328,7 +350,7 @@ async function* shellEvents(
         ...shell,
         userId,
         organizationId,
-        resource,
+        resourceId,
         touch,
         writeQueue: Promise.resolve(),
     });
@@ -336,9 +358,9 @@ async function* shellEvents(
 
     // Output keeps coming without the user typing, which is what `send` checks.
     const recheck = setInterval(() => {
-        void loadMemberGrants(db, userId, organizationId)
-            .then((grants) => assertTerminalAccess(grants ?? [], resource))
-            .catch(() => shell.close());
+        void assertLiveTerminalAccess(db, { userId, organizationId, resourceId }).catch(() =>
+            shell.close(),
+        );
     }, ACCESS_RECHECK_MS);
 
     recheck.unref();
@@ -423,9 +445,7 @@ export const terminalRouter = {
                 return shellEvents(
                     db,
                     shell,
-                    session.user.id,
-                    organizationId,
-                    resource,
+                    { userId: session.user.id, organizationId, resourceId: resource.id },
                     streamSignal,
                     onAbort,
                     releaseSlot,
@@ -451,10 +471,8 @@ export const terminalRouter = {
 
             // Serialize per-shell writes so async membership checks never reorder keystrokes.
             const run = shell.writeQueue.then(async () => {
-                const grants = await loadMemberGrants(db, session.user.id, shell.organizationId);
-
                 try {
-                    assertTerminalAccess(grants ?? [], shell.resource);
+                    await assertLiveTerminalAccess(db, shell);
                 } catch (error) {
                     shell.close();
                     throw error;
