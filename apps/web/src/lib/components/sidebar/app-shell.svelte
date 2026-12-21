@@ -4,7 +4,15 @@
     import { projectHref } from "$lib/api/hrefs";
     import { orpc } from "$lib/api/orpc";
     import { Lazy } from "$lib/lazy.svelte";
+    import LazyError from "$lib/components/shared/lazy-error.svelte";
     import { Button } from "$lib/components/ui/button";
+    import {
+        Dialog,
+        DialogContent,
+        DialogHeader,
+        DialogPanel,
+        DialogTitle,
+    } from "$lib/components/ui/dialog";
     import { Separator } from "$lib/components/ui/separator";
     import {
         SidebarInset,
@@ -470,19 +478,51 @@
                     {@render children?.()}
                 </div>
             </div>
-            {#if projectView && projectId && activityOpen.current && projectActivity.current}
-                <projectActivity.current
-                    {projectId}
-                    docked={contentWidth >= dockedActivityWidth}
-                    onclose={() => void activityOpen.set(null)}
-                />
+            {#if projectView && projectId && activityOpen.current}
+                {#if projectActivity.error}
+                    <aside
+                        class={[
+                            "flex w-80 shrink-0 flex-col rounded-xl border bg-background p-4 shadow-xs/5",
+                            contentWidth < dockedActivityWidth &&
+                                "absolute top-0 right-0 bottom-0 z-20",
+                        ]}
+                        aria-label="Project activity"
+                    >
+                        <LazyError
+                            error={projectActivity.error}
+                            onretry={() => projectActivity.retry()}
+                        />
+                    </aside>
+                {:else if projectActivity.current}
+                    <projectActivity.current
+                        {projectId}
+                        docked={contentWidth >= dockedActivityWidth}
+                        onclose={() => void activityOpen.set(null)}
+                    />
+                {/if}
             {/if}
         </div>
     </SidebarInset>
 </SidebarProvider>
-{#if project && editProjectDialog.current}
-    <editProjectDialog.current
-        bind:open={editProjectOpen.current}
-        {project}
-    />
+{#if project}
+    {#if editProjectDialog.current}
+        <editProjectDialog.current
+            bind:open={editProjectOpen.current}
+            {project}
+        />
+    {:else if editProjectDialog.error && editProjectOpen.current}
+        <Dialog bind:open={editProjectOpen.current}>
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>Edit project</DialogTitle>
+                </DialogHeader>
+                <DialogPanel>
+                    <LazyError
+                        error={editProjectDialog.error}
+                        onretry={() => editProjectDialog.retry()}
+                    />
+                </DialogPanel>
+            </DialogContent>
+        </Dialog>
+    {/if}
 {/if}

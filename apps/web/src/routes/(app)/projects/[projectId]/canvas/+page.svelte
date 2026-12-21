@@ -229,19 +229,23 @@
     {:else}
         <div class="relative min-h-0 flex-1 overflow-hidden">
             {#if loaded}
-                <ProjectCanvas
-                    {projectId}
-                    clusterId={loaded.project.clusterId}
-                    kubernetes={loaded.project.clusterKind ===
-                        "kubernetes"}
-                    capabilities={loaded.project.clusterCapabilities}
-                    isInternal={loaded.project.isInternal === true}
-                    resources={loaded.resources}
-                    graph={loaded.graph.resources}
-                    groups={loaded.groups}
-                    logos={loaded.graph.logos}
-                    layout={loaded.project.canvasLayout ?? {}}
-                />
+                {#key projectId}
+                    <ProjectCanvas
+                        {projectId}
+                        clusterId={loaded.project.clusterId}
+                        kubernetes={loaded.project.clusterKind ===
+                            "kubernetes"}
+                        capabilities={loaded.project
+                            .clusterCapabilities}
+                        isInternal={loaded.project.isInternal ===
+                            true}
+                        resources={loaded.resources}
+                        graph={loaded.graph.resources}
+                        groups={loaded.groups}
+                        logos={loaded.graph.logos}
+                        layout={loaded.project.canvasLayout ?? {}}
+                    />
+                {/key}
             {:else}
                 <!-- The exact SVG Svelte Flow draws for project-canvas's dots (gap 24, size 0.6, default #91919a), behind one card shaped like card-node. -->
                 <div

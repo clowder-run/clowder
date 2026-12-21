@@ -69,13 +69,15 @@
 
     let mounted = true;
 
-    let healthCheckResetTimer: number | undefined;
+    let healthCheckResetTimer:
+        | ReturnType<typeof setTimeout>
+        | undefined;
 
     useHeaderActions(clusterActions);
 
     onDestroy(() => {
         mounted = false;
-        window.clearTimeout(healthCheckResetTimer);
+        clearTimeout(healthCheckResetTimer);
     });
 
     const clusterId = $derived(page.params.clusterId ?? "");
@@ -236,8 +238,8 @@
     const healthCheckState = createMutation(() =>
         orpc.cluster.runHealthCheck.mutationOptions({
             onSuccess: () => {
-                window.clearTimeout(healthCheckResetTimer);
-                healthCheckResetTimer = window.setTimeout(
+                clearTimeout(healthCheckResetTimer);
+                healthCheckResetTimer = setTimeout(
                     () => healthCheckState.reset(),
                     4_000,
                 );

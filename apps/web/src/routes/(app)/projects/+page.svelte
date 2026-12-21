@@ -120,6 +120,14 @@
                 includeDiagnostics: false,
             },
             enabled: projectsQuery.isSuccess && all.length === 0,
+            refetchInterval: (query) =>
+                query.state.data?.items.some(
+                    (cluster) =>
+                        cluster.setup?.status === "queued" ||
+                        cluster.setup?.status === "running",
+                )
+                    ? 3000
+                    : false,
         }),
     );
 

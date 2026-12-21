@@ -96,6 +96,33 @@
         (m) => m.getVisibleCount() === 0,
     );
 
+    const expandedFolders = useFileTreeSelector(model, (m) => {
+        const open = new Set<string>();
+
+        for (const prefix of cursors.keys()) {
+            if (!prefix) continue;
+
+            const item = m.getItem(prefix);
+
+            // SAFETY: isDirectory() is true only on directory handles.
+            if (
+                item?.isDirectory() &&
+                (item as FileTreeDirectoryHandle).isExpanded()
+            ) {
+                open.add(prefix);
+            }
+        }
+
+        return open;
+    });
+
+    const visibleCursors = $derived(
+        [...cursors.entries()].filter(
+            ([prefix]) =>
+                prefix === "" || expandedFolders.current.has(prefix),
+        ),
+    );
+
     const selected = $derived(
         file.current ? objects.get(file.current) : undefined,
     );
@@ -283,13 +310,15 @@
                 : 'hidden'}"
             style="--trees-bg-override:var(--card);--trees-fg-override:var(--foreground);--trees-fg-muted-override:var(--muted-foreground);--trees-bg-muted-override:var(--accent);--trees-selected-bg-override:var(--accent);--trees-border-color-override:var(--border);--trees-accent-override:var(--primary);--trees-focus-ring-color-override:var(--primary);--trees-font-family-override:inherit;"
         />
-        {#if status === "ready" && cursors.size > 0}
-            <div class="flex flex-col gap-1 border-t p-2">
-                {#each [...cursors.entries()] as [prefix, cursor] (prefix)}
+        {#if status === "ready" && visibleCursors.length > 0}
+            <div
+                class="flex max-h-24 shrink-0 flex-col gap-1 overflow-y-auto border-t p-2"
+            >
+                {#each visibleCursors as [prefix, cursor] (prefix)}
                     <Button
                         size="sm"
                         variant="ghost"
-                        class="w-full"
+                        class="w-full shrink-0"
                         loading={loading.has(prefix)}
                         disabled={loading.has(prefix)}
                         onclick={() => void loadMore(prefix, cursor)}

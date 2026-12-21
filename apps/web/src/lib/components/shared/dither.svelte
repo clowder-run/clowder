@@ -2,7 +2,6 @@
      behind it, and for work in progress (`live`). -->
 <script lang="ts">
     import { clamp, ditherPixels, noise } from "$lib/dither";
-    import { theme } from "$lib/theme.svelte";
     import { prefersReducedMotion } from "svelte/motion";
 
     const patterns = {
@@ -66,10 +65,7 @@
 
         if (!context || !columns || !rows) return;
 
-        // Re-run when the theme changes for live patterns so the cached accent color stays in sync.
-        if (pattern === "live") void theme.current;
-
-        const color = getComputedStyle(canvas).color;
+        let color = getComputedStyle(canvas).color;
         const imageData = new ImageData(columns, rows);
 
         const paint = (seconds: number) => {
@@ -86,27 +82,59 @@
 
         paint(0);
 
-        if (pattern !== "live" || prefersReducedMotion.current)
-            return;
+        if (pattern !== "live") return;
+
+        let seconds = 0;
+
+        const refreshColor = () => {
+            const next = getComputedStyle(canvas).color;
+
+            if (next === color) return;
+
+            color = next;
+            paint(seconds);
+        };
+
+        const observer = new MutationObserver(refreshColor);
+        observer.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ["class"],
+        });
+
+        const media = window.matchMedia(
+            "(prefers-color-scheme: dark)",
+        );
+
+        media.addEventListener("change", refreshColor);
+
+        if (prefersReducedMotion.current) {
+            return () => {
+                observer.disconnect();
+                media.removeEventListener("change", refreshColor);
+            };
+        }
 
         const start = performance.now();
 
-        let timer: number | undefined;
+        let timer: ReturnType<typeof setInterval> | undefined;
 
         const stop = () => {
             if (timer === undefined) return;
-            window.clearInterval(timer);
+            clearInterval(timer);
             timer = undefined;
         };
 
-        const tick = () => paint((performance.now() - start) / 1000);
+        const tick = () => {
+            seconds = (performance.now() - start) / 1000;
+            paint(seconds);
+        };
 
         const sync = () => {
             if (document.hidden) {
                 stop();
             } else if (timer === undefined) {
                 tick();
-                timer = window.setInterval(tick, 120);
+                timer = setInterval(tick, 120);
             }
         };
 
@@ -116,6 +144,8 @@
         return () => {
             stop();
             document.removeEventListener("visibilitychange", sync);
+            observer.disconnect();
+            media.removeEventListener("change", refreshColor);
         };
     }
 </script>
