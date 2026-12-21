@@ -1,5 +1,6 @@
+import { open, seal } from "@clowder/config/aes-gcm";
 import { appSecret } from "@clowder/config/env";
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { hkdfSync, randomBytes } from "node:crypto";
 import * as v from "valibot";
 
 import type { GitCredentials } from "./index";
@@ -49,19 +50,14 @@ export function encryptGitCredentials(credentials: GitCredentials, scope: Scope)
     const parsed = v.safeParse(credentialsSchema, credentials);
 
     if (!parsed.success) throw new Error("Invalid Git credentials");
-    const plaintext = Buffer.from(JSON.stringify(parsed.output));
+    const plaintext = JSON.stringify(parsed.output);
 
-    if (plaintext.length > 512 * 1024) throw new Error("Git credentials exceed storage limits");
+    if (Buffer.byteLength(plaintext) > 512 * 1024)
+        throw new Error("Git credentials exceed storage limits");
     const salt = randomBytes(32);
-    const nonce = randomBytes(12);
     const { key, context } = keyMaterial(scope, salt);
-    const cipher = createCipheriv("aes-256-gcm", key, nonce);
-    cipher.setAAD(context);
-    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
 
-    return `v1.${[salt, nonce, cipher.getAuthTag(), ciphertext]
-        .map((part) => part.toString("base64url"))
-        .join(".")}`;
+    return `v1.${salt.toString("base64url")}.${seal(key, plaintext, context)}`;
 }
 
 export function decryptGitCredentials(envelope: string, scope: Scope): GitCredentials {
@@ -93,24 +89,21 @@ export function decryptGitCredentials(envelope: string, scope: Scope): GitCreden
             throw new Error();
         }
 
-        const open = (label: string) => {
+        const openUnder = (label: string) => {
             const { key, context } = keyMaterial(scope, salt, label);
-            const decipher = createDecipheriv("aes-256-gcm", key, nonce);
-            decipher.setAAD(context);
-            decipher.setAuthTag(tag);
 
-            return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+            return open(key, nonce, tag, ciphertext, context);
         };
 
-        let plaintext: Buffer;
+        let plaintext: string;
 
         try {
-            plaintext = open(domain);
+            plaintext = openUnder(domain);
         } catch {
-            plaintext = open(renamedDomain);
+            plaintext = openUnder(renamedDomain);
         }
 
-        return v.parse(credentialsSchema, JSON.parse(plaintext.toString("utf8")));
+        return v.parse(credentialsSchema, JSON.parse(plaintext));
     } catch {
         // Never attach crypto errors or the encrypted payload as an error cause.
         throw new Error("Unable to decrypt Git credentials");

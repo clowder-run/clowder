@@ -1,5 +1,6 @@
+import { open, seal } from "@clowder/config/aes-gcm";
 import { appSecret } from "@clowder/config/env";
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { hkdfSync, randomBytes } from "node:crypto";
 
 // Every secret is bound to where it is stored, so a ciphertext copied to another row fails to open.
 export type S3SecretScope =
@@ -26,13 +27,9 @@ function key(scope: S3SecretScope, salt: Buffer, label = "stoat") {
 
 export function encryptS3Secret(plaintext: string, scope: S3SecretScope) {
     const salt = randomBytes(32);
-    const nonce = randomBytes(12);
     const material = key(scope, salt);
-    const cipher = createCipheriv("aes-256-gcm", material.key, nonce);
-    cipher.setAAD(material.context);
-    const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
 
-    return `v1.${[salt, nonce, cipher.getAuthTag(), ciphertext].map((part) => part.toString("base64url")).join(".")}`;
+    return `v1.${salt.toString("base64url")}.${seal(material.key, plaintext, material.context)}`;
 }
 
 export function decryptS3Secret(envelope: string, scope: S3SecretScope) {
@@ -50,19 +47,16 @@ export function decryptS3Secret(envelope: string, scope: S3SecretScope) {
         )
             throw new Error();
 
-        const open = (label: string) => {
+        const openUnder = (label: string) => {
             const material = key(scope, salt, label);
-            const decipher = createDecipheriv("aes-256-gcm", material.key, nonce);
-            decipher.setAAD(material.context);
-            decipher.setAuthTag(tag);
 
-            return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+            return open(material.key, nonce, tag, ciphertext, material.context);
         };
 
         try {
-            return open("stoat");
+            return openUnder("stoat");
         } catch {
-            return open("clowder");
+            return openUnder("clowder");
         }
     } catch {
         throw new Error("Unable to decrypt S3 secret");
