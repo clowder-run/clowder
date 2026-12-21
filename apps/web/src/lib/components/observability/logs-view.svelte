@@ -154,13 +154,15 @@
         ).slice(0, MAX_RESOURCES),
     );
 
+    // nuqs recomputes every key on any URL write, so derive the strings first: `range` then
+    // stays the same object unless the window changes. A fresh object each write re-ran the
+    // effect below, which writes the URL again, and froze the tab in a loop.
+    const logStart = $derived(view.logStart.current);
+
+    const logEnd = $derived(view.logEnd.current);
+
     const range = $derived(
-        view.logStart.current && view.logEnd.current
-            ? {
-                  start: view.logStart.current,
-                  end: view.logEnd.current,
-              }
-            : null,
+        logStart && logEnd ? { start: logStart, end: logEnd } : null,
     );
 
     // Stored logs are searched on the server, so wait for a pause in typing before asking again.

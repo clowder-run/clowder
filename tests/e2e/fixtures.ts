@@ -258,7 +258,13 @@ export type RpcRoute = { forward: () => void; fulfill: (status: number, body: Js
  * page.route. Other messages pass through untouched. `body` is what the server would send: the
  * serialized output or error, as `{ json: ... }`.
  */
-export async function routeRpc(page: Page, path: string, handle: (route: RpcRoute) => void) {
+export async function routeRpc(
+    page: Page,
+    path: string | string[],
+    handle: (route: RpcRoute, path: string) => void,
+) {
+    const paths = [path].flat();
+
     await page.routeWebSocket("**/rpc", (socket) => {
         const server = socket.connectToServer();
 
@@ -268,24 +274,27 @@ export async function routeRpc(page: Page, path: string, handle: (route: RpcRout
             if (
                 message?.kind !== "request" ||
                 !message.json?.url ||
-                procedurePath(message.json.url) !== path
+                !paths.includes(procedurePath(message.json.url))
             ) {
                 server.send(payload);
 
                 return;
             }
 
-            handle({
-                forward: () => server.send(payload),
-                fulfill: (status, body) =>
-                    socket.send(
-                        JSON.stringify({
-                            id: message.id,
-                            kind: "response",
-                            json: { status, body },
-                        }),
-                    ),
-            });
+            handle(
+                {
+                    forward: () => server.send(payload),
+                    fulfill: (status, body) =>
+                        socket.send(
+                            JSON.stringify({
+                                id: message.id,
+                                kind: "response",
+                                json: { status, body },
+                            }),
+                        ),
+                },
+                procedurePath(message.json.url),
+            );
         });
     });
 }
