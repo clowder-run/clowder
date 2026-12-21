@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
     anonymousContext,
     freshAccount,
+    ids,
     memberStorageState,
     newAccount,
     organizationId,
@@ -231,6 +232,46 @@ test.describe("organization", () => {
 });
 
 test.describe("API keys", () => {
+    test("a key is limited to the projects and environments picked", async ({ page }) => {
+        await section(page, "api-keys");
+        await page.getByRole("button", { name: "Create key" }).first().click();
+        await dialog(page).getByLabel("Name").fill("Shop only");
+
+        const access = dialog(page).getByLabel("Project access");
+
+        const chip = (name: string) =>
+            dialog(page).getByRole("button", { name: `Remove ${name}`, exact: true });
+
+        // Removing the last target must not fall back to every project.
+        await chip("All projects").click();
+        await dialog(page).getByRole("button", { name: "Create key" }).click();
+        await expect(dialog(page).getByRole("alert")).toContainText("Select at least one project.");
+
+        await access.fill("Shop");
+        await page.getByRole("option", { name: "Shop", exact: true }).click();
+        await expect(chip("Shop")).toBeVisible();
+        await access.fill("Shop");
+        await page.getByRole("option", { name: "Shop / production" }).click();
+        await expect(chip("Shop / production")).toBeVisible();
+        await expect(chip("Shop")).toHaveCount(0);
+
+        // Escape closes the list, not the dialog.
+        await access.fill("Shop");
+        await expect(page.getByRole("listbox")).toBeVisible();
+        await access.press("Escape");
+        await expect(page.getByRole("listbox")).toHaveCount(0);
+        await dialog(page).getByRole("button", { name: "Create key" }).click();
+        await expect(dialog(page)).toContainText("API key created");
+
+        expect(
+            await sql(
+                `SELECT k.target_scope, e.environment_id FROM apikey k
+                JOIN api_key_environments e ON e.api_key_id = k.id WHERE k.name = 'Shop only'`,
+            ),
+        ).toEqual([{ target_scope: "selected", environment_id: ids.shop }]);
+        await sql("DELETE FROM apikey WHERE name = 'Shop only'");
+    });
+
     test("a created key calls the API until it is deleted", async ({ browser }) => {
         const { context, page } = await freshAccount(browser);
         await section(page, "api-keys");
