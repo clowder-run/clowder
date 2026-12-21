@@ -37,6 +37,10 @@ type JobStoreRuntime = ManagedRuntime.ManagedRuntime<
     JobStore.JobStoreError | SqlError
 >;
 
+declare global {
+    var __clowderJobStoreDispose: (() => Promise<void>) | undefined;
+}
+
 // Shared lazily-initialized runtime so enqueue, cancel, and notification calls reuse one pool.
 let jobStoreRuntime: JobStoreRuntime | undefined;
 
@@ -56,6 +60,7 @@ function getJobStoreRuntime(): JobStoreRuntime {
     if (!jobStoreRuntime) {
         jobStoreRuntime = ManagedRuntime.make(JobStoreLive);
         jobStoreRuntimeUrl = url;
+        globalThis.__clowderJobStoreDispose = disposeJobStoreRuntime;
     }
 
     return jobStoreRuntime;
@@ -71,5 +76,8 @@ export async function disposeJobStoreRuntime(): Promise<void> {
     if (!runtime) return;
     jobStoreRuntime = undefined;
     jobStoreRuntimeUrl = undefined;
+
+    if (globalThis.__clowderJobStoreDispose === disposeJobStoreRuntime)
+        globalThis.__clowderJobStoreDispose = undefined;
     await runtime.dispose();
 }
