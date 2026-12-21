@@ -103,12 +103,12 @@ function parseVersionTag(tag) {
     // 2. Semver with fixed flavor suffix, e.g. `2.32.3-pg18`
     const suffixed = /^(v?)(\d+)\.(\d+)\.(\d+)(-[A-Za-z0-9._-]+)$/u.exec(tag);
 
-    if (suffixed && !/-(alpha|beta|rc|dev|nightly)/iu.test(suffixed[4])) {
+    if (suffixed && !/-(alpha|beta|rc|dev|nightly)/iu.test(suffixed[5])) {
         return {
             kind: "semver-suffix",
             prefix: suffixed[1],
             parts: [Number(suffixed[2]), Number(suffixed[3]), Number(suffixed[4])],
-            suffix: suffixed[4],
+            suffix: suffixed[5],
         };
     }
 
@@ -161,6 +161,24 @@ const tagCache = new Map();
 
 /** @type {Map<string, string>} */
 const tokenCache = new Map();
+
+/** @type {string[]} */
+const lookupErrors = [];
+
+/**
+ * Records a registry lookup failure so the run never silently succeeds on incomplete data.
+ * @param {string} registry
+ * @param {string} repo
+ * @param {string} detail
+ */
+function recordLookupError(registry, repo, detail) {
+    const message = `${registry}/${repo}: ${detail}`;
+
+    if (!lookupErrors.includes(message)) {
+        lookupErrors.push(message);
+        console.error(`Registry lookup failed: ${message}`);
+    }
+}
 
 /**
  * Fetches an OCI Bearer token from a `WWW-Authenticate` challenge header.
@@ -233,7 +251,11 @@ async function listDockerHubTags(repo) {
     for (let page = 0; page < 3 && nextUrl; page++) {
         const response = await fetch(nextUrl);
 
-        if (!response.ok) break;
+        if (!response.ok) {
+            recordLookupError("registry-1.docker.io", repo, `HTTP ${response.status}`);
+
+            break;
+        }
 
         const data = await response.json();
 
@@ -261,7 +283,11 @@ async function listOciTags(registry, repo) {
     for (let page = 0; page < 10 && nextUrl; page++) {
         const response = await ociFetch(nextUrl, "GET", { Accept: "application/json" });
 
-        if (!response.ok) break;
+        if (!response.ok) {
+            recordLookupError(registry, repo, `HTTP ${response.status}`);
+
+            break;
+        }
 
         const data = await response.json();
 
@@ -312,7 +338,11 @@ async function latestDigest(registry, repo) {
         ].join(", "),
     });
 
-    if (!response.ok) return undefined;
+    if (!response.ok) {
+        recordLookupError(registry, repo, `HEAD latest manifest HTTP ${response.status}`);
+
+        return undefined;
+    }
 
     return response.headers.get("docker-content-digest") ?? undefined;
 }
@@ -473,8 +503,17 @@ async function main() {
         }
     }
 
+    if (lookupErrors.length > 0) {
+        console.error(
+            `Template check incomplete: ${lookupErrors.length} registry lookup(s) failed.`,
+        );
+        process.exitCode = 1;
+    }
+
     if (updates.length === 0) {
-        console.log("All templates are up to date.");
+        if (lookupErrors.length === 0) {
+            console.log("All templates are up to date.");
+        }
 
         return;
     }

@@ -53,9 +53,13 @@ jobs:
               if: steps.update.outputs.changed == 'true'
               run: pnpm exec vp fmt --write templates/
 
-            - name: Verify Template Tests
+            - name: Lint and Format Check
               if: steps.update.outputs.changed == 'true'
-              run: pnpm exec vp test run tests/api/templates.test.ts
+              run: pnpm run lint && pnpm exec vp fmt --check
+
+            - name: Run Test Suite
+              if: steps.update.outputs.changed == 'true'
+              run: pnpm run test
 
             - name: Create Pull Request
               if: steps.update.outputs.changed == 'true'
