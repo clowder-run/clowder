@@ -643,6 +643,17 @@ function unknownPlaceholder(kind: string, name: string, error: string): RuntimeC
     };
 }
 
+/** Why Clowder can't show an imported workload's state, from the API server's answer. */
+function unreadable(kind: string, name: string, error: KubernetesApiError) {
+    if (error.status === 404) return `${kind}/${name} isn't in the cluster any more.`;
+
+    // The workloads capability went away, or the token's role reads workloads but not pods.
+    if (error.status === 403)
+        return "Clowder can't read it: the cluster's token lacks the workloads permission.";
+
+    return `Clowder can't read it: ${error.message}`;
+}
+
 async function workloadContainers(
     client: KubernetesClient,
     object: KubernetesObject,
@@ -650,34 +661,33 @@ async function workloadContainers(
 ): Promise<RuntimeContainer[]> {
     const { kind } = object;
     const { name, namespace = "" } = object.metadata;
-    const type = importableKind(kind);
-    let live: v.InferOutput<typeof liveSchema>;
 
     try {
-        live = await client.json(
-            liveSchema,
-            "GET",
-            `${collectionPath(type, namespace)}/${encodeURIComponent(name)}`,
-            { signal },
-        );
+        return await liveContainers(client, kind, namespace, name, signal);
     } catch (error) {
-        if (error instanceof KubernetesApiError && error.status === 404)
-            return [
-                unknownPlaceholder(kind, name, `${kind}/${name} isn't in the cluster any more.`),
-            ];
-
-        // The workloads capability went away; the resource's other cards still load.
-        if (error instanceof KubernetesApiError && error.status === 403)
-            return [
-                unknownPlaceholder(
-                    kind,
-                    name,
-                    "Clowder can't read it: the cluster's token lacks the workloads permission.",
-                ),
-            ];
+        // One workload Clowder can't read says why on its own card; the project's other cards
+        // still load.
+        if (error instanceof KubernetesApiError)
+            return [unknownPlaceholder(kind, name, unreadable(kind, name, error))];
 
         throw error;
     }
+}
+
+/** An imported workload's containers, read live: the workload, then its pods. */
+async function liveContainers(
+    client: KubernetesClient,
+    kind: string,
+    namespace: string,
+    name: string,
+    signal?: AbortSignal,
+): Promise<RuntimeContainer[]> {
+    const live = await client.json(
+        liveSchema,
+        "GET",
+        `${collectionPath(importableKind(kind), namespace)}/${encodeURIComponent(name)}`,
+        { signal },
+    );
 
     const pods =
         kind === "CronJob"

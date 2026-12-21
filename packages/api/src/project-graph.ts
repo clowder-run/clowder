@@ -187,13 +187,18 @@ export function composeServices(compose: string) {
 
 /**
  * The PersistentVolumeClaims of Kubernetes manifests, a StatefulSet's claim template drawn once,
- * plus claims they only mount, such as another resource's. Mounts by CronJobs, which aren't drawn
- * as services, are left out.
+ * plus claims they only mount, such as another resource's. Mounts by CronJobs are left out, since
+ * CronJobs aren't drawn as services, except with `cronJobs` (`manifestServices`).
  */
-export function manifestGraphVolumes(spec: string): GraphVolume[] {
+export function manifestGraphVolumes(
+    spec: string,
+    { cronJobs = false }: { cronJobs?: boolean } = {},
+): GraphVolume[] {
     return manifestVolumes(spec).map((volume) => {
         const mounts = volume.mounts.flatMap((mount) =>
-            WORKLOAD_KINDS.has(mount.kind) ? [{ service: mount.workload, target: mount.path }] : [],
+            WORKLOAD_KINDS.has(mount.kind) || (cronJobs && mount.kind === "CronJob")
+                ? [{ service: mount.workload, target: mount.path }]
+                : [],
         );
 
         return {
@@ -284,11 +289,14 @@ function safeConfigs(compose: string) {
     }
 }
 
-function deployedServiceNames(spec: string | null, type?: string | null) {
+function deployedServiceNames(spec: string | null, type?: string | null, imported = false) {
     if (!spec?.trim()) return undefined;
 
     try {
-        const services = type === "manifests" ? manifestServices(spec, "") : composeServices(spec);
+        const services =
+            type === "manifests"
+                ? manifestServices(spec, "", { cronJobs: imported })
+                : composeServices(spec);
 
         return new Set(services.map((service) => service.name));
     } catch {
@@ -378,7 +386,7 @@ export function buildProjectGraph(
     const resources = rows.map((row) => {
         // The canvas shows staged edits, like Railway: the draft wins, and what changed is flagged.
         const compose = row.draftSpec?.trim() ? row.draftSpec : row.spec?.trim() ? row.spec : null;
-        const deployed = deployedServiceNames(row.spec, row.type);
+        const deployed = deployedServiceNames(row.spec, row.type, row.imported);
         const workload = row.imported ? importedWorkload(compose) : null;
         let services: GraphService[] = [];
         let volumes: GraphVolume[] = [];
@@ -387,12 +395,14 @@ export function buildProjectGraph(
 
         if (compose && row.type === "manifests") {
             try {
-                volumes = manifestGraphVolumes(compose);
+                // An imported CronJob is its card's one workload, so it is drawn as a service.
+                volumes = manifestGraphVolumes(compose, { cronJobs: row.imported });
                 services = manifestServices(
                     compose,
                     row.imported
                         ? (workload?.namespace ?? "")
                         : environmentNamespace(row.environmentId, row.namespace),
+                    { cronJobs: row.imported },
                 ).map((service) => ({
                     ...service,
                     isNew: deployed !== undefined && !deployed.has(service.name),

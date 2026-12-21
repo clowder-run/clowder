@@ -10,6 +10,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import * as v from "valibot";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import type { ApiKeyContext, Context } from "../../packages/api/src/context";
+import { publicRouter } from "../../packages/api/src/public-api";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
 import { environmentsRouter } from "../../packages/api/src/routers/environments";
 import { projectsRouter } from "../../packages/api/src/routers/projects";
@@ -216,6 +217,19 @@ function route(name: string, backend: Record<string, string>): Route {
     };
 }
 
+/** This test's client, except that the API server refuses every read whose path has `fragment`. */
+function forbidding(fragment: string): KubernetesClient {
+    return {
+        ...client,
+        async json(schema, method, path, options) {
+            if (path.includes(fragment))
+                throw new KubernetesApiError(403, `${fragment} is forbidden`);
+
+            return client.json(schema, method, path, options);
+        },
+    };
+}
+
 // The test cluster has no Gateway API: this client answers every HTTPRoute list with `routes`.
 function withRoutes(routes: () => Promise<Route[]>): KubernetesClient {
     return {
@@ -323,11 +337,7 @@ describe("workloads Clowder didn't deploy", () => {
     });
 
     it("snapshots a workload when the token can't read HTTPRoutes", async () => {
-        const forbidden = withRoutes(() =>
-            Promise.reject(
-                new KubernetesApiError(403, "httproutes.gateway.networking.k8s.io is forbidden"),
-            ),
-        );
+        const forbidden = forbidding("/httproutes");
 
         expect(
             parseManifests(await workloadSnapshot(forbidden, shop, "Deployment", "web")).map(
@@ -424,6 +434,25 @@ describe("workloads Clowder didn't deploy", () => {
             },
         ]);
     }, 180_000);
+
+    it("says on its own card when it can't read a workload's pods", async () => {
+        const objects = parseManifests(await workloadSnapshot(client, shop, "Deployment", "web"));
+
+        // A role that reads workloads everywhere but pods only in its own namespaces.
+        const containers = await importedContainers(forbidding("/pods"), [{ id: "web", objects }]);
+
+        expect(containers.get("web")).toMatchObject([
+            {
+                service: "web",
+                container: {
+                    State: {
+                        Status: "exited",
+                        Error: expect.stringContaining("lacks the workloads permission"),
+                    },
+                },
+            },
+        ]);
+    });
 
     it("shows an imported workload's pods by its own selector, and says when it's gone", async () => {
         await kubectl("-n", shop, "rollout", "status", "deployment/web", "--timeout=150s");
@@ -536,6 +565,15 @@ describe("imported workloads in the API", () => {
     let projectId: string;
     let resourceId: string;
 
+    // An organization API key's call; the public API takes nothing else.
+    // SAFETY: an API key call reads only the key, as `verifyApiKey` returns it.
+    const keyed = (key: Pick<ApiKeyContext, "permissions" | "targets">) =>
+        ({
+            db,
+            session: null,
+            apiKey: { id: randomUUID(), name: "ci", organizationId, ...key },
+        }) as Context;
+
     const web = { namespace: shop, kind: "Deployment" as const, name: "web" };
 
     beforeAll(async () => {
@@ -614,6 +652,19 @@ describe("imported workloads in the API", () => {
         expect(ids).toHaveLength(1);
         resourceId = ids[0] ?? "";
 
+        // The public API shows it, as its project's list does.
+        expect(
+            await call(
+                publicRouter.resources.get,
+                { resourceId },
+                { context: keyed({ permissions: null }) },
+            ),
+        ).toMatchObject({
+            id: resourceId,
+            projectId,
+            type: "manifests",
+        });
+
         // A second import of the same workload adds nothing.
         expect(
             await call(
@@ -662,6 +713,20 @@ describe("imported workloads in the API", () => {
         await expect(call(resourcesRouter.deploy, scope, { context })).rejects.toMatchObject({
             code: "NOT_FOUND",
         });
+        await expect(
+            call(
+                publicRouter.resources.update,
+                { resourceId, name: "renamed" },
+                { context: keyed({ permissions: null }) },
+            ),
+        ).rejects.toMatchObject({ code: "NOT_FOUND" });
+        await expect(
+            call(
+                publicRouter.resources.deploy,
+                { resourceId },
+                { context: keyed({ permissions: null }) },
+            ),
+        ).rejects.toMatchObject({ code: "NOT_FOUND" });
         await expect(
             call(resourcesRouter.setPendingDelete, { ...scope, pendingDelete: true }, { context }),
         ).rejects.toMatchObject({ code: "NOT_FOUND" });
@@ -810,14 +875,6 @@ describe("imported workloads in the API", () => {
     }, 60_000);
 
     it("lists and imports workloads only with an organization-wide key that reads clusters", async () => {
-        // SAFETY: an API key call reads only the key, as `verifyApiKey` returns it.
-        const keyed = (key: Pick<ApiKeyContext, "permissions" | "targets">) =>
-            ({
-                db,
-                session: null,
-                apiKey: { id: randomUUID(), name: "ci", organizationId, ...key },
-            }) as Context;
-
         const cache = { namespace: shop, kind: "StatefulSet" as const, name: "cache" };
         const permissions = { clusters: ["read" as const], resources: ["write" as const] };
         const everywhere = keyed({ permissions });
@@ -855,12 +912,24 @@ describe("imported workloads in the API", () => {
         );
 
         expect(listed.some(({ name }) => name === "cache")).toBe(true);
-        expect(
-            await call(
-                resourcesRouter.importWorkloads,
-                { projectId, workloads: [cache] },
-                { context: everywhere },
-            ),
-        ).toMatchObject({ ids: [expect.any(String)] });
+
+        const { ids } = await call(
+            resourcesRouter.importWorkloads,
+            { projectId, workloads: [cache] },
+            { context: everywhere },
+        );
+
+        expect(ids).toHaveLength(1);
+
+        // Deleting it through the public API removes the card and leaves the StatefulSet.
+        await call(
+            publicRouter.resources.delete,
+            { resourceId: ids[0] ?? "" },
+            { context: everywhere },
+        );
+
+        expect(await kubectl("-n", shop, "get", "statefulset", "cache", "-o", "name")).toBe(
+            "statefulset.apps/cache",
+        );
     }, 60_000);
 });

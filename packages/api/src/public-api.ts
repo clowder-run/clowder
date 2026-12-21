@@ -45,7 +45,7 @@ import { bucketsRouter } from "./routers/buckets";
 import { environmentName, environmentsRouter } from "./routers/environments";
 import { projectsRouter } from "./routers/projects";
 import { resourcesRouter } from "./routers/resources";
-import { editableResource } from "./routers/resources/access";
+import { editableResource, visibleResource } from "./routers/resources/access";
 import { gitSourceInput, gitTarget, validateSpec } from "./routers/resources/git";
 import { gitText } from "./routers/connections";
 import { s3Router } from "./routers/s3";
@@ -305,12 +305,16 @@ const sandboxExecResultSchema = v.object({
 
 type Resource = typeof resources.$inferSelect;
 
-/** An organization's resource of one of `types`, outside internal projects and Clowder's own stack. */
+/**
+ * An organization's resource of one of `types`, outside internal projects and Clowder's own stack.
+ * `editable` also leaves out imported workloads, which Clowder only shows.
+ */
 async function ownedResource(
     context: Pick<Context, "db" | "apiKey">,
     organizationId: string,
     resourceId: string,
     types: readonly string[],
+    access: "visible" | "editable",
 ) {
     const [row] = await context.db
         .select({ resource: resources })
@@ -323,7 +327,7 @@ async function ownedResource(
                 inArray(resources.type, [...types]),
                 sql`${projects.isInternal} is not true`,
                 eq(clusters.organizationId, organizationId),
-                editableResource,
+                access === "editable" ? editableResource : visibleResource,
             ),
         )
         .limit(1);
@@ -606,7 +610,14 @@ async function getPublicResource(
     organizationId: string,
     resourceId: string,
 ) {
-    const resource = await ownedResource(context, organizationId, resourceId, resourceTypes);
+    const resource = await ownedResource(
+        context,
+        organizationId,
+        resourceId,
+        resourceTypes,
+        "visible",
+    );
+
     const [row] = await publicResources(context.db, [resource], context.apiKey);
 
     return row!;
@@ -699,7 +710,7 @@ async function getPublicEnvironment(
 }
 
 async function getPublicBucket(context: Context, organizationId: string, bucketId: string) {
-    const resource = await ownedResource(context, organizationId, bucketId, ["bucket"]);
+    const resource = await ownedResource(context, organizationId, bucketId, ["bucket"], "visible");
 
     const bucket = await call(
         bucketsRouter.get,
@@ -753,7 +764,13 @@ function formatPublicSandbox(row: SandboxSummary) {
 }
 
 async function getPublicSandbox(context: Context, organizationId: string, sandboxId: string) {
-    const resource = await ownedResource(context, organizationId, sandboxId, ["sandbox"]);
+    const resource = await ownedResource(
+        context,
+        organizationId,
+        sandboxId,
+        ["sandbox"],
+        "visible",
+    );
 
     const sandbox = await call(
         sandboxesRouter.get,
@@ -1243,6 +1260,7 @@ export const publicRouter = {
                     organizationId,
                     input.resourceId,
                     resourceTypes,
+                    "editable",
                 );
 
                 const manifests = resource.type === "manifests";
@@ -1367,11 +1385,13 @@ export const publicRouter = {
             .input(v.object({ resourceId: id }))
             .output(v.object({ id }))
             .handler(async ({ context, input }) => {
+                // For an imported workload this removes the card only, as in the app.
                 const resource = await ownedResource(
                     context,
                     context.organizationId,
                     input.resourceId,
                     resourceTypes,
+                    "visible",
                 );
 
                 await call(
@@ -1404,6 +1424,7 @@ export const publicRouter = {
                     context.organizationId,
                     input.resourceId,
                     resourceTypes,
+                    "editable",
                 );
 
                 return call(
@@ -1718,6 +1739,7 @@ export const publicRouter = {
                     context.organizationId,
                     input.bucketId,
                     ["bucket"],
+                    "visible",
                 );
 
                 return call(

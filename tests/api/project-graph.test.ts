@@ -786,6 +786,91 @@ spec:
         ]);
     });
 
+    it("draws an imported CronJob as its card's service, with its domains and claims", () => {
+        const spec = `apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nightly
+  namespace: shop
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels: { app: nightly }
+        spec:
+          containers:
+            - name: main
+              image: busybox:1.37
+              volumeMounts: [{ name: reports, mountPath: /reports }]
+          volumes:
+            - { name: reports, persistentVolumeClaim: { claimName: reports } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nightly
+  namespace: shop
+spec:
+  selector: { app: nightly }
+  ports: [{ port: 80 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: nightly
+  namespace: shop
+spec:
+  rules:
+    - host: reports.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: nightly, port: { number: 80 } } }
+`;
+
+        const row: GraphResourceInput = {
+            id: api,
+            slug: "nightly",
+            environmentId: project,
+            type: "manifests",
+            imported: true,
+            deployed: null,
+            attempted: null,
+            spec,
+            draftSpec: null,
+            settings: null,
+        };
+
+        const [imported] = buildProjectGraph([row], []).resources;
+
+        expect(imported?.services).toEqual([
+            expect.objectContaining({
+                name: "nightly",
+                image: "busybox:1.37",
+                domains: ["reports.example.com"],
+                internalHostname: "nightly.shop.svc.cluster.local",
+                isNew: false,
+                volumes: ["reports"],
+            }),
+        ]);
+        expect(imported?.volumes).toEqual([
+            {
+                name: "reports",
+                services: ["nightly"],
+                mounts: [{ service: "nightly", target: "/reports" }],
+            },
+        ]);
+
+        // In manifests Clowder deploys, CronJobs still aren't drawn as services.
+        const [own] = buildProjectGraph([{ ...row, imported: false }], []).resources;
+
+        expect(own?.services).toEqual([]);
+        expect(own?.volumes).toEqual([{ name: "reports", services: [], mounts: [] }]);
+    });
+
     it("flags manifests it can't read instead of failing the graph", () => {
         const [graph] = buildProjectGraph(
             [
