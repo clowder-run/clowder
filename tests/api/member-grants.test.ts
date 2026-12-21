@@ -276,7 +276,7 @@ describe("member grants", () => {
         await expect(
             call(
                 appRouter.resources.copyResource,
-                { projectId: shop, resourceId: shopStaging, toProjectId: blog },
+                { projectId: shop, resourceId: shopStaging, toProjectId: blog, name: "Copy" },
                 { context },
             ),
         ).rejects.toMatchObject(forbidden);
@@ -388,7 +388,14 @@ describe("member grants", () => {
                 name: "app",
                 type: "manifests",
                 draftSpec: "",
-                gitSource: { ...source, blob: "b", autoDeploy: false },
+                gitSource: {
+                    ...source,
+                    message: "",
+                    blob: "b",
+                    tree: "t",
+                    watchPath: ".",
+                    autoDeploy: false,
+                },
             },
         ]);
         await grant({ resources: ["read", "write"] }, project, dev);
@@ -620,11 +627,12 @@ describe("member grants", () => {
             .set({ icon: "data:image/png;base64,AAAA" })
             .where(inArray(resources.id, [shopStaging, shopProduction]));
 
-        // SAFETY: the route only reads the session and the resource id.
-        const icon = (resourceId: string) =>
-            GET({ locals: { session: context.session }, params: { resourceId } } as Parameters<
-                typeof GET
-            >[0]);
+        const icon = (resourceId: string) => {
+            const event = { locals: { session: context.session }, params: { resourceId } };
+
+            // SAFETY: the route only reads the session and the resource id.
+            return GET(event as typeof event & Parameters<typeof GET>[0]);
+        };
 
         await grant({ projects: ["read"] }, shop, staging);
         await expect(icon(shopStaging)).resolves.toMatchObject({ status: 200 });

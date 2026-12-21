@@ -255,7 +255,7 @@ describe("external connection API", () => {
             .from(resources)
             .where(eq(resources.id, input.resourceId));
 
-        expect(await postgresEnv(db, clusterId, database!, draft, "db")).toMatchObject({
+        expect(await postgresEnv(db, clusterId, database!, draft, "db", everything)).toMatchObject({
             POSTGRES_PASSWORD: expect.stringContaining("{{"),
         });
     });
