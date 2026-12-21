@@ -10,7 +10,7 @@ import {
 } from "fumadocs-ui/layouts/docs/page";
 import { Provider, type ProviderProps } from "@/components/provider";
 import type { RepoStats } from "@/lib/shared";
-import { docsOptions, sidebarOptions } from "@/lib/layout.shared";
+import { docsOptions } from "@/lib/layout.shared";
 
 export interface DocsProps extends ProviderProps {
     tree: SerializedPageTree;
@@ -40,7 +40,7 @@ export function Docs({
 
     return (
         <Provider {...props}>
-            <DocsLayout {...docsOptions(repoStats)} sidebar={sidebarOptions} tree={data.tree}>
+            <DocsLayout {...docsOptions(repoStats)} tree={data.tree}>
                 <DocsPage toc={toc}>
                     <div className="flex flex-wrap justify-between gap-x-4 border-b">
                         <div className="flex-1 basis-80">

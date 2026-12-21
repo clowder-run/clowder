@@ -1,6 +1,4 @@
-import type { DocsLayoutProps } from "fumadocs-ui/layouts/docs";
 import type { BaseLayoutProps } from "fumadocs-ui/layouts/shared";
-import { AccentSwitcher } from "@/components/accent-switcher";
 import { GithubRepo } from "@/components/github-repo";
 import type { RepoStats } from "./shared";
 import { docsRoute } from "./shared";
@@ -19,7 +17,3 @@ export function docsOptions(repoStats: RepoStats | null): BaseLayoutProps {
         ],
     };
 }
-
-export const sidebarOptions: DocsLayoutProps["sidebar"] = {
-    footer: <AccentSwitcher />,
-};
