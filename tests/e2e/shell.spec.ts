@@ -123,10 +123,13 @@ test("the sidebar's notifications list failed deployments and unreachable cluste
         [ids.lonelyCluster],
     );
 
-    // Nothing listens there.
-    await sql("UPDATE clusters SET sidecar_url = 'http://127.0.0.1:1' WHERE id = $1", [
-        ids.lonelyCluster,
-    ]);
+    // Nothing listens there, so the worker's own check agrees with what is stored.
+    await sql(
+        `UPDATE clusters SET sidecar_url = 'http://127.0.0.1:1',
+             health = jsonb_build_object('problem', 'unreachable', 'issues', '[]'::jsonb, 'at', '2026-01-01T00:00:00.000Z')
+         WHERE id = $1`,
+        [ids.lonelyCluster],
+    );
 
     try {
         // Not Home: the notifications are on every page.
@@ -144,7 +147,7 @@ test("the sidebar's notifications list failed deployments and unreachable cluste
         await expect(page).toHaveURL(new RegExp(`node=${ids.api}`, "u"));
         await expect(page.getByRole("link", { name: "api failed to deploy" })).toBeHidden();
     } finally {
-        await sql("UPDATE clusters SET sidecar_url = $2 WHERE id = $1", [
+        await sql("UPDATE clusters SET sidecar_url = $2, health = NULL WHERE id = $1", [
             ids.lonelyCluster,
             lonely!.sidecar_url,
         ]);

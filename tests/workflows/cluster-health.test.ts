@@ -1,8 +1,9 @@
 import { createDb } from "@clowder/db";
-import { clusters, notificationChannels } from "@clowder/db/schema/index";
+import { clusters, deployments, notificationChannels } from "@clowder/db/schema/index";
 import type { ClusterDiagnostics } from "@clowder/uncloud";
 import { watchClusterHealth } from "@clowder/workflows/cluster-health";
-import { SendClusterNotification } from "@clowder/workflows/jobs";
+import { type ClusterNotification, SendClusterNotification } from "@clowder/workflows/jobs";
+import { deliverClusterNotification } from "@clowder/workflows/notifications/send";
 import { jobs } from "@clowder/workflows/schema";
 import { eq, getTableName } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -11,7 +12,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
-import { afterAll, beforeAll, expect, it, vi } from "vite-plus/test";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
 import { dropTestDatabase } from "../database";
 import { insertUserWithOrganization } from "../users";
 
@@ -114,15 +115,21 @@ afterAll(async () => {
     vi.unstubAllEnvs();
 });
 
-/** Runs one check and returns the notifications it queued. */
-async function check(...next: (string[] | null)[]) {
+type Answers = (string[] | null)[];
+
+/** Checks at once, as many times as asked, and returns the notifications that queued. */
+async function check(next: Answers, times = 1) {
     answers = next;
     const table = getTableName(jobs);
 
     await db.$client.query(`DELETE FROM "${table}"`);
-    await watchClusterHealth(db, new AbortController().signal, 0);
+    await Promise.all(
+        Array.from({ length: times }, () =>
+            watchClusterHealth(db, new AbortController().signal, 50),
+        ),
+    );
 
-    const { rows } = await db.$client.query<{ payload: object }>(
+    const { rows } = await db.$client.query<{ payload: ClusterNotification }>(
         `SELECT payload FROM "${table}" WHERE name = $1`,
         [SendClusterNotification.name],
     );
@@ -130,9 +137,17 @@ async function check(...next: (string[] | null)[]) {
     return rows.map((row) => row.payload);
 }
 
+async function storedHealth() {
+    const [cluster] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
+
+    return cluster!.health;
+}
+
+beforeEach(() => db.update(clusters).set({ health: null }));
+
 it("notifies once per change, and only the channels that asked", async () => {
-    await expect(check([])).resolves.toEqual([]);
-    await expect(check(["prod-2 is down"])).resolves.toEqual([
+    await expect(check([[]])).resolves.toEqual([]);
+    await expect(check([["prod-2 is down"]])).resolves.toEqual([
         expect.objectContaining({
             clusterId,
             channelId,
@@ -140,17 +155,68 @@ it("notifies once per change, and only the channels that asked", async () => {
             issues: ["prod-2 is down"],
         }),
     ]);
-    await expect(check(["prod-2 is down"])).resolves.toEqual([]);
-    await expect(check(null)).resolves.toEqual([
+    await expect(check([["prod-2 is down"]])).resolves.toEqual([]);
+    await expect(check([null])).resolves.toEqual([
         expect.objectContaining({ problem: "unreachable", issues: [] }),
     ]);
-    await expect(check([])).resolves.toEqual([expect.objectContaining({ problem: null })]);
+    await expect(check([[]])).resolves.toEqual([expect.objectContaining({ problem: null })]);
 });
 
-it("ignores a problem the second check doesn't find", async () => {
-    await expect(check(null, [])).resolves.toEqual([]);
+it("notifies about a new issue on a cluster that already has one", async () => {
+    const drift = "machine daemon or Docker versions differ";
 
-    const [cluster] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
+    await check([[drift]]);
+    await expect(check([[drift, "prod-2 is down"]])).resolves.toEqual([
+        expect.objectContaining({ issues: [drift, "prod-2 is down"] }),
+    ]);
 
-    expect(cluster!.healthProblem).toBeNull();
+    const { at } = (await storedHealth())!;
+
+    // One of them going away is no news, but coming back is.
+    await expect(check([[drift]])).resolves.toEqual([]);
+    await expect(storedHealth()).resolves.toEqual({ problem: "degraded", issues: [drift], at });
+    await expect(check([[drift, "prod-2 is down"]])).resolves.toHaveLength(1);
+});
+
+it("tells issues apart without their error text", async () => {
+    await check([["prod-2 did not respond: dial tcp 10.0.0.2:51000"]]);
+    await expect(check([["prod-2 did not respond: context canceled"]])).resolves.toEqual([]);
+});
+
+it("ignores what the second check doesn't confirm", async () => {
+    await expect(check([null, []])).resolves.toEqual([]);
+    await expect(check([["prod-2 is down"], null])).resolves.toEqual([]);
+    await expect(check([["prod-2 is behind"], ["prod-3 is behind"]])).resolves.toEqual([]);
+    await expect(storedHealth()).resolves.toBeNull();
+});
+
+it("sends one notification when two workers check at once", async () => {
+    await expect(check([null], 2)).resolves.toHaveLength(1);
+});
+
+it("leaves a cluster alone while a machine is added to it", async () => {
+    const id = randomUUID();
+
+    await db
+        .insert(deployments)
+        .values({ id, clusterId, name: "AddMachine", status: "running", jobId: id });
+    await expect(check([["prod-3 is down"]])).resolves.toEqual([]);
+
+    await db.update(deployments).set({ status: "failed" }).where(eq(deployments.id, id));
+    await expect(check([["prod-3 is down"]])).resolves.toHaveLength(1);
+});
+
+it("drops a late delivery once the cluster's health changed again", async () => {
+    // The channel's address is refused, so only a delivery that is sent fails.
+    await db
+        .update(notificationChannels)
+        .set({ config: JSON.stringify({ type: "webhook", url: "http://127.0.0.1:1" }) })
+        .where(eq(notificationChannels.id, channelId));
+
+    const { signal } = new AbortController();
+    const [down] = await check([null]);
+
+    await expect(deliverClusterNotification(db, down!, signal)).rejects.toThrow("won't call");
+    await check([[]]);
+    await expect(deliverClusterNotification(db, down!, signal)).resolves.toBeUndefined();
 });

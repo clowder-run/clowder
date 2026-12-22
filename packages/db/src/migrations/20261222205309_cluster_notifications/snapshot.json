@@ -1,7 +1,7 @@
 {
     "version": "8",
     "dialect": "postgres",
-    "id": "ca7a9103-d5ac-43cf-a870-2b4de49a6b27",
+    "id": "eeff5ff8-13ce-4720-b293-e1c81c657b1e",
     "prevIds": ["d821f18a-164d-4453-b29e-66e78273f2b0"],
     "ddl": [
         {
@@ -829,14 +829,14 @@
             "table": "clusters"
         },
         {
-            "type": "text",
+            "type": "jsonb",
             "typeSchema": null,
             "notNull": false,
             "dimensions": 0,
             "default": null,
             "generated": null,
             "identity": null,
-            "name": "health_problem",
+            "name": "health",
             "entityType": "columns",
             "schema": "public",
             "table": "clusters"

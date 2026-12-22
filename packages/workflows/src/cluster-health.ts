@@ -1,9 +1,10 @@
 import type { Database } from "@clowder/db";
 import { kubernetesCredentials } from "@clowder/db/clusters";
 import {
-    type ClusterHealthProblem,
+    type ClusterHealth,
     type ClusterKind,
     clusters,
+    deployments,
     kubernetesClusters,
 } from "@clowder/db/schema/index";
 import { kubernetesClient } from "@clowder/kubernetes/client";
@@ -14,7 +15,7 @@ import {
     ucClient,
     unwrap,
 } from "@clowder/uncloud";
-import { eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, notExists, sql } from "drizzle-orm";
 import { setTimeout as sleep } from "node:timers/promises";
 import { queueClusterNotification } from "./notifications/send";
 
@@ -79,15 +80,46 @@ export async function clusterDiagnostics(
     }
 }
 
-function problemOf(diagnostics: ClusterDiagnostics | null): ClusterHealthProblem | null {
-    if (!diagnostics) return "unreachable";
+/** What follows an issue's first colon is an error's own text, which can differ on every check. */
+const issueKey = (issue: string) => issue.split(": ", 1)[0]!;
 
-    return diagnostics.status === "degraded" ? "degraded" : null;
+/** The issues of `current` that `previous` doesn't have. */
+function newIssues(current: string[], previous: string[]) {
+    const known = new Set(previous.map(issueKey));
+
+    return current.filter((issue) => !known.has(issueKey(issue)));
+}
+
+/** What both checks agree on, or null when they don't: then it was a blip, or it is still changing. */
+function confirmed(first: ClusterDiagnostics | null, second: ClusterDiagnostics | null) {
+    if (!first && !second) return { problem: "unreachable" as const, issues: [] };
+
+    if (!first || !second) return null;
+
+    if (!first.issues.length && !second.issues.length) return { problem: null, issues: [] };
+
+    const passing = new Set(newIssues(second.issues, first.issues));
+    const issues = second.issues.filter((issue) => !passing.has(issue));
+
+    return issues.length ? { problem: "degraded" as const, issues } : null;
+}
+
+function matches(health: ClusterHealth | null, diagnostics: ClusterDiagnostics | null) {
+    if (!diagnostics) return health?.problem === "unreachable";
+
+    const stored = health?.issues ?? [];
+
+    return (
+        health?.problem !== "unreachable" &&
+        !newIssues(diagnostics.issues, stored).length &&
+        !newIssues(stored, diagnostics.issues).length
+    );
 }
 
 /**
- * Checks every cluster that finished setting up and notifies its organization when one becomes
- * unhealthy or recovers. A change has to survive a second check, so a blip notifies nobody.
+ * Checks every cluster that finished setting up, stores what it finds and notifies the organization
+ * when a cluster gets a new problem or recovers. A change has to survive a second check, so a blip
+ * notifies nobody.
  */
 export async function watchClusterHealth(
     db: Database,
@@ -97,34 +129,43 @@ export async function watchClusterHealth(
     const watched = await db
         .select({
             id: clusters.id,
-            name: clusters.name,
             kind: clusters.kind,
             sidecarUrl: clusters.sidecarUrl,
             sidecarToken: clusters.sidecarToken,
             sidecarCertificate: clusters.sidecarCertificate,
-            healthProblem: clusters.healthProblem,
+            health: clusters.health,
         })
         .from(clusters)
-        .where(isNull(clusters.provisioning));
+        .where(
+            and(
+                isNull(clusters.provisioning),
+                // A machine being added counts as down until it has joined.
+                notExists(
+                    db
+                        .select({ id: deployments.id })
+                        .from(deployments)
+                        .where(
+                            and(
+                                eq(deployments.clusterId, clusters.id),
+                                eq(deployments.name, "AddMachine"),
+                                inArray(deployments.status, ["queued", "running"]),
+                            ),
+                        ),
+                ),
+            ),
+        );
 
     await Promise.all(
         watched.map(async (cluster) => {
             try {
-                const first = problemOf(await clusterDiagnostics(db, cluster, signal));
+                const first = await clusterDiagnostics(db, cluster, signal);
 
-                if (first === cluster.healthProblem) return;
+                if (matches(cluster.health, first)) return;
 
                 await sleep(recheckDelay, undefined, { signal });
-                const diagnostics = await clusterDiagnostics(db, cluster, signal);
+                const found = confirmed(first, await clusterDiagnostics(db, cluster, signal));
 
-                if (problemOf(diagnostics) !== first) return;
-
-                // Queued before it's stored: if queueing fails, the next tick tries again.
-                await queueClusterNotification(db, cluster.id, first, diagnostics?.issues ?? []);
-                await db
-                    .update(clusters)
-                    .set({ healthProblem: first })
-                    .where(eq(clusters.id, cluster.id));
+                if (found) await saveHealth(db, cluster.id, cluster.health, found);
             } catch (error) {
                 // One cluster's failure must not stop the others.
                 signal.throwIfAborted();
@@ -132,4 +173,39 @@ export async function watchClusterHealth(
             }
         }),
     );
+}
+
+async function saveHealth(
+    db: Database,
+    clusterId: string,
+    previous: ClusterHealth | null,
+    found: Omit<ClusterHealth, "at">,
+) {
+    const notify =
+        found.problem !== (previous?.problem ?? null) ||
+        newIssues(found.issues, previous?.issues ?? []).length > 0;
+
+    const health = {
+        ...found,
+        // Dates the last notification, so a late delivery of an older one can tell it's outdated.
+        at: notify || !previous ? new Date().toISOString() : previous.at,
+    };
+
+    // Together, so a failure to queue leaves the change for the next tick.
+    await db.transaction(async (tx) => {
+        const [saved] = await tx
+            .update(clusters)
+            .set({ health })
+            .where(
+                and(
+                    eq(clusters.id, clusterId),
+                    // Another worker's check may have saved the same change meanwhile.
+                    sql`${clusters.health} is not distinct from ${previous && JSON.stringify(previous)}::jsonb`,
+                ),
+            )
+            .returning({ organizationId: clusters.organizationId });
+
+        if (saved && notify)
+            await queueClusterNotification(tx, clusterId, saved.organizationId, health);
+    });
 }

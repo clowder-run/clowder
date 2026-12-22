@@ -46,8 +46,10 @@
         SelectValue,
     } from "$lib/components/ui/select";
     import { Skeleton } from "$lib/components/ui/skeleton";
-    import { useClusters } from "$lib/hooks/use-clusters.svelte";
-    import { createQuery } from "@tanstack/svelte-query";
+    import {
+        createQueries,
+        createQuery,
+    } from "@tanstack/svelte-query";
     import {
         parseAsString,
         parseAsStringLiteral,
@@ -93,9 +95,35 @@
         orpc.projects.listProjectOverviews.queryOptions(),
     );
 
-    const clusterList = useClusters();
+    const clustersQuery = createQuery(() =>
+        orpc.cluster.listClusters.queryOptions({
+            input: {
+                limit: 100,
+                includeDiagnostics: false,
+            },
+            refetchInterval: (query) =>
+                query.state.data?.items.some(
+                    (cluster) =>
+                        cluster.setup?.status === "queued" ||
+                        cluster.setup?.status === "running",
+                )
+                    ? 3000
+                    : 60_000,
+        }),
+    );
 
-    const clustersQuery = clusterList.query;
+    // Load health independently: one slow sidecar must not hide the list or delay usage.
+    const healthQueries = createQueries(() => ({
+        queries: (clustersQuery.data?.items ?? []).map((cluster) =>
+            orpc.cluster.healthz.queryOptions({
+                input: { clusterId: cluster.id },
+                enabled: !cluster.setup,
+                refetchInterval: 60_000,
+                staleTime: 30_000,
+                retry: false,
+            }),
+        ),
+    }));
 
     const projects = $derived(projectsQuery.data ?? []);
 
@@ -143,7 +171,14 @@
         });
     });
 
-    const clusters = $derived(clusterList.clusters);
+    const clusters = $derived(
+        (clustersQuery.data?.items ?? []).map((cluster, index) => ({
+            ...cluster,
+            diagnostics: healthQueries[index]?.data ?? null,
+            diagnosticsPending:
+                healthQueries[index]?.isPending ?? true,
+        })),
+    );
 
     const readyClusters = $derived(
         clusters.filter((cluster) => !cluster.setup),

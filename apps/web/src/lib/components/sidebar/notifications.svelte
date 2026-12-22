@@ -133,6 +133,7 @@
                         title: "Cluster is degraded",
                         detail: "A machine is down",
                         href: "",
+                        at: null,
                     })}
                 </div>
             </Skeleton>

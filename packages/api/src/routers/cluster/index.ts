@@ -298,6 +298,7 @@ export const clusterRouter = {
                 createdAt: clusters.createdAt,
                 updatedAt: clusters.updatedAt,
                 provisioning: clusters.provisioning,
+                health: clusters.health,
                 projectCount: sql<number>`count(${projects.id}) filter (where ${projects.isInternal} is not true)::int`,
             };
 

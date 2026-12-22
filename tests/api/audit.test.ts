@@ -48,6 +48,7 @@ const unaudited = [
     "oidc.list",
     "projects.getProject",
     "projects.listActivity",
+    "projects.listFailedResources",
     "projects.listProjectOverviews",
     "projects.listProjects",
     "projects.setCanvasLayout",

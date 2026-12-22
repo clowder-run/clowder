@@ -1,6 +1,6 @@
 import type { Database } from "@clowder/db";
 import {
-    type ClusterHealthProblem,
+    type ClusterHealth,
     clusters,
     type NotificationChannelConfig,
     notificationChannels,
@@ -103,7 +103,11 @@ export function readChannelConfig(stored: string): NotificationChannelConfig {
 }
 
 /** The organization's enabled channels that want this event. */
-function channelsFor(db: Database, organizationId: string, event: NotificationEvent) {
+function channelsFor(
+    db: Pick<Database, "select">,
+    organizationId: string,
+    event: NotificationEvent,
+) {
     return db
         .select({ id: notificationChannels.id })
         .from(notificationChannels)
@@ -170,23 +174,14 @@ export async function deliverNotification(
 
 /** Queues one `SendClusterNotification` per enabled channel that wants it. Throws, so the caller can try again. */
 export async function queueClusterNotification(
-    db: Database,
+    db: Pick<Database, "select">,
     clusterId: string,
-    problem: ClusterHealthProblem | null,
-    issues: string[],
+    organizationId: string,
+    { problem, issues, at }: ClusterHealth,
 ) {
-    const [cluster] = await db
-        .select({ organizationId: clusters.organizationId })
-        .from(clusters)
-        .where(eq(clusters.id, clusterId));
-
-    if (!cluster) return;
-
-    const channels = await channelsFor(db, cluster.organizationId, clusterEvent(problem));
+    const channels = await channelsFor(db, organizationId, clusterEvent(problem));
 
     if (!channels.length) return;
-
-    const at = new Date().toISOString();
 
     await runWithJobStore(
         Effect.forEach(
@@ -209,6 +204,7 @@ export async function deliverClusterNotification(
         .select({
             channel: notificationChannels,
             cluster: { id: clusters.id, name: clusters.name },
+            health: clusters.health,
         })
         .from(notificationChannels)
         .innerJoin(clusters, eq(clusters.organizationId, notificationChannels.organizationId))
@@ -222,6 +218,9 @@ export async function deliverClusterNotification(
 
     // Removed or paused since it was queued.
     if (!row?.channel.enabled) return;
+
+    // A retry that comes after a newer change would report a state that has passed.
+    if (row.health && row.health.at > notification.at) return;
 
     await sendNotice(
         readChannelConfig(row.channel.config),

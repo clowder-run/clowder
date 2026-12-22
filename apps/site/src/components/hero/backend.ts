@@ -469,7 +469,7 @@ const handlers: Handlers<AppRouterClient> = {
         getProject: () => project(),
         listProjects: () => [{ ...project(), resourceCount: resources.size }],
         // Only the sidebar's notifications read it, and nothing fails in the story.
-        listProjectOverviews: () => [],
+        listFailedResources: () => [],
     },
     resources: {
         listResources: () => [...resources.values()].map(row),

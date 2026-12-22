@@ -1,7 +1,7 @@
 import { resourceHref } from "$lib/api/hrefs";
 import { orpc } from "$lib/api/orpc";
+import { ORPCError } from "@orpc/client";
 import { createQuery } from "@tanstack/svelte-query";
-import { useClusters } from "./use-clusters.svelte";
 
 export type AppNotification = {
     id: string;
@@ -9,72 +9,67 @@ export type AppNotification = {
     title: string;
     detail: string;
     href: string;
-    at?: Date | null;
+    at: Date | null;
+};
+
+/** The member's grants don't cover it, so there is nothing to show or ask for again. */
+function isForbidden(error: Error | null) {
+    return error instanceof ORPCError && error.code === "FORBIDDEN";
+}
+
+const polling = {
+    retry: false,
+    refetchInterval: ({ state }: { state: { error: Error | null } }) =>
+        isForbidden(state.error) ? (false as const) : 60_000,
 };
 
 /** What needs attention across the organization. A notification goes away once its problem is fixed. */
 export function useNotifications() {
-    const clusterList = useClusters();
-
-    const projectsQuery = createQuery(() =>
-        orpc.projects.listProjectOverviews.queryOptions({ refetchInterval: 60_000 }),
+    const clustersQuery = createQuery(() =>
+        orpc.cluster.listClusters.queryOptions({
+            input: { limit: 100, includeDiagnostics: false },
+            ...polling,
+        }),
     );
 
+    const failedQuery = createQuery(() => orpc.projects.listFailedResources.queryOptions(polling));
+
     const clusters = $derived(
-        clusterList.clusters.flatMap((cluster): AppNotification[] => {
-            const notification = { id: cluster.id, href: `/clusters/${cluster.id}` };
-
-            if (cluster.unreachable)
-                return [
-                    {
-                        ...notification,
-                        severity: "error",
-                        title: `${cluster.name} is unreachable`,
-                        detail: "It didn't answer the health check",
-                    },
-                ];
-
-            if (cluster.diagnostics?.status !== "degraded") return [];
+        (clustersQuery.data?.items ?? []).flatMap(({ id, name, health }): AppNotification[] => {
+            if (!health?.problem) return [];
+            const unreachable = health.problem === "unreachable";
 
             return [
                 {
-                    ...notification,
-                    severity: "warning",
-                    title: `${cluster.name} is degraded`,
-                    detail: cluster.diagnostics.issues.join(", "),
+                    id,
+                    severity: unreachable ? "error" : "warning",
+                    title: `${name} is ${health.problem}`,
+                    detail: unreachable
+                        ? "It didn't answer the health check"
+                        : health.issues.join(", "),
+                    href: `/clusters/${id}`,
+                    at: new Date(health.at),
                 },
             ];
         }),
     );
 
     const deployments = $derived(
-        (projectsQuery.data ?? [])
-            .flatMap((project) =>
-                project.resources.flatMap((resource): AppNotification[] =>
-                    resource.status === "failed"
-                        ? [
-                              {
-                                  id: resource.id,
-                                  severity: "error",
-                                  title: `${resource.name} failed to deploy`,
-                                  detail: project.name,
-                                  href: `${resourceHref(project.id, resource.id)}&tab=deployments`,
-                                  at: resource.deployedAt,
-                              },
-                          ]
-                        : [],
-                ),
-            )
-            .sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0)),
+        (failedQuery.data ?? []).map((resource): AppNotification => ({
+            id: resource.id,
+            severity: "error",
+            title: `${resource.name} failed to deploy`,
+            detail: resource.projectName,
+            href: `${resourceHref(resource.projectId, resource.id)}&tab=deployments`,
+            at: resource.failedAt,
+        })),
     );
 
-    const pending = $derived(
-        clusterList.query.isPending ||
-            projectsQuery.isPending ||
-            clusterList.clusters.some((cluster) => !cluster.setup && cluster.diagnosticsPending),
-    );
+    const pending = $derived(clustersQuery.isPending || failedQuery.isPending);
 
-    const incomplete = $derived(clusterList.query.isError || projectsQuery.isError);
+    const incomplete = $derived(
+        [clustersQuery, failedQuery].some((query) => query.isError && !isForbidden(query.error)),
+    );
 
     return {
         get clusters() {

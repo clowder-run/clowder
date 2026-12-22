@@ -87,6 +87,14 @@ export type KubernetesCapability =
 
 export type ClusterHealthProblem = "degraded" | "unreachable";
 
+export type ClusterHealth = {
+    /** Null once it recovered. */
+    problem: ClusterHealthProblem | null;
+    issues: string[];
+    /** When the organization was last notified about it, in ISO 8601. */
+    at: string;
+};
+
 export const clusters = t.pgTable(
     "clusters",
     {
@@ -107,8 +115,8 @@ export const clusters = t.pgTable(
         // The single-use SSH private key for `pendingMachine`, deleted with it.
         pendingMachineKey: encryptedText("pending_machine_key", "cluster-pending-machine"),
         greptimeUrl: t.text("greptime_url"),
-        // What the worker's last check found wrong, so it notifies once per change; null while healthy.
-        healthProblem: t.text("health_problem").$type<ClusterHealthProblem>(),
+        // What the worker's checks last confirmed; null until they find a problem.
+        health: t.jsonb("health").$type<ClusterHealth>(),
         // The `caddy` service as a resource in the cluster's internal project; adopted on first view.
         caddyResourceId: t
             .uuid("caddy_resource_id")
