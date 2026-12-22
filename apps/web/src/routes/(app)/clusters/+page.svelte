@@ -22,10 +22,7 @@
         AlertDialogHeader,
         AlertDialogTitle,
     } from "$lib/components/ui/alert-dialog";
-    import {
-        Button,
-        buttonVariants,
-    } from "$lib/components/ui/button";
+    import { Button } from "$lib/components/ui/button";
     import { DataTable } from "$lib/components/ui/data-table";
     import {
         InputGroup,
@@ -48,7 +45,6 @@
         listPageSize,
         pageParser,
     } from "$lib/params/query-params";
-    import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
     import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
     import Folder from "phosphor-svelte/lib/FolderIcon";
     import Plus from "phosphor-svelte/lib/PlusIcon";
@@ -79,10 +75,10 @@
             // Where to return once a connected cluster unblocks that page.
             next: parseAsString,
             source: parseAsStringLiteral([
-                "connect",
                 "server",
+                "connect",
                 "kubernetes",
-            ]).withDefault("connect"),
+            ]).withDefault("server"),
         },
         { shallow: true, scroll: false },
     );
@@ -244,50 +240,18 @@
             </InputGroupAddon>
         </InputGroup>
 
-        <Menu>
-            <MenuTrigger
-                class={buttonVariants({ size: "sm" })}
-                disabled={!ready}
-                aria-label="Create cluster"
-            >
-                <Plus class="size-4" aria-hidden="true" />
-                <span class="max-sm:hidden">Create cluster</span>
-                <ChevronDown class="size-3.5" aria-hidden="true" />
-            </MenuTrigger>
-            <MenuPopup align="end" class="min-w-44">
-                <MenuItem
-                    onclick={() =>
-                        void list.set({
-                            dialog: "create-cluster",
-                            source: "connect",
-                        })}
-                >
-                    Connect existing Uncloud cluster
-                </MenuItem>
-                <MenuItem
-                    onclick={() =>
-                        void list.set({
-                            dialog: "create-cluster",
-                            source: "server",
-                        })}
-                >
-                    New Uncloud cluster
-                </MenuItem>
-                <MenuItem
-                    onclick={() =>
-                        void list.set({
-                            dialog: "create-cluster",
-                            source: "kubernetes",
-                        })}
-                >
-                    Connect Kubernetes cluster <span
-                        class="text-destructive text-xs"
-                    >
-                        Experimental
-                    </span>
-                </MenuItem>
-            </MenuPopup>
-        </Menu>
+        <Button
+            size="sm"
+            disabled={!ready}
+            aria-label="Add cluster"
+            onclick={() =>
+                void list.set({
+                    dialog: "create-cluster",
+                })}
+        >
+            <Plus class="size-4" aria-hidden="true" />
+            <span class="max-sm:hidden">Add cluster</span>
+        </Button>
     </div>
 {/snippet}
 
@@ -497,7 +461,7 @@
                             })}
                     >
                         <Plus class="size-4" aria-hidden="true" />
-                        Create cluster
+                        Add cluster
                     </Button>
                 {/if}
             {/snippet}

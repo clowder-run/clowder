@@ -41,15 +41,15 @@ test("a Kubernetes cluster is connected in a dialog, runs an image and streams i
     const name = `Kubernetes ${Date.now()}`;
 
     await page.goto("/clusters");
-    await page.getByRole("button", { name: "Create cluster" }).click();
-    await page.getByRole("menuitem", { name: "Connect Kubernetes cluster" }).click();
+    await page.getByRole("button", { name: "Add cluster" }).click();
+    await page.getByRole("radio", { name: "Kubernetes" }).click();
 
     const connect = dialog(page);
     await connect.getByRole("textbox", { name: /^Name\b/u }).fill(name);
     await connect.getByLabel("API server URL").fill(server);
     await connect.getByLabel("CA certificate").fill(certificate);
     await connect.getByRole("textbox", { name: "Token", exact: true }).fill(token);
-    await connect.getByRole("button", { name: "Connect Cluster" }).click();
+    await connect.getByRole("button", { name: "Connect cluster" }).click();
     await expect(connect).toHaveCount(0);
 
     // Clusters left by other specs can push the new one off the first page.
@@ -170,8 +170,8 @@ test("a Kubernetes cluster limited to some namespaces offers only those", async 
     };
 
     await page.goto("/clusters");
-    await page.getByRole("button", { name: "Create cluster" }).click();
-    await page.getByRole("menuitem", { name: "Connect Kubernetes cluster" }).click();
+    await page.getByRole("button", { name: "Add cluster" }).click();
+    await page.getByRole("radio", { name: "Kubernetes" }).click();
 
     const connect = dialog(page);
     await connect.getByLabel("Namespaces").fill("kube-system");
@@ -201,10 +201,10 @@ test("a Kubernetes cluster limited to some namespaces offers only those", async 
     await connect.getByRole("textbox", { name: "Token", exact: true }).fill(token);
 
     // The cluster-wide binding from before would leave the token unlimited.
-    await connect.getByRole("button", { name: "Connect Cluster" }).click();
+    await connect.getByRole("button", { name: "Connect cluster" }).click();
     await expect(connect.getByText("kubectl delete clusterrolebinding clowder")).toBeVisible();
     await kubectl("delete", "clusterrolebinding", "clowder");
-    await connect.getByRole("button", { name: "Connect Cluster" }).click();
+    await connect.getByRole("button", { name: "Connect cluster" }).click();
     await expect(connect).toHaveCount(0);
 
     const [cluster] = await sql<{ id: string }>("SELECT id FROM clusters WHERE name = $1", [name]);

@@ -81,15 +81,15 @@ test("an admin creates a cluster in a dialog, sees it healthy, and deletes it", 
 }) => {
     const name = `Created ${Date.now()}`;
     await page.goto("/clusters");
-    await page.getByRole("button", { name: "Create cluster" }).click();
-    await page.getByRole("menuitem", { name: "Connect existing" }).click();
+    await page.getByRole("button", { name: "Add cluster" }).click();
+    await page.getByRole("radio", { name: "Existing Uncloud" }).click();
 
     const create = dialog(page);
-    await expect(create.getByRole("button", { name: "Connect Cluster" })).toBeDisabled();
+    await expect(create.getByRole("button", { name: "Connect cluster" })).toBeDisabled();
     await create.getByLabel("Name").fill(name);
     await create.getByLabel("Sidecar URL").fill(process.env.E2E_SIDECAR_URL!);
     await create.getByLabel("Sidecar token").fill("e2e-token");
-    await create.getByRole("button", { name: "Connect Cluster" }).click();
+    await create.getByRole("button", { name: "Connect cluster" }).click();
     await expect(create).toHaveCount(0);
 
     await expect(row(page, name)).toContainText("Healthy");
@@ -123,8 +123,8 @@ test("an admin sets up a server over SSH, follows it on its deployment page, ret
     test.setTimeout(3 * 60_000);
     const name = `Server ${Date.now()}`;
     await page.goto("/clusters");
-    await page.getByRole("button", { name: "Create cluster" }).click();
-    await page.getByRole("menuitem", { name: "New Uncloud cluster" }).click();
+    await page.getByRole("button", { name: "Add cluster" }).click();
+    await page.getByRole("radio", { name: "New server" }).click();
 
     const create = dialog(page);
     await create.getByLabel("Name").fill(name);

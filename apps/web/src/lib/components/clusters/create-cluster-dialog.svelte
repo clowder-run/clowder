@@ -9,24 +9,21 @@
         DialogPanel,
         DialogTitle,
     } from "$lib/components/ui/dialog";
-    import {
-        ToggleGroup,
-        ToggleGroupItem,
-    } from "$lib/components/ui/toggle-group";
+    import ClusterSourcePicker, {
+        type ClusterSource,
+    } from "./cluster-source-picker.svelte";
     import CreateClusterForm from "./create-cluster-form.svelte";
     import CreateKubernetesClusterForm from "./create-kubernetes-cluster-form.svelte";
     import ProvisionClusterForm from "./provision-cluster-form.svelte";
 
     let {
         open = $bindable(false),
-        source = $bindable<"connect" | "server" | "kubernetes">(
-            "connect",
-        ),
+        source = $bindable<ClusterSource>("server"),
         onprovision,
         onconnect,
     }: {
         open?: boolean;
-        source?: "connect" | "server" | "kubernetes";
+        source?: ClusterSource;
         onprovision: (clusterId: string) => void;
         onconnect?: () => void;
     } = $props();
@@ -35,13 +32,7 @@
 
     let canSubmit = $state(false);
 
-    const titles = {
-        server: "Create Cluster on a New Server",
-        connect: "Connect Existing Cluster",
-        kubernetes: "Connect Kubernetes Cluster",
-    };
-
-    const formIds = {
+    const formIds: Record<ClusterSource, string> = {
         server: "provision-cluster-form",
         connect: "create-cluster-form",
         kubernetes: "create-kubernetes-cluster-form",
@@ -54,39 +45,19 @@
 </script>
 
 <Dialog bind:open>
-    <DialogContent>
+    <DialogContent class="sm:max-w-2xl">
         <DialogHeader>
-            <DialogTitle>{titles[source]}</DialogTitle>
+            <DialogTitle>Add cluster</DialogTitle>
             <DialogDescription>
-                Clusters run your projects' resources.
+                Choose how you want to add a cluster for your
+                projects.
             </DialogDescription>
         </DialogHeader>
-        <DialogPanel class="space-y-4">
-            <ToggleGroup
-                variant="outline"
-                size="sm"
-                aria-label="Cluster setup method"
-                value={[source]}
+        <DialogPanel class="space-y-5">
+            <ClusterSourcePicker
+                bind:value={source}
                 disabled={pending}
-                onValueChange={(next) => {
-                    if (
-                        next[0] === "server" ||
-                        next[0] === "connect" ||
-                        next[0] === "kubernetes"
-                    )
-                        source = next[0];
-                }}
-            >
-                <ToggleGroupItem value="server">
-                    New server
-                </ToggleGroupItem>
-                <ToggleGroupItem value="connect">
-                    Existing Uncloud
-                </ToggleGroupItem>
-                <ToggleGroupItem value="kubernetes">
-                    Kubernetes
-                </ToggleGroupItem>
-            </ToggleGroup>
+            />
             {#if source === "server"}
                 <ProvisionClusterForm
                     formId={formIds.server}
@@ -126,7 +97,7 @@
                 loading={pending}
                 disabled={!canSubmit}
             >
-                {source === "server" ? "Continue" : "Connect Cluster"}
+                {source === "server" ? "Continue" : "Connect cluster"}
             </Button>
         </DialogFooter>
     </DialogContent>
