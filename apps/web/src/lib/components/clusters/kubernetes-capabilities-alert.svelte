@@ -163,8 +163,9 @@
                         Volumes and domains need to read
                         StorageClasses and IngressClasses, which
                         belong to no namespace, and Gateways in every
-                        namespace. This allows only that; reload this
-                        page after running it.
+                        namespace. This allows only that and listing
+                        the nodes this page shows; reload it after
+                        running this.
                     </p>
                     <ConnectionField
                         label="Allow reading them"

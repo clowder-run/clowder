@@ -83,15 +83,22 @@
         <div class="space-y-3 p-4 text-sm text-muted-foreground">
             {#if namespaces}
                 <p>
-                    The token can't list nodes. This lets it read
-                    them, and the StorageClasses and IngressClasses
-                    volumes and domains need; reload this page after
-                    running it.
+                    The token can't list nodes. This lets it list them
+                    and read what volumes and domains need:
+                    StorageClasses, IngressClasses, and Gateways in
+                    every namespace. Reload this page after running
+                    it.
                 </p>
                 <ConnectionField
                     label="Allow reading them"
                     value={`kubectl apply -f - <<'CLOWDER_YAML'\n${clusterReads}CLOWDER_YAML`}
                 />
+            {:else if !inventory.shippedAccount}
+                <p>
+                    The token can't list nodes. Allow its account to
+                    list nodes in a ClusterRole, then reload this
+                    page.
+                </p>
             {:else}
                 <p>
                     The token can't list nodes. Re-apply clowder.yaml
@@ -209,6 +216,7 @@
                                 class="hover:underline"
                                 href={projectHref(
                                     namespace.projectId,
+                                    namespace.environmentId,
                                 )}
                             >
                                 {namespace.project}
@@ -218,17 +226,25 @@
                             {namespace.environment}
                         </TableCell>
                         <TableCell class="tabular-nums">
-                            {namespace.running} running
-                            {#if namespace.pending > 0}
+                            {#if namespace.pods}
+                                {namespace.pods.running} running
+                                {#if namespace.pods.pending > 0}
+                                    <span
+                                        class="text-warning-foreground"
+                                    >
+                                        · {namespace.pods.pending} pending
+                                    </span>
+                                {/if}
+                                {#if namespace.pods.failing > 0}
+                                    <span
+                                        class="text-destructive-foreground"
+                                    >
+                                        · {namespace.pods.failing} failing
+                                    </span>
+                                {/if}
+                            {:else}
                                 <span class="text-warning-foreground">
-                                    · {namespace.pending} pending
-                                </span>
-                            {/if}
-                            {#if namespace.failing > 0}
-                                <span
-                                    class="text-destructive-foreground"
-                                >
-                                    · {namespace.failing} failing
+                                    The token can't list them
                                 </span>
                             {/if}
                         </TableCell>

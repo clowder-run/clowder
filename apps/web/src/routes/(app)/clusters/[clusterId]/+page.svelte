@@ -153,12 +153,19 @@
             : "All ready";
     });
 
+    const unreadable = $derived(
+        inventory?.namespaces.filter(({ pods }) => !pods).length ?? 0,
+    );
+
     const podsHint = $derived.by(() => {
         if (!inventory) return "In Clowder's namespaces";
 
         const { pending, failing } = inventory.pods;
 
         const stuck = [
+            ...(unreadable
+                ? [`${unreadable} namespaces unreadable`]
+                : []),
             ...(failing ? [`${failing} failing`] : []),
             ...(pending ? [`${pending} pending`] : []),
         ];
@@ -193,7 +200,9 @@
                             )
                           : "—",
                       hint: podsHint,
-                      warning: (inventory?.pods.failing ?? 0) > 0,
+                      warning:
+                          unreadable > 0 ||
+                          (inventory?.pods.failing ?? 0) > 0,
                   },
                   {
                       label: "Projects",

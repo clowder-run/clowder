@@ -1,5 +1,8 @@
-export function projectHref(projectId: string) {
-    return `/projects/${projectId}/canvas`;
+// Production has its project's id and is what the canvas shows without `?env=`.
+export function projectHref(projectId: string, environmentId = projectId) {
+    const query = environmentId === projectId ? "" : `?env=${environmentId}`;
+
+    return `/projects/${projectId}/canvas${query}`;
 }
 
 // A resource opens as the selected card on its project's canvas.

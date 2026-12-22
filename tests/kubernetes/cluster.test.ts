@@ -2789,9 +2789,8 @@ spec:
             project: "inventory",
             projectId,
             environment: "production",
-            running: 1,
-            pending: 0,
-            failing: 1,
+            environmentId: projectId,
+            pods: { running: 1, pending: 0, failing: 1 },
         });
         expect(inventory.problems).toContainEqual(
             expect.objectContaining({

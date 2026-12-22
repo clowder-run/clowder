@@ -1,28 +1,22 @@
 import { ORPCError } from "@orpc/server";
+import { kubernetesCredentials } from "@clowder/db/clusters";
 import { environments, projects } from "@clowder/db/schema/index";
 import {
     clusterNodes,
     clusterPods,
-    isLive,
+    isCurrent,
     namespacePods,
+    podReason,
     podState,
 } from "@clowder/kubernetes/inventory";
 import { environmentNamespace } from "@clowder/kubernetes/manifests";
-import { podProblems, type Pod } from "@clowder/kubernetes/pods";
+import type { Pod } from "@clowder/kubernetes/pods";
 import { and, eq } from "drizzle-orm";
 import * as v from "valibot";
 import { clusterMiddleware, organizationProcedure } from "../..";
 import { accessFor, allowedEnvironmentColumns, scope } from "../../scopes";
 import { canReadSecrets } from "../../secrets";
-
-/** Why a pod isn't running. Without `values`, only the reason: its message can repeat an env value. */
-function podReason(pod: Pod, values: boolean) {
-    const problem = podProblems([pod])[0]?.replace(`${pod.metadata.name}: `, "");
-    // Kubernetes reasons hold no spaces, so the message starts at the first " (".
-    const reason = values ? problem : problem?.split(" (")[0];
-
-    return reason ?? pod.status.reason ?? pod.status.phase ?? "Unknown";
-}
+import { isShippedAccount } from "./namespaces";
 
 /** How many of the pods run, are still starting and are failing. */
 function tally(pods: Pod[]) {
@@ -72,33 +66,37 @@ export const inventoryRouter = {
                 owners.map(async (owner) => {
                     const name = environmentNamespace(owner.id, owner.namespace);
 
-                    const pods = (
-                        all
-                            ? all.filter((pod) => pod.metadata.namespace === name)
-                            : await namespacePods(client, name, signal)
-                    ).filter(isLive);
+                    const pods = all
+                        ? all.filter((pod) => pod.metadata.namespace === name)
+                        : await namespacePods(client, name, signal);
 
-                    return { ...owner, name, pods };
+                    return { ...owner, name, pods: pods?.filter(isCurrent) ?? null };
                 }),
             );
 
-            const pods = namespaces.flatMap((namespace) => namespace.pods);
+            const credentials = await kubernetesCredentials(db, input.clusterId);
 
             return {
                 nodes: await clusterNodes(client, all, signal),
-                pods: tally(pods),
-                namespaces: namespaces.map(({ pods: own, ...namespace }) => ({
-                    name: namespace.name,
-                    project: namespace.project,
-                    projectId: namespace.projectId,
-                    environment: namespace.environment,
-                    ...tally(own),
-                })),
+                /** Whether `clowder.yaml` is what grants the token its access. */
+                shippedAccount: credentials !== undefined && isShippedAccount(credentials.token),
+                pods: tally(namespaces.flatMap(({ pods }) => pods ?? [])),
+                namespaces: namespaces.map(
+                    ({ id, pods, name, project, projectId, environment }) => ({
+                        name,
+                        project,
+                        projectId,
+                        environment,
+                        environmentId: id,
+                        // Null when the token can't list them.
+                        pods: pods && tally(pods),
+                    }),
+                ),
                 // Pods that aren't running, with why: what someone opening this page looks for.
                 problems: namespaces.flatMap(({ name, id, projectId, pods: own }) => {
                     const values = canReadSecrets(access, { projectId, environmentId: id });
 
-                    return own.flatMap((pod) =>
+                    return (own ?? []).flatMap((pod) =>
                         podState(pod) === "running"
                             ? []
                             : [
@@ -106,7 +104,10 @@ export const inventoryRouter = {
                                       name: pod.metadata.name,
                                       namespace: name,
                                       reason: podReason(pod, values),
-                                      restarts: pod.status.containerStatuses.reduce(
+                                      restarts: [
+                                          ...(pod.status.initContainerStatuses ?? []),
+                                          ...pod.status.containerStatuses,
+                                      ].reduce(
                                           (total, status) => total + (status.restartCount ?? 0),
                                           0,
                                       ),
