@@ -524,7 +524,8 @@
                             </div>
                         </PopoverPopup>
                     </Popover>
-                    {#if themeHint}
+                    <!-- It would cover the docs panel, and closes it when the pointer crosses over. -->
+                    {#if themeHint && !docsOpen}
                         <ThemeHint
                             {accents}
                             ondismiss={dismissThemeHint}
