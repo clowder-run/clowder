@@ -94,7 +94,7 @@ describe("channel messages", () => {
     });
 
     it("keeps Slack from pinging and from breaking out of the error block", () => {
-        const [attachment] = slack({ ...notice, detail: "<!channel>\n```\n&" }).attachments;
+        const [attachment] = slack({ ...notice, detail: "<!channel>\n`````\n&" }).attachments;
 
         expect(attachment!.color).toBe("#ef4444");
         expect(attachment!.text).toMatch(/^```\n&lt;!channel&gt;\n/u);

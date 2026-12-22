@@ -46,9 +46,10 @@ export function clip(text: string, max: number) {
     return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-// Error text is the user's own output, so it may hold a fence or HTML of its own.
+// Error text is the user's own output, so it may hold a fence or HTML of its own. A zero-width space
+// goes after each backtick two more follow, so none of any length is left.
 function codeBlock(text: string) {
-    return `\`\`\`\n${clip(text, 1500).replaceAll("```", "`​``")}\n\`\`\``;
+    return `\`\`\`\n${clip(text, 1500).replaceAll(/`(?=``)/gu, "`\u200b")}\n\`\`\``;
 }
 
 export function escapeHtml(text: string) {
