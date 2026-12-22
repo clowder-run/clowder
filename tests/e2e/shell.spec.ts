@@ -22,7 +22,11 @@ test("the page scrolls inside the shell and back restores the position", async (
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     expect(await header.boundingBox()).toEqual(headerBox);
 
-    await page.getByRole("link", { name: "Clusters", exact: true }).first().click();
+    // Its name ends in a count when other specs left unhealthy clusters behind.
+    await page
+        .getByRole("link", { name: /^Clusters/u })
+        .first()
+        .click();
     await page.waitForURL("**/clusters");
     await expect.poll(top).toBe(0);
 
@@ -132,16 +136,19 @@ test("the sidebar's notifications list failed deployments and unreachable cluste
     );
 
     try {
-        // Not Home: the notifications are on every page.
+        // Not Home: the notifications are on every page. Other specs may have left unhealthy
+        // clusters behind, so only the deployments have a known count.
         await page.goto("/projects");
         const sidebar = page.locator("[data-slot=sidebar]");
 
         await expect(
             sidebar.getByRole("link", { name: "Deployments 1 notification" }),
         ).toBeVisible();
-        await expect(sidebar.getByRole("link", { name: "Clusters 1 notification" })).toBeVisible();
+        await expect(
+            sidebar.getByRole("link", { name: /^Clusters \d+ notification/u }),
+        ).toBeVisible();
 
-        await sidebar.getByRole("button", { name: "Notifications, 2" }).click();
+        await sidebar.getByRole("button", { name: /^Notifications, \d+$/u }).click();
         await expect(page.getByRole("link", { name: "Lonely is unreachable" })).toBeVisible();
         await page.getByRole("link", { name: "api failed to deploy" }).click();
         await expect(page).toHaveURL(new RegExp(`node=${ids.api}`, "u"));
