@@ -1,10 +1,11 @@
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, notExists, sql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { randomUUID } from "node:crypto";
 import type { Database } from "./index";
 import {
     clusterMonitoring,
     clusters,
+    deployments,
     projects,
     resources,
     type ClusterInitializationConfiguration,
@@ -145,11 +146,13 @@ export function listOutdatedMonitoring(db: Database, version: number) {
         );
 }
 
+/** With the `jobId` of its deployment, does nothing once that is cancelled, which settled the cluster. */
 export async function setInitializationStatus(
     db: Database,
     clusterId: string,
     status: "running" | "retrying" | "failed" | "ready",
     error: string | null,
+    jobId?: string,
 ) {
     const changes: PgUpdateSetSource<typeof clusters> = {
         initializationStatus: status,
@@ -165,7 +168,25 @@ export async function setInitializationStatus(
     await db
         .update(clusters)
         .set(changes)
-        .where(and(eq(clusters.id, clusterId), isNull(clusters.initializedAt)));
+        .where(
+            and(
+                eq(clusters.id, clusterId),
+                isNull(clusters.initializedAt),
+                jobId === undefined
+                    ? undefined
+                    : notExists(
+                          db
+                              .select({ id: deployments.id })
+                              .from(deployments)
+                              .where(
+                                  and(
+                                      eq(deployments.jobId, jobId),
+                                      eq(deployments.status, "cancelled"),
+                                  ),
+                              ),
+                      ),
+            ),
+        );
 }
 
 /** Replace stored monitoring credentials, e.g. after the app secret rotated. */

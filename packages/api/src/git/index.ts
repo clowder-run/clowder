@@ -25,13 +25,13 @@ export type GitRepository = { url: string; branch: string; credentials: GitCrede
 
 const maxTextBytes = 1024 * 1024;
 
-const maxTreeBytes = 4 * 1024 * 1024;
+// The same for every operation: a repository that can be connected can be watched and built too.
+// Each list of files is held in memory, by up to as many builds as a worker runs at a time.
+const maxTreeBytes = 16 * 1024 * 1024;
 
-const maxFiles = 10_000;
+const maxFiles = 50_000;
 
-const maxRepositoryBytes = 128 * 1024 * 1024;
-
-const maxCheckoutBytes = 1024 * 1024 * 1024;
+const maxRepositoryBytes = 1024 * 1024 * 1024;
 
 const control = /[\x00-\x1f\x7f]/u;
 
@@ -247,6 +247,7 @@ async function withRepository<T>(
     repo: Omit<GitRepository, "branch"> & { branch?: string; commit?: string },
     action: (run: Run, revision: string, url: string, branch: string) => Promise<T>,
     fetchSnapshot = true,
+    timeoutMs = 120_000,
 ): Promise<T> {
     const url = new URL(validateGitUrl(repo.url));
     const branch = fetchSnapshot ? validateGitBranch(repo.branch ?? "") : "";
@@ -286,7 +287,7 @@ async function withRepository<T>(
         invalid("Invalid HTTPS username");
     const address = await pinnedAddress(host);
     const directory = await mkdtemp(join(tmpdir(), "clowder-git-"));
-    const deadline = Date.now() + 120_000;
+    const deadline = Date.now() + timeoutMs;
 
     const env: NodeJS.ProcessEnv = {
         PATH: process.env.PATH ?? "/usr/bin:/bin",
@@ -314,7 +315,8 @@ async function withRepository<T>(
 
     const run: Run = (args, input, limit = maxTreeBytes, extraEnv = {}) =>
         new Promise((resolve, reject) => {
-            const remaining = Math.min(30_000, deadline - Date.now());
+            // Asking for a branch's head is quick; fetching a large repository isn't.
+            const remaining = Math.min(fetchSnapshot ? timeoutMs : 30_000, deadline - Date.now());
 
             if (remaining <= 0)
                 return reject(new ORPCError("TIMEOUT", { message: "Git operation timed out" }));
@@ -589,7 +591,8 @@ async function entries(run: Run, revision: string): Promise<Entry[]> {
         const size = match[3]!;
         const path = match[4]!;
 
-        if ((mode === "100644" || mode === "100755") && ++files > maxFiles)
+        // Links and submodules too: a checkout creates them all.
+        if (mode !== "040000" && ++files > maxFiles)
             invalid("Git file list exceeds operation limits");
 
         return { mode, oid, size: Number(size), path };
@@ -611,18 +614,23 @@ export async function listGitFiles(
 export async function checkoutGitCommit(repo: GitRepository, commit: string, directory: string) {
     if (!oidPattern.test(commit)) invalid("Invalid Git commit");
 
-    await withRepository({ ...repo, commit }, async (run, revision) => {
-        const bytes = (await entries(run, revision)).reduce(
-            (total, { size }) => total + (size || 0),
-            0,
-        );
+    await withRepository(
+        { ...repo, commit },
+        async (run, revision) => {
+            const bytes = (await entries(run, revision)).reduce(
+                (total, { size }) => total + (size || 0),
+                0,
+            );
 
-        if (bytes > maxCheckoutBytes)
-            invalid("The repository's files are larger than 1 GiB, too large to build from");
+            if (bytes > maxRepositoryBytes)
+                invalid("The repository's files are larger than 1 GiB, too large to build from");
 
-        // Git never writes through a symlink, so every file lands inside the directory.
-        await run(["--work-tree", directory, "checkout", "--force", "--quiet", revision]);
-    });
+            // Git never writes through a symlink, so every file lands inside the directory.
+            await run(["--work-tree", directory, "checkout", "--force", "--quiet", revision]);
+        },
+        true,
+        5 * 60_000,
+    );
 }
 
 // Git's object id for this content, so a draft can be compared with a committed blob.

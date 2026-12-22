@@ -6,6 +6,9 @@ import { clusters, projects, resources } from "@clowder/db/schema/index";
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { text } from "node:stream/consumers";
 import { resolve } from "node:path";
 import { parseEnv } from "node:util";
 import YAML from "yaml";
@@ -221,6 +224,66 @@ describe("addConnectionPooler", () => {
 
         // SAFETY: the fixture stores Variables as a string in `settings.env`.
         expect(parseEnv((row!.settings as { env: string }).env).POSTGRES_PASSWORD).toBe("secret");
+    });
+
+    it("sets the new password again when the server's answer gets lost", async () => {
+        const statements: string[] = [];
+
+        const sidecar = createServer(async (request, response) => {
+            const body = await text(request);
+            response.setHeader("content-type", "application/json");
+
+            if (request.method === "GET") {
+                const container = { Id: "c", State: { Running: true } };
+
+                return response.end(JSON.stringify({ containers: [{ container }] }));
+            }
+
+            statements.push(JSON.parse(body).stdin);
+
+            // The first one ran, but its connection drops before the answer.
+            if (statements.length === 1) return request.socket.destroy();
+
+            response.end(JSON.stringify({ exitCode: 0, stdout: "", stderr: "", truncated: false }));
+        });
+
+        await new Promise<void>((done) => sidecar.listen(0, "127.0.0.1", done));
+
+        const [cluster] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
+
+        try {
+            // SAFETY: a server listening on TCP has an AddressInfo.
+            const { port } = sidecar.address() as AddressInfo;
+
+            await db
+                .update(clusters)
+                .set({ sidecarUrl: `http://127.0.0.1:${port}` })
+                .where(eq(clusters.id, clusterId));
+            await db
+                .update(resources)
+                .set({ spec: "services:\n  postgres:\n    image: postgres:18\n" })
+                .where(eq(resources.id, resourceId));
+
+            await call(
+                resourcesRouter.regeneratePostgresPassword,
+                { clusterId, projectId, resourceId },
+                { context },
+            );
+        } finally {
+            sidecar.close();
+            await db
+                .update(clusters)
+                .set({ sidecarUrl: cluster!.sidecarUrl })
+                .where(eq(clusters.id, clusterId));
+        }
+
+        const [row] = await db.select().from(resources).where(eq(resources.id, resourceId));
+        // SAFETY: the fixture stores Variables as a string in `settings.env`.
+        const saved = parseEnv((row!.settings as { env: string }).env).POSTGRES_PASSWORD;
+
+        expect(statements).toHaveLength(2);
+        expect(statements[1]).toBe(statements[0]);
+        expect(statements[0]).toContain(`PASSWORD '${saved}'`);
     });
 });
 

@@ -6,6 +6,7 @@ import {
     deleteSettledDeployment,
     getDeploymentWithLogs,
     listDeployments,
+    liveDeploymentFirst,
     watchDeployment,
     watchDeploymentChanges,
 } from "@clowder/db/deployments";
@@ -34,10 +35,12 @@ import {
     accessFor,
     allowedEnvironmentColumns,
     assertEnvironmentAccess,
+    assertScope,
     canAccessEnvironment,
     hasScope,
     scope,
     type Access,
+    type ScopeMeta,
 } from "../../scopes";
 import {
     canReadSecrets,
@@ -62,26 +65,6 @@ function withoutBuilder(buildSpec: string) {
     return document.toString();
 }
 
-async function canAccessDeployment(
-    db: Database,
-    access: Access,
-    resourceId: string | null,
-): Promise<boolean> {
-    if (access.targets.scope === "all") return true;
-
-    if (!resourceId) return false;
-
-    const [resource] = await db
-        .select({ projectId: resources.projectId, environmentId: resources.environmentId })
-        .from(resources)
-        .where(eq(resources.id, resourceId))
-        .limit(1);
-
-    if (!resource) return false;
-
-    return canAccessEnvironment(access, resource.projectId, resource.environmentId);
-}
-
 /** Where a deployment's resource is now, which may not be where it was deployed. */
 async function deploymentPlace(db: Database, resourceId: string | null) {
     const [resource] = resourceId
@@ -92,6 +75,18 @@ async function deploymentPlace(db: Database, resourceId: string | null) {
         : [];
 
     return resource ?? { projectId: null, environmentId: null };
+}
+
+async function canAccessDeployment(
+    db: Database,
+    access: Access,
+    resourceId: string | null,
+): Promise<boolean> {
+    if (access.targets.scope === "all") return true;
+
+    const { projectId, environmentId } = await deploymentPlace(db, resourceId);
+
+    return projectId !== null && canAccessEnvironment(access, projectId, environmentId);
 }
 
 async function isStreamAuthorized(
@@ -142,15 +137,40 @@ async function assertDeploymentAccess(db: Database, access: Access, resourceId: 
             message: "This needs access to the whole organization.",
         });
 
-    const [resource] = await db
-        .select({ projectId: resources.projectId, environmentId: resources.environmentId })
-        .from(resources)
-        .where(eq(resources.id, resourceId))
-        .limit(1);
+    const { projectId, environmentId } = await deploymentPlace(db, resourceId);
 
-    if (!resource) throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
+    if (projectId === null) throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
 
-    assertEnvironmentAccess(access, resource.projectId, resource.environmentId);
+    assertEnvironmentAccess(access, projectId, environmentId);
+}
+
+const clusterJob: ScopeMeta = { domain: "clusters", action: "write" };
+
+const sandboxJob: ScopeMeta = { domain: "sandboxes", action: "write" };
+
+// What starting each of these takes; any other deployment only takes `resources:deploy`.
+const jobScopes = new Map([
+    ["InitializeCluster", clusterJob],
+    ["ProvisionCluster", clusterJob],
+    ["AddMachine", clusterJob],
+    ["ProvisionSandbox", sandboxJob],
+    ["DestroySandbox", sandboxJob],
+]);
+
+/** Cancelling or deleting a cluster's or sandbox's job also takes the permission that starts it. */
+async function assertJobAccess(
+    db: Database,
+    access: Access,
+    { name, resourceId }: { name: string; resourceId: string | null },
+) {
+    await assertDeploymentAccess(db, access, resourceId);
+
+    const needed = jobScopes.get(name);
+
+    if (!needed) return;
+
+    assertScope(access.grants, needed);
+    await assertDeploymentAccess(db, accessFor(access.grants, needed), resourceId);
 }
 
 const imagesSchema = v.object({
@@ -472,7 +492,7 @@ export const deploymentsRouter = {
 
             if (!deployment) throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
             await requireOrgCluster(db, organizationId, deployment.clusterId);
-            await assertDeploymentAccess(db, access, deployment.resourceId);
+            await assertJobAccess(db, access, deployment);
             // Freeze first so a concurrent worker cannot overwrite cancellation.
             const cancelled = await cancelDeploymentRow(db, deployment.id);
 
@@ -535,7 +555,7 @@ export const deploymentsRouter = {
 
             if (!deployment) throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
             await requireOrgCluster(db, organizationId, deployment.clusterId);
-            await assertDeploymentAccess(db, access, deployment.resourceId);
+            await assertJobAccess(db, access, deployment);
 
             // The running services carry this deploy's names and env, which built-in variables,
             // drafts and removal read back; without it they'd read an older deploy's instead.
@@ -554,10 +574,7 @@ export const deploymentsRouter = {
                             eq(deployments.status, "ready"),
                         ),
                     )
-                    .orderBy(
-                        sql`${deployments.finishedAt} desc nulls last`,
-                        desc(deployments.createdAt),
-                    )
+                    .orderBy(...liveDeploymentFirst)
                     .limit(1);
 
                 if (live?.id === input.deploymentId)

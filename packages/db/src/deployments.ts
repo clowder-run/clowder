@@ -56,6 +56,12 @@ const EXPIRY_BATCH_SIZE = 100;
 // Builds whose images stay on the machines, so going back to one is quick; their rows stay too.
 export const KEPT_DEPLOYMENTS = 3;
 
+/** Sorts a resource's ready deployments, the one it runs first. `deployments_resource_ready_idx` matches it. */
+export const liveDeploymentFirst = [
+    sql`${deployments.finishedAt} desc nulls last`,
+    desc(deployments.createdAt),
+];
+
 export async function createDeployment(
     db: Pick<Database, "insert">,
     input: {
@@ -260,21 +266,7 @@ export function createLogBatcher<T>(
                 }, flushIntervalMs);
             }
         },
-        async flush() {
-            if (timer) {
-                clearTimeout(timer);
-                timer = undefined;
-            }
-
-            while (buffer.length > 0) {
-                const batch = buffer;
-
-                buffer = [];
-                pending = pending.then(() => write(batch).catch(() => {}));
-            }
-
-            await pending;
-        },
+        flush: drain,
     };
 }
 

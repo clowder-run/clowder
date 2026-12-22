@@ -715,13 +715,28 @@ export const resourcePostgresRouter = {
                             );
                 }
 
+                const change = () =>
+                    queryPostgres(
+                        uncloudPostgresExec(db, uc, input.clusterId, access),
+                        resource,
+                        // Untracked, so pg_stat_statements (shown under Stats) never records the password.
+                        `SET pg_stat_statements.track_utility = off; ALTER ROLE CURRENT_USER PASSWORD '${password}'`,
+                    );
+
                 // Runs before the new Variable commits, so a refused change keeps the old one.
-                await queryPostgres(
-                    uncloudPostgresExec(db, uc, input.clusterId, access),
-                    resource,
-                    // Untracked, so pg_stat_statements (shown under Stats) never records the password.
-                    `SET pg_stat_statements.track_utility = off; ALTER ROLE CURRENT_USER PASSWORD '${password}'`,
-                );
+                await change().catch((error) => {
+                    // PostgreSQL refused it, or never got it.
+                    if (error instanceof ORPCError) throw error;
+
+                    // The answer got lost, so the server may have the new password already. Setting
+                    // it again is harmless, while keeping the old Variable would lose it.
+                    return change().catch(() => {
+                        throw new ORPCError("BAD_GATEWAY", {
+                            message:
+                                "The cluster stopped answering, so the database may have a new password that wasn't saved. Regenerate it again once the cluster is reachable.",
+                        });
+                    });
+                });
             }),
         ),
 

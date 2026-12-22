@@ -180,6 +180,32 @@ async function validateTargets(
     }));
 }
 
+async function insertTargets(
+    tx: Pick<Database, "insert">,
+    apiKeyId: string,
+    targets: NormalizedTarget[],
+) {
+    if (!targets.length) return;
+
+    await tx.insert(apiKeyProjects).values(
+        targets.map((target) => ({
+            apiKeyId,
+            projectId: target.projectId,
+            allEnvironments: target.environmentIds === null,
+        })),
+    );
+
+    const environmentRows = targets.flatMap((target) =>
+        (target.environmentIds ?? []).map((environmentId) => ({
+            apiKeyId,
+            projectId: target.projectId,
+            environmentId,
+        })),
+    );
+
+    if (environmentRows.length) await tx.insert(apiKeyEnvironments).values(environmentRows);
+}
+
 type KeyTargetSummary = {
     projectId: string;
     projectName: string;
@@ -434,25 +460,7 @@ export const apiKeysRouter = {
                     targetScope: input.targets.scope,
                 });
 
-                if (normalizedTargets.length) {
-                    await tx.insert(apiKeyProjects).values(
-                        normalizedTargets.map((target) => ({
-                            apiKeyId: id,
-                            projectId: target.projectId,
-                            allEnvironments: target.environmentIds === null,
-                        })),
-                    );
-
-                    const envValues = normalizedTargets.flatMap((target) =>
-                        (target.environmentIds ?? []).map((environmentId) => ({
-                            apiKeyId: id,
-                            projectId: target.projectId,
-                            environmentId,
-                        })),
-                    );
-
-                    if (envValues.length) await tx.insert(apiKeyEnvironments).values(envValues);
-                }
+                await insertTargets(tx, id, normalizedTargets);
             });
 
             return {
@@ -528,28 +536,10 @@ export const apiKeysRouter = {
 
                 await tx.update(apikey).set(updates).where(eq(apikey.id, existing.id));
 
-                if (input.targets !== undefined) {
+                if (normalizedTargets) {
                     await tx.delete(apiKeyProjects).where(eq(apiKeyProjects.apiKeyId, existing.id));
 
-                    if (normalizedTargets?.length) {
-                        await tx.insert(apiKeyProjects).values(
-                            normalizedTargets.map((target) => ({
-                                apiKeyId: existing.id,
-                                projectId: target.projectId,
-                                allEnvironments: target.environmentIds === null,
-                            })),
-                        );
-
-                        const envValues = normalizedTargets.flatMap((target) =>
-                            (target.environmentIds ?? []).map((environmentId) => ({
-                                apiKeyId: existing.id,
-                                projectId: target.projectId,
-                                environmentId,
-                            })),
-                        );
-
-                        if (envValues.length) await tx.insert(apiKeyEnvironments).values(envValues);
-                    }
+                    await insertTargets(tx, existing.id, normalizedTargets);
                 }
 
                 return existing.id;

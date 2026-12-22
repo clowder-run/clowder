@@ -32,7 +32,7 @@
         "postinstall": "varlock codegen --path ./apps/web/ && varlock codegen --path ./packages/db/",
         "predev": "pnpm db:start && pnpm db:migrate",
         "staged": "vp staged",
-        "test": "vp test run && pnpm --dir apps/web exec vp test run && pnpm --dir packages/trees exec vp test run",
+        "test": "vp test run && vp test run --config vitest.oracle.config.ts && pnpm --dir apps/web exec vp test run && pnpm --dir packages/trees exec vp test run",
         "test:e2e": "playwright test -c tests/e2e/playwright.config.ts",
         "uc:refresh": "pnpm --filter @clowder/uncloud generate-spec && pnpm --filter @clowder/uncloud generate"
     },
@@ -72,9 +72,6 @@
         "vite-plus": "catalog:",
         "vitest": "catalog:",
         "yaml": "catalog:"
-    },
-    "overrides": {
-        "vite": "npm:@voidzero-dev/vite-plus-core@0.3.1"
     },
     "packageManager": "pnpm@12.21.0"
 }

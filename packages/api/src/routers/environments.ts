@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
 import { watchChannel } from "@clowder/db/channel";
+import { liveDeploymentFirst } from "@clowder/db/deployments";
 import {
     clusters,
     deployments,
@@ -17,7 +18,7 @@ import { keepEnvValues } from "@clowder/kubernetes/copy";
 import { ManifestError } from "@clowder/kubernetes/manifests";
 import { parseEnvLines, setEnvVariable } from "@clowder/config/env-lines";
 import { prefixName, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
-import { and, asc, desc, eq, inArray, ne, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, notInArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { audit } from "../audit";
@@ -136,7 +137,7 @@ async function unprefixedCollision(db: Locking, clusterId: string, resource: Res
                 ne(resources.id, resource.id),
             ),
         )
-        .orderBy(deployments.resourceId, desc(deployments.createdAt));
+        .orderBy(deployments.resourceId, ...liveDeploymentFirst);
 
     const live = running.find((other) =>
         serviceNames(other.spec).some((name) =>

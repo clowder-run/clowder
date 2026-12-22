@@ -942,6 +942,38 @@ describe("cluster initialization API (PostgreSQL)", () => {
         }
     });
 
+    it("never moves a cluster on once its setup was cancelled", async () => {
+        const id = randomUUID();
+        const jobId = randomUUID();
+
+        await db.insert(clusters).values({
+            id,
+            name: "Cancelled",
+            organizationId: context.session!.session.activeOrganizationId!,
+            initializationStatus: "queued",
+        });
+        await db
+            .insert(deployments)
+            .values({ id: randomUUID(), clusterId: id, name: "InitializeCluster", jobId });
+
+        const status = async () =>
+            (await db.select().from(clusters).where(eq(clusters.id, id)))[0]?.initializationStatus;
+
+        await setInitializationStatus(db, id, "running", null, jobId);
+        expect(await status()).toBe("running");
+
+        await db
+            .update(clusters)
+            .set({ initializationStatus: "failed" })
+            .where(eq(clusters.id, id));
+        await db
+            .update(deployments)
+            .set({ status: "cancelled" })
+            .where(eq(deployments.jobId, jobId));
+        await setInitializationStatus(db, id, "running", null, jobId);
+        expect(await status()).toBe("failed");
+    });
+
     it("keeps a custom GreptimeDB URL when initialization becomes ready", async () => {
         const created = await call(
             clusterRouter.createCluster,
@@ -949,10 +981,15 @@ describe("cluster initialization API (PostgreSQL)", () => {
                 name: "Custom",
                 sidecarUrl: "http://sidecar.test",
                 sidecarToken: "token",
-                greptimeUrl: "http://greptime.custom:4006",
             },
             { context },
         );
+
+        // Clusters added while the API still took one keep it.
+        await db
+            .update(clusters)
+            .set({ greptimeUrl: "http://greptime.custom:4006" })
+            .where(eq(clusters.id, created.id!));
 
         const plain = await call(
             clusterRouter.createCluster,

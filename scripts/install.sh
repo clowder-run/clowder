@@ -342,7 +342,7 @@ Open ${BOLD}https://$APP_URL${RESET} and follow the setup wizard:
        Sidecar URL:    $SIDECAR_URL
        Sidecar token:  $token
 
-Your config is in $CLOWDER_DIR. Keep its .env safe: APP_SECRET encrypts the secrets Clowder stores.
+Your config is in $CLOWDER_DIR. Keep its .env safe: APP_SECRET encrypts the tokens and credentials Clowder stores.
 To redeploy later, run ${BOLD}uc deploy${RESET} in that directory.
 EOF
 }
