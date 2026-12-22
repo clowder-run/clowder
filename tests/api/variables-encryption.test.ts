@@ -206,15 +206,18 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
 
         const before = await storedEnv();
 
-        for (const env of [`${before}\nB=2\n`, `B=2\n${before}`])
-            await expect(
-                db.$client.query(
-                    "UPDATE resources SET settings = settings || jsonb_build_object('env', $2::text) WHERE id = $1",
-                    [resourceId, env],
-                ),
-            ).rejects.toThrow("resources_variables_intact");
+        const write = (env: string) =>
+            db.$client.query(
+                "UPDATE resources SET settings = settings || jsonb_build_object('env', $2::text) WHERE id = $1",
+                [resourceId, env],
+            );
+
+        await expect(write(`${before}\nB=2\n`)).rejects.toThrow("resources_variables_intact");
 
         expect(await storedEnv()).toBe(before);
+
+        // A plain value that only mentions the marker isn't encrypted text.
+        await write("TOKEN=enc:v1:legacy\n");
 
         // Clearing them stores an encrypted empty text, which passes too.
         await client.updateVariables({ projectId, resourceId, env: "" });

@@ -26,16 +26,17 @@ To restore:
 
 1. Stop Clowder with `uc stop clowder`, and the worker, if you run one.
 
-2. Set the current database aside and restore into an empty one. Restoring over the current one fails when the backup is from an older version.
+2. Restore into a new database, then swap it with the current one. If a command fails, the ones after it don't run and the current database stays as it is. Before trying again, delete the new one with `uc exec -T clowder-db psql -U postgres -c "DROP DATABASE clowder_restored"`.
 
     ```bash
-    uc exec -T clowder-db psql -U postgres -c "ALTER DATABASE clowder RENAME TO clowder_before_restore" -c "CREATE DATABASE clowder"
-    cat clowder.dump | uc exec -T clowder-db pg_restore -U postgres -d clowder
+    uc exec -T clowder-db psql -U postgres -c "CREATE DATABASE clowder_restored" &&
+        uc exec -T clowder-db pg_restore -U postgres -d clowder_restored --exit-on-error < clowder.dump &&
+        uc exec -T clowder-db psql -U postgres -c "ALTER DATABASE clowder RENAME TO clowder_before_restore; ALTER DATABASE clowder_restored RENAME TO clowder"
     ```
 
-3. Run `uc deploy --recreate`. It starts Clowder again and runs the database migrations, which a backup from an older version needs.
+3. Run `uc deploy --recreate`. It starts Clowder again and runs the database migrations, which a backup from an older version needs. To run that older version instead, [set its image](/docs/self-hosting/upgrading#going-back) first.
 
-4. Once everything works, delete the database you set aside:
+4. Once everything works, delete the previous database:
 
     ```bash
     uc exec -T clowder-db psql -U postgres -c "DROP DATABASE clowder_before_restore"

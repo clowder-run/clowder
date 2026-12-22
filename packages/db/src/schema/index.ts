@@ -455,7 +455,7 @@ export const resources = t.pgTable(
         // encrypted would do that while it's being replaced, so its save fails instead.
         t.check(
             "resources_variables_intact",
-            sql`${table.settings}->>'env' not like '%enc:v1:%' or ${table.settings}->>'env' ~ '^enc:v1:[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]*$'`,
+            sql`${table.settings}->>'env' not like 'enc:v1:%' or ${table.settings}->>'env' ~ '^enc:v1:[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]*$'`,
         ),
     ],
 );
