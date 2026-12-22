@@ -579,7 +579,7 @@ describe("organization API keys (PostgreSQL)", () => {
                 permissions: {
                     projects: ["read"],
                     environments: ["read", "write"],
-                    resources: ["read", "write"],
+                    resources: ["read", "secrets", "write"],
                 },
                 targets: {
                     scope: "selected",

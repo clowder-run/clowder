@@ -42,7 +42,13 @@ import {
     canReadEveryReference,
     scope,
 } from "../../scopes";
-import { assertNothingHidden, canReadSecrets, hideSpecValues } from "../../secrets";
+import {
+    assertNothingHidden,
+    canReadSecrets,
+    hideContainerValues,
+    hideEnvValues,
+    hideSpecValues,
+} from "../../secrets";
 import { referenceEnv } from "@clowder/workflows/references";
 import { parseManifests, stopBlocker, type KubernetesObject } from "@clowder/kubernetes/manifests";
 import { runtimeContainers, setWorkloadsRunning } from "@clowder/kubernetes/runtime";
@@ -258,6 +264,14 @@ export const resourcesRouter = {
         .handler(async ({ context: { access, db, organizationId, resource: current }, input }) => {
             assertNothingHidden(access, current, input.env);
 
+            const stored = resourceEnv(current);
+
+            // Someone the values are hidden from started from what they were shown.
+            const expectedEnv =
+                !canReadSecrets(access, current) && input.expectedEnv === hideEnvValues(stored)
+                    ? stored
+                    : input.expectedEnv;
+
             if (!canReadEveryReference(access)) {
                 const [project] = await db
                     .select({ clusterId: projects.clusterId })
@@ -291,9 +305,9 @@ export const resourcesRouter = {
                 .where(
                     and(
                         scope,
-                        input.expectedEnv === undefined
+                        expectedEnv === undefined
                             ? undefined
-                            : sql`coalesce(${resources.settings}->>'env', '') = ${input.expectedEnv}`,
+                            : sql`coalesce(${resources.settings}->>'env', '') = ${expectedEnv}`,
                     ),
                 )
                 .returning();
@@ -629,7 +643,7 @@ export const resourcesRouter = {
         )
         .use(clusterMiddleware)
         .use(resourceReadMiddleware)
-        .handler(async ({ context: { db, resource, target } }) => {
+        .handler(async ({ context: { access, db, resource, target } }) => {
             if ("kubernetes" in target && resource.imported) {
                 const containers = await importedContainers(
                     target.kubernetes,
@@ -677,7 +691,7 @@ export const resourcesRouter = {
                 }),
             );
 
-            return containers.flat();
+            return containers.flat().map((item) => hideContainerValues(access, resource, item));
         }),
 
     // What `uc images` reports for the cluster, keyed by `imageKey`; images not pulled yet are missing.
@@ -856,7 +870,7 @@ export const resourcesRouter = {
                         resource.id,
                         names.flatMap((name) =>
                             (byName.get(name)?.containers ?? []).map((item) => ({
-                                ...item,
+                                ...hideContainerValues(access, resource, item),
                                 service:
                                     prefix && name.startsWith(`${prefix}-`)
                                         ? name.slice(prefix.length + 1)

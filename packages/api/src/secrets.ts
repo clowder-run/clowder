@@ -1,4 +1,4 @@
-import { parseEnvLines } from "@clowder/config/env-lines";
+import { formatEnvValue, parseEnvLines } from "@clowder/config/env-lines";
 import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import { ORPCError } from "@orpc/server";
 import * as v from "valibot";
@@ -8,6 +8,8 @@ import { hasScopeIn, type Access, type ScopeMeta } from "./scopes";
 
 /** What someone without `resources:secrets` sees for a value, next to its name. */
 export const HIDDEN_VALUE = "(hidden)";
+
+const CHANGED_VALUE = "(hidden, changed)";
 
 const LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration";
 
@@ -19,108 +21,276 @@ export function canReadSecrets(access: Access, place: Place) {
     return hasScopeIn(access, readSecrets, place);
 }
 
-/** The names a `.env` sets. Comments go too, since a value may be commented out. */
-export function hideEnvValues(env: string) {
-    return parseEnvLines(env)
-        .map(({ key }) => `${key}=${HIDDEN_VALUE}\n`)
-        .join("");
+/** Whether a value only says where the real one is, like `{{ id.KEY }}`. */
+function isReference(value: string) {
+    return !value.replaceAll(VARIABLE_REFERENCE, "").trim();
 }
 
-/** Whether a value only names where the real one comes from: `${NAME}` or `{{ id.KEY }}`. */
-function namesItsSource(value: string) {
-    return (
-        /^\$\{?\w+\}?$/u.test(value) || value.replaceAll(VARIABLE_REFERENCE, "").trim().length === 0
-    );
-}
-
-/** Hides every value of a map or of a `NAME=value` list, following the anchors it uses. */
-function hideValues(node: YAML.Node | null, document: YAML.Document) {
-    if (YAML.isAlias(node)) hideValues(node.resolve(document) ?? null, document);
-    else if (YAML.isScalar(node)) {
-        if (node.value !== null && !namesItsSource(String(node.value))) node.value = HIDDEN_VALUE;
-    } else if (YAML.isMap(node))
-        for (const { value } of node.items) hideValues(YAML.isNode(value) ? value : null, document);
-    else if (YAML.isSeq(node))
-        for (const item of node.items) {
-            // `<<: [*one, *two]` merges maps; anything else is `NAME=value`.
-            if (!YAML.isScalar(item)) hideValues(YAML.isNode(item) ? item : null, document);
-            else {
-                const [name = "", ...value] = String(item.value).split("=");
-
-                if (value.length && !namesItsSource(value.join("=")))
-                    item.value = `${name}=${HIDDEN_VALUE}`;
-            }
-        }
+export function hideValue(value: string) {
+    return isReference(value) ? value : HIDDEN_VALUE;
 }
 
 /**
- * A Compose file or manifests without the values of its environments and Secrets. The rest of the
- * file stays readable, so a password written into a `command` does too.
+ * The names a `.env` sets. Comments go too, since a value may be commented out. Next to `live`,
+ * what it's compared with, values that differ say so.
  */
-export function hideSpecValues(spec: string) {
-    const documents = YAML.parseAllDocuments(spec, { merge: true });
+export function hideEnvValues(env: string, live?: string) {
+    const before = new Map(parseEnvLines(live ?? "").map(({ key, value }) => [key, value]));
 
-    // Nothing says where the values are in a file that doesn't parse.
-    if (documents.some((document) => document.errors.length)) return HIDDEN_VALUE;
+    return parseEnvLines(env)
+        .map(({ key, value }) => {
+            const hidden = hideValue(value);
+            const changed = hidden !== value && (before.get(key) ?? value) !== value;
 
-    for (const document of documents) {
-        if (document.get("kind") === "Secret")
-            for (const key of ["data", "stringData"]) {
-                const values = document.get(key, true);
+            return `${key}=${changed ? CHANGED_VALUE : hidden && formatEnvValue(hidden)}\n`;
+        })
+        .join("");
+}
 
-                if (YAML.isNode(values)) hideValues(values, document);
+/** Takes the values out of one parsed document, keeping track of whether it had any. */
+class Hiding {
+    hidden = false;
+
+    // Anchors can be used many times over, or by themselves.
+    readonly #seen = new Set<YAML.Node>();
+
+    constructor(
+        readonly document: YAML.Document,
+        /** Compose fills `${NAME}` in; anywhere else that is the value itself. */
+        readonly interpolates: boolean,
+    ) {}
+
+    resolve<T>(node: T) {
+        return YAML.isAlias(node) ? node.resolve(this.document) : node;
+    }
+
+    #hide(node: YAML.Scalar, value: string, prefix = "") {
+        if (!value || isReference(value) || (this.interpolates && /^\$\{\w+\}$/u.test(value)))
+            return;
+
+        this.hidden = true;
+        node.value = prefix + HIDDEN_VALUE;
+        // `!!int (hidden)` wouldn't be written back.
+        node.tag = undefined;
+    }
+
+    /** Every value of a map, or of a `NAME=value` list. */
+    values<T>(target: T) {
+        const node = this.resolve(target);
+
+        if (!YAML.isNode(node) || YAML.isAlias(node) || this.#seen.has(node)) return;
+
+        this.#seen.add(node);
+
+        // A value may be commented out.
+        if (node.comment || node.commentBefore) this.hidden = true;
+
+        node.comment = null;
+        node.commentBefore = null;
+
+        if (YAML.isScalar(node)) this.#hide(node, String(node.value ?? ""));
+        else if (YAML.isMap(node))
+            for (const { key, value } of node.items) {
+                if (YAML.isNode(key) && key.commentBefore) {
+                    this.hidden = true;
+                    key.commentBefore = null;
+                }
+
+                this.values(value);
             }
+        else
+            for (const item of node.items) {
+                // `<<: [*one, *two]` merges maps; anything else is `NAME=value`.
+                if (!YAML.isScalar(item)) {
+                    this.values(item);
+                    continue;
+                }
 
-        YAML.visit(document, {
-            Pair(_, { key, value }) {
-                if (!YAML.isScalar(key) || !YAML.isNode(value)) return;
+                if (item.comment || item.commentBefore) this.hidden = true;
 
-                if (key.value === "environment" || key.value === LAST_APPLIED)
-                    hideValues(value, document);
+                item.comment = null;
+                item.commentBefore = null;
 
-                const entries = YAML.isAlias(value) ? value.resolve(document) : value;
+                const [name = "", ...value] = String(item.value).split("=");
 
-                if (key.value === "env" && YAML.isMap(entries)) hideValues(entries, document);
+                this.#hide(item, value.join("="), `${name}=`);
+            }
+    }
 
-                if (key.value === "env" && YAML.isSeq(entries))
-                    for (const entry of entries.items) {
-                        const container = YAML.isAlias(entry) ? entry.resolve(document) : entry;
-                        const held = YAML.isMap(container) ? container.get("value", true) : null;
+    /** What `node` holds under the keys in `names`, or merges in, which may bring them. */
+    under<T>(node: T, names: string[]) {
+        const map = this.resolve(node);
 
-                        if (YAML.isNode(held)) hideValues(held, document);
-                    }
+        if (!YAML.isMap(map)) return;
+
+        for (const { key, value } of map.items) {
+            const name = this.resolve(key);
+
+            if (YAML.isScalar(name) && (names.includes(String(name.value)) || name.source === "<<"))
+                this.values(value);
+        }
+    }
+
+    /** Calls `found` with each value in the document that is a list or map, and its key. */
+    collections(found: (key: string, value: YAML.YAMLMap | YAML.YAMLSeq) => void) {
+        YAML.visit(this.document, {
+            Pair: (_, { key, value }) => {
+                const name = this.resolve(key);
+                const collection = this.resolve(value);
+
+                if (YAML.isScalar(name) && YAML.isCollection(collection))
+                    found(String(name.value), collection);
             },
         });
     }
+}
 
-    const hidden = documents.map((document) => document.toString()).join("");
+/** Hides what a Compose file sets: environments, build arguments, and what inline configs hold. */
+function hideComposeValues(hiding: Hiding) {
+    // A label may have one of these names too, but it holds text.
+    hiding.collections((key, value) => {
+        if (key === "environment" || key === "args") hiding.values(value);
+    });
 
-    // Without a value to hide, the file keeps the formatting it was written with.
-    return hidden.includes(HIDDEN_VALUE) ? hidden : spec;
+    for (const list of ["configs", "secrets"]) {
+        const files = hiding.resolve(hiding.document.get(list, true));
+
+        if (YAML.isMap(files))
+            for (const { value } of files.items) hiding.under(value, ["content"]);
+    }
+}
+
+const DATA = ["data", "stringData", "binaryData"];
+
+/** Hides what manifests set: each container's `env`, and what Secrets and ConfigMaps hold. */
+function hideManifestValues(hiding: Hiding) {
+    // At any depth, for the items of a List.
+    YAML.visit(hiding.document, {
+        Map: (_, map) => {
+            const kind = map.get("kind");
+
+            if (kind === "Secret" || kind === "ConfigMap") hiding.under(map, DATA);
+
+            if (kind === "SecretList" || kind === "ConfigMapList") {
+                const items = hiding.resolve(map.get("items", true));
+
+                if (YAML.isSeq(items)) for (const item of items.items) hiding.under(item, DATA);
+            }
+
+            hiding.values(map.get(LAST_APPLIED, true));
+        },
+    });
+
+    hiding.collections((key, value) => {
+        if (key !== "env" || !YAML.isSeq(value)) return;
+
+        for (const entry of value.items) {
+            const variable = hiding.resolve(entry);
+
+            hiding.under(variable, ["value"]);
+        }
+    });
+}
+
+/**
+ * A Compose file or manifests without the values of its environments, Secrets and configs. The
+ * rest of the file stays readable, so a password written into a `command` does too.
+ */
+export function hideSpecValues(spec: string) {
+    try {
+        let hidden = false;
+
+        const documents = YAML.parseAllDocuments(spec, { merge: true });
+
+        const texts = documents.map((document) => {
+            if (document.errors.length) throw document.errors[0]!;
+
+            const manifest = YAML.isMap(document.contents) && document.contents.has("kind");
+            const hiding = new Hiding(document, !manifest);
+
+            if (manifest) hideManifestValues(hiding);
+            else if (YAML.isMap(document.contents)) hideComposeValues(hiding);
+
+            hidden ||= hiding.hidden;
+
+            return document.toString();
+        });
+
+        // Without a value to hide, the file keeps the formatting it was written with.
+        return hidden ? texts.join("") : spec;
+    } catch {
+        // Nothing says where the values are in a file that can't be read.
+        return HIDDEN_VALUE;
+    }
+}
+
+/** `next` as `hideSpecValues` shows it, saying so when only hidden values differ from `live`. */
+export function hideSpecChanges(live: string, next: string) {
+    const hidden = hideSpecValues(next);
+
+    return live !== next && hideSpecValues(live) === hidden
+        ? `${hidden}\n# ${CHANGED_VALUE}\n`
+        : hidden;
+}
+
+const inspected = v.optional(v.string());
+
+// What the canvas shows of a container. Docker's whole answer also holds its environment, and the
+// command and configs that Variables were filled into.
+const containerSummary = v.object({
+    Id: inspected,
+    Name: inspected,
+    Image: inspected,
+    Created: inspected,
+    Config: v.optional(v.object({ Image: inspected })),
+    State: v.optional(
+        v.object({
+            Status: inspected,
+            Health: v.nullish(v.object({ Status: inspected })),
+            Error: inspected,
+        }),
+    ),
+});
+
+/** A running container as `access` may see it. */
+export function hideContainerValues<
+    Item extends { container: v.InferInput<typeof containerSummary> | Record<string, unknown> },
+>(access: Access, place: Place, item: Item) {
+    if (canReadSecrets(access, place)) return item;
+
+    const summary = v.safeParse(containerSummary, item.container);
+
+    return { ...item, container: summary.success ? summary.output : {} };
 }
 
 const nullableText = v.nullable(v.string());
+
+const settingsRow = v.looseObject({ env: v.optional(v.string()) });
 
 const resourceRow = v.looseObject({
     projectId: v.string(),
     environmentId: v.string(),
     spec: nullableText,
     draftSpec: nullableText,
-    settings: v.nullable(v.looseObject({ env: v.optional(v.string()) })),
+    settings: v.nullable(settingsRow),
     draftConfigFiles: v.nullable(v.record(v.string(), v.string())),
 });
 
+/** A resource's settings without the values of its Variables; see `hideEnvValues` for `live`. */
+export function hideSettings<Settings>(settings: Settings, live?: string | null): Settings {
+    if (!v.is(settingsRow, settings) || !settings.env) return settings;
+
+    return { ...settings, env: hideEnvValues(settings.env, live ?? undefined) };
+}
+
 function hideRow<Row extends v.InferOutput<typeof resourceRow>>(row: Row): Row {
-    const { settings, draftConfigFiles } = row;
+    const { draftConfigFiles } = row;
 
     return {
         ...row,
         spec: row.spec && hideSpecValues(row.spec),
         draftSpec: row.draftSpec && hideSpecValues(row.draftSpec),
-        settings: settings && {
-            ...settings,
-            ...(settings.env && { env: hideEnvValues(settings.env) }),
-        },
+        settings: hideSettings(row.settings),
         draftConfigFiles:
             draftConfigFiles &&
             Object.fromEntries(Object.keys(draftConfigFiles).map((file) => [file, HIDDEN_VALUE])),
@@ -144,6 +314,27 @@ export function assertNothingHidden(access: Access, place: Place, text: string) 
 
     throw new ORPCError("FORBIDDEN", {
         message: "Some values here are hidden from you, so saving would replace them.",
+    });
+}
+
+/** Refuses committing a draft to Git with values its committer can't see, where they could. */
+export function assertPublishable(
+    access: Access,
+    resource: Place & Pick<v.InferOutput<typeof resourceRow>, "draftSpec" | "draftConfigFiles">,
+) {
+    if (canReadSecrets(access, resource)) return;
+
+    const { draftSpec, draftConfigFiles } = resource;
+
+    if (
+        !Object.keys(draftConfigFiles ?? {}).length &&
+        (!draftSpec || hideSpecValues(draftSpec) === draftSpec)
+    )
+        return;
+
+    throw new ORPCError("FORBIDDEN", {
+        message:
+            "This draft has values that are hidden from you, so you can't commit it. Deploy without committing instead.",
     });
 }
 

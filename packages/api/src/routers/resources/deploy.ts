@@ -15,6 +15,7 @@ import * as v from "valibot";
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import { assertEnvironmentAccess, scope } from "../../scopes";
+import { assertPublishable } from "../../secrets";
 import { composeConfigFiles } from "@clowder/uncloud/compose";
 import { editableResource } from "./access";
 import { assertPushable, unpushedGitSource } from "./git";
@@ -86,6 +87,8 @@ export const resourceDeployRouter = {
                 throw new ORPCError("BAD_REQUEST", {
                     message: "Committing the draft to Git requires a signed-in user.",
                 });
+
+            if (preview && expected) assertPublishable(access, preview.resource);
 
             // Resolved before the row lock, like pushGitSource: it opens its own transaction.
             const repo = expected

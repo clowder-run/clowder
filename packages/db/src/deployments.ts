@@ -301,8 +301,13 @@ export function createDeploymentLogBatcher(
 
 export function listDeployments(db: Database, clusterId: string, limit = 20) {
     return db
-        .select()
+        .select({
+            ...getTableColumns(deployments),
+            projectId: resources.projectId,
+            environmentId: resources.environmentId,
+        })
         .from(deployments)
+        .leftJoin(resources, eq(deployments.resourceId, resources.id))
         .where(eq(deployments.clusterId, clusterId))
         .orderBy(desc(deployments.createdAt))
         .limit(limit);

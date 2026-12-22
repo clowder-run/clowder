@@ -21,7 +21,7 @@ Organization owners create keys under **Settings → API keys → Create API key
 | **Read-only**   | Read everything except the values of resources' variables and bucket credentials                        |
 | **Sandboxes**   | Read projects and environments, and manage [sandboxes](/docs/deploy/sandboxes) and run commands in them |
 
-Without the **Secrets** permission on resources, the API still names a resource's variables but gives `(hidden)` for their values, and for the ones in its Compose file or manifests. A key can set variables without it, but only by sending all of them. Give it to keys for tools that compare what's deployed with your code, like Alchemy and Terraform.
+Without the **Secrets** permission on resources, the API still names a resource's variables but gives `(hidden)` for their values, and for what environments, configs and Secrets hold in its Compose file or manifests. A key can set variables without it, but only by sending all of them. Give it to keys for tools that compare what's deployed with your code, like Alchemy and Terraform.
 
 Copy the key when it's created: it starts with `clowder_` and isn't shown again.
 

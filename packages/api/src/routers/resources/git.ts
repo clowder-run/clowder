@@ -8,7 +8,7 @@ import * as v from "valibot";
 import { audit } from "../../audit";
 import { clusterUc, organizationProcedure, requireAuth, resourceMiddleware } from "../..";
 import { assertWrittenReferencesAllowed, canReadEveryReference, scope } from "../../scopes";
-import { assertNothingHidden, hideSpecValues } from "../../secrets";
+import { assertNothingHidden, assertPublishable, hideSpecValues } from "../../secrets";
 import { referenceEnv } from "@clowder/workflows/references";
 import { unwrap } from "@clowder/uncloud";
 import { appCompose } from "@clowder/uncloud/build-spec";
@@ -603,6 +603,8 @@ export const resourceGitRouter = {
             assertPushable(resource.type, source.path, resource.gitSource?.app);
             assertConnected(source.connectionId);
             assertNothingHidden(access, resource, input.spec);
+            // The edited config files go along with the spec.
+            assertPublishable(access, { ...resource, draftSpec: null });
             validateSpec(input.spec, resource.type === "manifests");
 
             if (source.revision !== input.expectedRevision)

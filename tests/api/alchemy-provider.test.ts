@@ -519,6 +519,34 @@ test.provider(
 );
 
 test.provider(
+    "a key that can't read values fails before it saves a change it couldn't see",
+    (stack) =>
+        Effect.gen(function* () {
+            const created = yield* stack.deploy(app({ variables: { V: "1" } }));
+
+            api.key.permissions = {
+                projects: ["read"],
+                resources: ["read", "write", "deploy"],
+            };
+
+            const error = yield* stack
+                .deploy(app({ variables: { V: "2" } }))
+                .pipe(
+                    Effect.flip,
+                    Effect.ensuring(Effect.sync(() => (api.key.permissions = undefined))),
+                );
+
+            expect(String(error)).toContain("Secrets permission");
+            expect((yield* resourceRow(created.web.resourceId))?.settings).toMatchObject({
+                env: expect.stringContaining("1"),
+            });
+
+            yield* stack.destroy();
+        }),
+    { timeout: 60_000 },
+);
+
+test.provider(
     "a repair waits for a deployment already in flight instead of repeating it, and redeploys when it fails",
     (stack) =>
         Effect.gen(function* () {

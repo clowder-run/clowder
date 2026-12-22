@@ -18,7 +18,14 @@ import * as v from "valibot";
 import { clusterUc, organizationProcedure, resourceReadMiddleware } from "../..";
 import { assertEnvironmentAccess, canListReferenceTarget, scope } from "../../scopes";
 import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
-import { canReadSecrets, HIDDEN_VALUE, hideEnvValues, hideSpecValues } from "../../secrets";
+import {
+    canReadSecrets,
+    HIDDEN_VALUE,
+    hideEnvValues,
+    hideSettings,
+    hideSpecChanges,
+    hideSpecValues,
+} from "../../secrets";
 import { templates } from "../../templates";
 import { assertProjectVisible } from "./access";
 import { getBoundGitRepository } from "../connections";
@@ -217,6 +224,15 @@ export const resourceGraphRouter = {
             const preview = await isPreview(db, input.environmentId ?? input.projectId);
             const shown = (spec: string | null) => (spec && preview ? previewCompose(spec) : spec);
 
+            const readable = canReadSecrets(access, {
+                projectId: input.projectId,
+                environmentId: input.environmentId ?? input.projectId,
+            });
+
+            // Images and addresses are drawn with the Variables filled in.
+            const filled = (env: string | null, live?: string | null) =>
+                readable || env === null ? env : hideEnvValues(env, live ?? undefined);
+
             const graph = buildProjectGraph(
                 rows.map(
                     ({
@@ -234,6 +250,9 @@ export const resourceGraphRouter = {
                         ...row
                     }) => ({
                         ...row,
+                        settings: readable
+                            ? row.settings
+                            : hideSettings(row.settings, attemptedEnv),
                         spec: shown(row.spec),
                         // System-managed resources roll out through InitializeCluster, never staged drafts.
                         draftSpec: shown(managed ? (row.spec ?? row.draftSpec) : row.draftSpec),
@@ -241,7 +260,7 @@ export const resourceGraphRouter = {
                         deployed:
                             deployedEnv === null || deployedPrefix === null
                                 ? null
-                                : { env: deployedEnv, prefix: deployedPrefix },
+                                : { env: filled(deployedEnv)!, prefix: deployedPrefix },
                         attempted:
                             attemptedSpec === null ||
                             attemptedEnv === null ||
@@ -249,7 +268,7 @@ export const resourceGraphRouter = {
                                 ? null
                                 : {
                                       spec: shown(attemptedSpec) ?? attemptedSpec,
-                                      env: attemptedEnv,
+                                      env: filled(attemptedEnv)!,
                                       prefix: attemptedPrefix,
                                       configFiles: attemptedConfigFiles ?? {},
                                       configOverrides: attemptedMetadata?.configOverrides ?? [],
@@ -347,25 +366,32 @@ export const resourceGraphRouter = {
             }
 
             const readable = canReadSecrets(access, resource);
-            const spec = (text: string) => (readable ? text : hideSpecValues(text));
-            const variables = (text: string) => (readable ? text : hideEnvValues(text));
-            const file = (text: string) => (readable || !text ? text : HIDDEN_VALUE);
+            const liveSpec = resource.spec ?? "";
+            const nextSpec = resource.draftSpec ?? liveSpec;
+            const liveEnv = live?.env ?? "";
 
             return {
                 firstDeploy: !resource.spec?.trim(),
                 compose: {
-                    live: spec(resource.spec ?? ""),
-                    next: spec(resource.draftSpec ?? resource.spec ?? ""),
+                    live: readable ? liveSpec : hideSpecValues(liveSpec),
+                    next: readable ? nextSpec : hideSpecChanges(liveSpec, nextSpec),
                 },
-                env: { live: variables(live?.env ?? ""), next: variables(env) },
-                configFiles: [...configFiles].flatMap((name) => {
-                    const branch = committed[name] ?? "";
-                    const liveText = live?.configFiles?.[name] ?? branch;
-                    const next = edited[name] ?? branch;
+                env: {
+                    live: readable ? liveEnv : hideEnvValues(liveEnv),
+                    next: readable ? env : hideEnvValues(env, liveEnv),
+                },
+                configFiles: [...configFiles].flatMap((file) => {
+                    const branch = committed[file] ?? "";
+                    const liveText = live?.configFiles?.[file] ?? branch;
+                    const next = edited[file] ?? branch;
 
-                    return liveText === next
-                        ? []
-                        : [{ file: name, live: file(liveText), next: file(next) }];
+                    if (liveText === next) return [];
+
+                    return [
+                        readable
+                            ? { file, live: liveText, next }
+                            : { file, live: "", next: HIDDEN_VALUE },
+                    ];
                 }),
                 prefix: {
                     live: live?.prefix ?? null,
@@ -384,7 +410,7 @@ export const resourceGraphRouter = {
             }),
         )
         .use(resourceReadMiddleware)
-        .handler(async ({ context: { db, resource } }) => {
+        .handler(async ({ context: { access, db, resource } }) => {
             const saved = resource.draftSpec?.trim() ? resource.draftSpec : resource.spec;
 
             if (!saved?.trim()) return [];
@@ -430,7 +456,10 @@ export const resourceGraphRouter = {
                 );
 
             try {
-                return list(resourceEnv(resource));
+                const env = resourceEnv(resource);
+
+                // Public domains are built from Variables.
+                return list(canReadSecrets(access, resource) ? env : hideEnvValues(env));
             } catch {
                 // Broken Variables only cost the public domains built from them.
                 try {

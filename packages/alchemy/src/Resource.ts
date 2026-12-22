@@ -129,8 +129,25 @@ const saved = (resource: Omit<ResourceAttributes, "resourceId" | "deploymentId">
         resource.variables,
     ]);
 
-const get = (resourceId: string) =>
-    Clowder.getResource({ resourceId }).pipe(Effect.map(plain), orUndefined);
+/** What the API gives for values a key without the Secrets permission can't read. */
+const HIDDEN_VALUE = "(hidden)";
+
+/** The resource, failing when its values are hidden, since a change to one would go unnoticed. */
+const get = Effect.fn(function* (resourceId: string) {
+    const resource = yield* Clowder.getResource({ resourceId }).pipe(
+        Effect.map(plain),
+        orUndefined,
+    );
+
+    if (resource && JSON.stringify([resource.spec, resource.variables]).includes(HIDDEN_VALUE))
+        return yield* new ClowderApiError({
+            status: 403,
+            message:
+                "This API key can't read the values of variables, which Alchemy compares to find changes. Give it the Secrets permission on resources.",
+        });
+
+    return resource;
+});
 
 /** An `image` resource's one Compose service is named after its logical id, which never changes. */
 const body = Effect.fn(function* (props: ResourceProps, service: string) {

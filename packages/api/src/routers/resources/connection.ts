@@ -23,6 +23,7 @@ import {
     type ClusterTarget,
 } from "../..";
 import { scope, type Access } from "../../scopes";
+import { canReadSecrets, HIDDEN_VALUE } from "../../secrets";
 import {
     composePublishedPorts,
     enablePostgresPort,
@@ -52,6 +53,13 @@ const connectionInput = v.object({
 });
 
 /** A PostgreSQL URL with the database's credentials; an IPv6 host goes in brackets. */
+// Leaves a URL that still says where the database is.
+const hiddenCredentials = {
+    POSTGRES_USER: HIDDEN_VALUE,
+    POSTGRES_PASSWORD: HIDDEN_VALUE,
+    POSTGRES_DB: HIDDEN_VALUE,
+};
+
 function postgresUrl(env: Record<string, string | undefined>, host: string, port: number) {
     return `postgresql://${encodeURIComponent(env.POSTGRES_USER ?? "postgres")}:${encodeURIComponent(env.POSTGRES_PASSWORD ?? "")}@${isIPv6(host) ? `[${host}]` : host}:${port}/${encodeURIComponent(env.POSTGRES_DB ?? env.POSTGRES_USER ?? "postgres")}`;
 }
@@ -145,7 +153,10 @@ async function kubernetesConnection(
 
     if (!database || !host) return null;
 
-    const env = await manifestPostgresEnv(db, clusterId, resource, resource.draftSpec, access);
+    const env = canReadSecrets(access, resource)
+        ? await manifestPostgresEnv(db, clusterId, resource, resource.draftSpec, access)
+        : hiddenCredentials;
+
     const internal = postgresUrl(env, host, POSTGRES_PORT);
 
     if (!database.external)
@@ -305,7 +316,7 @@ export const resourceConnectionRouter = {
 
     /** The database's URLs, from inside the cluster and, once opened, from outside it. */
     getConnection: organizationProcedure
-        .meta(scope("resources", "secrets"))
+        .meta(scope("resources", "read"))
         .input(
             v.object({
                 clusterId: v.pipe(v.string(), v.uuid()),
@@ -335,14 +346,16 @@ export const resourceConnectionRouter = {
 
             const prefix = resourceComposePrefix(resource);
 
-            const env = await postgresCredentials(
-                db,
-                input.clusterId,
-                resource,
-                resource.draftSpec,
-                service.name,
-                access,
-            );
+            const env = canReadSecrets(access, resource)
+                ? await postgresCredentials(
+                      db,
+                      input.clusterId,
+                      resource,
+                      resource.draftSpec,
+                      service.name,
+                      access,
+                  )
+                : hiddenCredentials;
 
             const url = (host: string, port: number) => postgresUrl(env, host, port);
 

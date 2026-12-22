@@ -207,8 +207,48 @@ describe("member grants", () => {
         const deployment = randomUUID();
         const env = "PASSWORD=hunter2\n";
 
-        const spec =
-            "services:\n  api:\n    image: nginx\n    environment:\n      INLINE: hunter2\n";
+        const spec = [
+            "services:",
+            "  api:",
+            "    image: nginx:${PASSWORD}",
+            "    x-ports: ['${PASSWORD}.example.test:80/https']",
+            "    environment:",
+            "      INLINE: hunter2",
+            "",
+        ].join("\n");
+
+        // Docker's inspection, as the sidecar passes it on.
+        const container = {
+            machineId: "m",
+            machineName: "m",
+            container: {
+                Id: "c",
+                Name: "/api",
+                Config: { Image: "nginx", Env: ["PASSWORD=hunter2"], Cmd: ["hunter2"] },
+                State: { Status: "running" },
+                ServiceSpec: { Container: { Env: { PASSWORD: "hunter2" } } },
+            },
+        };
+
+        const service = { id: "api", name: "api", mode: "replicated", containers: [container] };
+
+        const sidecar = createServer((request, response) => {
+            response.setHeader("Content-Type", "application/json");
+
+            if (request.url === "/api/v1/services")
+                response.end(JSON.stringify({ items: [service] }));
+            else if (request.url?.startsWith("/api/v1/services/"))
+                response.end(JSON.stringify(service));
+            else response.writeHead(404).end(JSON.stringify({ error: "Not found." }));
+        });
+
+        await new Promise<void>((done) => sidecar.listen(0, "127.0.0.1", done));
+        // SAFETY: a listening TCP server's address is an AddressInfo.
+        const { port } = sidecar.address() as AddressInfo;
+        await db
+            .update(clusters)
+            .set({ sidecarUrl: `http://127.0.0.1:${port}` })
+            .where(eq(clusters.id, clusterId));
 
         await db.insert(resources).values({
             id: hidden,
@@ -295,9 +335,27 @@ describe("member grants", () => {
             "cluster.listAllDeployments",
             "cluster.listDeployments",
             "cluster.streamDeployment",
+            "resources.getProjectGraph",
             "public resources.get",
         ])
             expect(new Map(answers).get(name), name).toContain("(hidden)");
+
+        for (const name of ["resources.getContainers", "resources.getProjectContainers"])
+            expect(new Map(answers).get(name), name).toContain("running");
+
+        // What they were shown is what they started from, so replacing all of it works.
+        await expect(
+            call(
+                appRouter.resources.updateVariables,
+                {
+                    projectId: shop,
+                    resourceId: hidden,
+                    env: "PASSWORD=new\n",
+                    expectedEnv: "PASSWORD=(hidden)\n",
+                },
+                { context },
+            ),
+        ).resolves.toMatchObject({ id: hidden });
 
         await expect(
             call(
@@ -318,6 +376,12 @@ describe("member grants", () => {
         expect(JSON.stringify(edited)).not.toContain("hunter2");
 
         await db.delete(resources).where(eq(resources.id, hidden));
+        await db
+            .update(clusters)
+            .set({ sidecarUrl: "http://127.0.0.1:9" })
+            .where(eq(clusters.id, clusterId));
+        sidecar.closeAllConnections();
+        sidecar.close();
     }, 30_000);
 
     it("refuses a procedure nobody tagged, even to an owner", async () => {

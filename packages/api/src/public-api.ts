@@ -42,7 +42,13 @@ import {
     scope,
     type Access,
 } from "./scopes";
-import { assertNothingHidden, canReadSecrets, HIDDEN_VALUE, hideSpecValues } from "./secrets";
+import {
+    assertNothingHidden,
+    canReadSecrets,
+    hideEnvValues,
+    hideSpecValues,
+    hideValue,
+} from "./secrets";
 import { bucketsRouter } from "./routers/buckets";
 import { environmentName, environmentsRouter } from "./routers/environments";
 import { projectsRouter } from "./routers/projects";
@@ -486,7 +492,9 @@ async function builtinVariables(
         resourceName: row.name,
     };
 
-    const envText = live ? live.env : resourceEnv(row);
+    const stored = live ? live.env : resourceEnv(row);
+    // Public domains are built from Variables.
+    const envText = canReadSecrets(access, row) ? stored : hideEnvValues(stored);
     const references = await builtinReferences(db, clusterId, row.id, envText, domain, access);
 
     const list = (env: string) =>
@@ -525,7 +533,9 @@ function visibleValues(row: Resource, access: Access) {
     return {
         spec: row.draftSpec && hideSpecValues(row.draftSpec),
         deployedSpec: row.spec && hideSpecValues(row.spec),
-        variables: Object.fromEntries(Object.keys(variables).map((key) => [key, HIDDEN_VALUE])),
+        variables: Object.fromEntries(
+            Object.entries(variables).map(([key, value]) => [key, hideValue(value)]),
+        ),
     };
 }
 

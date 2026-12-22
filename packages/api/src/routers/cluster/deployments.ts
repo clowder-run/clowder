@@ -16,6 +16,7 @@ import {
     resourceDeploymentInputs,
     resources,
     session as authSession,
+    type DeploymentMetadata,
 } from "@clowder/db/schema/index";
 import { interpolateComposeVariables } from "@clowder/uncloud/ingress";
 import { cancelDeploymentJob } from "@clowder/workflows/runtime";
@@ -38,7 +39,7 @@ import {
     scope,
     type Access,
 } from "../../scopes";
-import { canReadSecrets, hideSpecValues } from "../../secrets";
+import { canReadSecrets, hideEnvValues, hideSpecValues } from "../../secrets";
 import { cancellableStream } from "../../stream";
 
 const STREAM_AUTH_RECHECK_MS = 60_000;
@@ -155,13 +156,19 @@ function deployedImages(spec: string | null, envText: string | null) {
 }
 
 /** A deployment without the values in what it ran, for someone they're hidden from. */
-function hideDeploymentValues<Row extends { spec: string | null; buildSpec?: string | null }>(
+function hideDeploymentValues<
+    Row extends {
+        spec: string | null;
+        buildSpec?: string | null;
+        metadata: DeploymentMetadata | null;
+    },
+>(
     access: Access,
     row: Row,
-    place?: { projectId: string | null; environmentId: string | null },
+    place: { projectId: string | null; environmentId: string | null },
 ): Row {
     const readable =
-        place?.projectId && place.environmentId
+        place.projectId && place.environmentId
             ? canReadSecrets(access, {
                   projectId: place.projectId,
                   environmentId: place.environmentId,
@@ -179,6 +186,8 @@ function hideDeploymentValues<Row extends { spec: string | null; buildSpec?: str
         ...row,
         spec: row.spec && hideSpecValues(row.spec),
         ...(row.buildSpec && { buildSpec: hideSpecValues(row.buildSpec) }),
+        // Variables were filled into these.
+        metadata: row.metadata && { ...row.metadata, images: undefined },
     };
 }
 
@@ -344,7 +353,9 @@ export const deploymentsRouter = {
             const cluster = await requireOrgCluster(db, organizationId, input.clusterId);
             const rows = await listDeployments(db, cluster.id, input.limit ?? 20);
 
-            return rows.map((row) => hideDeploymentValues(access, row));
+            return rows.map(({ projectId, environmentId, ...row }) =>
+                hideDeploymentValues(access, row, { projectId, environmentId }),
+            );
         }),
 
     getDeployment: organizationProcedure
@@ -575,10 +586,19 @@ export const deploymentsRouter = {
 
             // The Variables never leave the server; only the images they resolve do.
             return {
-                items: items.map(({ env, ...item }) => ({
-                    ...hideDeploymentValues(access, item, item),
-                    images: item.metadata?.images ?? deployedImages(item.spec, env),
-                })),
+                items: items.map(({ env, ...item }) => {
+                    const visible = hideDeploymentValues(access, item, item);
+
+                    return {
+                        ...visible,
+                        images:
+                            visible.metadata?.images ??
+                            deployedImages(
+                                item.spec,
+                                visible === item ? env : hideEnvValues(env ?? ""),
+                            ),
+                    };
+                }),
                 total: row?.count ?? 0,
             };
         }),
