@@ -150,7 +150,7 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
             .values({ deploymentId, prefix: "web-k3f9x2", env: "DB_PASSWORD=hunter2\n" });
 
         const { rows } = await db.$client.query<{ env: string }>(
-            "SELECT env FROM resource_deployment_inputs WHERE deployment_id = $1",
+            "SELECT encrypted_env AS env FROM resource_deployment_inputs WHERE deployment_id = $1",
             [deploymentId],
         );
 
@@ -248,7 +248,7 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
                 status: "ready",
             });
             await db.$client.query(
-                "INSERT INTO resource_deployment_inputs (deployment_id, prefix, env) VALUES ($1, '', $2)",
+                "INSERT INTO resource_deployment_inputs (deployment_id, prefix, encrypted_env) VALUES ($1, '', $2)",
                 [deploymentId, env],
             );
 
@@ -257,7 +257,7 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
 
         async function stored(id: string) {
             const { rows } = await db.$client.query<{ saved: string; shipped: string }>(
-                `SELECT r.settings->>'env' AS saved, i.env AS shipped FROM resources r
+                `SELECT r.settings->>'env' AS saved, i.encrypted_env AS shipped FROM resources r
                  JOIN deployments d ON d.resource_id = r.id
                  JOIN resource_deployment_inputs i ON i.deployment_id = d.id WHERE r.id = $1`,
                 [id],

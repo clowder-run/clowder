@@ -617,8 +617,9 @@ export const resourceDeploymentInputs = t.pgTable("resource_deployment_inputs", 
         .primaryKey()
         .references(() => deployments.id, { onDelete: "cascade" }),
     prefix: t.text("prefix").notNull(),
-    // The Variables this deployment shipped, encrypted like `resources.settings.env`.
-    env: encryptedText("env", "resource-variables", "clowder").notNull().default(""),
+    // The Variables this deployment shipped, encrypted like `resources.settings.env`. The column was
+    // renamed from `env` so a worker from before that fails, instead of deploying them as empty.
+    env: encryptedText("encrypted_env", "resource-variables", "clowder").notNull().default(""),
     recreate: t.boolean("recreate").notNull().default(false),
     // Contents of relative `configs.*.file` paths read from Git, keyed as written in the Compose file.
     configFiles: t.jsonb("config_files").$type<Record<string, string>>().notNull().default({}),

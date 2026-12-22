@@ -96,6 +96,10 @@ describe("rename to Clowder", () => {
             ],
         );
 
+        // A later migration renamed this column, which was still `env` when this one ran.
+        await db.$client.query(
+            "ALTER TABLE resource_deployment_inputs RENAME COLUMN encrypted_env TO env",
+        );
         await db.$client.query(readFileSync(MIGRATION, "utf8"));
 
         const { rows } = await db.$client.query(
