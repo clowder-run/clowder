@@ -631,14 +631,17 @@ async function cronJobPods(
 }
 
 /** A placeholder for a workload whose state Clowder can't show, saying why. */
-function unknownPlaceholder(kind: string, name: string, error: string): RuntimeContainer {
+function unknownPlaceholder(kind: string, name: string, error: Error): RuntimeContainer {
     const placeholder = workloadPlaceholder(kind, name, true);
+    const known = error instanceof KubernetesApiError && [403, 404].includes(error.status);
+    const reason = unreadable(kind, name, error);
 
     return {
         ...placeholder,
+        unreadable: known ? reason : "Clowder can't read it from the cluster.",
         container: {
             ...placeholder.container,
-            State: { Status: "exited", Health: { Status: "none" }, Error: error },
+            State: { Status: "exited", Health: { Status: "none" }, Error: reason },
         },
     };
 }
@@ -671,7 +674,7 @@ async function workloadContainers(
         // One workload Clowder can't read says why on its own card, whether the API server refused
         // it or answered with something unexpected; the project's other cards still load.
         if (error instanceof KubernetesApiError || v.isValiError(error))
-            return [unknownPlaceholder(kind, name, unreadable(kind, name, error))];
+            return [unknownPlaceholder(kind, name, error)];
 
         throw error;
     }

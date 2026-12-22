@@ -30,7 +30,7 @@ import { templates } from "../../templates";
 import { assertProjectVisible } from "./access";
 import { getBoundGitRepository } from "../connections";
 import { readComposeConfigFiles } from "../../resources/deployment";
-import { buildProjectGraph, volumeGraph } from "../../project-graph";
+import { buildProjectGraph, savedSpec, volumeGraph } from "../../project-graph";
 import { readBranchConfigFiles } from "./git";
 import { environmentIdInput } from "../../environments";
 import { isPreview } from "../../environment-kind";
@@ -229,6 +229,19 @@ export const resourceGraphRouter = {
                 environmentId: input.environmentId ?? input.projectId,
             });
 
+            // Hidden first, since a preview has its aliases written out.
+            const hiddenSpec = (
+                row: { spec: string | null; draftSpec: string | null },
+                managed: boolean,
+            ) => {
+                const saved = savedSpec({
+                    ...row,
+                    draftSpec: managed ? (row.spec ?? row.draftSpec) : row.draftSpec,
+                });
+
+                return shown(saved && hideSpecValues(saved));
+            };
+
             // Images and addresses are drawn with the Variables filled in.
             const filled = (env: string | null, live?: string | null) =>
                 readable || env === null ? env : hideEnvValues(env, live ?? undefined);
@@ -255,7 +268,7 @@ export const resourceGraphRouter = {
                             : hideSettings(row.settings, (env) =>
                                   hideEnvValues(env, attemptedEnv ?? undefined),
                               ),
-                        hideValues: !readable,
+                        visibleSpec: readable ? undefined : hiddenSpec(row, managed),
                         spec: shown(row.spec),
                         // System-managed resources roll out through InitializeCluster, never staged drafts.
                         draftSpec: shown(managed ? (row.spec ?? row.draftSpec) : row.draftSpec),

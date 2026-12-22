@@ -31,6 +31,7 @@ import {
     GREPTIME_SERVICE,
     MONITORING_DATABASE,
 } from "@clowder/uncloud/monitoring-compose";
+import { canReadSecrets } from "../../secrets";
 import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { and, desc, DrizzleQueryError, eq, sql } from "drizzle-orm";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
@@ -1036,7 +1037,7 @@ export const resourceLogsRouter = {
 
     /** The resource's pods as `kubectl describe pod` prints them. */
     describePods: logProcedure.handler(
-        async ({ context: { db, logCluster, clusterId, resource }, signal }) => {
+        async ({ context: { access, db, logCluster, clusterId, resource }, signal }) => {
             if (logCluster)
                 throw new ORPCError("PRECONDITION_FAILED", {
                     message: "Only resources on Kubernetes clusters have pods.",
@@ -1045,7 +1046,12 @@ export const resourceLogsRouter = {
             const { client, namespace } = await kubernetesLogTarget(db, clusterId, resource);
             const pods = await resourcePods(client, namespace, [resource.id], bounded(signal));
 
-            return pods.map((pod) => ({ name: pod.metadata.name, description: describePod(pod) }));
+            const readable = canReadSecrets(access, resource);
+
+            return pods.map((pod) => ({
+                name: pod.metadata.name,
+                description: describePod(pod, readable),
+            }));
         },
     ),
 

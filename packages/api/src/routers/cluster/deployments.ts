@@ -66,6 +66,18 @@ async function canAccessDeployment(
     return canAccessEnvironment(access, resource.projectId, resource.environmentId);
 }
 
+/** Where a deployment's resource is now, which may not be where it was deployed. */
+async function deploymentPlace(db: Database, resourceId: string | null) {
+    const [resource] = resourceId
+        ? await db
+              .select({ projectId: resources.projectId, environmentId: resources.environmentId })
+              .from(resources)
+              .where(eq(resources.id, resourceId))
+        : [];
+
+    return resource ?? { projectId: null, environmentId: null };
+}
+
 async function isStreamAuthorized(
     { apiKey, db, session }: Pick<Context, "apiKey" | "db" | "session">,
     organizationId: string,
@@ -230,11 +242,8 @@ export const deploymentsRouter = {
                     .select({
                         clusterId: deployments.clusterId,
                         resourceId: deployments.resourceId,
-                        projectId: resources.projectId,
-                        environmentId: resources.environmentId,
                     })
                     .from(deployments)
-                    .leftJoin(resources, eq(resources.id, deployments.resourceId))
                     .where(eq(deployments.id, input.deploymentId));
 
                 if (!deployment)
@@ -283,7 +292,7 @@ export const deploymentsRouter = {
                         const { logs, ...visible } = hideDeploymentValues(
                             current,
                             { ...event.deployment, logs: event.logs },
-                            deployment,
+                            await deploymentPlace(db, deployment.resourceId),
                         );
 
                         yield { ...event, deployment: visible, logs };
@@ -400,7 +409,9 @@ export const deploymentsRouter = {
                 await requireOrgCluster(db, organizationId, cached.clusterId);
                 await assertDeploymentAccess(db, access, cached.resourceId);
 
-                return hideDeploymentValues(access, cached, cached);
+                const place = await deploymentPlace(db, cached.resourceId);
+
+                return hideDeploymentValues(access, { ...cached, ...place }, place);
             }
 
             const deployment = await getDeploymentWithLogs(db, input.deploymentId);

@@ -504,20 +504,23 @@ function patchEnv(stored: string, next: EnvEntry[]) {
     const known = new Map(before.map((entry) => [entry.key, entry]));
     const entries = next.map((entry) => ({ ...entry, real: known.get(entry.key) }));
 
-    const starts = entries.flatMap(({ real }) => real?.start ?? []);
-    const inOrder = starts.every((start, index) => index === 0 || start > starts[index - 1]!);
-
-    const untouched = new Set(
-        entries.flatMap(({ key, unchanged }) => (unchanged && inOrder ? [key] : [])),
-    );
-
-    const sentKeys = new Set(entries.map(({ key }) => key));
+    const position = new Map(entries.map(({ key }, index) => [key, index]));
+    const kept = before.filter(({ key }) => position.has(key));
     const dropped = new Set<number>();
+    let host = 0;
 
-    // An earlier assignment of the same key may be read by the lines after it, until either moves.
-    for (const { key, start, end } of parseAllAssignments(stored))
-        if (known.get(key)?.start === start ? !sentKeys.has(key) : !untouched.has(key))
-            for (let line = start; line <= end; line += 1) dropped.add(line);
+    for (const { key, start, end } of parseAllAssignments(stored)) {
+        while (kept[host] && kept[host]!.end < start) host += 1;
+
+        const index = position.get(key);
+        const last = known.get(key)?.start === start;
+        // An earlier assignment goes with the lines above the next Variable. The ones after it may
+        // read it, so it stays, unless its own Variable changed or would now come before it.
+        const below = position.get(kept[host]?.key ?? "") ?? Infinity;
+        const stays = index !== undefined && (last || (next[index]?.unchanged && below <= index));
+
+        if (!stays) for (let line = start; line <= end; line += 1) dropped.add(line);
+    }
 
     const lines = stored ? stored.replace(/\n$/u, "").split("\n") : [];
 
@@ -527,9 +530,7 @@ function patchEnv(stored: string, next: EnvEntry[]) {
     const above = new Map<string, string[]>();
     let from = 0;
 
-    for (const { key, start, end } of before) {
-        if (!sentKeys.has(key)) continue;
-
+    for (const { key, start, end } of kept) {
         above.set(key, between(from, start));
         from = end + 1;
     }
@@ -643,13 +644,15 @@ export function withVariables(env: string, variables: Record<string, string>) {
                 const value = variables[key]!;
                 const real = known.get(key);
 
+                if (real?.value === value) return { key, value, unchanged: true, lines: [] };
+
                 // Set on its own, next to the quote it had, which decides whether `$` is literal.
                 const line = setEnvVariable(real && isLiteral(real) ? `${key}=''` : "", key, value);
 
                 return {
                     key,
                     value,
-                    unchanged: real?.value === value,
+                    unchanged: false,
                     lines: [line.replace(/\n$/u, "")],
                 };
             }),

@@ -13,7 +13,8 @@ import { initProblems, podProblems, podWorkload, resourcePods, STARTING, type Po
 
 /**
  * A container in the shape Uncloud reports them (Docker inspect fields), so the canvas reads both
- * kinds alike. `stopBlocked` says why Stop can't take its resource to zero.
+ * kinds alike. `stopBlocked` says why Stop can't take its resource to zero, and `unreadable` why its
+ * state isn't known, never quoting the cluster.
  */
 export type RuntimeContainer = {
     container: {
@@ -26,6 +27,7 @@ export type RuntimeContainer = {
     machineName: string;
     service: string;
     stopBlocked?: string;
+    unreadable?: string;
 };
 
 // The kinds Stop scales, where they're served. DaemonSets can't be scaled to zero.

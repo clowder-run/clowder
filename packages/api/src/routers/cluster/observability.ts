@@ -42,6 +42,7 @@ import {
 } from "../..";
 import { scope, type Access } from "../../scopes";
 import { canReadSecrets, hideHost, readsEveryValue } from "../../secrets";
+import { serviceReader } from "../../service-values";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { pinnedVolumeName } from "@clowder/uncloud/compose-volumes";
 import {
@@ -789,12 +790,39 @@ function hideMetricHosts(metric: MetricResponse): MetricResponse {
  * Leaves out images Variables may have been filled into, for someone those are hidden from. Which
  * database one runs stays, since that decides the metrics there are.
  */
-async function hideServiceImages(db: Database, access: Access, services: ObservabilityService[]) {
-    if (readsEveryValue(access)) return services;
+async function hideServiceImages(
+    db: Database,
+    access: Access,
+    clusterId: string,
+    services: ObservabilityService[],
+    kubernetes: boolean,
+) {
+    // A resource's pods carry its label, but an Uncloud service only shares a name with one.
+    const reads = kubernetes
+        ? await resourceReader(db, access, services)
+        : await serviceReader(
+              db,
+              access,
+              clusterId,
+              services.map(({ name }) => name),
+          );
 
-    const ids = services.flatMap(({ resource }) => (resource ? [resource.resourceId] : []));
+    return services.map((service) =>
+        reads(kubernetes ? service.id : service.name)
+            ? service
+            : {
+                  ...service,
+                  containers: service.containers.map((container) => ({
+                      ...container,
+                      image: databaseImageName(container.image),
+                  })),
+              },
+    );
+}
 
-    const rows = ids.length
+/** Tells whether `access` reads the values of a resource, by its id. */
+async function resourceReader(db: Database, access: Access, list: { id: string }[]) {
+    const rows = list.length
         ? await db
               .select({
                   id: resources.id,
@@ -802,22 +830,17 @@ async function hideServiceImages(db: Database, access: Access, services: Observa
                   environmentId: resources.environmentId,
               })
               .from(resources)
-              .where(inArray(resources.id, ids))
+              .where(
+                  inArray(
+                      resources.id,
+                      list.map(({ id }) => id),
+                  ),
+              )
         : [];
 
-    return services.map((service) => {
-        const row = rows.find(({ id }) => id === service.resource?.resourceId);
+    const readable = new Set(rows.flatMap((row) => (canReadSecrets(access, row) ? [row.id] : [])));
 
-        if (row && canReadSecrets(access, row)) return service;
-
-        return {
-            ...service,
-            containers: service.containers.map((container) => ({
-                ...container,
-                image: databaseImageName(container.image),
-            })),
-        };
-    });
+    return (id: string) => readable.has(id);
 }
 
 export const observabilityRouter = {
@@ -984,7 +1007,7 @@ export const observabilityRouter = {
             );
 
             // Shared by everyone who asks, so what this caller may see is decided after it.
-            return target.kubernetes ? services : hideServiceImages(db, access, services);
+            return hideServiceImages(db, access, cluster.id, services, target.kubernetes !== null);
         }),
     getHttpSummary: organizationProcedure
         .meta(scope("clusters", "read"))

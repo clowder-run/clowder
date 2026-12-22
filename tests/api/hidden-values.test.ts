@@ -356,6 +356,12 @@ describe("hiding values", () => {
         ["# a\nA=1\n# b\nB=${A}\n", "B=(hidden)\nA=(hidden)\n", "# b\nB=${A}\n# a\nA=1\n"],
         // The first A would win if it stayed above B.
         ["A=1\nB=2\nA=3\n", "A=(hidden)\nB=(hidden)\n", "A=3\nB=2\n"],
+        // Swapping others leaves it, since B reads it.
+        [
+            "A=first\nB=${A}\nA=last\nC=1\nD=2\n",
+            "B=(hidden)\nA=(hidden)\nD=(hidden)\nC=(hidden)\n",
+            "A=first\nB=${A}\nA=last\nD=2\nC=1\n",
+        ],
         ["A=1", "A=(hidden)", "A=1"],
         ["A=1", "A=(hidden)\nB=2", "A=1\nB=2\n"],
         ["", "B=2", "B=2\n"],
@@ -390,6 +396,10 @@ describe("hiding values", () => {
         );
         expect(withVariables("A='$x' # why\n", { A: "$x" })).toBe("A='$x' # why\n");
         expect(() => withVariables("A='$x'\n", { A: "it's $y" })).toThrow("single-quoted");
+
+        // One no quoting could write again doesn't stop the others.
+        const odd = "A='it\"s `odd\n";
+        expect(withVariables(odd, { A: "'it\"s `odd", B: "1" })).toBe(`${odd}B=1\n`);
     });
 
     it("takes a file as a whole: hidden in part, it can't be replaced or committed", () => {

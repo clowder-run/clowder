@@ -24,7 +24,7 @@ import {
 } from "@clowder/uncloud/monitoring-compose";
 import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { scrapeIntervalOf } from "@clowder/uncloud/scrape-interval";
-import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { audit } from "../../audit";
@@ -61,8 +61,8 @@ import { runtimeContainers, setWorkloadsRunning } from "@clowder/kubernetes/runt
 import { importedContainers } from "@clowder/kubernetes/workloads";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import { formatComposeFile, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
-import { snapshotServices } from "@clowder/uncloud/stale-services";
 import { composeResourceTypes } from "../../databases";
+import { serviceReader } from "../../service-values";
 import { imageKey } from "../../image-reference";
 import { registryImageSize } from "../../registry";
 import { namespaceOf } from "../../environment-kind";
@@ -136,78 +136,6 @@ async function deployedSnapshots(db: Database, resourceIds: string[]) {
     return new Map<string, DeployedSnapshot>(
         rows.map(({ resourceId, ...row }) => [resourceId!, row]),
     );
-}
-
-/**
- * Tells whether `access` reads the values in a service's containers: those of the resource that
- * deployed it last. Without prefixes that may be another one than the resource it's shown for, and
- * a deploy that failed or still runs may have replaced it or not, so it counts too.
- */
-async function serviceReader(
-    db: Database,
-    access: Access,
-    place: Pick<Resource, "projectId" | "environmentId">,
-    clusterId: string,
-    names: string[],
-): Promise<(name: string) => boolean> {
-    if (readsEveryValue(access)) return () => true;
-
-    if (!canReadSecrets(access, place)) return () => false;
-
-    const rows = await db
-        .selectDistinctOn([deployments.resourceId, deployments.status], {
-            projectId: resources.projectId,
-            environmentId: resources.environmentId,
-            status: deployments.status,
-            spec: deployments.spec,
-            prefix: resourceDeploymentInputs.prefix,
-            createdAt: deployments.createdAt,
-            finishedAt: deployments.finishedAt,
-        })
-        .from(deployments)
-        .innerJoin(resources, eq(resources.id, deployments.resourceId))
-        .leftJoin(
-            resourceDeploymentInputs,
-            eq(resourceDeploymentInputs.deploymentId, deployments.id),
-        )
-        .where(
-            and(
-                eq(deployments.clusterId, clusterId),
-                eq(deployments.name, "DeployResource"),
-                ne(deployments.status, "queued"),
-            ),
-        )
-        .orderBy(deployments.resourceId, deployments.status, desc(deployments.createdAt));
-
-    const deploys = new Map<string, typeof rows>();
-
-    for (const row of rows) {
-        const { prefix } = row;
-
-        // Most have a prefix of their own, which saves parsing them.
-        if (prefix && !names.some((name) => name.startsWith(`${prefix}-`))) continue;
-
-        for (const name of snapshotServices(row))
-            deploys.set(name, [...(deploys.get(name) ?? []), row]);
-    }
-
-    const end = ({ status, createdAt, finishedAt }: (typeof rows)[number]) =>
-        status === "running" ? Infinity : (finishedAt ?? createdAt).getTime();
-
-    return (name) => {
-        const all = deploys.get(name) ?? [];
-
-        const last = all
-            .filter(({ status }) => status === "ready")
-            .toSorted((left, right) => end(right) - end(left))[0];
-
-        // Never deployed as far as anyone knows, so its values may be anyone's.
-        if (!last) return false;
-
-        return all
-            .filter((row) => row === last || end(row) >= last.createdAt.getTime())
-            .every((row) => canReadSecrets(access, row));
-    };
 }
 
 /** The manifests a Kubernetes resource's last ready deploy applied. Throws when they don't parse. */
@@ -796,7 +724,7 @@ export const resourcesRouter = {
 
             const { uc } = target;
             const names = await resourceServiceNames(db, resource);
-            const reads = await serviceReader(db, access, resource, input.clusterId, names);
+            const reads = await serviceReader(db, access, input.clusterId, names);
 
             const containers = await Promise.all(
                 names.map(async (id) => {
@@ -997,7 +925,6 @@ export const resourcesRouter = {
             const reads = await serviceReader(
                 db,
                 access,
-                list[0]!,
                 input.clusterId,
                 named.flatMap(({ names }) => names),
             );

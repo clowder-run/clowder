@@ -99,8 +99,11 @@
         resource.imported && stopped
             ? containers
                   ?.map(
-                      ({ container }) =>
-                          containerInfo(container).error,
+                      (item) =>
+                          containerInfo(item.container).error ??
+                          ("unreadable" in item
+                              ? item.unreadable
+                              : undefined),
                   )
                   .find(Boolean)
             : undefined,

@@ -16,6 +16,7 @@ import {
 import {
     assertNothingHidden,
     assertPublishable,
+    assertSpecVisible,
     canReadSecrets,
     hideFileError,
     restoreComments,
@@ -312,6 +313,21 @@ export function unpushedGitSource(resource: typeof resources.$inferSelect) {
     return { connectionId, source, content, files };
 }
 
+/** Refuses replacing uncommitted edits that are hidden from whoever would lose them. */
+function assertEditsVisible(access: Access, resource: typeof resources.$inferSelect) {
+    if (canReadSecrets(access, resource)) return;
+
+    if (Object.keys(resource.draftConfigFiles ?? {}).length)
+        throw new ORPCError("FORBIDDEN", {
+            message:
+                "This resource has uncommitted config files that are hidden from you, so replacing them takes the Secrets permission.",
+        });
+
+    const committed = resource.gitSource && !resource.gitSource.app && !unpushedGitSource(resource);
+
+    if (!committed) assertSpecVisible(access, resource);
+}
+
 /** The file `resource` comes from as it is in Git, for `assertPublishable`, which else needs none. */
 export async function committedSpec(
     access: Access,
@@ -406,7 +422,7 @@ export const resourceGitRouter = {
             }
 
             return db.transaction(async (tx) => {
-                await lockedComposeResource(tx, input);
+                assertEditsVisible(access, await lockedComposeResource(tx, input));
 
                 const [updated] = await tx
                     .update(resources)
@@ -476,6 +492,8 @@ export const resourceGitRouter = {
                         message: "This resource has no Git source.",
                     });
 
+                if (!resource.gitSource.app) assertEditsVisible(access, resource);
+
                 const [updated] = await tx
                     .update(resources)
                     .set({
@@ -503,9 +521,13 @@ export const resourceGitRouter = {
         .meta(audit("resource.detach_git", "resource"))
         .input(v.object(resourceEditInput))
         .use(resourceMiddleware)
-        .handler(async ({ context: { db }, input }) =>
+        .handler(async ({ context: { access, db }, input }) =>
             db.transaction(async (tx) => {
-                await lockedComposeResource(tx, input);
+                const { draftConfigFiles, ...locked } = await lockedComposeResource(tx, input);
+
+                // The draft stays, but not the edits to files next to it.
+                if (Object.keys(draftConfigFiles ?? {}).length)
+                    assertEditsVisible(access, { ...locked, draftConfigFiles });
 
                 const [updated] = await tx
                     .update(resources)

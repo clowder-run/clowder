@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { hideSpecValues } from "../../packages/api/src/secrets";
 import { manifestVolumes } from "../../packages/kubernetes/src/documents";
 import { manifestServices } from "../../packages/kubernetes/src/services";
 
@@ -8,6 +9,10 @@ import {
     type GraphResourceInput,
 } from "../../packages/api/src/project-graph";
 
+beforeEach(() => vi.stubEnv("APP_SECRET", "project-graph-test-secret-at-least-32-bytes"));
+
+afterEach(() => vi.unstubAllEnvs());
+
 const api = "11111111-1111-4111-8111-111111111111";
 
 const db = "22222222-2222-4222-8222-222222222222";
@@ -15,6 +20,76 @@ const db = "22222222-2222-4222-8222-222222222222";
 const elsewhere = "33333333-3333-4333-8333-333333333333";
 
 const project = "44444444-4444-4444-8444-444444444444";
+
+describe("drawing without values", () => {
+    const row = { id: api, slug: "app", environmentId: project, settings: null };
+
+    it("hides a manifest's image that is also a value, but not the workload's name", () => {
+        const deployment = (name: string) => `apiVersion: apps/v1
+kind: Deployment
+metadata: { name: &${name} ${name} }
+spec:
+  template:
+    spec:
+      containers:
+        - name: main
+          image: &${name}-image registry.test/hunter2-${name}
+          env: [{ name: SELF, value: *${name} }, { name: IMAGE, value: *${name}-image }]
+`;
+
+        const spec = `${deployment("web")}---\n${deployment("worker")}`;
+
+        const { resources } = buildProjectGraph(
+            [
+                {
+                    ...row,
+                    type: "manifests",
+                    spec,
+                    draftSpec: spec,
+                    visibleSpec: hideSpecValues(spec),
+                    deployed: { env: "", prefix: "app" },
+                    attempted: null,
+                },
+            ],
+            [],
+        );
+
+        expect(JSON.stringify(resources)).not.toContain("hunter2");
+        expect(resources[0]).toMatchObject({
+            parseError: false,
+            changed: false,
+            removed: [],
+            services: [
+                { name: "web", isNew: false, image: "(hidden)" },
+                { name: "worker", isNew: false, image: "(hidden)" },
+            ],
+        });
+    });
+
+    it("keeps Compose dependencies whose name is also a value", () => {
+        const spec =
+            "services:\n  db: { image: postgres }\n  api:\n    image: nginx\n    depends_on: [&db db]\n    environment: { HOST: *db }\n";
+
+        const { resources } = buildProjectGraph(
+            [
+                {
+                    ...row,
+                    spec: null,
+                    draftSpec: spec,
+                    visibleSpec: hideSpecValues(spec),
+                    deployed: null,
+                    attempted: null,
+                },
+            ],
+            [],
+        );
+
+        expect(resources[0]?.services).toMatchObject([
+            { name: "db" },
+            { name: "api", dependsOn: ["db"] },
+        ]);
+    });
+});
 
 describe("composeServices", () => {
     it("reads both depends_on forms and splits named volumes from bind mounts", () => {
@@ -167,7 +242,7 @@ describe("buildProjectGraph", () => {
                     id: api,
                     slug: "graph-k3f9x2",
                     environmentId: project,
-                    deployed: { env: "", prefix: "" },
+                    deployed: { env: "", prefix: "app" },
                     attempted: { spec, env: "", prefix: "", failed: false },
                     spec,
                     draftSpec: spec,

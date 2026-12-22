@@ -1931,6 +1931,34 @@ describe("Git connections/resources (PostgreSQL)", () => {
                 );
             };
 
+            // A pull would drop config edits they can't see.
+            await db
+                .update(resources)
+                .set({ draftConfigFiles: { "app.conf": "hunter2" } })
+                .where(eq(resources.id, resourceId));
+            const pull = { projectId, resourceId, expectedSpec: shown.draftSpec };
+
+            for (const edit of [
+                () =>
+                    call(
+                        resourcesRouter.pullGitSource,
+                        { ...pull, expectedSource: expectedSource() },
+                        { context: memberContext },
+                    ),
+                () =>
+                    call(
+                        resourcesRouter.detachGitSource,
+                        { ...pull, expectedSource: expectedSource() },
+                        { context: memberContext },
+                    ),
+            ])
+                await expect(edit()).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+            await db
+                .update(resources)
+                .set({ draftConfigFiles: null })
+                .where(eq(resources.id, resourceId));
+
             await expect(commit(rawSpec)).rejects.toMatchObject({ code: "FORBIDDEN" });
             expect(push).not.toHaveBeenCalled();
 

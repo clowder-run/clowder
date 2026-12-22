@@ -434,32 +434,55 @@ describe("member grants", () => {
             .insert(resourceDeploymentInputs)
             .values({ deploymentId: claim, env: "", prefix: "", configFiles: {} });
 
-        const api = v
-            .parse(
-                v.array(v.object({ service: v.string(), container: v.unknown() })),
-                (
-                    await call(
-                        appRouter.resources.getProjectContainers,
-                        { clusterId, projectId: shop },
-                        { context },
+        // The other service shares its container here, but nobody claimed that one.
+        const api = async () =>
+            JSON.stringify(
+                v
+                    .parse(
+                        v.array(v.object({ service: v.string(), container: v.unknown() })),
+                        (
+                            await call(
+                                appRouter.resources.getProjectContainers,
+                                { clusterId, projectId: shop },
+                                { context },
+                            )
+                        )[hidden],
                     )
-                )[hidden],
-            )
-            .filter(({ service: name }) => name === "api");
+                    .filter(({ service: name }) => name === "api"),
+            );
 
-        expect(api).toHaveLength(1);
-        expect(JSON.stringify(api)).not.toContain("hunter2");
+        expect(await api()).toContain("running");
+        expect(await api()).not.toContain("hunter2");
 
         // Before the one that runs, it doesn't matter; nor to someone who reads both.
         await grant({ resources: ["secrets"] }, shop, staging);
-        expect(await containers(shop, hidden)).toContain('"Image":"nginx:hunter2"');
+        expect(await api()).toContain("hunter2");
         await db.delete(memberGrants);
         await grant({ resources: ["read", "secrets"] }, shop, shop);
         await db
             .update(deployments)
             .set({ createdAt: new Date(0), finishedAt: new Date(1) })
             .where(eq(deployments.id, claim));
-        expect(await containers(shop, hidden)).toContain('"Image":"nginx:hunter2"');
+        expect(await api()).toContain("hunter2");
+
+        // A later attempt without the service doesn't undo one that may have replaced it.
+        const retry = randomUUID();
+        await db
+            .update(deployments)
+            .set({ createdAt: new Date(), finishedAt: new Date(Date.now() + 1000) })
+            .where(eq(deployments.id, claim));
+        await db.insert(deployments).values({
+            id: retry,
+            jobId: randomUUID(),
+            clusterId,
+            resourceId: guess,
+            name: "DeployResource",
+            status: "failed",
+            spec: compose.replace("api", "other"),
+            createdAt: new Date(Date.now() + 2000),
+        });
+        expect(await api()).not.toContain("hunter2");
+        await db.delete(deployments).where(eq(deployments.id, retry));
 
         await db.delete(deployments).where(eq(deployments.id, claim));
         await db.delete(resources).where(eq(resources.id, guess));
@@ -551,6 +574,43 @@ describe("member grants", () => {
         sidecar.closeAllConnections();
         sidecar.close();
     }, 30_000);
+
+    it("follows a resource that moved when showing its deployments", async () => {
+        const id = randomUUID();
+        await db.insert(deployments).values({
+            id,
+            jobId: randomUUID(),
+            clusterId,
+            resourceId: shopStaging,
+            name: "DeployResource",
+            status: "ready",
+            spec: compose,
+        });
+        await db.insert(deploymentLogs).values({ deploymentId: id, text: "hunter2" });
+        await grant({ resources: ["read"] });
+        await grant({ resources: ["secrets"] }, shop, staging);
+
+        const read = async () =>
+            JSON.stringify(
+                await call(appRouter.cluster.getDeployment, { deploymentId: id }, { context }),
+            );
+
+        expect(await read()).toContain("hunter2");
+        await db
+            .update(resources)
+            .set({ environmentId: shop })
+            .where(eq(resources.id, shopStaging));
+
+        try {
+            expect(await read()).not.toContain("hunter2");
+        } finally {
+            await db
+                .update(resources)
+                .set({ environmentId: staging })
+                .where(eq(resources.id, shopStaging));
+            await db.delete(deployments).where(eq(deployments.id, id));
+        }
+    });
 
     it("doesn't quote a malformed draft to a member who can't see its values", async () => {
         const id = randomUUID();

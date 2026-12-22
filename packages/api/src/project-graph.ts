@@ -12,7 +12,7 @@ import { environmentNamespace, WORKLOAD_KINDS } from "@clowder/kubernetes/manife
 import { manifestVolumes } from "@clowder/kubernetes/documents";
 import { manifestServices } from "@clowder/kubernetes/services";
 import { importedWorkload } from "@clowder/kubernetes/workloads";
-import { hideSpecValues } from "./secrets";
+import { HIDDEN_VALUE } from "./secrets";
 import type { Template } from "./templates";
 
 const volumeSchema = v.union([
@@ -124,8 +124,11 @@ export type GraphResourceInput = {
     /** A workload Clowder didn't deploy, shown from the snapshot in `spec`, in its own namespace. */
     imported?: boolean;
     settings: unknown;
-    /** Draws the specs without their values, which an anchor may use in an image or a hostname too. */
-    hideValues?: boolean;
+    /**
+     * The drawn spec without its values, for someone who can't see them: an anchor may use one in an
+     * image or a hostname too.
+     */
+    visibleSpec?: string | null;
     /** The `.env` and name prefix of the latest successful deploy; null if it never deployed. */
     deployed: { env: string; prefix: string } | null;
     /**
@@ -372,6 +375,23 @@ function serviceDomains(compose: string, row: GraphResourceInput, clusterDomain?
     return domains;
 }
 
+/** The spec the canvas draws, like Railway: the draft wins. */
+export function savedSpec({ spec, draftSpec }: Pick<GraphResourceInput, "spec" | "draftSpec">) {
+    return draftSpec?.trim() ? draftSpec : spec?.trim() ? spec : null;
+}
+
+/** Replaces a text of the manifests that `visible`, the same ones without their values, lacks. */
+function manifestMask(visible: string | null | undefined) {
+    if (visible === undefined) return (text: string) => text;
+
+    const texts = new Set<string>();
+
+    for (const document of YAML.parseAllDocuments(visible ?? ""))
+        YAML.visit(document, { Scalar: (_, { value }) => void texts.add(String(value)) });
+
+    return (text: string) => (texts.has(text) ? text : HIDDEN_VALUE);
+}
+
 /**
  * Services and same-project references for each resource on the project canvas.
  * The deployed spec wins over the draft, and a broken spec never fails the whole graph.
@@ -387,11 +407,18 @@ export function buildProjectGraph(
     const logos: Record<string, string> = {};
 
     const resources = rows.map((row) => {
-        // The canvas shows staged edits, like Railway: the draft wins, and what changed is flagged.
-        const saved = row.draftSpec?.trim() ? row.draftSpec : row.spec?.trim() ? row.spec : null;
-        const compose = saved && row.hideValues ? hideSpecValues(saved) : saved;
+        // The canvas shows staged edits, and what changed is flagged.
+        const saved = savedSpec(row);
+
+        // Compose is drawn without its values. Manifests name workloads by values an anchor may share,
+        // so they're drawn whole and lose the rest after.
+        const compose =
+            row.type === "manifests" || row.visibleSpec === undefined ? saved : row.visibleSpec;
+
+        const mask = manifestMask(row.type === "manifests" ? row.visibleSpec : undefined);
         const deployed = deployedServiceNames(row.spec, row.type, row.imported);
-        const workload = row.imported ? importedWorkload(compose) : null;
+        const live = row.imported ? importedWorkload(compose) : null;
+        const workload = live && { ...live, schedule: live.schedule && mask(live.schedule) };
         let services: GraphService[] = [];
         let volumes: GraphVolume[] = [];
         let configs: GraphConfig[] = [];
@@ -400,7 +427,15 @@ export function buildProjectGraph(
         if (compose && row.type === "manifests") {
             try {
                 // An imported CronJob is its card's one workload, so it is drawn as a service.
-                volumes = manifestGraphVolumes(compose, { cronJobs: row.imported });
+                volumes = manifestGraphVolumes(compose, { cronJobs: row.imported }).map(
+                    (volume) => ({
+                        ...volume,
+                        mounts: volume.mounts.map((mount) => ({
+                            ...mount,
+                            target: mask(mount.target),
+                        })),
+                    }),
+                );
                 services = manifestServices(
                     compose,
                     row.imported
@@ -409,8 +444,12 @@ export function buildProjectGraph(
                     { cronJobs: row.imported },
                 ).map((service) => ({
                     ...service,
+                    image: service.image && mask(service.image),
+                    domains: service.domains.map(mask),
                     isNew: deployed !== undefined && !deployed.has(service.name),
-                    template: images.get(imageRepository(service.image) ?? ""),
+                    template: images.get(
+                        imageRepository(service.image && mask(service.image)) ?? "",
+                    ),
                     // Only a deployed workload's Service answers at that name; an imported one runs.
                     internalHostname:
                         (row.deployed || row.imported) && deployed?.has(service.name)
@@ -431,9 +470,17 @@ export function buildProjectGraph(
                 const domains = serviceDomains(compose, row, clusterDomain);
                 const resolved = resolveCompose(compose, row);
 
+                // By name, which an anchor may share with a value.
+                const edges = new Map(
+                    saved && saved !== compose
+                        ? composeServices(saved).map(({ name, dependsOn }) => [name, dependsOn])
+                        : [],
+                );
+
                 configs = safeConfigs(compose);
                 services = composeServices(resolved).map((service) => ({
                     ...service,
+                    dependsOn: edges.get(service.name) ?? service.dependsOn,
                     configs: configs.flatMap((config) =>
                         config.services.includes(service.name) ? [config.name] : [],
                     ),
