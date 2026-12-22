@@ -43,7 +43,7 @@ Deploy it from that directory:
 uc deploy
 ```
 
-Then click **Create cluster**, pick **Connect existing cluster** and enter the token from `.env` and the sidecar's URL:
+Then click **Add cluster**, pick **Existing Uncloud** and enter the token from `.env` and the sidecar's URL:
 
 - If Clowder runs on this cluster, use `http://sidecar.internal`. Drop the `x-ports` lines, so the sidecar isn't published.
 - Otherwise, use the hostname you published it on in `x-ports`, like `https://sidecar.example.com`, and keep `SIDECAR_TOKEN` secret: anyone who reaches the URL with it controls the cluster.

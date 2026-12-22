@@ -400,7 +400,7 @@
                 {:else if needsCluster}
                     <Button
                         size="sm"
-                        href="/clusters?dialog=create-cluster&next={encodeURIComponent(
+                        href="/clusters?dialog=create-cluster&source=connect&next={encodeURIComponent(
                             '/projects?dialog=create-project',
                         )}"
                     >

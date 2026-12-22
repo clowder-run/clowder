@@ -58,7 +58,7 @@
     let namespaceReady = $state(false);
 
     const connectClusterHref = $derived(
-        `/clusters?dialog=create-cluster&next=${encodeURIComponent(page.url.pathname + page.url.search)}`,
+        `/clusters?dialog=create-cluster&source=connect&next=${encodeURIComponent(page.url.pathname + page.url.search)}`,
     );
 
     const clustersQuery = createQuery(() =>

@@ -3,6 +3,9 @@
     import { orpc } from "$lib/api/orpc";
     import AuthForm from "$lib/components/auth/auth-form.svelte";
     import AuthShell from "$lib/components/auth/auth-shell.svelte";
+    import ClusterSourcePicker, {
+        type ClusterSource,
+    } from "$lib/components/clusters/cluster-source-picker.svelte";
     import ConnectionField from "$lib/components/clusters/connection-field.svelte";
     import CreateClusterForm from "$lib/components/clusters/create-cluster-form.svelte";
     import CreateKubernetesClusterForm from "$lib/components/clusters/create-kubernetes-cluster-form.svelte";
@@ -18,10 +21,6 @@
     import { Label } from "$lib/components/ui/label";
     import { Skeleton } from "$lib/components/ui/skeleton";
     import { Switch } from "$lib/components/ui/switch";
-    import {
-        ToggleGroup,
-        ToggleGroupItem,
-    } from "$lib/components/ui/toggle-group";
     import {
         createMutation,
         createQuery,
@@ -305,31 +304,20 @@
         {eyebrow}
         wide
     >
-        <ToggleGroup
-            variant="outline"
-            size="sm"
-            aria-label="Cluster setup method"
-            value={[selectedKind]}
+        <ClusterSourcePicker
             disabled={pending}
-            onValueChange={(next) => {
-                if (
-                    next[0] === "server" ||
-                    next[0] === "uncloud" ||
-                    next[0] === "kubernetes"
-                )
-                    void kind.set(next[0]);
-            }}
-        >
-            <ToggleGroupItem value="server">
-                New server
-            </ToggleGroupItem>
-            <ToggleGroupItem value="uncloud">
-                Existing Uncloud
-            </ToggleGroupItem>
-            <ToggleGroupItem value="kubernetes">
-                Kubernetes
-            </ToggleGroupItem>
-        </ToggleGroup>
+            bind:value={
+                (): ClusterSource =>
+                    selectedKind === "uncloud"
+                        ? "connect"
+                        : selectedKind,
+                (next: ClusterSource) => {
+                    void kind.set(
+                        next === "connect" ? "uncloud" : next,
+                    );
+                }
+            }
+        />
         {#if selectedKind === "server"}
             <ProvisionClusterForm
                 formId="setup-cluster-form"

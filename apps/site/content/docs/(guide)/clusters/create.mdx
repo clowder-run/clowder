@@ -13,7 +13,7 @@ description: Turn a fresh Linux server into a cluster over SSH
 
 ## Create it
 
-1. On the **Clusters** page, click **Create cluster** and pick **New cluster**.
+1. On the **Clusters** page, click **Add cluster** and pick **New server**.
 2. Enter a **Name**, the **Server address**, the **SSH user** and the **SSH port**.
 3. Leave **Share Caddy's certificates across machines** on (recommended). It stores Caddy's certificates in the cluster with the [Uncloud storage plugin](https://uncloud.run/docs/concepts/ingress/cluster-storage-for-caddy), so every machine can serve your HTTPS hostnames.
 4. Clowder shows a temporary public key. Add it to the SSH user's `~/.ssh/authorized_keys` on the server.
