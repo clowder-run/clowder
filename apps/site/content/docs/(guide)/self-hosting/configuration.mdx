@@ -33,7 +33,14 @@ uc deploy
             type: "string",
             required: true,
             default: "Generated",
-            description: "Password of the bundled clowder-db Postgres.",
+            description:
+                "Password of the bundled clowder-db Postgres, set when its volume is first created. compose.yml won't deploy without it.",
+        },
+        CACHE_PASSWORD: {
+            type: "string",
+            default: "Generated",
+            description:
+                "Password of the bundled clowder-cache, which holds login sessions and is reachable by every container on the cluster. Empty means none. Use hex characters only, as it goes into REDIS_URL.",
         },
         DATABASE_URL: {
             type: "url",
@@ -42,9 +49,9 @@ uc deploy
         },
         REDIS_URL: {
             type: "url",
-            default: "redis://clowder-cache.internal:6379",
+            default: "redis://:$CACHE_PASSWORD@clowder-cache.internal:6379",
             description:
-                "Redis-compatible URL for the shared cache, sessions and auth rate limits. Without it, Clowder caches in memory and keeps sessions in Postgres.",
+                "Redis-compatible URL for the shared cache, sessions and auth rate limits. If you set it for the bundled cache, it must include CACHE_PASSWORD.",
         },
         APP_USE_INTERNAL_CACHE: {
             type: "boolean",

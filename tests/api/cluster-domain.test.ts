@@ -235,4 +235,20 @@ describe("cluster domain API", () => {
         await expect(read(outsider)).rejects.toThrow("Cluster not found");
         expect(domain).toEqual({ domain: "apps.example.com", reserved: false });
     });
+
+    it("only says it can be managed to those with clusters:write", async () => {
+        const flags = async (context: Context) => [
+            (await read(context)).canManage,
+            (await call(clusterRouter.getCluster, { clusterId }, { context })).canInitialize,
+        ];
+
+        expect(await flags(owner)).toEqual([true, true]);
+
+        await db.$client.query(
+            `UPDATE member_grants SET permissions = '{"clusters": ["read"]}'
+             WHERE member_id IN (SELECT id FROM member WHERE user_id = 'domain-member')`,
+        );
+
+        expect(await flags(member)).toEqual([false, false]);
+    });
 });

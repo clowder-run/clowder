@@ -43,6 +43,7 @@ import {
     capabilityMissing,
     clusterMiddleware,
     organizationProcedure,
+    requireAuth,
     resourceMiddleware,
     uncloudMiddleware,
     uncloudOnly,
@@ -584,7 +585,10 @@ export function preloadStatements(compose: string, preloaded: string) {
 export const resourcePostgresRouter = {
     /** Runs SQL as the database's own user, last statement's rows as text. */
     queryPostgres: organizationProcedure
-        .meta(scope("resources", "write"))
+        // psql's `\!` and `COPY ... PROGRAM` run a shell in the container, so it takes what the
+        // terminal does: exec, and a signed-in user, as a full-access API key passes every scope.
+        .meta(scope("resources", "exec"))
+        .use(requireAuth)
         .input(v.object({ ...postgresInput.entries, query: v.pipe(v.string(), v.minLength(1)) }))
         .use(resourceMiddleware)
         .use(clusterMiddleware)

@@ -116,6 +116,7 @@
         resources,
         graph,
         groups,
+        canRunSql,
         logos,
         layout,
     }: {
@@ -129,6 +130,8 @@
         resources: CanvasResource[];
         graph: CanvasGraph;
         groups: CanvasGroup[];
+        /** Whether this environment's databases can be queried. */
+        canRunSql: boolean;
         logos: CanvasLogos;
         layout: Positions;
     } = $props();
@@ -1441,6 +1444,7 @@
         {#key selectedResource.id}
             <CanvasPanel
                 {clusterId}
+                {canRunSql}
                 resource={selectedResource}
                 services={selectedGraph?.services ?? []}
                 {selectedService}

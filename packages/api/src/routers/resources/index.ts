@@ -40,7 +40,6 @@ import {
     allowedEnvironmentColumns,
     assertEnvironmentAccess,
     assertWrittenReferencesAllowed,
-    canReadEveryReference,
     scope,
     type Access,
 } from "../../scopes";
@@ -297,22 +296,14 @@ export const resourcesRouter = {
                         ? { compose: spec, env: resourceEnv(locked) }
                         : moveComposeEnvironment(spec, resourceEnv(locked));
 
-                if (!canReadEveryReference(access)) {
-                    const [project] = await tx
-                        .select({ clusterId: projects.clusterId })
-                        .from(projects)
-                        .where(eq(projects.id, locked.projectId));
-
-                    if (project)
-                        await assertWrittenReferencesAllowed(
-                            tx,
-                            access,
-                            project.clusterId,
-                            referenceEnv({ type: locked.type, settings: { env } }, compose),
-                            referenceEnv(locked, locked.draftSpec ?? locked.spec),
-                            locked.id,
-                        );
-                }
+                await assertWrittenReferencesAllowed(
+                    tx,
+                    access,
+                    locked.projectId,
+                    referenceEnv({ type: locked.type, settings: { env } }, compose),
+                    referenceEnv(locked, locked.draftSpec ?? locked.spec),
+                    locked.id,
+                );
 
                 const [resource] = await tx
                     .update(resources)
@@ -355,22 +346,14 @@ export const resourcesRouter = {
                 expectedEnv = stored;
             }
 
-            if (!canReadEveryReference(access)) {
-                const [project] = await db
-                    .select({ clusterId: projects.clusterId })
-                    .from(projects)
-                    .where(eq(projects.id, input.projectId));
-
-                if (project)
-                    await assertWrittenReferencesAllowed(
-                        db,
-                        access,
-                        project.clusterId,
-                        env,
-                        stored,
-                        current.id,
-                    );
-            }
+            await assertWrittenReferencesAllowed(
+                db,
+                access,
+                input.projectId,
+                env,
+                stored,
+                current.id,
+            );
 
             const scope = and(
                 eq(resources.id, input.resourceId),

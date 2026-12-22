@@ -242,6 +242,7 @@
                         resources={loaded.resources}
                         graph={loaded.graph.resources}
                         groups={loaded.groups}
+                        canRunSql={loaded.graph.canRunSql}
                         logos={loaded.graph.logos}
                         layout={loaded.project.canvasLayout ?? {}}
                     />

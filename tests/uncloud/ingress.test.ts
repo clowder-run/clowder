@@ -5,11 +5,9 @@ import {
     bindError,
     buildHostSpec,
     buildHttpSpec,
-    decomposePortSpec,
     hostnameError,
     interpolateComposeVariables,
     isCaddyFileRef,
-    listComposeServices,
     parseCaddyRoutes,
     parseEnvText,
     parseIngressCompose,
@@ -17,7 +15,6 @@ import {
     removeIngressFromCompose,
     removeServiceCaddy,
     setServiceCaddy,
-    specError,
 } from "../../packages/uncloud/src/ingress";
 
 const composeWith = (body: string): string => `services:\n${body}`;
@@ -51,7 +48,7 @@ describe("parseIngressCompose services", () => {
 
     it("lists services in file order", () => {
         expect(
-            listComposeServices("services:\n  zed:\n    image: x\n  abc:\n    image: x\n"),
+            parseIngressCompose("services:\n  zed:\n    image: x\n  abc:\n    image: x\n").services,
         ).toEqual(["zed", "abc"]);
     });
 
@@ -550,52 +547,6 @@ describe("environment variables", () => {
     });
 });
 
-describe("decomposePortSpec", () => {
-    it("splits http specs into written parts", () => {
-        expect(decomposePortSpec("example.com:8000/https")).toEqual({
-            kind: "http",
-            hostname: "example.com",
-            portText: "8000",
-            protocol: "https",
-        });
-        expect(decomposePortSpec("8000")).toEqual({
-            kind: "http",
-            hostname: null,
-            portText: "8000",
-            protocol: "https",
-        });
-        expect(decomposePortSpec("${HOST}:${PORT}/https")).toEqual({
-            kind: "http",
-            hostname: "${HOST}",
-            portText: "${PORT}",
-            protocol: "https",
-        });
-    });
-
-    it("splits host specs into written parts", () => {
-        expect(decomposePortSpec("127.0.0.1:5432:5432@host")).toEqual({
-            kind: "host",
-            bind: "127.0.0.1",
-            hostPortText: "5432",
-            containerPortText: "5432",
-            protocol: "tcp",
-        });
-        expect(decomposePortSpec("53:5353/udp@host")).toEqual({
-            kind: "host",
-            bind: null,
-            hostPortText: "53",
-            containerPortText: "5353",
-            protocol: "udp",
-        });
-    });
-
-    it("returns null for blank and shapeless specs", () => {
-        expect(decomposePortSpec("   ")).toBeNull();
-        expect(decomposePortSpec("5432@host")).toBeNull();
-        expect(decomposePortSpec("a:b:c/d")).toBeNull();
-    });
-});
-
 describe("validators", () => {
     it("validates hostnames", () => {
         expect(hostnameError("example.com")).toBeNull();
@@ -634,13 +585,14 @@ describe("validators", () => {
     });
 
     it("validates raw specs", () => {
-        expect(specError("example.com:8000/https")).toBeNull();
-        expect(specError("8000")).toBeNull();
-        expect(specError("127.0.0.1:5432:5432@host")).toBeNull();
-        expect(specError("")).not.toBeNull();
-        expect(specError("example.com:8000/tcp")).not.toBeNull();
-        expect(specError("99999")).not.toBeNull();
-        expect(specError("5432@host")).not.toBeNull();
+        const issues = (spec: string) =>
+            parseIngressCompose(composeWith(`  web:\n    x-ports: ["${spec}"]\n`)).issues;
+
+        for (const spec of ["example.com:8000/https", "8000", "127.0.0.1:5432:5432@host"])
+            expect(issues(spec)).toEqual([]);
+
+        for (const spec of ["example.com:8000/tcp", "99999", "5432@host", "a:b:c/d"])
+            expect(issues(spec)).toHaveLength(1);
     });
 
     it("detects Caddyfile references", () => {

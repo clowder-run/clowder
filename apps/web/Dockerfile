@@ -63,9 +63,11 @@ COPY --from=uc /usr/local/bin/uc /usr/local/bin/uc
 COPY --from=moby/buildkit:v0.35.2 /usr/bin/buildctl /usr/local/bin/buildctl
 
 WORKDIR /app
+# SvelteKit refuses bodies over 512K by default, but the API takes Compose files of up to 1 MiB.
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
-    PORT=3001
+    PORT=3001 \
+    BODY_SIZE_LIMIT=8M
 
 COPY --from=build --chown=node:node /app/runtime ./
 COPY --from=build --chown=node:node /app/apps/web/build ./build

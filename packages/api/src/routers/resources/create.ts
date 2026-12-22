@@ -15,12 +15,7 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { capabilityMissing, organizationProcedure, uncloudClient } from "../..";
-import {
-    assertEnvironmentAccess,
-    assertWrittenReferencesAllowed,
-    canReadEveryReference,
-    scope,
-} from "../../scopes";
+import { assertEnvironmentAccess, assertWrittenReferencesAllowed, scope } from "../../scopes";
 import { assertNothingHidden, hideFileError } from "../../secrets";
 import { referenceEnv } from "@clowder/workflows/references";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
@@ -212,35 +207,33 @@ export const resourceCreateRouter = {
 
             const pasted = input.compose ? moveComposeEnvironment(input.compose, "") : undefined;
 
-            if (!canReadEveryReference(access)) {
+            await assertWrittenReferencesAllowed(
+                db,
+                access,
+                project.id,
+                Object.values(input.template?.variables ?? {})
+                    .map((value, index) => `R${index}=${formatEnvValue(value)}`)
+                    .join("\n"),
+            );
+
+            if (pasted?.env)
+                await assertWrittenReferencesAllowed(db, access, project.id, pasted.env);
+
+            if (input.manifests !== undefined)
                 await assertWrittenReferencesAllowed(
                     db,
                     access,
-                    project.clusterId,
-                    Object.values(input.template?.variables ?? {})
-                        .map((value, index) => `R${index}=${formatEnvValue(value)}`)
-                        .join("\n"),
+                    project.id,
+                    referenceEnv({ type: "manifests", settings: null }, input.manifests),
                 );
 
-                if (pasted?.env)
-                    await assertWrittenReferencesAllowed(db, access, project.clusterId, pasted.env);
-
-                if (input.manifests !== undefined)
-                    await assertWrittenReferencesAllowed(
-                        db,
-                        access,
-                        project.clusterId,
-                        referenceEnv({ type: "manifests", settings: null }, input.manifests),
-                    );
-
-                if (kubernetes && loadedGit?.draftSpec)
-                    await assertWrittenReferencesAllowed(
-                        db,
-                        access,
-                        project.clusterId,
-                        referenceEnv({ type: "manifests", settings: null }, loadedGit.draftSpec),
-                    );
-            }
+            if (kubernetes && loadedGit?.draftSpec)
+                await assertWrittenReferencesAllowed(
+                    db,
+                    access,
+                    project.id,
+                    referenceEnv({ type: "manifests", settings: null }, loadedGit.draftSpec),
+                );
 
             const icon =
                 !template && input.logoImage ? await fetchDockerHubLogo(input.logoImage) : null;

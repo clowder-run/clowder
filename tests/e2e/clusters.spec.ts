@@ -371,11 +371,13 @@ test("an unreachable sidecar shows as unknown instead of breaking the page", asy
 
     expect(health.ok()).toBe(true);
 
-    // Repairing the URL through the dialog restores diagnostics while keeping the saved token.
+    // Repairing the URL through the dialog restores diagnostics; a new URL needs the token again.
     await page.getByRole("button", { name: "Edit sidecar" }).first().click();
     const edit = dialog(page);
     await expect(edit.getByLabel("Sidecar URL")).toHaveValue(unreachableSidecarUrl());
     await edit.getByLabel("Sidecar URL").fill(process.env.E2E_SIDECAR_URL!);
+    await expect(edit.getByRole("button", { name: "Save connection" })).toBeDisabled();
+    await edit.getByLabel("Sidecar token").fill("e2e-token");
     await edit.getByRole("button", { name: "Save connection" }).click();
 
     await expect(edit).toHaveCount(0);

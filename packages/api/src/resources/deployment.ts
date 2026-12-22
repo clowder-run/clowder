@@ -88,7 +88,6 @@ export function deploymentSource(provider: GitProvider): DeploymentMetadata["sou
 
 export async function insertResourceDeployment(
     tx: Transaction,
-    _db: Database,
     resource: typeof resources.$inferSelect,
     clusterId: string,
     recreate: boolean,

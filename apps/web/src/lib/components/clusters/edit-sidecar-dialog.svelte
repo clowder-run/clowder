@@ -87,8 +87,16 @@
         },
     );
 
+    // The server never sends the saved token to another URL.
+    const tokenRequired = $derived(
+        sidecarUrl.trim().replace(/\/+$/u, "") !==
+            currentUrl?.replace(/\/+$/u, ""),
+    );
+
     const canSubmit = $derived(
-        Boolean(sidecarUrl.trim()) && !updateMutation.isPending,
+        Boolean(sidecarUrl.trim()) &&
+            (!tokenRequired || Boolean(sidecarToken.trim())) &&
+            !updateMutation.isPending,
     );
 
     const errorMessage = $derived(
@@ -164,22 +172,30 @@
                     />
                 </Field>
                 <Field>
-                    <Label for="edit-sidecar-token">
+                    <Label
+                        for="edit-sidecar-token"
+                        required={tokenRequired}
+                    >
                         Sidecar token
                     </Label>
                     <Input
                         id="edit-sidecar-token"
                         type="password"
                         bind:value={sidecarToken}
-                        placeholder="Leave blank to keep current token"
+                        placeholder={tokenRequired
+                            ? "Enter the sidecar token"
+                            : "Leave blank to keep current token"}
+                        required={tokenRequired}
                         maxlength={500}
                         autocomplete="new-password"
                         disabled={updateMutation.isPending}
                         aria-describedby="edit-sidecar-token-hint"
                     />
                     <FieldDescription id="edit-sidecar-token-hint">
-                        Leave blank to keep the saved token. Never
-                        shown again after saving.
+                        {tokenRequired
+                            ? "Re-enter the token when changing the sidecar URL."
+                            : "Leave blank to keep the saved token."}
+                        Never shown again after saving.
                     </FieldDescription>
                 </Field>
             </form>

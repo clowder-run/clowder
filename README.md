@@ -73,7 +73,7 @@ If you already have an [Uncloud](https://uncloud.run/) cluster and the Uncloud C
     APP_SECRET=changeme                   # openssl rand -hex 32 # this is used to encrypt secrets, dont lose it
     POSTGRES_PASSWORD=changeme            # openssl rand -hex 32
     SIDECAR_TOKEN=changeme                # openssl rand -hex 32 # please remember this one you'll need to use it when adding your cluster
-    REDIS_URL=redis://clowder-cache.internal:6379
+    CACHE_PASSWORD=changeme               # openssl rand -hex 32 # hex only, it goes into REDIS_URL
     APP_USE_INTERNAL_CACHE=false          # true adds a per-replica memory cache in front of Redis (single replica only)
     USE_INTERNAL_WORKER=true              # false only with the clowder-worker service in compose.yml enabled
     ```

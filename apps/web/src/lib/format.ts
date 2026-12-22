@@ -81,13 +81,6 @@ export function toLocalDateInput(value: Date) {
         .slice(0, 19);
 }
 
-/** Display value for a stored ISO date, or "" when invalid. */
-export function parseDateInput(value: string) {
-    const time = Date.parse(value);
-
-    return Number.isFinite(time) ? toLocalDateInput(new Date(time)) : "";
-}
-
 /** The local date a log line belongs to, for the line that starts each day. */
 export function logDay(value: string | number) {
     return new Date(value).toLocaleDateString(undefined, { dateStyle: "medium" });

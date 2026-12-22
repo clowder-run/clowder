@@ -45,7 +45,8 @@ function readSession(peer: Peer) {
 
 const sockets = crossws({
     // Replaces the response compression the HTTP RPC handler had. Small frames are not worth it.
-    serverOptions: { perMessageDeflate: { threshold: 1024 } },
+    // maxPayload: ws defaults to 100 MB, even before login; 8 MiB matches the sidecar's body limit.
+    serverOptions: { perMessageDeflate: { threshold: 1024 }, maxPayload: 8 * 1024 * 1024 },
     hooks: {
         upgrade(request) {
             const rejected = checkSocketOrigin(request.headers);

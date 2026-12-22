@@ -29,7 +29,7 @@ import * as v from "valibot";
 
 import { audit } from "../audit";
 import { organizationProcedure, readyCluster, uncloudClient } from "..";
-import { assertEnvironmentAccess, scope, type Access } from "../scopes";
+import { assertEnvironmentAccess, assertScope, scope, type Access } from "../scopes";
 import { parseImageReference } from "../image-reference";
 import { pinImageDigest } from "../registry";
 import { environmentIdInput, projectEnvironment } from "../environments";
@@ -528,6 +528,10 @@ export const sandboxesRouter = {
                 .limit(1);
 
             const clusterId = input.clusterId ?? projectRow!.clusterId;
+
+            // Project access alone must not run containers on the organization's other clusters.
+            if (clusterId !== projectRow!.clusterId)
+                assertScope(access.grants, { domain: "clusters", action: "read" });
 
             // Validates ownership, setup completion, and that it is an Uncloud cluster.
             const cluster = await readyCluster(db, organizationId, clusterId);

@@ -39,7 +39,10 @@
 
     const environment = useEnvironment();
 
-    let { input }: { input: DatabaseInput } = $props();
+    let {
+        input,
+        canRunSql,
+    }: { input: DatabaseInput; canRunSql: boolean } = $props();
 
     // Kubernetes databases get an External Connection row; Uncloud keeps the password rotation
     // and pooler, which edit Variables and Compose.
@@ -72,9 +75,10 @@
     });
 
     // Older deploys named the role after the prefixed service instead of POSTGRES_USER.
-    const role = createQuery(() =>
-        sqlQuery(input, "SELECT current_user"),
-    );
+    const role = createQuery(() => ({
+        ...sqlQuery(input, "SELECT current_user"),
+        enabled: canRunSql,
+    }));
 
     const staleRole = $derived(
         credentials &&
@@ -94,13 +98,14 @@
         }),
     );
 
-    const extensions = createQuery(() =>
-        sqlQuery(
+    const extensions = createQuery(() => ({
+        ...sqlQuery(
             input,
             `SELECT name, coalesce(installed_version, default_version), installed_version IS NOT NULL, comment
              FROM pg_available_extensions ORDER BY name`,
         ),
-    );
+        enabled: canRunSql,
+    }));
 
     let search = $state("");
 
@@ -531,7 +536,9 @@
                 poolingBody,
             )}
         {/if}
-        {@render section("Extensions", Package, extensionsBody)}
+        {#if canRunSql}
+            {@render section("Extensions", Package, extensionsBody)}
+        {/if}
     </div>
 </div>
 

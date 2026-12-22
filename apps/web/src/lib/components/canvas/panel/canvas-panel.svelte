@@ -36,6 +36,7 @@
 
     let {
         clusterId,
+        canRunSql,
         resource,
         services,
         selectedService,
@@ -48,6 +49,8 @@
         onclose,
     }: {
         clusterId: string;
+        /** Tables, SQL and query statistics need `resources:exec`. */
+        canRunSql: boolean;
         resource: CanvasResource;
         services: CanvasService[];
         selectedService: string | undefined;
@@ -149,8 +152,11 @@
               : isManifests
                 ? ([
                       "deployments",
+                      ...(isPostgres && canExec && canRunSql
+                          ? (["tables"] as const)
+                          : []),
                       ...(isPostgres && canExec
-                          ? (["tables", "config"] as const)
+                          ? (["config"] as const)
                           : []),
                       "variables",
                       "compose",
@@ -176,6 +182,7 @@
                         (name) =>
                             name !== "overview" &&
                             name !== "files" &&
+                            (name !== "tables" || canRunSql) &&
                             ((name !== "tables" &&
                                 name !== "config") ||
                                 isPostgres),
@@ -363,7 +370,12 @@
     });
 
     $effect(() => {
-        if (active === "metrics" && isPostgres && !isManifests)
+        if (
+            active === "metrics" &&
+            isPostgres &&
+            !isManifests &&
+            canRunSql
+        )
             databaseStats.load();
 
         activeSlot?.load();
@@ -574,7 +586,10 @@
                 {/if}
             {:else if active === "config"}
                 {#if databaseConfig.current}
-                    <databaseConfig.current input={databaseInput} />
+                    <databaseConfig.current
+                        input={databaseInput}
+                        {canRunSql}
+                    />
                 {/if}
             {:else if active === "variables" && isBucket}
                 {#if bucketVariables.current}
@@ -604,7 +619,7 @@
                 {/if}
             {:else if active === "metrics"}
                 <!-- Its query statistics are a Compose edit. -->
-                {#if isPostgres && !isManifests && databaseStats.current}
+                {#if isPostgres && !isManifests && canRunSql && databaseStats.current}
                     <div class="@container mb-10">
                         <databaseStats.current
                             input={databaseInput}

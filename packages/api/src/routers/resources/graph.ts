@@ -16,7 +16,7 @@ import { and, asc, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { clusterUc, organizationProcedure, resourceReadMiddleware } from "../..";
-import { assertEnvironmentAccess, canListReferenceTarget, scope } from "../../scopes";
+import { assertEnvironmentAccess, canListReferenceTarget, hasScopeIn, scope } from "../../scopes";
 import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import {
     canReadSecrets,
@@ -298,6 +298,15 @@ export const resourceGraphRouter = {
 
             return {
                 ...graph,
+                // Whether the panel offers the tabs that run SQL, which takes `queryPostgres`.
+                canRunSql: hasScopeIn(
+                    access,
+                    { domain: "resources", action: "exec" },
+                    {
+                        projectId: input.projectId,
+                        environmentId: input.environmentId ?? input.projectId,
+                    },
+                ),
                 resources: graph.resources.map((drawn) => {
                     const entry = readable
                         ? drawn

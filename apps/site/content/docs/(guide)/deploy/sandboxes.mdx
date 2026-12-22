@@ -9,7 +9,7 @@ A sandbox is a container you SSH into as `root`, for experiments, dev environmen
 ## Create one
 
 1. Click **Add → Sandbox**.
-2. Pick a **Name**, an **Image** and the **Cluster**. Optionally pick the **Machine** it runs on, a **Volume** left by a destroyed sandbox to reuse its `/root`, and a **Runtime**.
+2. Pick a **Name**, an **Image** and the **Cluster** (one other than the project's needs the `clusters:read` permission). Optionally pick the **Machine** it runs on, a **Volume** left by a destroyed sandbox to reuse its `/root`, and a **Runtime**.
 3. Under **Access**, paste one or more **SSH key**s (OpenSSH public keys, one per line), set a **Password** of at least 8 characters, or both.
 4. Click **Create sandbox**. When it's up, its deployment log says `SSH is open at host:port.`
 

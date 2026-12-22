@@ -204,7 +204,7 @@ describe("cluster sidecar verification and updates (PostgreSQL)", () => {
         expect(fetched).not.toHaveProperty("sidecarToken");
     });
 
-    it("updates the sidecar URL while keeping the saved token, and rejects unreachable updates", async () => {
+    it("needs the token again for a new URL, and rejects unreachable updates", async () => {
         const id = randomUUID();
 
         await db.insert(clusters).values({
@@ -215,6 +215,25 @@ describe("cluster sidecar verification and updates (PostgreSQL)", () => {
             sidecarToken: "saved-token",
             sidecarCertificate: "-----BEGIN CERTIFICATE-----\nstub\n-----END CERTIFICATE-----",
         });
+
+        // The saved token is never sent to another URL, scheme or port.
+        const fetchSpy = vi.fn();
+        vi.stubGlobal("fetch", fetchSpy);
+
+        for (const sidecarUrl of [
+            "http://attacker.internal",
+            "https://sidebar.internal",
+            "http://sidebar.internal:8080",
+        ])
+            await expect(
+                call(clusterRouter.updateSidecar, { clusterId: id, sidecarUrl }, { context }),
+                sidecarUrl,
+            ).rejects.toMatchObject({
+                code: "BAD_REQUEST",
+                message: "Re-enter the token when changing the sidecar URL.",
+            });
+
+        expect(fetchSpy).not.toHaveBeenCalled();
 
         // Unreachable update is rejected and leaves the saved row intact.
         vi.stubGlobal(
@@ -227,7 +246,11 @@ describe("cluster sidecar verification and updates (PostgreSQL)", () => {
         await expect(
             call(
                 clusterRouter.updateSidecar,
-                { clusterId: id, sidecarUrl: "http://still-wrong.internal" },
+                {
+                    clusterId: id,
+                    sidecarUrl: "http://still-wrong.internal",
+                    sidecarToken: "new-token",
+                },
                 { context },
             ),
         ).rejects.toMatchObject({
@@ -239,7 +262,7 @@ describe("cluster sidecar verification and updates (PostgreSQL)", () => {
         expect(unchanged?.sidecarUrl).toBe("http://sidebar.internal");
         expect(unchanged?.sidecarCertificate).not.toBeNull();
 
-        // Fixing the URL without supplying a new token reuses the saved token and clears the old pinned cert.
+        // Fixing the URL with a token clears the old pinned cert.
         const seenAuth: (string | null)[] = [];
 
         vi.stubGlobal(
@@ -256,17 +279,17 @@ describe("cluster sidecar verification and updates (PostgreSQL)", () => {
 
         const updated = await call(
             clusterRouter.updateSidecar,
-            { clusterId: id, sidecarUrl: "http://sidecar.internal" },
+            { clusterId: id, sidecarUrl: "http://sidecar.internal", sidecarToken: "new-token" },
             { context },
         );
 
         expect(updated.sidecarUrl).toBe("http://sidecar.internal");
         expect(updated).not.toHaveProperty("sidecarToken");
-        expect(seenAuth).toEqual(["Bearer saved-token"]);
+        expect(seenAuth).toEqual(["Bearer new-token"]);
 
         const [saved] = await db.select().from(clusters).where(eq(clusters.id, id));
         expect(saved?.sidecarUrl).toBe("http://sidecar.internal");
-        expect(saved?.sidecarToken).toBe("saved-token");
+        expect(saved?.sidecarToken).toBe("new-token");
         expect(saved?.sidecarCertificate).toBeNull();
     });
 
