@@ -95,11 +95,12 @@ async function needsNodePort(target: KubernetesTarget) {
 /** Adds a `<statefulset>-external` Service to the manifests draft; the next deploy opens it. */
 function enableKubernetesConnection(
     db: Database,
+    access: Access,
     target: KubernetesTarget,
     input: v.InferOutput<typeof connectionInput>,
 ) {
     return db.transaction(async (tx) => {
-        const resource = await lockedComposeResource(tx, input);
+        const resource = await lockedComposeResource(tx, access, input);
         let database;
 
         try {
@@ -226,8 +227,9 @@ export const resourceConnectionRouter = {
         .input(connectionInput)
         .use(resourceMiddleware)
         .use(clusterMiddleware)
-        .handler(async ({ context: { db, target }, input }) => {
-            if ("kubernetes" in target) return enableKubernetesConnection(db, target, input);
+        .handler(async ({ context: { access, db, target }, input }) => {
+            if ("kubernetes" in target)
+                return enableKubernetesConnection(db, access, target, input);
 
             const { uc } = target;
 
@@ -238,7 +240,7 @@ export const resourceConnectionRouter = {
                     .from(clusters)
                     .where(eq(clusters.id, input.clusterId))
                     .for("update");
-                const resource = await lockedComposeResource(tx, input);
+                const resource = await lockedComposeResource(tx, access, input);
 
                 if (databaseEngine(resource) !== "postgresql" || !resource.draftSpec?.trim())
                     throw new ORPCError("BAD_REQUEST", {

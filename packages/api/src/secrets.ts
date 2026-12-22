@@ -173,10 +173,20 @@ function hideComposeValues(hiding: Hiding) {
         if (key === "environment" || key === "args") hiding.values(value);
     });
 
-    for (const [name, files] of hiding.entries(hiding.document.contents))
+    for (const [name, items] of hiding.entries(hiding.document.contents))
         if (name === "configs" || name === "secrets")
-            for (const [, file] of hiding.entries(files)) hiding.under(file, ["content"]);
+            for (const [, file] of hiding.entries(items)) hiding.under(file, ["content"]);
+        else if (name === "services")
+            // Whatever is there instead of a map or list, which a draft may still have.
+            for (const [, service] of hiding.entries(items)) {
+                hiding.under(service, ["environment"]);
+
+                for (const [field, build] of hiding.entries(service))
+                    if (field === "build") hiding.under(build, ["args"]);
+            }
 }
+
+const CONTAINERS = new Set(["containers", "initContainers", "ephemeralContainers"]);
 
 const DATA = ["data", "stringData", "binaryData"];
 
@@ -203,12 +213,20 @@ function hideManifestValues(hiding: Hiding) {
     });
 
     hiding.collections((key, value) => {
+        if (CONTAINERS.has(key) && YAML.isSeq(value))
+            for (const container of value.items)
+                for (const [field, env] of hiding.entries(container))
+                    // Whatever is there instead of a list, which a draft may still have.
+                    if (field === "env" && !YAML.isSeq(hiding.resolve(env))) hiding.values(env);
+
         if (key !== "env" || !YAML.isSeq(value)) return;
 
         for (const entry of value.items) {
             const variable = hiding.resolve(entry);
 
-            hiding.under(variable, ["value"], true);
+            if (YAML.isMap(variable)) hiding.under(variable, ["value"], true);
+            else if (YAML.isNode(variable))
+                YAML.visit(variable, { Scalar: (_, text) => hiding.values(text) });
         }
     });
 }
@@ -298,7 +316,7 @@ export function hideSpecValues(spec: string) {
 }
 
 /** Whether more than comments is hidden in `spec`. */
-function hidesValues(spec: string | null) {
+export function hidesValues(spec: string | null) {
     return spec !== null && hideScalars(spec) !== spec;
 }
 
@@ -449,7 +467,7 @@ export function restoreComments(access: Access, place: Place, sent: string, stor
 
     const comments = commentsOf(stored);
 
-    // NUL can't be in a stored file, so it marks the line to take out.
+    // NUL can't be in a stored file, so it marks the comment to take out, with its line if it has one.
     const restored = replaceComments(sent, (comment) => {
         if (REVISION.test(comment)) return "\0";
 
@@ -463,7 +481,7 @@ export function restoreComments(access: Access, place: Place, sent: string, stor
         return real ?? comment;
     });
 
-    return restored.replaceAll(/\0\n?/gu, "");
+    return restored.replaceAll(/^[ \t]*\0\n?/gmu, "").replaceAll("\0", "");
 }
 
 /** Refuses replacing a file with hidden values: nothing could tell what would be lost. */

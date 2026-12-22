@@ -229,7 +229,7 @@ describe("member grants", () => {
             machineName: "m",
             container: {
                 Id: "c",
-                Created: new Date(0).toISOString(),
+                Created: new Date(500).toISOString(),
                 Name: "/api",
                 Config: { Image: "nginx:hunter2", Env: ["PASSWORD=hunter2"], Cmd: ["hunter2"] },
                 State: { Status: "running", Error: "exec: hunter2: not found" },
@@ -298,6 +298,8 @@ describe("member grants", () => {
             resourceId: hidden,
             name: "DeployResource",
             status: "ready",
+            createdAt: new Date(0),
+            finishedAt: new Date(1000),
             spec,
             buildSpec:
                 "services: {}\nx-builder: { name: b, configs: { c: { content: hunter2 } } }\n",
@@ -453,7 +455,7 @@ describe("member grants", () => {
         expect(built.buildSpec).not.toContain("hunter2");
 
         // Without a prefix, whose container it is depends on when it was created.
-        const failed = Date.now() + 60_000;
+        const failed = Date.now() - 60_000;
         const claim = randomUUID();
         await db.insert(deployments).values({
             id: claim,
@@ -484,8 +486,18 @@ describe("member grants", () => {
         expect(await containers(shop, hidden)).toContain("hunter2");
         await db.delete(deployments).where(eq(deployments.id, claim));
 
-        // A prefix is one resource's own, so nothing needs to have been deployed.
+        // A prefix is one resource's own, so any deployment of it will do, but a draft won't.
         await db.update(resources).set({ settings: null }).where(eq(resources.id, guess));
+        expect(await containers(staging, guess)).not.toContain("hunter2");
+        await db.insert(deployments).values({
+            id: claim,
+            jobId: randomUUID(),
+            clusterId,
+            resourceId: guess,
+            name: "DeployResource",
+            status: "running",
+            spec: compose,
+        });
         expect(await containers(staging, guess)).toContain("hunter2");
 
         await db.delete(resources).where(eq(resources.id, guess));
@@ -520,6 +532,11 @@ describe("member grants", () => {
         const before = await shown();
         await save({ env: `${before.env}NEW=1\n`, expectedEnv: before.env });
         expect(await stored()).toMatchObject({ env: "PASSWORD=hunter2\nNEW=1\n" });
+
+        // Whether a guess at the real text is right isn't told.
+        await expect(
+            save({ env: before.env, expectedEnv: "PASSWORD=hunter2\nNEW=1\n" }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
 
         // Someone else's change to a hidden value is noticed, though it looks the same.
         const opened = await shown();

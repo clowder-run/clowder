@@ -50,6 +50,9 @@ import {
     hideEnvValues,
     hideSpecValues,
     hideValue,
+    hidesValues,
+    shownDraft,
+    shownEnv,
     restoreComments,
     restoreHiddenValues,
     withVariables,
@@ -235,8 +238,8 @@ const resourceSchema = v.object({
     deployedSpec: v.nullable(v.string()),
     variables: v.pipe(v.record(v.string(), v.string()), sensitive),
     /**
-     * Whether the key lacks the Secrets permission, and `spec`, `deployedSpec` or `variables` show
-     * `(hidden)` for a value because of it. A Variable sent back that way keeps its value.
+     * Whether the key lacks the Secrets permission, so `spec`, `deployedSpec` and `variables` show
+     * `(hidden)` for any value they hold. A Variable sent back that way keeps its value.
      */
     valuesHidden: v.boolean(),
     /**
@@ -366,13 +369,13 @@ function variablesOf(resource: Resource) {
 }
 
 /** What a resource's Git snapshot checks expect: its draft and source as they are now. */
-function snapshot(resource: Resource) {
+function snapshot(access: Access, resource: Resource) {
     const { gitConnectionId: connectionId, gitSource: source } = resource;
 
     return {
         projectId: resource.projectId,
         resourceId: resource.id,
-        expectedSpec: resource.draftSpec,
+        expectedSpec: canReadSecrets(access, resource) ? resource.draftSpec : shownDraft(resource),
         expectedSource: source
             ? {
                   connectionId,
@@ -519,20 +522,13 @@ function visibleValues(row: Resource, access: Access) {
     if (canReadSecrets(access, row))
         return { spec: row.draftSpec, deployedSpec: row.spec, variables, valuesHidden: false };
 
-    const visible = {
+    return {
         spec: row.draftSpec && hideSpecValues(row.draftSpec),
         deployedSpec: row.spec && hideSpecValues(row.spec),
         variables: Object.fromEntries(
             Object.entries(variables).map(([key, value]) => [key, hideValue(value)]),
         ),
-    };
-
-    return {
-        ...visible,
-        valuesHidden:
-            visible.spec !== row.draftSpec ||
-            visible.deployedSpec !== row.spec ||
-            Object.values(variables).some((value) => hideValue(value) !== value),
+        valuesHidden: true,
     };
 }
 
@@ -621,7 +617,7 @@ async function publicResources(db: Database, rows: Resource[], access: Access) {
         type: row.type as (typeof resourceTypes)[number],
         ...visibleValues(row, access),
         builtins: builtins.get(row.id)!,
-        git: snapshot(row).expectedSource,
+        git: snapshot(access, row).expectedSource,
         latestDeployment: deployment.get(row.id) ?? null,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
@@ -1330,7 +1326,8 @@ export const publicRouter = {
                 // Detaching keeps the spec saved, so a Compose `environment` moves into Variables, unless
                 // its values are hidden.
                 const newSpec =
-                    spec === resource.draftSpec && (newGit !== null || !readable)
+                    spec === resource.draftSpec &&
+                    (newGit !== null || (!readable && hidesValues(resource.draftSpec)))
                         ? undefined
                         : spec;
 
@@ -1394,23 +1391,33 @@ export const publicRouter = {
                 const inner = internalContext(context);
 
                 if (newGit === null)
-                    resource = await call(resourcesRouter.detachGitSource, snapshot(resource), {
-                        context: inner,
-                    });
+                    resource = await call(
+                        resourcesRouter.detachGitSource,
+                        snapshot(context.access, resource),
+                        {
+                            context: inner,
+                        },
+                    );
 
                 if (newGit)
                     resource = await call(
                         resourcesRouter.setGitSource,
-                        { ...snapshot(resource), ...newGit },
+                        { ...snapshot(context.access, resource), ...newGit },
                         { context: inner },
                     );
 
                 if (newSpec !== undefined)
                     resource = await call(
                         resourcesRouter.updateComposeSpec,
-                        { ...snapshot(resource), spec: newSpec },
+                        { ...snapshot(context.access, resource), spec: newSpec },
                         { context: inner },
                     );
+
+                // Someone else changed them since they were read above.
+                if (newEnv !== undefined && !readable && resourceEnv(resource) !== baseEnv)
+                    throw new ORPCError("CONFLICT", {
+                        message: "The resource's Variables changed. Send the request again.",
+                    });
 
                 if (newEnv !== undefined)
                     await call(
@@ -1422,7 +1429,7 @@ export const publicRouter = {
                             // Hidden values were restored from these, so they must still be stored.
                             expectedEnv: canReadSecrets(context.access, resource)
                                 ? undefined
-                                : baseEnv,
+                                : shownEnv(baseEnv, resource),
                         },
                         { context: inner },
                     );

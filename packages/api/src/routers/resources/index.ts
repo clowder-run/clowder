@@ -100,6 +100,12 @@ async function resourceServiceNames(db: Database, resource: Resource) {
     return serviceNamesFor(resource, snapshot, monitoring);
 }
 
+const variablesChanged = () =>
+    new ORPCError("CONFLICT", {
+        message:
+            "These Variables changed while you were editing. Copy your edits, reopen the editor and try again.",
+    });
+
 type Resource = typeof resources.$inferSelect;
 
 type DeployedSnapshot = { spec: string | null; prefix: string | null };
@@ -215,6 +221,23 @@ async function readableImages(db: Database, access: Access, projectId: string) {
             ),
         );
 
+    const readable = rows.flatMap((row) => (canReadSecrets(access, row) ? [row.id] : []));
+
+    // What ran, by the names builds and earlier Variables gave it.
+    const deployed = readable.length
+        ? await db
+              .selectDistinct({
+                  images: sql<Record<string, string>>`${deployments.metadata} -> 'images'`,
+              })
+              .from(deployments)
+              .where(
+                  and(
+                      inArray(deployments.resourceId, readable),
+                      sql`jsonb_typeof(${deployments.metadata} -> 'images') = 'object'`,
+                  ),
+              )
+        : [];
+
     const images = rows.flatMap((row) =>
         canReadSecrets(access, row)
             ? [row.spec, row.draftSpec].flatMap((spec) =>
@@ -229,7 +252,11 @@ async function readableImages(db: Database, access: Access, projectId: string) {
               ],
     );
 
-    return new Set(images.map((image) => imageKey(image)));
+    return new Set(
+        [...images, ...deployed.flatMap((row) => Object.values(row.images))].map((image) =>
+            imageKey(image),
+        ),
+    );
 }
 
 export const resourcesRouter = {
@@ -259,7 +286,7 @@ export const resourcesRouter = {
         .use(resourceMiddleware)
         .handler(async ({ context: { access, db }, input }) =>
             db.transaction(async (tx) => {
-                const locked = await lockedComposeResource(tx, input);
+                const locked = await lockedComposeResource(tx, access, input);
                 assertSpecVisible(access, locked);
                 const spec = restoreComments(access, locked, input.spec, locked.draftSpec);
 
@@ -321,8 +348,11 @@ export const resourcesRouter = {
             if (!canReadSecrets(access, current)) {
                 env = patchHiddenEnv(stored, env);
 
-                if ([undefined, shownEnv(stored, current)].includes(expectedEnv))
-                    expectedEnv = stored;
+                // Whether another text is the real one isn't theirs to know.
+                if (![undefined, shownEnv(stored, current)].includes(expectedEnv))
+                    throw variablesChanged();
+
+                expectedEnv = stored;
             }
 
             if (!canReadEveryReference(access)) {
@@ -368,11 +398,7 @@ export const resourcesRouter = {
             if (!resource && expectedEnv !== undefined) {
                 const [exists] = await db.select({ id: resources.id }).from(resources).where(scope);
 
-                if (exists)
-                    throw new ORPCError("CONFLICT", {
-                        message:
-                            "These Variables changed while you were editing. Copy your edits, reopen the editor and try again.",
-                    });
+                if (exists) throw variablesChanged();
             }
 
             if (!resource) {

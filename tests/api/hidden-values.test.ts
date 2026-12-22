@@ -117,6 +117,10 @@ describe("hiding values", () => {
         "services:\n  a:\n    # environment:\n    #   A: hunter2\n    image: nginx\n",
         "x: &e { A: '${A}' }\nservices:\n  a:\n    environment: *e # was hunter2\n",
         "# hunter2\nservices: { a: { environment: { A: '${A}' } } }\n# hunter2\n",
+        "services: { a: { environment: hunter2, build: { args: hunter2 } } }",
+        "x: &e hunter2\nservices: { a: { environment: *e } }",
+        "kind: Pod\nspec: { containers: [{ env: hunter2 }], initContainers: [{ env: { A: hunter2 } }] }",
+        "kind: Pod\nspec: { containers: [{ env: [A=hunter2, [hunter2]] }] }",
         "kind: ConfigMap # hunter2\n",
         "# hunter2\n",
         "x: &v { value: hunter2 }\nkind: Pod\nspec: { containers: [{ env: [{ name: A, <<: *v }] }] }",
@@ -454,6 +458,9 @@ describe("hiding values", () => {
         expect(shown).toContain("# not a comment");
         expect(restore(shown)).toBe(stored);
         expect(restore(`${shown}# Hidden values, revision 3\n`)).toBe(stored);
+        expect(restore("web: # Hidden values, revision 7\n  image: nginx\n")).toBe(
+            "web: \n  image: nginx\n",
+        );
         // Not a comment inside a quoted text.
         const quoted = '{ a: "x\n# Hidden values, revision 3\ny" }\n';
         expect(restore(quoted)).toBe(quoted);
