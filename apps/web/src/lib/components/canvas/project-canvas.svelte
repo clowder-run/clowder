@@ -88,6 +88,7 @@
     import CardNode from "./nodes/card-node.svelte";
     import StackNode from "./nodes/stack-node.svelte";
     import CanvasPanel from "./panel/canvas-panel.svelte";
+    import type { DatabaseAccess } from "./panel/database/query";
     import PanelResizeHandle from "./panel/panel-resize-handle.svelte";
     import { PanelSize } from "./panel/panel-size.svelte";
 
@@ -116,6 +117,7 @@
         resources,
         graph,
         groups,
+        databaseAccess,
         logos,
         layout,
     }: {
@@ -129,6 +131,8 @@
         resources: CanvasResource[];
         graph: CanvasGraph;
         groups: CanvasGroup[];
+        /** What the caller may do in this environment's databases. */
+        databaseAccess: DatabaseAccess;
         logos: CanvasLogos;
         layout: Positions;
     } = $props();
@@ -1441,6 +1445,7 @@
         {#key selectedResource.id}
             <CanvasPanel
                 {clusterId}
+                {databaseAccess}
                 resource={selectedResource}
                 services={selectedGraph?.services ?? []}
                 {selectedService}

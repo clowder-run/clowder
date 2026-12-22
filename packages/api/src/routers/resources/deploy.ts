@@ -202,7 +202,6 @@ export const resourceDeployRouter = {
 
                 const deploymentId = await insertResourceDeployment(
                     tx,
-                    db,
                     resource,
                     clusterId,
                     input.recreate,

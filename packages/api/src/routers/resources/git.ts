@@ -409,21 +409,15 @@ export const resourceGitRouter = {
                 throw hideFileError(access, resource, error);
             });
 
-            if (!canReadEveryReference(access) && resource.type === "manifests") {
-                const [project] = await db
-                    .select({ clusterId: projects.clusterId })
-                    .from(projects)
-                    .where(eq(projects.id, input.projectId));
-
-                if (project)
-                    await assertWrittenReferencesAllowed(
-                        db,
-                        access,
-                        project.clusterId,
-                        referenceEnv({ type: "manifests", settings: null }, source.draftSpec),
-                        referenceEnv(resource, resource.draftSpec ?? resource.spec),
-                        resource.id,
-                    );
+            if (resource.type === "manifests") {
+                await assertWrittenReferencesAllowed(
+                    db,
+                    access,
+                    input.projectId,
+                    referenceEnv({ type: "manifests", settings: null }, source.draftSpec),
+                    referenceEnv(resource, resource.draftSpec ?? resource.spec),
+                    resource.id,
+                );
             }
 
             return db.transaction(async (tx) => {
@@ -472,21 +466,15 @@ export const resourceGitRouter = {
                 throw hideFileError(access, resource, error);
             }
 
-            if (!canReadEveryReference(access) && !app && resource.type === "manifests") {
-                const [project] = await db
-                    .select({ clusterId: projects.clusterId })
-                    .from(projects)
-                    .where(eq(projects.id, input.projectId));
-
-                if (project)
-                    await assertWrittenReferencesAllowed(
-                        db,
-                        access,
-                        project.clusterId,
-                        referenceEnv({ type: "manifests", settings: null }, file.content),
-                        referenceEnv(resource, resource.draftSpec ?? resource.spec),
-                        resource.id,
-                    );
+            if (!app && resource.type === "manifests") {
+                await assertWrittenReferencesAllowed(
+                    db,
+                    access,
+                    input.projectId,
+                    referenceEnv({ type: "manifests", settings: null }, file.content),
+                    referenceEnv(resource, resource.draftSpec ?? resource.spec),
+                    resource.id,
+                );
             }
 
             return db.transaction(async (tx) => {
@@ -672,21 +660,15 @@ export const resourceGitRouter = {
                     message: "The Git source changed. Reload the resource before pushing.",
                 });
 
-            if (!canReadEveryReference(access) && resource.type === "manifests") {
-                const [project] = await db
-                    .select({ clusterId: projects.clusterId })
-                    .from(projects)
-                    .where(eq(projects.id, input.projectId));
-
-                if (project)
-                    await assertWrittenReferencesAllowed(
-                        db,
-                        access,
-                        project.clusterId,
-                        referenceEnv({ type: "manifests", settings: null }, spec),
-                        referenceEnv(resource, resource.draftSpec ?? resource.spec),
-                        resource.id,
-                    );
+            if (resource.type === "manifests") {
+                await assertWrittenReferencesAllowed(
+                    db,
+                    access,
+                    input.projectId,
+                    referenceEnv({ type: "manifests", settings: null }, spec),
+                    referenceEnv(resource, resource.draftSpec ?? resource.spec),
+                    resource.id,
+                );
             }
 
             const repo = await getGitConnection(

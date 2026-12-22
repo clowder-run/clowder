@@ -270,16 +270,17 @@ write_config() {
     (
         umask 077
         awk -v app_url="$APP_URL" -v app_secret="$(random_hex)" \
-            -v postgres_password="$(random_hex)" -v sidecar_token="$(random_hex)" '
+            -v postgres_password="$(random_hex)" -v sidecar_token="$(random_hex)" -v cache_password="$(random_hex)" '
             /^APP_URL=/ { print "APP_URL=" app_url; next }
             /^APP_SECRET=/ { print "APP_SECRET=" app_secret; next }
             /^POSTGRES_PASSWORD=/ { print "POSTGRES_PASSWORD=" postgres_password; next }
             /^SIDECAR_TOKEN=/ { print "SIDECAR_TOKEN=" sidecar_token; next }
+            /^CACHE_PASSWORD=/ { print "CACHE_PASSWORD=" cache_password; next }
             { print }
         ' "$example" >"$env_tmp"
     )
     rm -f "$example"
-    for key in APP_URL APP_SECRET POSTGRES_PASSWORD SIDECAR_TOKEN; do
+    for key in APP_URL APP_SECRET POSTGRES_PASSWORD SIDECAR_TOKEN CACHE_PASSWORD; do
         grep -q "^$key=." "$env_tmp" || die ".env.example no longer defines $key. Please report this at https://github.com/clowder-run/Clowder/issues."
     done
     mv "$env_tmp" "$CLOWDER_DIR/.env"

@@ -680,16 +680,6 @@ export function cpuModeSeries(machines: MachineData[], asPercent: boolean): Char
         }));
 }
 
-export function scaleSeries(series: ChartSeries[], factor: number): ChartSeries[] {
-    return series.map((item) => ({
-        ...item,
-        points: item.points.map((point) => ({
-            time: point.time,
-            value: point.value === null ? null : point.value * factor,
-        })),
-    }));
-}
-
 /** Keep mount identities for charts and match capacity to the same filesystem, never another disk. */
 export function filesystemRows(machines: MachineData[]) {
     return machines

@@ -5,6 +5,7 @@ import type { Database } from "@clowder/db";
 import type { MemberScopeAction, ScopeDomain } from "@clowder/db/api-key-scopes";
 import type { ApiKeyTargets } from "@clowder/db/api-keys";
 import type { Grant } from "@clowder/db/member-grants";
+import { projects } from "@clowder/db/schema/index";
 import { referenceTargets, type ReferenceTarget } from "@clowder/workflows/references";
 import { and, eq, inArray, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import * as v from "valibot";
@@ -335,11 +336,13 @@ function referenceTokensByVariable(envText: string): Map<string, Set<string>> {
 export async function assertWrittenReferencesAllowed(
     db: Pick<Database, "select" | "execute">,
     access: Access,
-    clusterId: string,
+    projectId: string,
     nextEnvText: string,
     previousEnvText = "",
     ownResourceId?: string,
 ): Promise<void> {
+    if (canReadEveryReference(access)) return;
+
     const nextByVar = referenceTokensByVariable(nextEnvText);
 
     if (nextByVar.size === 0) return;
@@ -361,6 +364,13 @@ export async function assertWrittenReferencesAllowed(
 
     if (newIds.size === 0) return;
 
-    const targets = await referenceTargets(db, clusterId, [...newIds]);
+    const [project] = await db
+        .select({ clusterId: projects.clusterId })
+        .from(projects)
+        .where(eq(projects.id, projectId));
+
+    if (!project) throw new ORPCError("NOT_FOUND", { message: "Project not found." });
+
+    const targets = await referenceTargets(db, project.clusterId, [...newIds]);
     assertReferenceTargetsAccessible(access, targets, ownResourceId);
 }

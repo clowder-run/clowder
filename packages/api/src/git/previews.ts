@@ -448,7 +448,6 @@ async function deployNewResources(
 
                 return insertResourceDeployment(
                     tx,
-                    db,
                     locked,
                     preview.clusterId,
                     false,

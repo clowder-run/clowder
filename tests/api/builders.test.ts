@@ -111,7 +111,7 @@ describe("builders API", () => {
             .returning();
 
         return db.transaction((tx) =>
-            insertResourceDeployment(tx, db, resource!, clusterId, false, {
+            insertResourceDeployment(tx, resource!, clusterId, false, {
                 source: "github",
                 trigger: "manual",
             }),

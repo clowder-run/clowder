@@ -43,6 +43,7 @@ import {
     capabilityMissing,
     clusterMiddleware,
     organizationProcedure,
+    requireAuth,
     resourceMiddleware,
     uncloudMiddleware,
     uncloudOnly,
@@ -584,13 +585,32 @@ export function preloadStatements(compose: string, preloaded: string) {
 export const resourcePostgresRouter = {
     /** Runs SQL as the database's own user, last statement's rows as text. */
     queryPostgres: organizationProcedure
-        .meta(scope("resources", "write"))
+        // psql's `\!` and `COPY ... PROGRAM` run a shell in the container, so it takes what the
+        // terminal does: exec, and a signed-in user, as a full-access API key passes every scope.
+        .meta(scope("resources", "exec"))
+        .use(requireAuth)
         .input(v.object({ ...postgresInput.entries, query: v.pipe(v.string(), v.minLength(1)) }))
         .use(resourceMiddleware)
         .use(clusterMiddleware)
         .handler(({ context: { access, db, resource, target }, input }) =>
             queryPostgres(postgresExec(db, target, input.clusterId, access), resource, input.query),
         ),
+
+    /** The role the database runs as, which `renamePostgresRole` may have to fix. */
+    getPostgresRole: organizationProcedure
+        .meta(scope("resources", "write"))
+        .input(postgresInput)
+        .use(resourceMiddleware)
+        .use(uncloudMiddleware)
+        .handler(async ({ context: { access, db, resource, uc }, input }) => {
+            const { rows } = await queryPostgres(
+                uncloudPostgresExec(db, uc, input.clusterId, access),
+                resource,
+                "SELECT current_user",
+            );
+
+            return { role: rows[0]?.[0] ?? null };
+        }),
 
     /**
      * Renames the database's role to its POSTGRES_USER Variable. Deploys used to give template

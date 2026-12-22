@@ -34,12 +34,17 @@
     import {
         quoteIdent,
         sqlQuery,
+        type DatabaseAccess,
         type DatabaseInput,
     } from "./query";
 
     const environment = useEnvironment();
 
-    let { input }: { input: DatabaseInput } = $props();
+    let {
+        input,
+        databaseAccess,
+    }: { input: DatabaseInput; databaseAccess: DatabaseAccess } =
+        $props();
 
     // Kubernetes databases get an External Connection row; Uncloud keeps the password rotation
     // and pooler, which edit Variables and Compose.
@@ -72,14 +77,18 @@
     });
 
     // Older deploys named the role after the prefixed service instead of POSTGRES_USER.
-    const role = createQuery(() =>
-        sqlQuery(input, "SELECT current_user"),
-    );
+    const role = createQuery(() => ({
+        ...orpc.resources.getPostgresRole.queryOptions({
+            input,
+            retry: false,
+        }),
+        // Only for the rename, which Kubernetes databases never needed.
+        enabled: databaseAccess.write && !kubernetes,
+    }));
 
     const staleRole = $derived(
-        credentials &&
-            role.data?.rows[0]?.[0] !== credentials.username
-            ? role.data?.rows[0]?.[0]
+        credentials && role.data?.role !== credentials.username
+            ? role.data?.role
             : undefined,
     );
 
@@ -94,13 +103,14 @@
         }),
     );
 
-    const extensions = createQuery(() =>
-        sqlQuery(
+    const extensions = createQuery(() => ({
+        ...sqlQuery(
             input,
             `SELECT name, coalesce(installed_version, default_version), installed_version IS NOT NULL, comment
              FROM pg_available_extensions ORDER BY name`,
         ),
-    );
+        enabled: databaseAccess.query,
+    }));
 
     let search = $state("");
 
@@ -531,7 +541,9 @@
                 poolingBody,
             )}
         {/if}
-        {@render section("Extensions", Package, extensionsBody)}
+        {#if databaseAccess.query}
+            {@render section("Extensions", Package, extensionsBody)}
+        {/if}
     </div>
 </div>
 

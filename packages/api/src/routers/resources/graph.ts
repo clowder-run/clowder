@@ -16,7 +16,7 @@ import { and, asc, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { clusterUc, organizationProcedure, resourceReadMiddleware } from "../..";
-import { assertEnvironmentAccess, canListReferenceTarget, scope } from "../../scopes";
+import { assertEnvironmentAccess, canListReferenceTarget, hasScopeIn, scope } from "../../scopes";
 import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import {
     canReadSecrets,
@@ -224,10 +224,12 @@ export const resourceGraphRouter = {
             const preview = await isPreview(db, input.environmentId ?? input.projectId);
             const shown = (spec: string | null) => (spec && preview ? previewCompose(spec) : spec);
 
-            const readable = canReadSecrets(access, {
+            const place = {
                 projectId: input.projectId,
                 environmentId: input.environmentId ?? input.projectId,
-            });
+            };
+
+            const readable = canReadSecrets(access, place);
 
             // Hidden first, since a preview has its aliases written out.
             const hiddenSpec = (
@@ -298,6 +300,11 @@ export const resourceGraphRouter = {
 
             return {
                 ...graph,
+                // Which of a database's tools the panel offers: `queryPostgres` takes exec.
+                databaseAccess: {
+                    query: hasScopeIn(access, { domain: "resources", action: "exec" }, place),
+                    write: hasScopeIn(access, { domain: "resources", action: "write" }, place),
+                },
                 resources: graph.resources.map((drawn) => {
                     const entry = readable
                         ? drawn

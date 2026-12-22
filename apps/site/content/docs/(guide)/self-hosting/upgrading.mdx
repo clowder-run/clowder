@@ -16,6 +16,32 @@ Clowder sets [built-in variables](/docs/deploy/configs#built-in-variables) in ev
 
 After the upgrade, Clowder updates the [monitoring stack](/docs/clusters/monitoring) on your clusters by itself when the new version needs it.
 
+## Cache password
+
+The bundled `clowder-cache` holds login sessions, and every container on the cluster can reach it. To give an existing install a password:
+
+1. In your `compose.yml`, add this to the `clowder-cache` service:
+
+    ```yaml title="compose.yml"
+    environment:
+        DFLY_requirepass: ${CACHE_PASSWORD:-}
+    ```
+
+2. In `.env`, set `CACHE_PASSWORD` to the output of `openssl rand -hex 32`, and put the same value in `REDIS_URL`. Without the password there, Clowder can't use the cache.
+
+    ```bash title=".env"
+    CACHE_PASSWORD=<password>
+    REDIS_URL=redis://:<password>@clowder-cache.internal:6379
+    ```
+
+3. Run `uc deploy`.
+
+If you run an [external worker](/docs/self-hosting/external-worker), it reads the same `REDIS_URL` from `.env`. Check that its `compose.yml` entry doesn't set another one.
+
+## Database password
+
+The current `compose.yml` no longer falls back to `password` when `POSTGRES_PASSWORD` is unset. If your install never set it, or `DATABASE_URL`, and you update `compose.yml`, the deploy fails because Clowder can't sign in to its database. Add `POSTGRES_PASSWORD=password` to `.env` first: Postgres keeps the password its volume was created with, so a new value would lock Clowder out.
+
 ## Client IP addresses
 
 The [audit log](/docs/organization/audit-log) and rate limits need the client's IP address from Caddy. A `compose.yml` from before that only sees Caddy's own address. Copy the `ADDRESS_HEADER` line and the `healthcheck` of the `clowder` service from the [current `compose.yml`](https://github.com/clowder-run/Clowder/blob/master/compose.yml) together: with the header set, a healthcheck that doesn't send it fails.

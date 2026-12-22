@@ -32,10 +32,12 @@
     import { queryClient } from "$lib/api/orpc";
     import { revealInScroller } from "$lib/reveal-in-scroller";
     import { clusterImageSizes } from "./cluster-image-sizes";
+    import type { DatabaseAccess } from "./database/query";
     import { getCanvasCluster } from "../context";
 
     let {
         clusterId,
+        databaseAccess,
         resource,
         services,
         selectedService,
@@ -48,6 +50,7 @@
         onclose,
     }: {
         clusterId: string;
+        databaseAccess: DatabaseAccess;
         resource: CanvasResource;
         services: CanvasService[];
         selectedService: string | undefined;
@@ -149,8 +152,13 @@
               : isManifests
                 ? ([
                       "deployments",
+                      ...(isPostgres &&
+                      canExec &&
+                      databaseAccess.query
+                          ? (["tables"] as const)
+                          : []),
                       ...(isPostgres && canExec
-                          ? (["tables", "config"] as const)
+                          ? (["config"] as const)
                           : []),
                       "variables",
                       "compose",
@@ -176,6 +184,8 @@
                         (name) =>
                             name !== "overview" &&
                             name !== "files" &&
+                            (name !== "tables" ||
+                                databaseAccess.query) &&
                             ((name !== "tables" &&
                                 name !== "config") ||
                                 isPostgres),
@@ -363,7 +373,12 @@
     });
 
     $effect(() => {
-        if (active === "metrics" && isPostgres && !isManifests)
+        if (
+            active === "metrics" &&
+            isPostgres &&
+            !isManifests &&
+            databaseAccess.query
+        )
             databaseStats.load();
 
         activeSlot?.load();
@@ -574,7 +589,10 @@
                 {/if}
             {:else if active === "config"}
                 {#if databaseConfig.current}
-                    <databaseConfig.current input={databaseInput} />
+                    <databaseConfig.current
+                        input={databaseInput}
+                        {databaseAccess}
+                    />
                 {/if}
             {:else if active === "variables" && isBucket}
                 {#if bucketVariables.current}
@@ -604,9 +622,10 @@
                 {/if}
             {:else if active === "metrics"}
                 <!-- Its query statistics are a Compose edit. -->
-                {#if isPostgres && !isManifests && databaseStats.current}
+                {#if isPostgres && !isManifests && databaseAccess.query && databaseStats.current}
                     <div class="@container mb-10">
                         <databaseStats.current
+                            canEnable={databaseAccess.write}
                             input={databaseInput}
                         />
                     </div>

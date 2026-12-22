@@ -463,73 +463,6 @@ function parsePortSpec(
     });
 }
 
-/** Raw shape of one `x-ports` string, without any validation. */
-export type DecomposedPort =
-    | { kind: "http"; hostname: string | null; portText: string; protocol: string }
-    | {
-          kind: "host";
-          bind: string | null;
-          hostPortText: string;
-          containerPortText: string;
-          protocol: string;
-      };
-
-/** Split a raw `x-ports` string into its written parts for edit prefills. */
-export function decomposePortSpec(raw: string): DecomposedPort | null {
-    const trimmed = raw.trim();
-
-    if (trimmed === "") return null;
-
-    if (trimmed.endsWith("@host")) {
-        const [body, protocolRaw] = splitProtocol(trimmed.slice(0, -"@host".length));
-        const parts = body.split(":");
-
-        if (parts.length < 2) return null;
-
-        const containerPortText = parts.pop() ?? "";
-        const hostPortText = parts.pop() ?? "";
-        const bindJoined = parts.join(":");
-
-        return {
-            kind: "host",
-            bind: bindJoined === "" ? null : bindJoined,
-            hostPortText,
-            containerPortText,
-            protocol: protocolRaw ?? "tcp",
-        };
-    }
-
-    const [body, protocolRaw] = splitProtocol(trimmed);
-
-    if (body.includes("/")) return null;
-
-    const parts = body.split(":");
-
-    if (parts.length > 2) return null;
-
-    return {
-        kind: "http",
-        hostname: parts.length === 2 ? (parts[0] ?? "") : null,
-        portText: parts.length === 2 ? (parts[1] ?? "") : (parts[0] ?? ""),
-        protocol: protocolRaw ?? "https",
-    };
-}
-
-/** Null when a raw `x-ports` string parses cleanly. */
-export function specError(spec: string): string | null {
-    const trimmed = spec.trim();
-
-    if (trimmed === "") return "Publish entry must not be empty.";
-
-    const entries: IngressEntry[] = [];
-    const issues: IngressIssue[] = [];
-    parsePortSpec("", trimmed, entries, issues, trimmed);
-
-    if (issues.length > 0) return issues[0]?.message ?? "Invalid publish entry.";
-
-    return null;
-}
-
 /** A single-line `x-caddy` without Caddy syntax is a Compose file reference. */
 export function isCaddyFileRef(caddy: string): boolean {
     const trimmed = caddy.trim();
@@ -934,11 +867,6 @@ export function parseIngressComposeWith(composeText: string, lookup: VarLookup):
     }
 
     return { services: names, entries, caddyRoutes, issues };
-}
-
-/** Service names in file order. Throws on invalid YAML or a missing services map. */
-export function listComposeServices(composeText: string): string[] {
-    return parseIngressCompose(composeText).services;
 }
 
 /** Canonical `[hostname:]container_port/protocol` spec. */

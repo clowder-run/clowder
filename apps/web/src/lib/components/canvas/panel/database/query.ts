@@ -3,6 +3,9 @@ import * as v from "valibot";
 
 export type DatabaseInput = { clusterId: string; projectId: string; resourceId: string };
 
+/** What the caller may do in a database: run SQL, which can also run a shell, and change it. */
+export type DatabaseAccess = { query: boolean; write: boolean };
+
 /** A read-only SQL query in the database's container, cached like any other query. */
 export function sqlQuery(input: DatabaseInput, query: string) {
     return orpc.resources.queryPostgres.queryOptions({

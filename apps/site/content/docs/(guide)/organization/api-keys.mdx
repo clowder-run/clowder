@@ -33,6 +33,8 @@ Copy the key when it's created: it starts with `clowder_` and isn't shown again.
     revoke one without breaking the others.
 </Callout>
 
+Limits on projects don't contain what a key deploys: Compose files can run `privileged` containers and mount folders from the machine. A key that can edit and deploy resources can reach every machine of the cluster that way, so only give it to tools you'd trust with the cluster.
+
 ## Use it
 
 Send the key in the `x-api-key` header or as an `Authorization: Bearer` token:
@@ -47,4 +49,4 @@ A request the key has no permission for gets a `403`.
 
 `/api/v1` is the stable, versioned API: see the [API reference](/docs/api), or fetch its OpenAPI document from `/api/v1/openapi.json` on your install. The [MCP server](/docs/mcp) at `/mcp` serves the same routes as tools. Both only accept API keys, never session cookies.
 
-A few things need a signed-in person and refuse API keys, like the [terminal](/docs/deploy/logs-and-terminal#terminal) and live log streaming.
+A few things need a signed-in person and refuse API keys, like the [terminal](/docs/deploy/logs-and-terminal#terminal), running SQL in a database and live log streaming.

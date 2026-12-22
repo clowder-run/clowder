@@ -1971,6 +1971,59 @@ describe("Git connections/resources (PostgreSQL)", () => {
         }
     });
 
+    it("refuses to write a reference its caller can't read", async () => {
+        const all = await db.select().from(memberGrants);
+        const { resources: actions, ...rest } = memberScopeCatalog;
+        const referencedId = randomUUID();
+        const reference = `{{ ${referencedId}.TOKEN }}`;
+
+        const draft =
+            "apiVersion: v1\nkind: Pod\nmetadata: { name: a }\nspec: { containers: [{ name: a, image: a }] }\n";
+
+        const manifests = `apiVersion: v1\nkind: Pod\nmetadata: { name: a }\nspec: { containers: [{ name: a, image: a, env: [{ name: A, value: "${reference}" }] }] }\n`;
+
+        await db
+            .insert(resources)
+            .values({ id: referencedId, projectId, environmentId: projectId, name: "target" });
+        await db.update(memberGrants).set({
+            permissions: { ...rest, resources: actions.filter((action) => action !== "secrets") },
+        });
+        await db
+            .update(resources)
+            .set({ type: "manifests", draftSpec: draft })
+            .where(eq(resources.id, resourceId));
+        list.mockResolvedValue({ revision, files: ["deploy/compose.yaml"] });
+        read.mockResolvedValue({
+            revision,
+            message: "",
+            path: "deploy/compose.yaml",
+            content: manifests,
+            blob: gitBlobId(manifests, revision),
+            tree,
+        });
+
+        try {
+            const by = { context: memberContext };
+            const refused = { message: "You don't have access to a referenced resource." };
+
+            const current = { ...target(), expectedSpec: draft };
+
+            for (const write of [
+                () => call(resourcesRouter.setGitSource, { ...current, ...source() }, by),
+                () => call(resourcesRouter.pullGitSource, current, by),
+                () => call(resourcesRouter.updateComposeSpec, { ...current, spec: manifests }, by),
+            ])
+                await expect(write()).rejects.toMatchObject(refused);
+
+            expect((await storedResource()).draftSpec).toBe(draft);
+        } finally {
+            await db.delete(resources).where(eq(resources.id, referencedId));
+
+            for (const { id, permissions } of all)
+                await db.update(memberGrants).set({ permissions }).where(eq(memberGrants.id, id));
+        }
+    });
+
     it("imports raw YAML from a directory and uses the read revision, not the earlier listing", async () => {
         read.mockResolvedValueOnce({
             revision: nextRevision,

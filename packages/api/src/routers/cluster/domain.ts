@@ -4,7 +4,7 @@ import { isClusterDomain } from "@clowder/uncloud/ingress";
 import * as v from "valibot";
 import { audit } from "../../audit";
 import { organizationProcedure, uncloudMiddleware } from "../..";
-import { scope } from "../../scopes";
+import { hasScope, scope } from "../../scopes";
 
 const clusterId = v.pipe(v.string(), v.uuid());
 
@@ -60,15 +60,14 @@ export const domainRouter = {
         .meta(scope("clusters", "read"))
         .input(v.object({ clusterId }))
         .use(uncloudMiddleware)
-        .handler(async ({ context: { uc }, signal }) => {
+        .handler(async ({ context: { uc, access }, signal }) => {
             const current = await currentDomain(uc, signal);
 
             return {
                 domain: current?.domain ?? null,
                 // Reserved in Uncloud DNS, which keeps its records up to date.
                 reserved: current?.reserved ?? false,
-                // shortcut: always true since roles were removed; drop it once the cluster cards stop reading it.
-                canManage: true,
+                canManage: hasScope(access.grants, { domain: "clusters", action: "write" }),
             };
         }),
 

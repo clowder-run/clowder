@@ -25,7 +25,7 @@ The install script sets up Uncloud and Clowder on a server; see the [Quickstart]
     curl -o compose.yml https://raw.githubusercontent.com/clowder-run/clowder/refs/heads/master/compose.yml
     ```
 
-2. In `.env`, set `APP_URL` to your domain, without `https://`, and give `APP_SECRET`, `POSTGRES_PASSWORD` and `SIDECAR_TOKEN` each their own random secret of at least 32 characters:
+2. In `.env`, set `APP_URL` to your domain, without `https://`, and give `APP_SECRET`, `POSTGRES_PASSWORD`, `SIDECAR_TOKEN` and `CACHE_PASSWORD` each their own random secret of at least 32 characters:
 
     ```bash
     openssl rand -hex 32

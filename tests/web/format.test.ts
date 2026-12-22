@@ -3,7 +3,6 @@ import {
     deploymentDuration,
     elapsed,
     formatDurationMs,
-    parseDateInput,
     toLocalDateInput,
 } from "../../apps/web/src/lib/format";
 
@@ -54,15 +53,9 @@ describe("elapsed", () => {
 });
 
 describe("date inputs", () => {
-    it("round-trips a stored ISO date through the datetime-local value", () => {
+    it("writes a date as a local datetime-local value", () => {
         const date = new Date(2026, 9, 6, 14, 30, 15);
 
         expect(toLocalDateInput(date)).toBe("2026-10-06T14:30:15");
-        expect(parseDateInput(date.toISOString())).toBe("2026-10-06T14:30:15");
-    });
-
-    it("shows nothing for an invalid stored date", () => {
-        expect(parseDateInput("not a date")).toBe("");
-        expect(parseDateInput("")).toBe("");
     });
 });

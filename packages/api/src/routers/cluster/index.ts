@@ -33,7 +33,7 @@ import * as v from "valibot";
 import { queueClusterHealthCheck } from "@clowder/workflows/runtime";
 import { audit } from "../../audit";
 import { clusterUc, organizationProcedure, uncloudClient, uncloudOnly } from "../..";
-import { scope } from "../../scopes";
+import { hasScope, scope } from "../../scopes";
 import { pinnedAddress } from "../../git";
 import { buildersRouter } from "./builders";
 import { caddyRouter } from "./caddy";
@@ -283,7 +283,7 @@ export const clusterRouter = {
                 }),
             ),
         )
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const limit = input?.limit ?? 25;
             const offset = input?.offset ?? 0;
             const q = input?.q;
@@ -434,6 +434,10 @@ export const clusterRouter = {
                     return {
                         ...item,
                         setup,
+                        canInitialize: hasScope(access.grants, {
+                            domain: "clusters",
+                            action: "write",
+                        }),
                         diagnostics: diagnosticsById.get(item.id) ?? null,
                     };
                 },
@@ -448,7 +452,7 @@ export const clusterRouter = {
     getCluster: organizationProcedure
         .meta(scope("clusters", "read"))
         .input(clusterInput)
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { db, organizationId, access }, input }) => {
             const [cluster] = await db
                 .select({
                     id: clusters.id,
@@ -537,8 +541,7 @@ export const clusterRouter = {
                 diagnostics,
                 diagnosticsError: sidecarCheck?.error ?? null,
                 kubernetes: kubernetes?.overview ?? null,
-                // shortcut: always true since roles were removed; drop it once the cluster page stops reading it.
-                canInitialize: true,
+                canInitialize: hasScope(access.grants, { domain: "clusters", action: "write" }),
                 internalProjectId: internalProject?.id ?? null,
                 monitoringResourceId: internalProject?.monitoringResourceId ?? null,
             };
@@ -590,7 +593,7 @@ export const clusterRouter = {
             v.object({
                 clusterId: v.pipe(v.string(), v.uuid()),
                 sidecarUrl: sidecarUrlInput,
-                // Omit or leave blank to keep the existing token.
+                // Omit or leave blank to keep the existing token. A new URL needs one.
                 sidecarToken: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(500))),
             }),
         )
@@ -622,16 +625,22 @@ export const clusterRouter = {
                     message: "This cluster is still being set up.",
                 });
 
+            const sameUrl =
+                cluster.sidecarUrl !== null &&
+                cluster.sidecarUrl.replace(/\/+$/u, "") === input.sidecarUrl.replace(/\/+$/u, "");
+
+            // The saved token is root on the cluster: it's never sent anywhere else.
+            if (!sameUrl && !input.sidecarToken)
+                throw new ORPCError("BAD_REQUEST", {
+                    message: "Re-enter the token when changing the sidecar URL.",
+                });
+
             await assertClusterUrl(input.sidecarUrl, "sidecar");
 
             const nextToken = input.sidecarToken || cluster.sidecarToken;
 
             if (!nextToken)
                 throw new ORPCError("BAD_REQUEST", { message: "Enter a sidecar token." });
-
-            const sameUrl =
-                cluster.sidecarUrl !== null &&
-                cluster.sidecarUrl.replace(/\/+$/u, "") === input.sidecarUrl.replace(/\/+$/u, "");
 
             // A pinned self-signed cert belongs to the host Clowder provisioned; drop it if the URL changed.
             const nextCertificate = sameUrl ? cluster.sidecarCertificate : null;

@@ -52,14 +52,14 @@ async function lockBuilder(tx: Transaction, input: { clusterId: string; builderI
 }
 
 /** Saves the builder's Compose file as its resource's draft and queues a deployment of it. */
-async function deployBuilder(tx: Transaction, db: Database, builder: typeof builders.$inferSelect) {
+async function deployBuilder(tx: Transaction, builder: typeof builders.$inferSelect) {
     const [resource] = await tx
         .update(resources)
         .set({ draftSpec: builderCompose(builder) })
         .where(eq(resources.id, builder.resourceId))
         .returning();
 
-    return insertResourceDeployment(tx, db, resource!, builder.clusterId, false, {
+    return insertResourceDeployment(tx, resource!, builder.clusterId, false, {
         source: "docker",
         trigger: "manual",
     });
@@ -162,7 +162,7 @@ export const buildersRouter = {
                     })
                     .returning();
 
-                return { id: resourceId, deploymentId: await deployBuilder(tx, db, builder!) };
+                return { id: resourceId, deploymentId: await deployBuilder(tx, builder!) };
             });
 
             // The deployment row is the durable outbox if enqueue is temporarily unavailable.
@@ -187,7 +187,7 @@ export const buildersRouter = {
                     .where(eq(builders.resourceId, input.builderId))
                     .returning();
 
-                return deployBuilder(tx, db, builder!);
+                return deployBuilder(tx, builder!);
             });
 
             await queueResourceDeployment(deploymentId).catch(() => {});

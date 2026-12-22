@@ -18,6 +18,7 @@
         name: string;
         kind: "uncloud" | "kubernetes";
         projectCount: number;
+        canInitialize: boolean;
         setup?: {
             host: string;
             status: ProvisioningStatus;
@@ -201,17 +202,19 @@
             class="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground"
         >
             Monitoring not set up.
-            <Button
-                class="relative z-10 h-auto px-0 text-xs"
-                size="sm"
-                variant="link"
-                href="/clusters/{cluster.id}?dialog={cluster.kind ===
-                'kubernetes'
-                    ? 'install-monitoring'
-                    : 'initialize'}"
-            >
-                Set up
-            </Button>
+            {#if cluster.canInitialize}
+                <Button
+                    class="relative z-10 h-auto px-0 text-xs"
+                    size="sm"
+                    variant="link"
+                    href="/clusters/{cluster.id}?dialog={cluster.kind ===
+                    'kubernetes'
+                        ? 'install-monitoring'
+                        : 'initialize'}"
+                >
+                    Set up
+                </Button>
+            {/if}
         </p>
     {:else}
         <div class="min-w-0 space-y-3">

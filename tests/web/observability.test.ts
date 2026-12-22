@@ -24,7 +24,6 @@ import {
     filesystemRows,
     machineList,
     machinesUsage,
-    scaleSeries,
     splitUnit,
     zoomWindow,
     cpuModeSeries,
@@ -771,28 +770,6 @@ it("grades usage against each resource's own limits", () => {
     expect(usageLevel("memory", 89)).toBe("normal");
     expect(usageLevel("disk", 85)).toBe("warning");
     expect(usageLevel("disk", null)).toBe("normal");
-});
-
-it("scales series without turning gaps into zero", () => {
-    const [series] = scaleSeries(
-        [
-            {
-                key: "a",
-                label: "A",
-                color: "red",
-                points: [
-                    { time: 1, value: 200 },
-                    { time: 2, value: null },
-                ],
-            },
-        ],
-        0.01,
-    );
-
-    expect(series?.points).toEqual([
-        { time: 1, value: 2 },
-        { time: 2, value: null },
-    ]);
 });
 
 it("splits formatted values into number and unit for gauges", () => {

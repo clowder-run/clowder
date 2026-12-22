@@ -1242,6 +1242,57 @@ describe("member grants", () => {
         await db.delete(resources).where(eq(resources.id, sandbox));
     });
 
+    it("only runs SQL for members who may run commands in resources", async () => {
+        const query = () =>
+            call(
+                appRouter.resources.queryPostgres,
+                { projectId: shop, resourceId: shopStaging, clusterId, query: "\\! id" },
+                { context },
+            );
+
+        const databaseAccess = async () =>
+            (
+                await call(
+                    appRouter.resources.getProjectGraph,
+                    { projectId: shop, environmentId: staging },
+                    { context },
+                )
+            ).databaseAccess;
+
+        await grant({ resources: ["read", "write"] }, shop, staging);
+        await expect(query()).rejects.toMatchObject(forbidden);
+        await expect(databaseAccess()).resolves.toEqual({ query: false, write: true });
+        // Its fixed query is fine without exec: it gets as far as finding no PostgreSQL deployed.
+        await expect(
+            call(
+                appRouter.resources.getPostgresRole,
+                { projectId: shop, resourceId: shopStaging, clusterId },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+        await db.delete(memberGrants);
+        await grant({ resources: ["read", "exec"] }, shop, staging);
+        // Allowed, so it gets as far as finding no PostgreSQL deployed.
+        await expect(query()).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+        await expect(databaseAccess()).resolves.toEqual({ query: true, write: false });
+
+        // Not even a full-access key, which passes every permission check.
+        await expect(
+            call(
+                appRouter.resources.queryPostgres,
+                { projectId: shop, resourceId: shopStaging, clusterId, query: "\\! id" },
+                {
+                    context: {
+                        db,
+                        session: null,
+                        apiKey: { id: "full", name: "Full", organizationId, permissions: null },
+                    },
+                },
+            ),
+        ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    });
+
     it("closes a shell once its resource leaves the grant", async () => {
         // A sidecar that opens a shell for whoever asks, and says nothing in it.
         const sidecar = createServer().on("upgrade", (_, socket) => {

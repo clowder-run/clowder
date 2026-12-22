@@ -309,7 +309,7 @@ async function syncGroup(
 
             try {
                 const deploymentId = await tx.transaction((subTx) =>
-                    syncResourceInTx(subTx, db, entry.item, file, entry.configFiles, trigger),
+                    syncResourceInTx(subTx, entry.item, file, entry.configFiles, trigger),
                 );
 
                 if (deploymentId) queued.push(deploymentId);
@@ -328,7 +328,6 @@ async function syncGroup(
 
 async function syncResourceInTx(
     tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
-    db: Database,
     { resource, clusterId, provider }: Watched,
     file: GitFileSnapshot,
     configFiles: Record<string, string> | null,
@@ -406,7 +405,6 @@ async function syncResourceInTx(
 
         return await insertResourceDeployment(
             tx,
-            db,
             pulled!,
             clusterId,
             false,

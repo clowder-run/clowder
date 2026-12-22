@@ -2,11 +2,18 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
-import { deleteSandboxResource, queueExpiredSandboxes } from "@clowder/db/sandboxes";
+import { setDeploymentStatus } from "@clowder/db/deployments";
+import {
+    deleteSandboxResource,
+    markSandboxFailed,
+    queueExpiredSandboxes,
+} from "@clowder/db/sandboxes";
 import {
     auditLogs,
     clusters,
     deployments,
+    member,
+    memberGrants,
     projects,
     resources,
     sandboxes,
@@ -459,5 +466,90 @@ describe("sandboxes API", () => {
         expect(
             (await call(sandboxesRouter.get, sandboxInput(active.id), { context: owner })).status,
         ).toBe("running");
+    });
+
+    it("waits an hour before destroying an expired sandbox again after a failed destroy", async () => {
+        const { id } = await create("stubborn-fox");
+
+        await db
+            .update(sandboxes)
+            .set({ status: "running", expiresAt: new Date(Date.now() - 60_000) })
+            .where(eq(sandboxes.resourceId, id));
+
+        const destroys = async () =>
+            (await attempts(id)).filter((row) => row.name === "DestroySandbox").length;
+
+        await queueExpiredSandboxes(db);
+
+        const [destroy] = await db
+            .select({ id: deployments.id })
+            .from(deployments)
+            .where(and(eq(deployments.resourceId, id), eq(deployments.name, "DestroySandbox")));
+
+        await setDeploymentStatus(db, destroy!.id, "failed", "Unreachable.");
+        await markSandboxFailed(db, id, "DestroySandbox");
+
+        await queueExpiredSandboxes(db);
+        expect(await destroys()).toBe(1);
+
+        await queueExpiredSandboxes(db, new Date(Date.now() + 61 * 60_000));
+        expect(await destroys()).toBe(2);
+    });
+
+    it("destroys an expired sandbox whose provisioning failed at once", async () => {
+        const { id, deploymentId } = await create("broken-fox");
+
+        await setDeploymentStatus(db, deploymentId, "failed", "Unreachable.");
+        await markSandboxFailed(db, id, "ProvisionSandbox");
+        await db
+            .update(sandboxes)
+            .set({ expiresAt: new Date(Date.now() - 60_000) })
+            .where(eq(sandboxes.resourceId, id));
+
+        await queueExpiredSandboxes(db);
+
+        expect((await attempts(id))[0]).toMatchObject({ name: "DestroySandbox" });
+    });
+
+    it("needs clusters:read to use a cluster other than the project's", async () => {
+        const otherClusterId = randomUUID();
+        const memberId = randomUUID();
+
+        await db.insert(clusters).values({
+            id: otherClusterId,
+            name: "Elsewhere",
+            sidecarUrl: "http://elsewhere.test",
+            sidecarToken: "secret",
+            organizationId,
+        });
+        await insertUserWithOrganization(db, "limited", "Limited", "l@x.test");
+        await db.insert(member).values({
+            id: memberId,
+            organizationId,
+            userId: "limited",
+            role: "member",
+            createdAt: new Date(),
+        });
+        // Joining grants everything; narrow it to one project.
+        await db.delete(memberGrants).where(eq(memberGrants.memberId, memberId));
+        await db
+            .insert(memberGrants)
+            .values({ memberId, projectId, permissions: { sandboxes: ["read", "write"] } });
+
+        const createOn = (slug: string, target: string, as: Context) =>
+            call(
+                sandboxesRouter.create,
+                { projectId, slug, clusterId: target, imageId, authorizedKeys: publicKey },
+                { context: as },
+            );
+
+        const limited = context("limited", organizationId);
+
+        await expect(createOn("sly-fox", otherClusterId, limited)).rejects.toMatchObject({
+            code: "FORBIDDEN",
+            message: "This needs the clusters:read permission.",
+        });
+        await expect(createOn("home-fox", clusterId, limited)).resolves.toBeDefined();
+        await expect(createOn("roaming-fox", otherClusterId, owner)).resolves.toBeDefined();
     });
 });

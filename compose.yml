@@ -19,8 +19,8 @@ services:
         env_file: .env
         environment:
             APP_URL: https://${APP_URL:-clowder.example.com}
-            DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:${POSTGRES_PASSWORD:-password}@clowder-db.internal:5432/clowder}
-            REDIS_URL: ${REDIS_URL:-redis://clowder-cache.internal:6379}
+            DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:${POSTGRES_PASSWORD:-}@clowder-db.internal:5432/clowder}
+            REDIS_URL: ${REDIS_URL:-redis://:${CACHE_PASSWORD:-}@clowder-cache.internal:6379}
             APP_USE_INTERNAL_CACHE: ${APP_USE_INTERNAL_CACHE:-false}
             USE_INTERNAL_WORKER: ${USE_INTERNAL_WORKER:-true}
             # Caddy puts the client's address here, for rate limits and the audit log. Every request
@@ -60,8 +60,8 @@ services:
     #     env_file: .env
     #     environment:
     #         APP_URL: https://${APP_URL:-clowder.example.com}
-    #         DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:${POSTGRES_PASSWORD:-password}@clowder-db.internal:5432/clowder}
-    #         REDIS_URL: ${REDIS_URL:-redis://clowder-cache.internal:6379}
+    #         DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:${POSTGRES_PASSWORD:-}@clowder-db.internal:5432/clowder}
+    #         REDIS_URL: ${REDIS_URL:-redis://:${CACHE_PASSWORD:-}@clowder-cache.internal:6379}
     #     # Waits for clowder, whose pre-deploy hook runs the migrations this worker's jobs need.
     #     depends_on:
     #         clowder:
@@ -72,7 +72,10 @@ services:
         image: postgres:18
         environment:
             POSTGRES_DB: clowder
-            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+            # Required, except with your own DATABASE_URL, which leaves this database unused. Without
+            # either, Postgres refuses to create a database, and Clowder can't sign in to an old one.
+            # Not `:?`, which uc checks even where a default makes it unnecessary.
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${DATABASE_URL:+password}}
         volumes:
             - clowder_db_data:/var/lib/postgresql
         healthcheck:
@@ -85,6 +88,10 @@ services:
     # Optional but recommended. Without a Redis-compatible cache, Clowder caches in memory.
     clowder-cache:
         image: docker.dragonflydb.io/dragonflydb/dragonfly:latest
+        environment:
+            # Keeps other containers on the cluster out of the login sessions it holds. Empty means
+            # no password. A REDIS_URL set in .env must carry it: redis://:<password>@...
+            DFLY_requirepass: ${CACHE_PASSWORD:-}
         volumes:
             - clowder_cache_data:/data
         restart: unless-stopped

@@ -257,7 +257,7 @@
 
     const canViewMonitoring = $derived(
         clusterQuery.isSuccess &&
-            !!cluster &&
+            cluster?.canInitialize === true &&
             initializationStatus !== "uninitialized",
     );
 
@@ -371,7 +371,7 @@
                         "Unable to queue the health check."}
                 </span>
             {/if}
-            {#if cluster.canInitialize && !kubernetes}
+            {#if !kubernetes}
                 <Button
                     variant="outline"
                     size="sm"
@@ -399,7 +399,7 @@
                     {/if}
                 </Button>
             {/if}
-            {#if !kubernetes && !cluster.settingUp}
+            {#if cluster.canInitialize && !kubernetes && !cluster.settingUp}
                 <Button
                     variant="outline"
                     size="sm"
@@ -432,22 +432,27 @@
                 </Button>
             {/if}
             {#if kubernetes}
-                <Button
-                    variant={cluster.kubernetes?.capabilities
-                        .observability
-                        ? "outline"
-                        : "default"}
-                    size="sm"
-                    onclick={() => openDialog("install-monitoring")}
-                >
-                    {#if cluster.kubernetes?.capabilities.observability}
-                        Monitoring
-                        <span class="max-sm:hidden">setup</span>
-                    {:else}
-                        Install
-                        <span class="max-sm:hidden">monitoring</span>
-                    {/if}
-                </Button>
+                {#if cluster.canInitialize}
+                    <Button
+                        variant={cluster.kubernetes?.capabilities
+                            .observability
+                            ? "outline"
+                            : "default"}
+                        size="sm"
+                        onclick={() =>
+                            openDialog("install-monitoring")}
+                    >
+                        {#if cluster.kubernetes?.capabilities.observability}
+                            Monitoring
+                            <span class="max-sm:hidden">setup</span>
+                        {:else}
+                            Install
+                            <span class="max-sm:hidden">
+                                monitoring
+                            </span>
+                        {/if}
+                    </Button>
+                {/if}
             {:else if canInitialize}
                 <Button
                     size="sm"
@@ -731,13 +736,12 @@
                     : undefined}
             />
 
-            {#if cluster.canInitialize}
-                <!-- TODO: builders for Kubernetes clusters. -->
-                <ClusterBuildersCard
-                    clusterId={cluster.id}
-                    {machines}
-                />
-            {/if}
+            <!-- TODO: builders for Kubernetes clusters. -->
+            <ClusterBuildersCard
+                clusterId={cluster.id}
+                {machines}
+                canManage={cluster.canInitialize}
+            />
 
             <!-- Connections are paths between machines, so a single machine has none to show. -->
             {#if machines.length > 1}
@@ -770,7 +774,7 @@
                         "The cluster record is available, but its sidecar did not return diagnostics."}
                 </AlertDescription>
                 <AlertAction>
-                    {#if !cluster.settingUp}
+                    {#if cluster.canInitialize && !cluster.settingUp}
                         <Button
                             size="sm"
                             variant="outline"
@@ -787,16 +791,18 @@
                     >
                         Retry
                     </Button>
-                    <Button
-                        size="sm"
-                        variant="destructive"
-                        onclick={() => {
-                            deleteMutationState.reset();
-                            openDialog("delete-cluster");
-                        }}
-                    >
-                        Delete cluster
-                    </Button>
+                    {#if cluster.canInitialize}
+                        <Button
+                            size="sm"
+                            variant="destructive"
+                            onclick={() => {
+                                deleteMutationState.reset();
+                                openDialog("delete-cluster");
+                            }}
+                        >
+                            Delete cluster
+                        </Button>
+                    {/if}
                 </AlertAction>
             </Alert>
         {/if}
@@ -839,7 +845,9 @@
     />
     <KubernetesMonitoringDialog
         bind:open={
-            () => dialog.current === "install-monitoring",
+            () =>
+                dialog.current === "install-monitoring" &&
+                cluster?.canInitialize === true,
             (open) => {
                 if (
                     !open &&
@@ -859,7 +867,7 @@
     <AddMachineDialog {clusterId} />
     <RemoveMachineDialog {clusterId} {machines} />
 {/if}
-{#if cluster && !kubernetes && !cluster.settingUp}
+{#if cluster?.canInitialize && !kubernetes && !cluster.settingUp}
     <EditSidecarDialog {clusterId} currentUrl={cluster.sidecarUrl} />
 {/if}
 <MonitoringConnectionDialog
@@ -873,7 +881,7 @@
     }
     {clusterId}
 />
-{#if cluster && cluster.retentionDays !== null}
+{#if cluster?.canInitialize && cluster.retentionDays !== null}
     <RetentionDialog
         bind:open={
             () => dialog.current === "retention",
@@ -887,7 +895,7 @@
         currentDays={cluster.retentionDays}
     />
 {/if}
-{#if cluster && cluster.scrapeIntervalSeconds !== null}
+{#if cluster?.canInitialize && cluster.scrapeIntervalSeconds !== null}
     <ScrapeIntervalDialog
         bind:open={
             () => dialog.current === "scrape-interval",
@@ -901,7 +909,7 @@
         current={cluster.scrapeIntervalSeconds}
     />
 {/if}
-{#if cluster}
+{#if cluster?.canInitialize}
     <ConfirmDialog
         bind:open={
             () => dialog.current === "delete-cluster",

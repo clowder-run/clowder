@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lte } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lte, notExists } from "drizzle-orm";
 import { deleteEmptyGroups } from "./groups";
 import type { Database } from "./index";
 import { clusters, deployments, resources, sandboxes, type SandboxStatus, volumes } from "./schema";
@@ -83,6 +83,9 @@ export function setSandboxRunningState(
 
 const EXPIRABLE_STATUSES: SandboxStatus[] = ["provisioning", "running", "stopped", "failed"];
 
+// An unreachable cluster must not get a new destroy and failure notification every minute.
+const DESTROY_RETRY_DELAY_MS = 60 * 60 * 1000;
+
 /**
  * Queues `DestroySandbox` for every sandbox whose `expires_at` has passed, including ones still
  * provisioning. Returns both the queued destroy deployment ids and any active `ProvisionSandbox`
@@ -98,7 +101,28 @@ export async function queueExpiredSandboxes(
             clusterId: sandboxes.clusterId,
         })
         .from(sandboxes)
-        .where(and(lte(sandboxes.expiresAt, now), inArray(sandboxes.status, EXPIRABLE_STATUSES)));
+        .where(
+            and(
+                lte(sandboxes.expiresAt, now),
+                inArray(sandboxes.status, EXPIRABLE_STATUSES),
+                notExists(
+                    db
+                        .select({ id: deployments.id })
+                        .from(deployments)
+                        .where(
+                            and(
+                                eq(deployments.resourceId, sandboxes.resourceId),
+                                eq(deployments.name, "DestroySandbox"),
+                                inArray(deployments.status, ["failed", "cancelled"]),
+                                gt(
+                                    deployments.finishedAt,
+                                    new Date(now.getTime() - DESTROY_RETRY_DELAY_MS),
+                                ),
+                            ),
+                        ),
+                ),
+            ),
+        );
 
     const destroyDeploymentIds: string[] = [];
     const cancelProvisionIds: string[] = [];
