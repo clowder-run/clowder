@@ -20,7 +20,7 @@ export const configSections = [
     { title: "Clusters", url: "/clusters", icon: Server },
     { title: "Git connections", url: "/git", icon: GitBranch },
     { title: "S3 connections", url: "/s3", icon: HardDrive },
-    { title: "Notifications", url: "/notifications", icon: BellRinging },
+    { title: "Notification Channels", url: "/notifications", icon: BellRinging },
 ];
 
 // Rendered as the settings dropdown, not a plain link.

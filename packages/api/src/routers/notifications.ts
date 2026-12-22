@@ -73,9 +73,16 @@ const config = v.variant("type", [
 ]);
 
 const events = v.pipe(
-    v.array(v.picklist(["deployment.succeeded", "deployment.failed"])),
+    v.array(
+        v.picklist([
+            "deployment.failed",
+            "deployment.succeeded",
+            "cluster.unhealthy",
+            "cluster.recovered",
+        ]),
+    ),
     v.minLength(1, "Pick at least one event."),
-    v.maxLength(2),
+    v.maxLength(4),
 );
 
 const channelColumns = {

@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
+    clusterNotice,
     deploymentNotice,
     formatDuration,
     type SettledDeployment,
@@ -63,6 +64,45 @@ describe("deployment notices", () => {
     it("formats durations", () => {
         expect(formatDuration(4_200)).toBe("4s");
         expect(formatDuration(3_725_000)).toBe("1h 02m");
+    });
+});
+
+describe("cluster notices", () => {
+    const at = new Date("2026-12-22T10:00:00Z");
+
+    it("says what is wrong and links to the cluster", () => {
+        vi.stubEnv("APP_URL", "https://clowder.example.com");
+
+        const notice = clusterNotice(
+            { id: "c1", name: "prod", problem: "degraded" },
+            ["prod-2 is down"],
+            at,
+        );
+
+        expect(notice.title).toBe("Cluster prod is degraded");
+        expect(notice.detail).toBe("prod-2 is down");
+        expect(telegram(notice, "-100").text).toContain(
+            '<a href="https://clowder.example.com/clusters/c1">Open cluster</a>',
+        );
+
+        const { body } = render({ type: "webhook", url: "https://example.test" }, notice, "Hooks");
+
+        expect(JSON.parse(body)).toMatchObject({
+            event: "cluster.unhealthy",
+            deployment: null,
+            cluster: { id: "c1", name: "prod", problem: "degraded" },
+        });
+    });
+
+    it("announces a recovery", () => {
+        const notice = clusterNotice({ id: "c1", name: "prod", problem: null }, [], at);
+
+        expect(notice).toMatchObject({
+            event: "cluster.recovered",
+            tone: "success",
+            title: "Cluster prod recovered",
+            detail: null,
+        });
     });
 });
 

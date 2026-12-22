@@ -85,6 +85,8 @@ export type KubernetesCapability =
     | "observability"
     | "workloads";
 
+export type ClusterHealthProblem = "degraded" | "unreachable";
+
 export const clusters = t.pgTable(
     "clusters",
     {
@@ -105,6 +107,8 @@ export const clusters = t.pgTable(
         // The single-use SSH private key for `pendingMachine`, deleted with it.
         pendingMachineKey: encryptedText("pending_machine_key", "cluster-pending-machine"),
         greptimeUrl: t.text("greptime_url"),
+        // What the worker's last check found wrong, so it notifies once per change; null while healthy.
+        healthProblem: t.text("health_problem").$type<ClusterHealthProblem>(),
         // The `caddy` service as a resource in the cluster's internal project; adopted on first view.
         caddyResourceId: t
             .uuid("caddy_resource_id")
@@ -892,7 +896,11 @@ export const sandboxes = t.pgTable(
     ],
 );
 
-export type NotificationEvent = "deployment.succeeded" | "deployment.failed";
+export type NotificationEvent =
+    | "deployment.failed"
+    | "deployment.succeeded"
+    | "cluster.unhealthy"
+    | "cluster.recovered";
 
 /** Where a channel delivers. Webhook URLs and bot tokens are credentials. */
 export type NotificationChannelConfig =
@@ -905,7 +913,7 @@ export type NotificationChannelConfig =
 
 export type NotificationChannelType = NotificationChannelConfig["type"];
 
-// Where an organization hears about deployments settling. The destination is never returned to
+// Where an organization's notifications are sent. The destination is never returned to
 // the browser; changing it means adding the channel again.
 export const notificationChannels = t.pgTable(
     "notification_channels",

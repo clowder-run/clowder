@@ -1,6 +1,5 @@
 <script lang="ts">
     import { page } from "$app/state";
-    import { resourceHref } from "$lib/api/hrefs";
     import { orpc, queryClient } from "$lib/api/orpc";
     import RecentDeployments from "$lib/components/home/recent-deployments.svelte";
     import ClusterUsageRow from "$lib/components/home/cluster-usage-row.svelte";
@@ -30,7 +29,6 @@
     } from "$lib/components/ui/empty";
     import {
         Frame,
-        FrameFooter,
         FrameHeader,
         FramePanel,
         FrameTitle,
@@ -48,12 +46,9 @@
         SelectValue,
     } from "$lib/components/ui/select";
     import { Skeleton } from "$lib/components/ui/skeleton";
+    import { useClusters } from "$lib/hooks/use-clusters.svelte";
+    import { createQuery } from "@tanstack/svelte-query";
     import {
-        createQueries,
-        createQuery,
-    } from "@tanstack/svelte-query";
-    import {
-        parseAsBoolean,
         parseAsString,
         parseAsStringLiteral,
         useQueryStates,
@@ -64,7 +59,6 @@
     const params = useQueryStates(
         {
             q: parseAsString.withDefault(""),
-            attention: parseAsBoolean,
             dialog: parseAsString,
             cluster: parseAsString.withDefault("all"),
             sort: parseAsStringLiteral([
@@ -95,43 +89,13 @@
         },
     );
 
-    function deploymentsHref(projectId: string, resourceId: string) {
-        return `${resourceHref(projectId, resourceId)}&tab=deployments`;
-    }
-
     const projectsQuery = createQuery(() =>
         orpc.projects.listProjectOverviews.queryOptions(),
     );
 
-    const clustersQuery = createQuery(() =>
-        orpc.cluster.listClusters.queryOptions({
-            input: {
-                limit: 100,
-                includeDiagnostics: false,
-            },
-            refetchInterval: (query) =>
-                query.state.data?.items.some(
-                    (cluster) =>
-                        cluster.setup?.status === "queued" ||
-                        cluster.setup?.status === "running",
-                )
-                    ? 3000
-                    : 60_000,
-        }),
-    );
+    const clusterList = useClusters();
 
-    // Load health independently: one slow sidecar must not hide the list or delay usage.
-    const healthQueries = createQueries(() => ({
-        queries: (clustersQuery.data?.items ?? []).map((cluster) =>
-            orpc.cluster.healthz.queryOptions({
-                input: { clusterId: cluster.id },
-                enabled: !cluster.setup,
-                refetchInterval: 60_000,
-                staleTime: 30_000,
-                retry: false,
-            }),
-        ),
-    }));
+    const clustersQuery = clusterList.query;
 
     const projects = $derived(projectsQuery.data ?? []);
 
@@ -179,14 +143,7 @@
         });
     });
 
-    const clusters = $derived(
-        (clustersQuery.data?.items ?? []).map((cluster, index) => ({
-            ...cluster,
-            diagnostics: healthQueries[index]?.data ?? null,
-            diagnosticsPending:
-                healthQueries[index]?.isPending ?? true,
-        })),
-    );
+    const clusters = $derived(clusterList.clusters);
 
     const readyClusters = $derived(
         clusters.filter((cluster) => !cluster.setup),
@@ -216,47 +173,9 @@
         { value: "attention", label: "Failed deployments first" },
     ];
 
-    const failedResources = $derived(
-        projects.flatMap((project) => {
-            const failed = [];
-
-            for (const resource of project.resources) {
-                if (resource.status === "failed")
-                    failed.push({ project, resource });
-            }
-
-            return failed;
-        }),
-    );
-
-    const degradedClusters = $derived(
-        clusters.filter(
-            (cluster) => cluster.diagnostics?.status === "degraded",
-        ),
-    );
-
-    // A large outage must not push everything else off Home: show the worst few until asked.
-    // Degraded clusters lead because they often explain the failed deployments.
-    const attentionLimit = 5;
-
     // Home shows the projects to act on; the Projects page is the full directory.
     // Divides into the 2, 3 and 4 card columns, so the last row is never half empty.
     const homeProjectLimit = 12;
-
-    const visibleDegradedClusters = $derived(
-        params.attention.current
-            ? degradedClusters
-            : degradedClusters.slice(0, attentionLimit),
-    );
-
-    const visibleFailedResources = $derived(
-        params.attention.current
-            ? failedResources
-            : failedResources.slice(
-                  0,
-                  attentionLimit - visibleDegradedClusters.length,
-              ),
-    );
 
     let ready = $state(false);
 
@@ -321,98 +240,6 @@
 {/snippet}
 
 <div class="w-full space-y-6 pt-6">
-    {#if failedResources.length || degradedClusters.length}
-        <Frame>
-            <FrameHeader>
-                <FrameTitle><h2>Needs attention</h2></FrameTitle>
-            </FrameHeader>
-            <FramePanel class="p-0">
-                <ul class="divide-y divide-border">
-                    {#each visibleDegradedClusters as cluster (cluster.id)}
-                        <li
-                            class="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
-                        >
-                            <p class="min-w-0 text-sm">
-                                <span
-                                    class="font-medium wrap-anywhere"
-                                >
-                                    {cluster.name}
-                                </span>
-                                <span
-                                    class="ml-2 text-warning-foreground"
-                                >
-                                    Cluster degraded
-                                </span>
-                            </p>
-                            <Button
-                                size="sm"
-                                variant="ghost"
-                                class="ms-auto"
-                                href="/clusters/{cluster.id}"
-                            >
-                                View cluster <ArrowRight
-                                    class="size-4"
-                                    aria-hidden="true"
-                                />
-                            </Button>
-                        </li>
-                    {/each}
-                    {#each visibleFailedResources as item (item.resource.id)}
-                        <li
-                            class="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
-                        >
-                            <p class="min-w-0 text-sm">
-                                <span
-                                    class="font-medium wrap-anywhere"
-                                >
-                                    {item.project.name} / {item
-                                        .resource.name}
-                                </span>
-                                <span
-                                    class="ml-2 text-destructive-foreground"
-                                >
-                                    Deployment failed
-                                </span>
-                            </p>
-                            <Button
-                                size="sm"
-                                variant="ghost"
-                                class="ms-auto"
-                                href={deploymentsHref(
-                                    item.project.id,
-                                    item.resource.id,
-                                )}
-                            >
-                                View deployments <ArrowRight
-                                    class="size-4"
-                                    aria-hidden="true"
-                                />
-                            </Button>
-                        </li>
-                    {/each}
-                </ul>
-            </FramePanel>
-            {#if failedResources.length + degradedClusters.length > attentionLimit}
-                <FrameFooter class="py-2">
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        onclick={() =>
-                            void params.set({
-                                attention: params.attention.current
-                                    ? null
-                                    : true,
-                            })}
-                    >
-                        {params.attention.current
-                            ? "Show fewer"
-                            : `Show all (${failedResources.length + degradedClusters.length})`}
-                    </Button>
-                </FrameFooter>
-            {/if}
-        </Frame>
-    {/if}
-
     <!-- No Frame: the project cards are already the panels. -->
     <section
         class="min-w-0 space-y-3"

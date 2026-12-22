@@ -3,7 +3,9 @@
         SidebarMenuButton,
         SidebarMenuItem,
     } from "$lib/components/ui/sidebar";
+    import type { AppNotification } from "$lib/hooks/use-notifications.svelte";
     import type { Component, Snippet } from "svelte";
+    import NotificationCount from "./notification-count.svelte";
 
     let {
         href,
@@ -12,6 +14,7 @@
         active,
         current = active,
         tooltip,
+        notifications = [],
         onclick,
         children,
     }: {
@@ -24,6 +27,8 @@
         active: boolean;
         current?: boolean;
         tooltip?: string;
+        /** What needs attention there, shown as a count. */
+        notifications?: AppNotification[];
         onclick?: (event: MouseEvent) => void;
         children: Snippet;
     } = $props();
@@ -47,6 +52,7 @@
                     />
                 {/if}
                 <span>{@render children()}</span>
+                <NotificationCount {notifications} />
             </a>
         {/snippet}
     </SidebarMenuButton>

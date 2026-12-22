@@ -30,9 +30,10 @@ import { decryptMonitoringPassword, encryptMonitoringPassword } from "@clowder/u
 import { and, asc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { randomBytes, randomUUID, X509Certificate } from "node:crypto";
 import * as v from "valibot";
+import { clusterDiagnostics, kubernetesDiagnostics } from "@clowder/workflows/cluster-health";
 import { queueClusterHealthCheck } from "@clowder/workflows/runtime";
 import { audit } from "../../audit";
-import { clusterUc, organizationProcedure, uncloudClient, uncloudOnly } from "../..";
+import { clusterUc, organizationProcedure, uncloudOnly } from "../..";
 import { hasScope, scope } from "../../scopes";
 import { pinnedAddress } from "../../git";
 import { buildersRouter } from "./builders";
@@ -188,17 +189,6 @@ async function getCachedListDiagnostics(
     }
 
     return diagnostics;
-}
-
-/** A Kubernetes cluster's health in the sidecar's diagnostics shape: degraded while the token lacks access. */
-function kubernetesDiagnostics(missing: string[]): ClusterDiagnostics {
-    return {
-        status: missing.length ? "degraded" : "healthy",
-        issues: missing.map((access) => `The token can't ${access}.`),
-        links: [],
-        machines: [],
-        versionDrift: false,
-    };
 }
 
 /** A Kubernetes cluster's diagnostics, plus what its overview shows. */
@@ -954,41 +944,7 @@ export const clusterRouter = {
                     message: "This cluster is still being set up.",
                 });
 
-            const timeout = AbortSignal.any([
-                ...(signal ? [signal] : []),
-                AbortSignal.timeout(10_000),
-            ]);
-
-            try {
-                // The cluster lists ask every minute, so only whether the API server takes the
-                // token. The full check's ~60 access reviews run on the cluster's page and in the
-                // worker's health check, which store the access the token lacks.
-                if (cluster.kind === "kubernetes") {
-                    const credentials = await kubernetesCredentials(db, input.clusterId);
-
-                    if (!credentials) return null;
-
-                    await kubernetesClient(credentials).send("GET", "/version", {
-                        signal: timeout,
-                    });
-
-                    const [stored] = await db
-                        .select({ missing: kubernetesClusters.missingAccess })
-                        .from(kubernetesClusters)
-                        .where(eq(kubernetesClusters.clusterId, input.clusterId));
-
-                    return kubernetesDiagnostics(stored?.missing ?? []);
-                }
-
-                return await unwrap(
-                    uncloudClient(cluster).GET("/api/v1/cluster/diagnostics", { signal: timeout }),
-                );
-            } catch (error) {
-                if (signal?.aborted) throw error;
-
-                // An unreachable sidecar is a cluster state, not a server error; like the
-                // cluster list, report no diagnostics and let the page show it as unknown.
-                return null;
-            }
+            // An unreachable cluster reports no diagnostics, and the page shows it as unknown.
+            return clusterDiagnostics(db, { id: input.clusterId, ...cluster }, signal);
         }),
 };

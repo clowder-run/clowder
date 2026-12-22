@@ -28,6 +28,7 @@
         diagnostics: {
             status: "healthy" | "degraded";
             machines: { state: string }[];
+            issues: string[];
         } | null;
     };
 
@@ -172,6 +173,13 @@
                 {cluster.projectCount === 1 ? "project" : "projects"}
             {/if}
         </p>
+        {#if cluster.diagnostics?.status === "degraded"}
+            <p
+                class="mt-0.5 text-xs text-warning-foreground wrap-anywhere"
+            >
+                {cluster.diagnostics.issues.join(", ")}
+            </p>
+        {/if}
     </div>
 
     {#if cluster.setup}
