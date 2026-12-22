@@ -61,6 +61,9 @@ export function hideEnvValues(env: string, live?: string) {
 class Hiding {
     hidden = false;
 
+    /** Whether the document has a place for values, so a comment anywhere may hold an old one. */
+    holds = false;
+
     // Anchors can be used many times over, or by themselves.
     readonly #seen = new Set<YAML.Node>();
 
@@ -96,23 +99,11 @@ class Hiding {
         if (!YAML.isNode(node) || YAML.isAlias(node) || this.#seen.has(node)) return;
 
         this.#seen.add(node);
-
-        // A value may be commented out.
-        if (node.comment || node.commentBefore) this.hidden = true;
-
-        node.comment = null;
-        node.commentBefore = null;
+        this.holds = true;
 
         if (YAML.isScalar(node)) this.#hide(node, String(node.value ?? ""), "", references);
         else if (YAML.isMap(node))
-            for (const { key, value } of node.items) {
-                if (YAML.isNode(key) && key.commentBefore) {
-                    this.hidden = true;
-                    key.commentBefore = null;
-                }
-
-                this.values(value, references);
-            }
+            for (const { value } of node.items) this.values(value, references);
         else
             for (const item of node.items) {
                 // `<<: [*one, *two]` merges maps; anything else is `NAME=value`.
@@ -120,11 +111,6 @@ class Hiding {
                     this.values(item, references);
                     continue;
                 }
-
-                if (item.comment || item.commentBefore) this.hidden = true;
-
-                item.comment = null;
-                item.commentBefore = null;
 
                 const [name = "", ...value] = String(item.value).split("=");
 
@@ -160,6 +146,19 @@ class Hiding {
 
         for (const [name, value] of this.entries(node))
             if (names.includes(name)) this.values(value, references);
+    }
+
+    /** For a file that holds values, one of which may be commented out. */
+    dropComments() {
+        const drop = (node: { comment?: string | null; commentBefore?: string | null }) => {
+            if (node.comment || node.commentBefore) this.hidden = true;
+
+            node.comment = null;
+            node.commentBefore = null;
+        };
+
+        drop(this.document);
+        YAML.visit(this.document, { Node: (_, node) => drop(node) });
     }
 
     /** Calls `found` with each value in the document that is a list or map, and its key. */
@@ -215,6 +214,8 @@ function hideManifestValues(hiding: Hiding) {
     hiding.collections((key, value) => {
         if (key !== "env" || !YAML.isSeq(value)) return;
 
+        hiding.holds = true;
+
         for (const entry of value.items) {
             const variable = hiding.resolve(entry);
 
@@ -229,11 +230,9 @@ function hideManifestValues(hiding: Hiding) {
  */
 export function hideSpecValues(spec: string) {
     try {
-        let hidden = false;
-
         const documents = YAML.parseAllDocuments(spec, { merge: true });
 
-        const texts = documents.map((document) => {
+        const parts = documents.map((document) => {
             if (document.errors.length) throw document.errors[0]!;
 
             const root = YAML.isMap(document.contents) ? document.contents : null;
@@ -246,13 +245,16 @@ export function hideSpecValues(spec: string) {
 
             if (!compose) hideManifestValues(hiding);
 
-            hidden ||= hiding.hidden;
-
-            return document.toString();
+            return hiding;
         });
 
+        // The whole file's, since one above `---` belongs to the document before it.
+        if (parts.some((hiding) => hiding.holds)) for (const hiding of parts) hiding.dropComments();
+
         // Without a value to hide, the file keeps the formatting it was written with.
-        return hidden ? texts.join("") : spec;
+        return parts.some((hiding) => hiding.hidden)
+            ? documents.map((document) => document.toString()).join("")
+            : spec;
     } catch {
         // Nothing says where the values are in a file that can't be read.
         return HIDDEN_VALUE;

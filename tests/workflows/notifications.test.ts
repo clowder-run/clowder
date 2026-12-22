@@ -5,7 +5,12 @@ import {
     formatDuration,
     type SettledDeployment,
 } from "../../packages/workflows/src/notifications/notice";
-import { discord, render, telegram } from "../../packages/workflows/src/notifications/render";
+import {
+    discord,
+    render,
+    slack,
+    telegram,
+} from "../../packages/workflows/src/notifications/render";
 import { post } from "../../packages/workflows/src/notifications/send";
 
 const failed: SettledDeployment = {
@@ -23,6 +28,7 @@ const failed: SettledDeployment = {
     cluster: { id: "c1", name: "prod", organizationId: "org" },
     resource: { id: "r1", name: "api" },
     project: { id: "p1", name: "Shop" },
+    environment: { id: "e1", name: "Production" },
 };
 
 afterEach(() => {
@@ -39,6 +45,7 @@ describe("deployment notices", () => {
         expect(notice.url).toBe(`https://clowder.example.com/deployments/${failed.id}`);
         expect(notice.facts).toEqual([
             { label: "Project", value: "Shop" },
+            { label: "Environment", value: "Production" },
             { label: "Cluster", value: "prod" },
             { label: "Trigger", value: "Git push" },
             { label: "Commit", value: "abcdef1 Fix @everyone <b>bug</b>" },
@@ -84,6 +91,20 @@ describe("channel messages", () => {
         const embed = discord({ ...notice, detail: "x".repeat(10_000) }, "Deploys").embeds[0]!;
 
         expect(embed.description!.length).toBeLessThan(1600);
+    });
+
+    it("keeps Slack from pinging and from breaking out of the error block", () => {
+        const [attachment] = slack({ ...notice, detail: "<!channel>\n```\n&" }).attachments;
+
+        expect(attachment!.color).toBe("#ef4444");
+        expect(attachment!.text).toMatch(/^```\n&lt;!channel&gt;\n/u);
+        expect(attachment!.text!.slice(4, -4)).not.toContain("```");
+        expect(attachment!.text).toContain("&amp;");
+        expect(attachment!.fields).toContainEqual({
+            title: "Environment",
+            value: "Production",
+            short: true,
+        });
     });
 
     it("escapes user text in Telegram's HTML", () => {
