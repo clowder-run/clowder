@@ -897,7 +897,6 @@ export type NotificationEvent = "deployment.succeeded" | "deployment.failed";
 /** Where a channel delivers. Webhook URLs and bot tokens are credentials. */
 export type NotificationChannelConfig =
     | { type: "discord"; webhookUrl: string }
-    | { type: "slack"; webhookUrl: string }
     | { type: "telegram"; botToken: string; chatId: string }
     | { type: "ntfy"; serverUrl: string; topic: string; token?: string }
     | { type: "gchat"; webhookUrl: string }
@@ -935,7 +934,7 @@ export const notificationChannels = t.pgTable(
         t.index("notification_channels_organization_idx").on(table.organizationId),
         t.check(
             "notification_channels_type_check",
-            sql`${table.type} in ('discord', 'slack', 'telegram', 'ntfy', 'gchat', 'webhook')`,
+            sql`${table.type} in ('discord', 'telegram', 'ntfy', 'gchat', 'webhook')`,
         ),
     ],
 );

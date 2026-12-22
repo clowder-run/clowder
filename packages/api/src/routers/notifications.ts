@@ -33,16 +33,6 @@ const config = v.variant("type", [
         ),
     }),
     v.object({
-        type: v.literal("slack"),
-        webhookUrl: v.pipe(
-            text(2048),
-            v.regex(
-                /^https:\/\/hooks\.slack\.com\/services\/\w+\/\w+\/\w+$/u,
-                "Enter a Slack incoming webhook URL.",
-            ),
-        ),
-    }),
-    v.object({
         type: v.literal("telegram"),
         botToken: v.pipe(text(256), v.regex(/^\d+:[\w-]+$/u, "Enter the token from @BotFather.")),
         chatId: v.pipe(

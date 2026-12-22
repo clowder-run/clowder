@@ -1,1 +1,0 @@
-ALTER TABLE "notification_channels" DROP CONSTRAINT "notification_channels_type_check", ADD CONSTRAINT "notification_channels_type_check" CHECK ("type" in ('discord', 'slack', 'telegram', 'ntfy', 'gchat', 'webhook'));
