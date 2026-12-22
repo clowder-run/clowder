@@ -201,6 +201,28 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
         });
     });
 
+    it("refuses text added to encrypted Variables", async () => {
+        await client.updateVariables({ projectId, resourceId, env: "A=1\n" });
+
+        const before = await storedEnv();
+
+        for (const env of [`${before}\nB=2\n`, `B=2\n${before}`])
+            await expect(
+                db.$client.query(
+                    "UPDATE resources SET settings = settings || jsonb_build_object('env', $2::text) WHERE id = $1",
+                    [resourceId, env],
+                ),
+            ).rejects.toThrow("resources_variables_intact");
+
+        expect(await storedEnv()).toBe(before);
+
+        // Clearing them stores an encrypted empty text, which passes too.
+        await client.updateVariables({ projectId, resourceId, env: "" });
+        expect((await client.getResource({ projectId, resourceId })).settings).toMatchObject({
+            env: "",
+        });
+    });
+
     it("counts an edit only when the Variables changed", async () => {
         const id = randomUUID();
         await db.insert(resources).values({
@@ -294,6 +316,20 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
 
             await encryptLegacyVariables(db);
             expect(await stored(id)).toEqual(first);
+        });
+
+        it("leaves settings whose env isn't text alone", async () => {
+            const id = await legacy("A=1\n");
+
+            await db.$client.query(
+                `UPDATE resources SET settings = '{"env": false}' WHERE id = $1`,
+                [id],
+            );
+            await encryptLegacyVariables(db);
+
+            const [row] = await db.select().from(resources).where(eq(resources.id, id));
+
+            expect(row?.settings).toEqual({ env: false });
         });
 
         it("covers more rows than one batch", async () => {

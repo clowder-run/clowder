@@ -1,1 +1,0 @@
-ALTER TABLE "resource_deployment_inputs" RENAME COLUMN "env" TO "encrypted_env";

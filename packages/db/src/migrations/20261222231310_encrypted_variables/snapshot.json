@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "477b47e7-9e90-47ce-976d-30ef8f34b36e",
+  "id": "628819fb-cd13-4a63-bd53-8ef79c8b5814",
   "prevIds": [
     "eeff5ff8-13ce-4720-b293-e1c81c657b1e"
   ],
@@ -8628,6 +8628,13 @@
       "entityType": "checks",
       "schema": "public",
       "table": "notification_channels"
+    },
+    {
+      "value": "\"settings\"->>'env' not like '%enc:v1:%' or \"settings\"->>'env' ~ '^enc:v1:[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]*$'",
+      "name": "resources_variables_intact",
+      "entityType": "checks",
+      "schema": "public",
+      "table": "resources"
     },
     {
       "value": "\"status\" in ('provisioning', 'ready', 'failed', 'deleting')",

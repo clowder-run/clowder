@@ -451,6 +451,12 @@ export const resources = t.pgTable(
         t.index("resources_group_idx").on(table.groupId),
         t.index("resources_git_connection_idx").on(table.gitConnectionId),
         t.uniqueIndex("resources_slug_idx").on(table.slug),
+        // Text added to encrypted Variables makes them unreadable. A version from before they were
+        // encrypted would do that while it's being replaced, so its save fails instead.
+        t.check(
+            "resources_variables_intact",
+            sql`${table.settings}->>'env' not like '%enc:v1:%' or ${table.settings}->>'env' ~ '^enc:v1:[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]*$'`,
+        ),
     ],
 );
 

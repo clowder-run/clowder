@@ -22,7 +22,7 @@ Clowder's state lives in the bundled `clowder-db` Postgres, or the one `DATABASE
 uc exec -T clowder-db pg_dump -U postgres -Fc clowder > clowder.dump
 ```
 
-To restore, stop Clowder first with `uc stop clowder` (and the worker, if you run one), restore, then start it again with `uc start clowder`:
+To restore, stop Clowder first with `uc stop clowder` (and the worker, if you run one), restore, then run `uc deploy --recreate`. That starts Clowder again and runs the database migrations, which a backup from an older version needs:
 
 ```bash
 cat clowder.dump | uc exec -T clowder-db pg_restore -U postgres -d clowder --clean --if-exists

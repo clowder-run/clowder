@@ -16,6 +16,7 @@ const isPlain = (env: SQL) => sql`${env} <> '' and ${env} not like 'enc:v1:%'`;
 export async function encryptLegacyVariables(db: Database) {
     // Raw SQL throughout: the columns' own types would decrypt and encrypt what's compared.
     const saved = sql<string>`${resources.settings}->>'env'`;
+    const isText = sql`jsonb_typeof(${resources.settings}->'env') = 'string'`;
     const shipped = sql<string>`${resourceDeploymentInputs.env}::text`;
     let last: string | undefined;
 
@@ -23,7 +24,7 @@ export async function encryptLegacyVariables(db: Database) {
         const rows = await db
             .select({ id: resources.id, env: saved })
             .from(resources)
-            .where(and(isPlain(saved), last ? gt(resources.id, last) : undefined))
+            .where(and(isText, isPlain(saved), last ? gt(resources.id, last) : undefined))
             .orderBy(asc(resources.id))
             .limit(BATCH);
 
@@ -34,7 +35,7 @@ export async function encryptLegacyVariables(db: Database) {
                     settings: sql`jsonb_set(${resources.settings}, '{env}', to_jsonb(${encryptVariables(env)}::text))`,
                     updatedAt: sql`${resources.updatedAt}`,
                 })
-                .where(and(eq(resources.id, id), sql`${saved} = ${env}`));
+                .where(and(eq(resources.id, id), isText, sql`${saved} = ${env}`));
 
         last = rows.at(-1)?.id;
     } while (last);

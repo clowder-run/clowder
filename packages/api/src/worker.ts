@@ -38,6 +38,8 @@ export function startMonitoringWorker(db: Database) {
     );
 
     encryptStoredVariables(db);
+    // Again for what an older version saved while this one was replacing it.
+    setTimeout(() => encryptStoredVariables(db), 10 * 60_000).unref();
 
     startWorker(
         Layer.launch(monitoringWorkerLive(watchGitSources, checkoutSource)),
