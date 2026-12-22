@@ -267,7 +267,7 @@ describe("hiding values", () => {
     it("hides why a pod failed, which may quote a value", () => {
         const [failed] = podContainers(
             {
-                metadata: { name: "web-1" },
+                metadata: { name: "web-1", uid: "web-1" },
                 spec: { containers: [{ name: "main", image: "nginx" }] },
                 status: {
                     phase: "Pending",

@@ -402,8 +402,8 @@ describe("Git connections/resources (PostgreSQL)", () => {
                     await Promise.all(
                         paths.map((path) =>
                             readFiles(repo, [path], commit).then(
-                                (files): [string, string] => [path, files[path]!],
-                                (error: Error): [string, Error] => [path, error],
+                                (files): [string, string | Error] => [path, files[path]!],
+                                (error: Error): [string, string | Error] => [path, error],
                             ),
                         ),
                     ),

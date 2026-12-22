@@ -808,7 +808,7 @@ describe("organization API keys (PostgreSQL)", () => {
         try {
             const first = await iterator.next();
             expect(first.done).toBe(false);
-            expect(first.value?.map((env) => env.id)).toEqual([watchedEnvId]);
+            expect(first.value?.map((env: { id: string }) => env.id)).toEqual([watchedEnvId]);
 
             // Revoke the key's environments:read scope, then trigger an environment change.
             await call(
@@ -826,7 +826,7 @@ describe("organization API keys (PostgreSQL)", () => {
             await expect(iterator.next()).rejects.toMatchObject({ code: "FORBIDDEN" });
         } finally {
             controller.abort();
-            await iterator.return?.().catch(() => {});
+            await iterator.return?.(undefined).catch(() => {});
             await call(appRouter.apiKeys.delete, { keyId: key.id }, { context: ownerContext });
             await db.delete(environments).where(eq(environments.id, watchedEnvId));
         }
@@ -871,11 +871,14 @@ describe("organization API keys (PostgreSQL)", () => {
             password: "test-password",
         };
 
-        for (const router of [appRouter, publicRouter]) {
-            await expect(
-                call(router.sandboxes.create, { ...input, volumeId: otherVolumeId }, { context }),
-            ).rejects.toMatchObject({ code: "FORBIDDEN" });
-        }
+        const taken = { ...input, volumeId: otherVolumeId };
+
+        await expect(call(appRouter.sandboxes.create, taken, { context })).rejects.toMatchObject({
+            code: "FORBIDDEN",
+        });
+        await expect(call(publicRouter.sandboxes.create, taken, { context })).rejects.toMatchObject(
+            { code: "FORBIDDEN" },
+        );
 
         await expect(
             db.select().from(volumes).where(eq(volumes.id, otherVolumeId)),
