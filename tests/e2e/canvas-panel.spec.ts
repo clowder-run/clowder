@@ -56,8 +56,9 @@ test("the details panel's divider resizes, cancels, fills the canvas and closes 
     await page.mouse.move(right - 600, 400);
     await expect.poll(left).toBeLessThan(right - 590);
     await page.mouse.up();
-    const chosen = await width();
-    expect(Math.abs(chosen - 600)).toBeLessThanOrEqual(3);
+    // It's still sliding to the pointer, which holds the divider 2px outside the panel's edge.
+    const chosen = 602;
+    await expect.poll(width).toBe(chosen);
 
     await page.reload();
     await expect.poll(width).toBe(chosen);
