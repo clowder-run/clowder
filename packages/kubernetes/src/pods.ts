@@ -91,7 +91,7 @@ const podSchema = v.object({
     ),
 });
 
-const podListSchema = v.object({
+export const podListSchema = v.object({
     metadata: v.optional(v.object({ resourceVersion: v.optional(v.string()) }), {}),
     items: v.array(podSchema),
 });

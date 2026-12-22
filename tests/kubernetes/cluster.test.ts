@@ -2703,6 +2703,141 @@ spec:
         expect(latest).toMatchObject({ serviceId: "web", serviceName: "web" });
     }, 300_000);
 
+    it("lists the nodes, and the pods in Clowder's namespaces with why the stuck ones aren't running", async () => {
+        const {
+            rows: [cluster],
+        } = await db.$client.query<{ id: string }>(
+            "SELECT id FROM clusters WHERE kind = 'kubernetes'",
+        );
+
+        const clusterId = cluster!.id;
+
+        const project = await call(
+            projectsRouter.createProject,
+            { name: "inventory", clusterId },
+            { context },
+        );
+
+        const projectId = project.id!;
+        const namespace = environmentNamespace(projectId);
+
+        const resource = await call(
+            resourcesRouter.createResource,
+            { projectId, name: "web", type: "manifests", manifests: busybox("web") },
+            { context },
+        );
+
+        const { id } = await call(
+            resourcesRouter.deploy,
+            { projectId, resourceId: resource!.id },
+            { context },
+        );
+
+        await deployResource(db, id, AbortSignal.timeout(150_000), async () => {});
+
+        // A pod whose image doesn't exist never runs.
+        await kubectl(
+            "-n",
+            namespace,
+            "run",
+            "stuck",
+            "--image=clowder.invalid/missing:1",
+            "--overrides",
+            JSON.stringify({
+                spec: {
+                    containers: [
+                        {
+                            name: "stuck",
+                            image: "clowder.invalid/missing:1",
+                            resources: { requests: { cpu: "100m", memory: "64Mi" } },
+                        },
+                    ],
+                },
+            }),
+        );
+
+        let inventory = await call(
+            clusterRouter.getKubernetesInventory,
+            { clusterId },
+            { context },
+        );
+
+        for (let tries = 0; inventory.pods.failing === 0 && tries < 60; tries++) {
+            await delay(1000);
+            inventory = await call(
+                clusterRouter.getKubernetesInventory,
+                { clusterId },
+                { context },
+            );
+        }
+
+        expect(inventory.nodes).toEqual([
+            expect.objectContaining({
+                ready: true,
+                schedulable: true,
+                roles: expect.arrayContaining(["control-plane"]),
+                // The stuck pod's requests count, as it is scheduled.
+                cpu: expect.objectContaining({ requested: expect.any(Number) }),
+                memory: expect.objectContaining({ requested: expect.any(Number) }),
+            }),
+        ]);
+        expect(inventory.nodes![0]!.cpu.requested).toBeGreaterThanOrEqual(0.1);
+        expect(inventory.nodes![0]!.memory.requested).toBeGreaterThanOrEqual(64 * 2 ** 20);
+
+        expect(inventory.namespaces).toContainEqual({
+            name: namespace,
+            project: "inventory",
+            projectId,
+            environment: "production",
+            running: 1,
+            pending: 0,
+            failing: 1,
+        });
+        expect(inventory.problems).toContainEqual(
+            expect.objectContaining({
+                name: "stuck",
+                namespace,
+                reason: expect.stringMatching(/ErrImagePull|ImagePullBackOff/u),
+            }),
+        );
+
+        // An API key as narrow as a member's grants can be.
+        const limited = (projects: Map<string, null>) =>
+            call(
+                clusterRouter.getKubernetesInventory,
+                { clusterId },
+                {
+                    context: {
+                        ...context,
+                        apiKey: {
+                            id: "limited",
+                            name: "Limited",
+                            organizationId: context.session!.session.activeOrganizationId!,
+                            permissions: { clusters: ["read"], resources: ["read"] },
+                            targets: { scope: "selected", projects },
+                        },
+                    },
+                },
+            );
+
+        // Without the secrets permission a pod's message, which names its image, stays out.
+        const own = await limited(new Map([[projectId, null]]));
+        expect(own.namespaces.map(({ name }) => name)).toEqual([namespace]);
+        expect(own.problems).toEqual([
+            expect.objectContaining({
+                name: "stuck",
+                reason: expect.stringMatching(/^(?:ErrImagePull|ImagePullBackOff)$/u),
+            }),
+        ]);
+
+        // Other projects' pods don't show at all.
+        const other = await limited(new Map([[randomUUID(), null]]));
+        expect(other).toMatchObject({ namespaces: [], problems: [], pods: { failing: 0 } });
+
+        await kubectl("-n", namespace, "delete", "pod", "stuck", "--wait=false");
+        await call(projectsRouter.deleteProject, { projectId }, { context });
+    }, 300_000);
+
     it("stores what the worker's health check finds, and lists ask only whether the API server answers", async () => {
         const {
             rows: [cluster],
