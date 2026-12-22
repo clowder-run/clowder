@@ -132,18 +132,34 @@ class Hiding {
             }
     }
 
-    /** What `node` holds under the keys in `names`, or merges in, which may bring them. */
-    under<T>(node: T, names: string[], references = false) {
-        const map = this.resolve(node);
+    /** The keys and values of a map, and of the maps merged into it. */
+    entries<T>(target: T, seen = new Set<YAML.Node>()): [key: string, value: unknown][] {
+        const node = this.resolve(target);
 
-        if (!YAML.isMap(map)) return;
+        if (!YAML.isCollection(node) || seen.has(node)) return [];
 
-        for (const { key, value } of map.items) {
+        seen.add(node);
+
+        // `<<: [*one, *two]`
+        if (YAML.isSeq(node)) return node.items.flatMap((item) => this.entries(item, seen));
+
+        if (!YAML.isMap(node)) return [];
+
+        return node.items.flatMap(({ key, value }): [string, unknown][] => {
             const name = this.resolve(key);
 
-            if (YAML.isScalar(name) && (names.includes(String(name.value)) || name.source === "<<"))
-                this.values(value, references);
-        }
+            if (!YAML.isScalar(name)) return [];
+
+            return name.source === "<<" ? this.entries(value, seen) : [[String(name.value), value]];
+        });
+    }
+
+    /** What `node` holds under the keys in `names`. */
+    under<T>(node: T, names: string[], references = false) {
+        if (!YAML.isMap(this.resolve(node))) return;
+
+        for (const [name, value] of this.entries(node))
+            if (names.includes(name)) this.values(value, references);
     }
 
     /** Calls `found` with each value in the document that is a list or map, and its key. */
@@ -167,14 +183,9 @@ function hideComposeValues(hiding: Hiding) {
         if (key === "environment" || key === "args") hiding.values(value);
     });
 
-    for (const list of ["configs", "secrets"]) {
-        const files = hiding.resolve(hiding.document.get(list, true));
-
-        if (YAML.isMap(files))
-            for (const { key, value } of files.items)
-                if (YAML.isScalar(key) && key.source === "<<") hiding.values(value);
-                else hiding.under(value, ["content"]);
-    }
+    for (const list of ["configs", "secrets"])
+        for (const [, file] of hiding.entries(hiding.document.get(list, true)))
+            hiding.under(file, ["content"]);
 }
 
 const DATA = ["data", "stringData", "binaryData"];
@@ -417,7 +428,8 @@ export function restoreHiddenEnv(sent: string, stored: string) {
     return assignments(sent)
         .flatMap(({ key, value, above, lines }) => {
             const kept = before.get(key);
-            const comments = [...(kept?.above ?? []), ...above];
+            const unseen = kept?.above.filter((line) => !above.includes(line)) ?? [];
+            const comments = [...unseen, ...above];
 
             if (!holdsHidden(value)) return [...comments, ...lines];
 

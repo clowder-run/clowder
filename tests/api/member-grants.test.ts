@@ -723,6 +723,61 @@ describe("member grants", () => {
         ).rejects.toMatchObject({ message: "You don't have access to a referenced resource." });
     });
 
+    it("patches an app built from Git without seeing its values", async () => {
+        const id = randomUUID();
+        await db.insert(resources).values({
+            id,
+            projectId: shop,
+            environmentId: staging,
+            name: "built",
+            draftSpec: compose,
+            settings: { env: "# rotate\nA=hunter2\n" },
+            gitSource: {
+                app: true,
+                repositoryUrl: "https://git.example.test/app.git",
+                branch: "main",
+                path: ".",
+                revision: "a".repeat(40),
+                message: "",
+                blob: "",
+                tree: "t",
+                watchPath: ".",
+                autoDeploy: false,
+            },
+        });
+
+        const patched = await call(
+            publicRouter.resources.update,
+            {
+                resourceId: id,
+                spec: "services:\n  api:\n    image: nginx\n    environment:\n      INLINE: x\n",
+                variables: { A: "(hidden)", B: "1" },
+            },
+            {
+                context: {
+                    db,
+                    session: null,
+                    apiKey: {
+                        id: "key",
+                        name: null,
+                        organizationId,
+                        permissions: { projects: ["read"], resources: ["read", "write"] },
+                    },
+                },
+            },
+        );
+
+        expect(patched).toMatchObject({
+            valuesHidden: true,
+            variables: { A: "(hidden)", B: "(hidden)" },
+        });
+
+        const [row] = await db.select().from(resources).where(eq(resources.id, id));
+
+        expect(row?.settings).toMatchObject({ env: "# rotate\nA=hunter2\nB=1\n" });
+        await db.delete(resources).where(eq(resources.id, id));
+    });
+
     it("only syncs from a parent whose resources the member can read", async () => {
         const fork = randomUUID();
         await db

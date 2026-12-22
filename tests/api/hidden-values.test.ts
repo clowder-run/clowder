@@ -104,6 +104,13 @@ describe("hiding values", () => {
         expect(hideSpecValues(spec)).not.toMatch(/hunter2|aHVudGVyMg|123456/u);
     });
 
+    it("leaves merged configs that hold nothing inline", () => {
+        const spec =
+            "x-configs: &c\n    app: { file: ./app.conf }\nservices: {}\nconfigs: { <<: *c }\n";
+
+        expect(hideSpecValues(spec)).toBe(spec);
+    });
+
     it("leaves labels that only look like an environment", () => {
         const spec =
             "kind: ConfigMap\nmetadata:\n    labels: { environment: production, env: live }\n";
@@ -270,6 +277,8 @@ describe("hiding values", () => {
         expect(restoreHiddenEnv(sent, stored)).toBe(
             "B='$HOME'\nNEW='$raw'\n# rotate monthly\nA='hunter2 $x'\n",
         );
+        // Comments that were sent along aren't added again.
+        expect(restoreHiddenEnv(stored, stored)).toBe(stored);
         expect(() => restoreHiddenEnv("B=(hidden)x\n", stored)).toThrow("hidden");
         expect(() => restoreHiddenEnv("D=(hidden)\n", stored)).toThrow("hidden");
     });

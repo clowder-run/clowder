@@ -1319,14 +1319,16 @@ export const publicRouter = {
                             "This resource's spec comes from Git. Commit to its branch, or send git: null to detach it.",
                     });
 
-                // Checked before any part saves. Like updateComposeSpec, a Compose spec without Git
+                // Checked before any part saves. Like updateComposeSpec, only a Compose spec without Git
                 // moves its `environment` into the Variables that `variables` then replaces.
                 if (newSpec !== undefined) validateSpec(newSpec, manifests);
 
                 assertNothingHidden(context.access, resource, newSpec ?? "");
 
+                const keepsGit = newGit === undefined && resource.gitSource;
+
                 const baseEnv =
-                    newSpec !== undefined && !manifests
+                    newSpec !== undefined && !manifests && !keepsGit
                         ? moveComposeEnvironment(newSpec, resourceEnv(resource)).env
                         : resourceEnv(resource);
 
