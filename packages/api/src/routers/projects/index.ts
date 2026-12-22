@@ -260,7 +260,7 @@ export const projectsRouter = {
             return input;
         }),
 
-    /** Resources whose latest deployment failed, newest first, for the sidebar's notifications. */
+    /** Buckets that failed and resources whose latest deployment did, newest first, for the sidebar's notifications. */
     listFailedResources: organizationProcedure
         .meta(scope("projects", "read"))
         .handler(async ({ context: { access, db, organizationId } }) => {
@@ -284,6 +284,7 @@ export const projectsRouter = {
                     projectId: projects.id,
                     projectName: projects.name,
                     environmentId: resources.environmentId,
+                    isBucket: sql<boolean>`${s3Buckets.resourceId} is not null`,
                     // Buckets are reconciled, not deployed, so a failed one has no date.
                     failedAt: latest.createdAt,
                 })

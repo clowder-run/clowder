@@ -127,14 +127,7 @@ export async function watchClusterHealth(
     recheckDelay = RECHECK_DELAY_MS,
 ) {
     const watched = await db
-        .select({
-            id: clusters.id,
-            kind: clusters.kind,
-            sidecarUrl: clusters.sidecarUrl,
-            sidecarToken: clusters.sidecarToken,
-            sidecarCertificate: clusters.sidecarCertificate,
-            health: clusters.health,
-        })
+        .select({ id: clusters.id, health: clusters.health })
         .from(clusters)
         .where(
             and(
@@ -156,20 +149,34 @@ export async function watchClusterHealth(
         );
 
     await Promise.all(
-        watched.map(async (cluster) => {
+        watched.map(async ({ id, health }) => {
             try {
+                // Read one by one: a token that can't be decrypted fails its own cluster only.
+                const [cluster] = await db
+                    .select({
+                        id: clusters.id,
+                        kind: clusters.kind,
+                        sidecarUrl: clusters.sidecarUrl,
+                        sidecarToken: clusters.sidecarToken,
+                        sidecarCertificate: clusters.sidecarCertificate,
+                    })
+                    .from(clusters)
+                    .where(eq(clusters.id, id));
+
+                if (!cluster) return;
+
                 const first = await clusterDiagnostics(db, cluster, signal);
 
-                if (matches(cluster.health, first)) return;
+                if (matches(health, first)) return;
 
                 await sleep(recheckDelay, undefined, { signal });
                 const found = confirmed(first, await clusterDiagnostics(db, cluster, signal));
 
-                if (found) await saveHealth(db, cluster.id, cluster.health, found);
+                if (found) await saveHealth(db, id, health, found);
             } catch (error) {
                 // One cluster's failure must not stop the others.
                 signal.throwIfAborted();
-                console.error(`Watching the health of cluster ${cluster.id} failed:`, error);
+                console.error(`Watching the health of cluster ${id} failed:`, error);
             }
         }),
     );

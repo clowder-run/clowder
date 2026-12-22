@@ -257,6 +257,26 @@ export const clusterRouter = {
     ...provisioningRouter,
     ...machinesRouter,
     ...buildersRouter,
+    /** Clusters whose last check found a problem, for the sidebar's notifications. */
+    listUnhealthyClusters: organizationProcedure
+        .meta(scope("clusters", "read"))
+        .handler(async ({ context: { db, organizationId } }) => {
+            const rows = await db
+                .select({ id: clusters.id, name: clusters.name, health: clusters.health })
+                .from(clusters)
+                .where(
+                    and(
+                        eq(clusters.organizationId, organizationId),
+                        sql`${clusters.health}->>'problem' is not null`,
+                    ),
+                )
+                .orderBy(asc(clusters.createdAt));
+
+            return rows.flatMap(({ id, name, health }) =>
+                health?.problem ? [{ id, name, ...health, problem: health.problem }] : [],
+            );
+        }),
+
     listClusters: organizationProcedure
         .meta(scope("clusters", "read"))
         .input(
@@ -298,7 +318,6 @@ export const clusterRouter = {
                 createdAt: clusters.createdAt,
                 updatedAt: clusters.updatedAt,
                 provisioning: clusters.provisioning,
-                health: clusters.health,
                 projectCount: sql<number>`count(${projects.id}) filter (where ${projects.isInternal} is not true)::int`,
             };
 

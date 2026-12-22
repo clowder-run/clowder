@@ -35,11 +35,7 @@
         ready = true;
     });
 
-    // Clusters lead because they often explain the failed deployments.
-    const notifications = $derived([
-        ...list.clusters,
-        ...list.deployments,
-    ]);
+    const notifications = $derived(list.all);
 
     function close() {
         open = false;

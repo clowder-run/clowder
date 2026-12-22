@@ -26,44 +26,62 @@ const polling = {
 /** What needs attention across the organization. A notification goes away once its problem is fixed. */
 export function useNotifications() {
     const clustersQuery = createQuery(() =>
-        orpc.cluster.listClusters.queryOptions({
-            input: { limit: 100, includeDiagnostics: false },
-            ...polling,
-        }),
+        orpc.cluster.listUnhealthyClusters.queryOptions(polling),
     );
 
     const failedQuery = createQuery(() => orpc.projects.listFailedResources.queryOptions(polling));
 
     const clusters = $derived(
-        (clustersQuery.data?.items ?? []).flatMap(({ id, name, health }): AppNotification[] => {
-            if (!health?.problem) return [];
-            const unreachable = health.problem === "unreachable";
+        (clustersQuery.data ?? []).map(({ id, name, problem, issues, at }): AppNotification => {
+            const unreachable = problem === "unreachable";
 
-            return [
-                {
-                    id,
-                    severity: unreachable ? "error" : "warning",
-                    title: `${name} is ${health.problem}`,
-                    detail: unreachable
-                        ? "It didn't answer the health check"
-                        : health.issues.join(", "),
-                    href: `/clusters/${id}`,
-                    at: new Date(health.at),
-                },
-            ];
+            return {
+                id,
+                severity: unreachable ? "error" : "warning",
+                title: `${name} is ${problem}`,
+                detail: unreachable ? "It didn't answer the health check" : issues.join(", "),
+                href: `/clusters/${id}`,
+                at: new Date(at),
+            };
         }),
     );
 
     const deployments = $derived(
-        (failedQuery.data ?? []).map((resource): AppNotification => ({
-            id: resource.id,
-            severity: "error",
-            title: `${resource.name} failed to deploy`,
-            detail: resource.projectName,
-            href: `${resourceHref(resource.projectId, resource.id)}&tab=deployments`,
-            at: resource.failedAt,
-        })),
+        (failedQuery.data ?? []).flatMap((resource): AppNotification[] =>
+            resource.isBucket
+                ? []
+                : [
+                      {
+                          id: resource.id,
+                          severity: "error",
+                          title: `${resource.name} failed to deploy`,
+                          detail: resource.projectName,
+                          href: `${resourceHref(resource.projectId, resource.id)}&tab=deployments`,
+                          at: resource.failedAt,
+                      },
+                  ],
+        ),
     );
+
+    const buckets = $derived(
+        (failedQuery.data ?? []).flatMap((resource): AppNotification[] =>
+            resource.isBucket
+                ? [
+                      {
+                          id: resource.id,
+                          severity: "error",
+                          title: `Bucket ${resource.name} failed`,
+                          detail: resource.projectName,
+                          href: resourceHref(resource.projectId, resource.id),
+                          at: null,
+                      },
+                  ]
+                : [],
+        ),
+    );
+
+    // Clusters lead because they often explain the rest.
+    const all = $derived([...clusters, ...deployments, ...buckets]);
 
     const pending = $derived(clustersQuery.isPending || failedQuery.isPending);
 
@@ -72,6 +90,9 @@ export function useNotifications() {
     );
 
     return {
+        get all() {
+            return all;
+        },
         get clusters() {
             return clusters;
         },

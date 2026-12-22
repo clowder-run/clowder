@@ -194,6 +194,19 @@ it("sends one notification when two workers check at once", async () => {
     await expect(check([null], 2)).resolves.toHaveLength(1);
 });
 
+it("still checks the others when one cluster's token can't be decrypted", async () => {
+    const broken = randomUUID();
+
+    await db.$client.query(
+        `INSERT INTO clusters (id, name, organization_id, sidecar_url, sidecar_token, created_at, updated_at)
+         SELECT $1, 'broken', organization_id, sidecar_url, 'enc:v1:broken', now(), now() FROM clusters WHERE id = $2`,
+        [broken, clusterId],
+    );
+
+    await expect(check([null])).resolves.toEqual([expect.objectContaining({ clusterId })]);
+    await db.delete(clusters).where(eq(clusters.id, broken));
+});
+
 it("leaves a cluster alone while a machine is added to it", async () => {
     const id = randomUUID();
 

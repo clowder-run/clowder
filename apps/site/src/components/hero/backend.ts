@@ -546,7 +546,7 @@ const handlers: Handlers<AppRouterClient> = {
         },
     },
     cluster: {
-        listClusters: () => ({ items: [], total: 0 }),
+        listUnhealthyClusters: () => [],
         listAllDeployments: (input) => {
             const items = [...runs.values()]
                 .filter(
