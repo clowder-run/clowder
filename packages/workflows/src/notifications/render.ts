@@ -18,6 +18,8 @@ export function render(
     switch (config.type) {
         case "discord":
             return json(config.webhookUrl, JSON.stringify(discord(notice, sender)));
+        case "slack":
+            return json(config.webhookUrl, JSON.stringify(slack(notice)));
         case "telegram":
             return json(
                 `https://api.telegram.org/bot${config.botToken}/sendMessage`,
@@ -44,9 +46,10 @@ export function clip(text: string, max: number) {
     return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-// Error text is the user's own output, so it may hold a fence or HTML of its own.
+// Error text is the user's own output, so it may hold a fence or HTML of its own. A zero-width space
+// goes after each backtick two more follow, so none of any length is left.
 function codeBlock(text: string) {
-    return `\`\`\`\n${clip(text, 1500).replaceAll("```", "`​``")}\n\`\`\``;
+    return `\`\`\`\n${clip(text, 1500).replaceAll(/`(?=``)/gu, "`\u200b")}\n\`\`\``;
 }
 
 export function escapeHtml(text: string) {
@@ -85,6 +88,34 @@ export function discord(notice: Notice, sender: string) {
                 })),
                 timestamp: notice.at.toISOString(),
                 footer: { text: "Clowder" },
+            },
+        ],
+    };
+}
+
+// Slack parses mentions like <!channel> out of any text, so all of it is escaped. An incoming webhook
+// always posts under its app's own name, so there is no sender.
+export function slack(notice: Notice) {
+    const title = clip(`${emoji[notice.tone]} ${notice.title}`, 256);
+
+    return {
+        attachments: [
+            {
+                fallback: escapeHtml(title),
+                color: `#${colors[notice.tone].toString(16).padStart(6, "0")}`,
+                title: escapeHtml(title),
+                title_link: notice.url ?? undefined,
+                text: notice.detail
+                    ? escapeHtml(notice.event === "test" ? notice.detail : codeBlock(notice.detail))
+                    : undefined,
+                mrkdwn_in: ["text"],
+                fields: notice.facts.map((fact) => ({
+                    title: escapeHtml(fact.label),
+                    value: escapeHtml(clip(fact.value, 256)),
+                    short: true,
+                })),
+                footer: "Clowder",
+                ts: Math.floor(notice.at.getTime() / 1000),
             },
         ],
     };

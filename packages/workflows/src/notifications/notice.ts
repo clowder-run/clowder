@@ -4,6 +4,7 @@ import {
     clusters,
     type DeploymentMetadata,
     deployments,
+    environments,
     type NotificationEvent,
     projects,
     resources,
@@ -32,6 +33,7 @@ export type DeploymentSummary = {
     error: string | null;
     cluster: { id: string; name: string };
     project: { id: string; name: string } | null;
+    environment: { id: string; name: string } | null;
     resource: { id: string; name: string } | null;
     trigger: DeploymentMetadata["trigger"] | null;
     commit: { sha: string; message: string } | null;
@@ -50,6 +52,7 @@ export type SettledDeployment = {
     cluster: { id: string; name: string; organizationId: string };
     resource: { id: string; name: string } | null;
     project: { id: string; name: string } | null;
+    environment: { id: string; name: string } | null;
 };
 
 // Keyed by the deployment's job name.
@@ -101,11 +104,13 @@ export async function loadSettledDeployment(
             },
             resource: { id: resources.id, name: resources.name },
             project: { id: projects.id, name: projects.name },
+            environment: { id: environments.id, name: environments.name },
         })
         .from(deployments)
         .innerJoin(clusters, eq(clusters.id, deployments.clusterId))
         .leftJoin(resources, eq(resources.id, deployments.resourceId))
         .leftJoin(projects, eq(projects.id, resources.projectId))
+        .leftJoin(environments, eq(environments.id, resources.environmentId))
         .where(eq(deployments.id, deploymentId))
         .limit(1);
 
@@ -137,6 +142,7 @@ export function deploymentNotice(deployment: SettledDeployment): Notice | null {
 
     const facts = [
         deployment.project && { label: "Project", value: deployment.project.name },
+        deployment.environment && { label: "Environment", value: deployment.environment.name },
         { label: "Cluster", value: deployment.cluster.name },
         trigger && { label: "Trigger", value: triggers[trigger] },
         commit && {
@@ -164,6 +170,7 @@ export function deploymentNotice(deployment: SettledDeployment): Notice | null {
             error: deployment.error,
             cluster: { id: deployment.cluster.id, name: deployment.cluster.name },
             project: deployment.project,
+            environment: deployment.environment,
             resource: deployment.resource,
             trigger,
             commit,

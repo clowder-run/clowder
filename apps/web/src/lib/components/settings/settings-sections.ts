@@ -7,7 +7,6 @@ import TriangleAlert from "phosphor-svelte/lib/WarningIcon";
 import User from "phosphor-svelte/lib/UserIcon";
 import Users from "phosphor-svelte/lib/UsersIcon";
 import Cube from "phosphor-svelte/lib/CubeIcon";
-import BellRinging from "phosphor-svelte/lib/BellRingingIcon";
 import IdentificationCard from "phosphor-svelte/lib/IdentificationCardIcon";
 import { parseAsStringLiteral } from "nuqs-svelte";
 import type { Component } from "svelte";
@@ -20,7 +19,6 @@ export const sections = [
     "organization",
     "members",
     "sandbox-images",
-    "notifications",
     "single-sign-on",
     "api-keys",
     "audit-log",
@@ -67,7 +65,6 @@ export function settingsGroups(
                 { value: "organization", label: "General", icon: Settings },
                 { value: "members", label: "Members", icon: Users },
                 { value: "sandbox-images", label: "Sandbox images", icon: Cube },
-                { value: "notifications", label: "Notifications", icon: BellRinging },
                 // Only instance admins configure single sign-on; see the oidc router.
                 ...(instanceAdmin
                     ? [

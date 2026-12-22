@@ -67,11 +67,6 @@
             import("$lib/components/settings/organization-sandbox-images.svelte"),
     );
 
-    const orgNotifications = new Lazy(
-        () =>
-            import("$lib/components/settings/organization-notifications.svelte"),
-    );
-
     const orgSso = new Lazy(
         () =>
             import("$lib/components/settings/organization-sso.svelte"),
@@ -106,8 +101,6 @@
                 return orgMembers;
             case "sandbox-images":
                 return orgSandboxImages;
-            case "notifications":
-                return orgNotifications;
             case "single-sign-on":
                 return orgSso;
             case "api-keys":
@@ -205,8 +198,6 @@
             />
         {:else if active === "sandbox-images" && orgSandboxImages.current}
             <orgSandboxImages.current />
-        {:else if active === "notifications" && orgNotifications.current}
-            <orgNotifications.current />
         {:else if active === "single-sign-on" && orgSso.current}
             <orgSso.current />
         {:else if active === "api-keys" && orgApiKeys.current}

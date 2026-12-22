@@ -11,6 +11,7 @@ const entryPoints = (assets: string) => [
     "/observability",
     "/s3",
     "/git",
+    "/notifications",
     "/settings",
     "/admin",
     `/projects/${ids.shop}`,

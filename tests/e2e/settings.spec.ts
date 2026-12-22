@@ -466,3 +466,9 @@ test.describe("as a member", () => {
         expect(created.ok()).toBe(false);
     });
 });
+
+test("an old link to the notification settings opens their page", async ({ page }) => {
+    await page.goto("/settings?section=notifications");
+    await expect(page).toHaveURL(/\/notifications$/u);
+    await expect(page.getByRole("button", { name: "Add channel" }).first()).toBeVisible();
+});

@@ -3,12 +3,13 @@
         Alert,
         AlertDescription,
     } from "$lib/components/ui/alert";
+    import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
+    import { useHeaderActions } from "$lib/components/sidebar/header-actions";
     import { Badge } from "$lib/components/ui/badge";
     import {
         Button,
         buttonVariants,
     } from "$lib/components/ui/button";
-    import { Card, CardPanel } from "$lib/components/ui/card";
     import { Checkbox } from "$lib/components/ui/checkbox";
     import {
         Dialog,
@@ -33,6 +34,12 @@
         Fieldset,
         FieldsetLegend,
     } from "$lib/components/ui/fieldset";
+    import {
+        Frame,
+        FrameHeader,
+        FramePanel,
+        FrameTitle,
+    } from "$lib/components/ui/frame";
     import { Input } from "$lib/components/ui/input";
     import { Label } from "$lib/components/ui/label";
     import {
@@ -65,6 +72,7 @@
     import DiscordLogo from "phosphor-svelte/lib/DiscordLogoIcon";
     import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
     import GoogleLogo from "phosphor-svelte/lib/GoogleLogoIcon";
+    import SlackLogo from "phosphor-svelte/lib/SlackLogoIcon";
     import PaperPlaneTilt from "phosphor-svelte/lib/PaperPlaneTiltIcon";
     import Pause from "phosphor-svelte/lib/PauseIcon";
     import Play from "phosphor-svelte/lib/PlayIcon";
@@ -72,9 +80,7 @@
     import TelegramLogo from "phosphor-svelte/lib/TelegramLogoIcon";
     import Trash2 from "phosphor-svelte/lib/TrashIcon";
     import WebhooksLogo from "phosphor-svelte/lib/WebhooksLogoIcon";
-    import type { Component } from "svelte";
-    import ConfirmDialog from "./confirm-dialog.svelte";
-    import SettingsSection from "./settings-section.svelte";
+    import { onMount, type Component } from "svelte";
     import { parseAsBoolean, useQueryState } from "nuqs-svelte";
 
     type ChannelField = {
@@ -100,6 +106,19 @@
                     placeholder: "https://discord.com/api/webhooks/…",
                     secret: true,
                     hint: "Channel settings → Integrations → Webhooks.",
+                },
+            ],
+        },
+        slack: {
+            label: "Slack",
+            icon: SlackLogo,
+            fields: [
+                {
+                    key: "webhookUrl",
+                    label: "Webhook URL",
+                    placeholder: "https://hooks.slack.com/services/…",
+                    secret: true,
+                    hint: "Your Slack app → Incoming Webhooks.",
                 },
             ],
         },
@@ -201,6 +220,14 @@
             ? "Failures only"
             : "Successes only";
     }
+
+    let ready = $state(false);
+
+    useHeaderActions(channelActions);
+
+    onMount(() => {
+        ready = true;
+    });
 
     const channelsQuery = createQuery(() =>
         orpc.notifications.list.queryOptions(),
@@ -349,19 +376,21 @@
     }
 </script>
 
-<SettingsSection
-    title="Notifications"
-    description="Where Clowder reports finished deployments, cluster setups and sandboxes."
-    count={channelsQuery.data
-        ? `${channelsQuery.data.length} ${channelsQuery.data.length === 1 ? "channel" : "channels"}`
-        : undefined}
->
-    {#snippet actions()}
-        <Button onclick={openCreate}>
-            <Plus class="size-4" aria-hidden="true" />
-            Add channel
-        </Button>
-    {/snippet}
+<svelte:head><title>Notifications / Clowder</title></svelte:head>
+
+{#snippet channelActions()}
+    <Button
+        size="sm"
+        disabled={!ready}
+        onclick={openCreate}
+        aria-label="Add channel"
+    >
+        <Plus aria-hidden="true" />
+        <span class="max-sm:hidden">Add channel</span>
+    </Button>
+{/snippet}
+
+<div class="flex w-full flex-col gap-6 pt-6">
     {#if channelsQuery.isError}
         <Alert variant="error">
             <AlertDescription>
@@ -378,8 +407,13 @@
             </EmptyHeader>
         </Empty>
     {:else}
-        <Card>
-            <CardPanel class="p-0">
+        <Frame role="region" aria-labelledby="channels-heading">
+            <FrameHeader>
+                <FrameTitle class="text-base">
+                    <h2 id="channels-heading">Channels</h2>
+                </FrameTitle>
+            </FrameHeader>
+            <FramePanel class="p-0">
                 {#if channelsQuery.isPending}
                     <Skeleton
                         loading
@@ -509,10 +543,10 @@
                         {/each}
                     </ul>
                 {/if}
-            </CardPanel>
-        </Card>
+            </FramePanel>
+        </Frame>
     {/if}
-</SettingsSection>
+</div>
 
 <Dialog bind:open={createOpen.current}>
     <DialogContent>
