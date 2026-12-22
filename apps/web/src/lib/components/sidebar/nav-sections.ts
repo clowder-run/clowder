@@ -1,3 +1,4 @@
+import BellRinging from "phosphor-svelte/lib/BellRingingIcon";
 import FolderOpen from "phosphor-svelte/lib/FolderOpenIcon";
 import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
 import HardDrive from "phosphor-svelte/lib/DatabaseIcon";
@@ -19,6 +20,7 @@ export const configSections = [
     { title: "Clusters", url: "/clusters", icon: Server },
     { title: "Git connections", url: "/git", icon: GitBranch },
     { title: "S3 connections", url: "/s3", icon: HardDrive },
+    { title: "Notifications", url: "/notifications", icon: BellRinging },
 ];
 
 // Rendered as the settings dropdown, not a plain link.

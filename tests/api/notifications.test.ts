@@ -1,5 +1,7 @@
 import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
+import { clusters, deployments, environments, projects, resources } from "@clowder/db/schema/index";
+import { deploymentNotice, loadSettledDeployment } from "@clowder/workflows/notifications/notice";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
@@ -99,6 +101,55 @@ describe("notifications API", () => {
         await expect(
             call(notificationsRouter.list, undefined, { context: member }),
         ).resolves.toEqual([]);
+    });
+
+    it("stores a Slack channel", async () => {
+        const created = await call(
+            notificationsRouter.create,
+            {
+                name: "Slack",
+                events: ["deployment.failed"],
+                config: {
+                    type: "slack",
+                    webhookUrl: "https://hooks.slack.com/services/T000/B000/XXXX",
+                },
+            },
+            { context: member },
+        );
+
+        expect(created.type).toBe("slack");
+    });
+
+    it("names the environment a deployment ran in", async () => {
+        const clusterId = randomUUID();
+        const projectId = randomUUID();
+        const environmentId = randomUUID();
+        const resourceId = randomUUID();
+        const deploymentId = randomUUID();
+
+        await db.insert(clusters).values({
+            id: clusterId,
+            name: "prod",
+            organizationId: member.session!.session.activeOrganizationId!,
+        });
+        await db.insert(projects).values({ id: projectId, name: "Shop", clusterId });
+        await db.insert(environments).values({ id: environmentId, projectId, name: "staging" });
+        await db
+            .insert(resources)
+            .values({ id: resourceId, name: "api", projectId, environmentId });
+        await db.insert(deployments).values({
+            id: deploymentId,
+            clusterId,
+            resourceId,
+            name: "DeployResource",
+            status: "ready",
+            jobId: deploymentId,
+        });
+
+        const notice = deploymentNotice((await loadSettledDeployment(db, deploymentId))!)!;
+
+        expect(notice.facts).toContainEqual({ label: "Environment", value: "staging" });
+        expect(notice.deployment!.environment).toEqual({ id: environmentId, name: "staging" });
     });
 
     it("rejects destinations outside a service's own host", async () => {
