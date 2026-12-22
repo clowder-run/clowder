@@ -47,7 +47,8 @@ const robots = noindex
     <link rel="preload" href={alloLatin} as="font" type="font/woff2" crossorigin="anonymous" />
     {code && <link rel="preload" href={mapleMonoLatin} as="font" type="font/woff2" crossorigin="anonymous" />}
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    {/* The header redraws this one in the accent color; persisted so navigating doesn't flash the default. */}
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" transition:persist="favicon" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
