@@ -2,7 +2,7 @@
     import Close from "phosphor-svelte/lib/XIcon";
     import { fade } from "svelte/transition";
 
-    // A pixel cat pointing at the theme button. It goes through the accents, naming the one it turns into next.
+    // A pixel cat pointing at the theme button. It goes through the accents, naming each one.
     let {
         accents,
         ondismiss,
@@ -14,8 +14,6 @@
     let step = $state(0);
 
     const current = $derived(accents[step % accents.length]);
-
-    const next = $derived(accents[(step + 1) % accents.length]);
 
     $effect(() => {
         if (matchMedia("(prefers-reduced-motion: reduce)").matches)
@@ -51,7 +49,7 @@
                     <span
                         class={[
                             "col-start-1 row-start-1",
-                            accent !== next && "invisible",
+                            accent !== current && "invisible",
                         ]}
                     >
                         {accent.value}
