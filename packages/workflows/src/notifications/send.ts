@@ -1,5 +1,11 @@
 import type { Database } from "@clowder/db";
-import { type NotificationChannelConfig, notificationChannels } from "@clowder/db/schema/index";
+import {
+    type ClusterHealth,
+    clusters,
+    type NotificationChannelConfig,
+    notificationChannels,
+    type NotificationEvent,
+} from "@clowder/db/schema/index";
 import { and, eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { lookup } from "node:dns";
@@ -7,9 +13,16 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import { isBlockedAddress } from "@clowder/config/blocked-address";
-import { SendNotification } from "../jobs";
+import { type ClusterNotification, SendClusterNotification, SendNotification } from "../jobs";
 import { runWithJobStore } from "../store";
-import { deploymentEvent, deploymentNotice, loadSettledDeployment, type Notice } from "./notice";
+import {
+    clusterEvent,
+    clusterNotice,
+    deploymentEvent,
+    deploymentNotice,
+    loadSettledDeployment,
+    type Notice,
+} from "./notice";
 import { type Delivery, render } from "./render";
 
 const TIMEOUT_MS = 10_000;
@@ -89,6 +102,24 @@ export function readChannelConfig(stored: string): NotificationChannelConfig {
     return JSON.parse(stored) as NotificationChannelConfig;
 }
 
+/** The organization's enabled channels that want this event. */
+function channelsFor(
+    db: Pick<Database, "select">,
+    organizationId: string,
+    event: NotificationEvent,
+) {
+    return db
+        .select({ id: notificationChannels.id })
+        .from(notificationChannels)
+        .where(
+            and(
+                eq(notificationChannels.organizationId, organizationId),
+                eq(notificationChannels.enabled, true),
+                sql`${notificationChannels.events} @> ${JSON.stringify([event])}::jsonb`,
+            ),
+        );
+}
+
 /**
  * Queues one `SendNotification` per enabled channel that wants this deployment's outcome. Call it
  * after a deployment settles; it skips anything but ready or failed, and repeats are deduplicated.
@@ -101,16 +132,7 @@ export async function notifyDeploymentSettled(db: Database, deploymentId: string
 
         if (!event) return;
 
-        const channels = await db
-            .select({ id: notificationChannels.id })
-            .from(notificationChannels)
-            .where(
-                and(
-                    eq(notificationChannels.organizationId, deployment.cluster.organizationId),
-                    eq(notificationChannels.enabled, true),
-                    sql`${notificationChannels.events} @> ${JSON.stringify([event])}::jsonb`,
-                ),
-            );
+        const channels = await channelsFor(db, deployment.cluster.organizationId, event);
 
         if (!channels.length) return;
 
@@ -148,4 +170,69 @@ export async function deliverNotification(
     if (!notice || deployment.cluster.organizationId !== channel.organizationId) return;
 
     await sendNotice(readChannelConfig(channel.config), channel.name, notice, signal);
+}
+
+/** Queues one `SendClusterNotification` per enabled channel that wants it. Throws, so the caller can try again. */
+export async function queueClusterNotification(
+    db: Pick<Database, "select">,
+    clusterId: string,
+    organizationId: string,
+    { problem, issues, at }: ClusterHealth,
+) {
+    const channels = await channelsFor(db, organizationId, clusterEvent(problem));
+
+    if (!channels.length) return;
+
+    await runWithJobStore(
+        Effect.forEach(
+            channels,
+            ({ id }) =>
+                SendClusterNotification.enqueue({ clusterId, channelId: id, problem, issues, at }),
+            { discard: true },
+        ),
+    );
+}
+
+/** The `SendClusterNotification` job: deliver one change in a cluster's health to one channel. */
+export async function deliverClusterNotification(
+    db: Database,
+    notification: ClusterNotification,
+    signal: AbortSignal,
+) {
+    // Joined on the organization, so a notification never leaves the one the cluster belongs to.
+    const [row] = await db
+        .select({
+            channel: notificationChannels,
+            cluster: { id: clusters.id, name: clusters.name },
+            health: clusters.health,
+        })
+        .from(notificationChannels)
+        .innerJoin(clusters, eq(clusters.organizationId, notificationChannels.organizationId))
+        .where(
+            and(
+                eq(notificationChannels.id, notification.channelId),
+                eq(clusters.id, notification.clusterId),
+            ),
+        )
+        .limit(1);
+
+    // Removed or paused since it was queued.
+    if (!row?.channel.enabled) return;
+
+    // A retry that comes after a newer change would report a state that has passed.
+    if (row.health && row.health.at > notification.at) return;
+
+    // Issues may have cleared since; the health of an older notification isn't saved yet.
+    const issues = row.health?.at === notification.at ? row.health.issues : notification.issues;
+
+    await sendNotice(
+        readChannelConfig(row.channel.config),
+        row.channel.name,
+        clusterNotice(
+            { ...row.cluster, problem: notification.problem },
+            issues,
+            new Date(notification.at),
+        ),
+        signal,
+    );
 }

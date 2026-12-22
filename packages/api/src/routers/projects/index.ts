@@ -260,6 +260,64 @@ export const projectsRouter = {
             return input;
         }),
 
+    /** Buckets that failed and resources whose latest deployment did, newest first, for the sidebar's notifications. */
+    listFailedResources: organizationProcedure
+        .meta(scope("projects", "read"))
+        .handler(async ({ context: { access, db, organizationId } }) => {
+            const latest = db
+                .select({
+                    name: deployments.name,
+                    status: deployments.status,
+                    createdAt: deployments.createdAt,
+                })
+                .from(deployments)
+                .where(
+                    and(
+                        eq(deployments.resourceId, resources.id),
+                        inArray(deployments.name, [
+                            "DeployResource",
+                            "ProvisionSandbox",
+                            "DestroySandbox",
+                        ]),
+                    ),
+                )
+                .orderBy(desc(deployments.createdAt))
+                .limit(1)
+                .as("latest");
+
+            const rows = await db
+                .select({
+                    id: resources.id,
+                    name: resources.name,
+                    projectId: projects.id,
+                    projectName: projects.name,
+                    environmentId: resources.environmentId,
+                    /** The job that failed; null for a bucket. */
+                    job: latest.name,
+                    isBucket: sql<boolean>`${s3Buckets.resourceId} is not null`,
+                    // Buckets are reconciled, not deployed, so a failed one has no date.
+                    failedAt: latest.createdAt,
+                })
+                .from(resources)
+                .innerJoin(projects, eq(projects.id, resources.projectId))
+                .innerJoin(clusters, eq(clusters.id, projects.clusterId))
+                .leftJoin(s3Buckets, eq(s3Buckets.resourceId, resources.id))
+                .leftJoinLateral(latest, sql`true`)
+                .where(
+                    and(
+                        eq(clusters.organizationId, organizationId),
+                        sql`${projects.isInternal} is not true`,
+                        allowedProjectsCondition(access, projects.id),
+                        sql`coalesce(${s3Buckets.status}, ${latest.status}) = 'failed'`,
+                    ),
+                )
+                .orderBy(sql`${latest.createdAt} desc nulls last`);
+
+            return rows.filter((row) =>
+                canAccessEnvironment(access, row.projectId, row.environmentId),
+            );
+        }),
+
     listProjectOverviews: organizationProcedure
         .meta(scope("projects", "read"))
         .handler(async ({ context: { access, apiKey, db, organizationId, session } }) => {

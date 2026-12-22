@@ -179,6 +179,28 @@ export const ReapSandboxes: Job.Job<
     },
 });
 
+// Notifies organizations when a cluster becomes unhealthy or recovers. Runs every minute from a schedule.
+export const WatchClusters: Job.Job<
+    "WatchClusters",
+    typeof emptyPayload,
+    Schema.Void,
+    Schema.Never
+> = Job.make("WatchClusters", {
+    payload: emptyPayload,
+    success: Schema.Void,
+    // Separate from `health`, whose bucket scans can take minutes.
+    queue: "cluster-health",
+    defaults: {
+        // The next tick is the retry.
+        attempts: 1,
+        timeout: "1 minute",
+        keep: {
+            completed: { age: "1 hour" },
+            failed: { age: "7 days" },
+        },
+    },
+});
+
 // The hourly schedule checks everything; a manual run from the cluster page passes its cluster.
 const healthCheckPayload = Schema.Struct({ clusterId: Schema.optional(Schema.String) });
 
@@ -272,6 +294,17 @@ export const AddMachine: Job.Job<"AddMachine", typeof resourcePayload, Schema.Vo
         },
     });
 
+const deliveryDefaults = {
+    attempts: 5,
+    backoff: { type: "exponential", delay: "15 seconds" },
+    timeout: "30 seconds",
+    keep: {
+        // Long enough that a repeated settle for the same deployment is deduplicated.
+        completed: { age: "1 day" },
+        failed: { age: "7 days" },
+    },
+} as const;
+
 const notificationPayload = Schema.Struct({
     deploymentId: Schema.String,
     channelId: Schema.String,
@@ -288,14 +321,31 @@ export const SendNotification: Job.Job<
     success: Schema.Void,
     idempotencyKey: ({ deploymentId, channelId }) => `${deploymentId}:${channelId}`,
     queue: "notifications",
-    defaults: {
-        attempts: 5,
-        backoff: { type: "exponential", delay: "15 seconds" },
-        timeout: "30 seconds",
-        keep: {
-            // Long enough that a repeated settle for the same deployment is deduplicated.
-            completed: { age: "1 day" },
-            failed: { age: "7 days" },
-        },
-    },
+    defaults: deliveryDefaults,
+});
+
+const clusterNotificationPayload = Schema.Struct({
+    clusterId: Schema.String,
+    channelId: Schema.String,
+    /** Null when it recovered. */
+    problem: Schema.NullOr(Schema.Literals(["degraded", "unreachable"])),
+    issues: Schema.Array(Schema.String),
+    /** When it was noticed, in ISO 8601. */
+    at: Schema.String,
+});
+
+export type ClusterNotification = typeof clusterNotificationPayload.Type;
+
+// `SendNotification` for a cluster's health. It carries what was found, since that may have changed by delivery.
+export const SendClusterNotification: Job.Job<
+    "SendClusterNotification",
+    typeof clusterNotificationPayload,
+    Schema.Void,
+    Schema.Never
+> = Job.make("SendClusterNotification", {
+    payload: clusterNotificationPayload,
+    success: Schema.Void,
+    idempotencyKey: ({ clusterId, channelId, at }) => `${clusterId}:${at}:${channelId}`,
+    queue: "notifications",
+    defaults: deliveryDefaults,
 });

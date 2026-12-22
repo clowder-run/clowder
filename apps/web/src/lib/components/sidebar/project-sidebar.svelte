@@ -18,11 +18,13 @@
         SidebarRail,
     } from "$lib/components/ui/sidebar";
     import { useSidebar } from "$lib/components/ui/sidebar/context.svelte";
+    import { useNotifications } from "$lib/hooks/use-notifications.svelte";
     import ChartColumn from "phosphor-svelte/lib/ChartBarIcon";
     import Network from "phosphor-svelte/lib/TreeStructureIcon";
     import Settings from "phosphor-svelte/lib/GearSixIcon";
     import { createQuery } from "@tanstack/svelte-query";
     import { parseAsBoolean, useQueryState } from "nuqs-svelte";
+    import Notifications from "./notifications.svelte";
     import BackToApp from "./back-to-app.svelte";
     import SidebarAppFooter from "./sidebar-footer.svelte";
     import SidebarNavLink from "./sidebar-nav-link.svelte";
@@ -39,6 +41,8 @@
     } = $props();
 
     const sidebar = useSidebar();
+
+    const notifications = useNotifications();
 
     const projectId = $derived(page.params.projectId ?? "");
 
@@ -77,10 +81,17 @@
 
 <Sidebar variant="inset" collapsible="icon">
     <SidebarHeader>
-        <BackToApp
-            subtitle="Exit project"
-            onNavigate={closeNavigation}
-        />
+        <div
+            class="flex items-center gap-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:items-start"
+        >
+            <div class="min-w-0 flex-1">
+                <BackToApp
+                    subtitle="Exit project"
+                    onNavigate={closeNavigation}
+                />
+            </div>
+            <Notifications list={notifications} />
+        </div>
         <SidebarMenu>
             <SearchButton />
         </SidebarMenu>

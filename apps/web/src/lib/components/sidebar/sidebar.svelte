@@ -13,7 +13,9 @@
         SidebarSeparator,
     } from "$lib/components/ui/sidebar";
     import { useSidebar } from "$lib/components/ui/sidebar/context.svelte";
+    import { useNotifications } from "$lib/hooks/use-notifications.svelte";
     import Shield from "phosphor-svelte/lib/ShieldCheckIcon";
+    import Notifications from "./notifications.svelte";
     import OrgSwitcher from "./org-switcher.svelte";
     import ObservabilityNav from "./observability-nav.svelte";
     import SettingsNav from "./settings-nav.svelte";
@@ -50,6 +52,15 @@
 
     const sidebar = useSidebar();
 
+    const notifications = useNotifications();
+
+    const notificationsBySection = $derived(
+        new Map([
+            ["/deployments", notifications.deployments],
+            ["/clusters", notifications.clusters],
+        ]),
+    );
+
     function closeNavigation() {
         sidebar.setOpenMobile(false);
     }
@@ -68,11 +79,18 @@
 
 <Sidebar {variant} collapsible="icon">
     <SidebarHeader>
-        <OrgSwitcher
-            {organizations}
-            {activeOrganizationId}
-            onNavigate={closeNavigation}
-        />
+        <div
+            class="flex items-center gap-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:items-start"
+        >
+            <div class="min-w-0 flex-1">
+                <OrgSwitcher
+                    {organizations}
+                    {activeOrganizationId}
+                    onNavigate={closeNavigation}
+                />
+            </div>
+            <Notifications list={notifications} />
+        </div>
         <SidebarMenu>
             <SearchButton />
         </SidebarMenu>
@@ -92,6 +110,9 @@
                                 pathname,
                             )}
                             current={pathname === link.url}
+                            notifications={notificationsBySection.get(
+                                link.url,
+                            )}
                             onclick={closeNavigation}
                         >
                             {link.title}
@@ -116,6 +137,9 @@
                                 pathname,
                             )}
                             current={pathname === link.url}
+                            notifications={notificationsBySection.get(
+                                link.url,
+                            )}
                             onclick={closeNavigation}
                         >
                             {link.title}

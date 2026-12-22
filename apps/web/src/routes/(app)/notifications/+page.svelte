@@ -211,14 +211,23 @@
             value: "deployment.succeeded",
             label: "Deployment succeeded",
         },
+        {
+            value: "cluster.unhealthy",
+            label: "Cluster degraded or unreachable",
+        },
+        { value: "cluster.recovered", label: "Cluster recovered" },
     ];
 
-    function eventSummary(events: NotificationEvent[]) {
-        if (events.length === 2) return "Failures and successes";
+    const allEvents = eventOptions.map((option) => option.value);
 
-        return events[0] === "deployment.failed"
-            ? "Failures only"
-            : "Successes only";
+    function eventSummary(events: NotificationEvent[]) {
+        if (events.length === allEvents.length) return "Everything";
+
+        return eventOptions
+            .flatMap(({ value, label }) =>
+                events.includes(value) ? [label] : [],
+            )
+            .join(", ");
     }
 
     let ready = $state(false);
@@ -264,10 +273,7 @@
 
     let values = $state(emptyValues("discord"));
 
-    let events = $state<NotificationEvent[]>([
-        "deployment.failed",
-        "deployment.succeeded",
-    ]);
+    let events = $state<NotificationEvent[]>([...allEvents]);
 
     const fields = $derived(channelTypes[type].fields);
 
@@ -294,7 +300,7 @@
         type = "discord";
         name = "";
         values = emptyValues("discord");
-        events = ["deployment.failed", "deployment.succeeded"];
+        events = [...allEvents];
         createState.reset();
         createOpen.set(true);
     }
@@ -376,7 +382,9 @@
     }
 </script>
 
-<svelte:head><title>Notifications / Clowder</title></svelte:head>
+<svelte:head>
+    <title>Notification Channels / Clowder</title>
+</svelte:head>
 
 {#snippet channelActions()}
     <Button
@@ -633,7 +641,7 @@
                 {/each}
                 <Fieldset class="flex flex-col gap-2">
                     <FieldsetLegend class="mb-1 text-sm font-medium">
-                        Notify when
+                        Send when
                     </FieldsetLegend>
                     {#each eventOptions as option (option.value)}
                         <label

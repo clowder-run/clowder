@@ -11,11 +11,12 @@
 -translate-x-1/2
 -translate-y-1/2
 -translate-y-[calc(1.25rem*var(--nested-dialogs))]
-@3xl:-translate-x-1/2
-@3xl:absolute
-@3xl:border-none
-@3xl:left-1/2
-@3xl:pe-0
+@5xl:-translate-x-1/2
+@5xl:absolute
+@5xl:border-none
+@5xl:left-1/2
+@5xl:max-w-[calc(50%-13rem)]
+@5xl:pe-0
 @container
 @max-3xl:hidden
 @max-xl:basis-full
@@ -79,6 +80,7 @@ animate-spin
 aria-disabled:opacity-50
 aria-disabled:pointer-events-none
 arrowclosed
+aspect-[316/70]
 autofill:[-webkit-text-fill-color:var(--foreground)]
 backdrop-blur-sm
 before:absolute
@@ -96,6 +98,7 @@ bg-black/32
 bg-border
 bg-card
 bg-clip-padding
+bg-current
 bg-foreground
 bg-foreground/20
 bg-foreground/5
@@ -125,6 +128,7 @@ border-foreground/14
 border-input
 border-l
 border-primary
+border-sidebar-border
 border-t
 border-transparent
 border-transparent!
@@ -227,6 +231,7 @@ focus-visible:ring-inset
 focus-visible:ring-offset-1
 focus-visible:ring-offset-background
 focus-visible:ring-ring
+focus-visible:text-foreground
 focus-visible:underline
 font-medium
 font-mono
@@ -250,7 +255,9 @@ grid-cols-[5ch_1rem_minmax(0,1fr)]
 grid-cols-[minmax(18rem,3fr)_minmax(6.5rem,0.8fr)_minmax(8rem,1fr)_minmax(10rem,1fr)_minmax(12rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]
 group
 group-data-[collapsible=icon]:-mt-8
+group-data-[collapsible=icon]:flex-col
 group-data-[collapsible=icon]:hidden
+group-data-[collapsible=icon]:items-start
 group-data-[collapsible=icon]:justify-center
 group-data-[collapsible=icon]:opacity-0
 group-data-[collapsible=icon]:overflow-hidden
@@ -357,13 +364,18 @@ left-3
 light
 m-1
 m-4!
+mask-[url(/clowder-wordmark.svg)]
 mask-b-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-y-end)))]
+mask-contain
 mask-l-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-start)))]
+mask-no-repeat
 mask-r-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-end)))]
 mask-t-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-y-start)))]
 max-h-105
 max-h-[60vh]
 max-md:hidden
+max-sm:flex-wrap
+max-sm:gap-y-1
 max-sm:hidden
 max-w-1/2
 max-w-64
@@ -434,6 +446,7 @@ p-2.5
 p-4
 p-5
 p-6
+pb-1
 pb-3
 pb-4
 pb-6
@@ -448,6 +461,7 @@ pointer-coarse:after:absolute
 pointer-coarse:after:min-h-11
 pointer-coarse:after:min-w-11
 pointer-coarse:after:size-full
+pointer-coarse:hidden
 pointer-coarse:opacity-100
 pointer-coarse:scale-y-100
 pointer-coarse:w-6
@@ -460,6 +474,7 @@ ps-4
 ps-[calc(--spacing(3)-1px)]
 ps-[calc(--spacing(8.5)-1px)]
 pt-0.5
+pt-3
 pt-4
 pt-5
 pt-6
@@ -529,6 +544,7 @@ size-6
 size-7
 size-8
 size-9
+size-[18px]
 size-[34px]
 size-full
 sm:[&_svg:not([class*='size-'])]:size-3

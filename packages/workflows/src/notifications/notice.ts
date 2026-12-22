@@ -2,6 +2,7 @@ import { appUrl } from "@clowder/config/env";
 import type { Database } from "@clowder/db";
 import {
     clusters,
+    type ClusterHealthProblem,
     type DeploymentMetadata,
     deployments,
     environments,
@@ -18,11 +19,13 @@ export type Notice = {
     title: string;
     /** Why it failed, or the test's explanation. */
     detail: string | null;
-    /** The deployment page; null without APP_URL, since a localhost link helps nobody. */
+    /** The deployment or cluster page; null without APP_URL, since a localhost link helps nobody. */
     url: string | null;
     facts: { label: string; value: string }[];
     at: Date;
     deployment: DeploymentSummary | null;
+    /** Set when it's about a cluster's health; `problem` is null once it recovered. */
+    cluster: { id: string; name: string; problem: ClusterHealthProblem | null } | null;
 };
 
 /** What generic webhooks receive about the deployment. */
@@ -177,6 +180,36 @@ export function deploymentNotice(deployment: SettledDeployment): Notice | null {
             createdAt: deployment.createdAt.toISOString(),
             finishedAt: deployment.finishedAt?.toISOString() ?? null,
         },
+        cluster: null,
+    };
+}
+
+export function clusterEvent(problem: ClusterHealthProblem | null): NotificationEvent {
+    return problem ? "cluster.unhealthy" : "cluster.recovered";
+}
+
+export function clusterNotice(
+    cluster: NonNullable<Notice["cluster"]>,
+    issues: readonly string[],
+    at: Date,
+): Notice {
+    const base = appUrl();
+
+    return {
+        event: clusterEvent(cluster.problem),
+        tone: cluster.problem ? "failure" : "success",
+        title: cluster.problem
+            ? `Cluster ${cluster.name} is ${cluster.problem}`
+            : `Cluster ${cluster.name} recovered`,
+        detail:
+            cluster.problem === "unreachable"
+                ? "It didn't answer Clowder's health check."
+                : issues.join("\n") || null,
+        url: base ? new URL(`/clusters/${cluster.id}`, base).toString() : null,
+        facts: [],
+        at,
+        deployment: null,
+        cluster,
     };
 }
 
@@ -185,11 +218,12 @@ export function testNotice(channelName: string): Notice {
         event: "test",
         tone: "info",
         title: "Test notification",
-        detail: `${channelName} is set up. Deployments will show up here when they finish.`,
+        detail: `${channelName} is set up. Notifications will show up here.`,
         url: appUrl() ?? null,
         facts: [],
         at: new Date(),
         deployment: null,
+        cluster: null,
     };
 }
 

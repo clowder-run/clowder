@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { ids, routeRpc, sql } from "./fixtures";
+import { ids, resetData, routeRpc, sql } from "./fixtures";
 
 test("the page scrolls inside the shell and back restores the position", async ({ page }) => {
     // Short enough that the home page overflows.
@@ -22,7 +22,11 @@ test("the page scrolls inside the shell and back restores the position", async (
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     expect(await header.boundingBox()).toEqual(headerBox);
 
-    await page.getByRole("link", { name: "Clusters", exact: true }).first().click();
+    // Its name ends in a count when other specs left unhealthy clusters behind.
+    await page
+        .getByRole("link", { name: /^Clusters/u })
+        .first()
+        .click();
     await page.waitForURL("**/clusters");
     await expect.poll(top).toBe(0);
 
@@ -106,4 +110,54 @@ test("a project's sidebar starts collapsed and leaves the other pages' state alo
     await expect(sidebar).toHaveAttribute("data-state", "expanded");
     await page.goto("/");
     await expect(sidebar).toHaveAttribute("data-state", "collapsed");
+});
+
+test("the sidebar's notifications list failed deployments and unreachable clusters", async ({
+    page,
+}) => {
+    await resetData();
+    await sql(
+        `INSERT INTO deployments (id, cluster_id, resource_id, name, status, job_id, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, 'DeployResource', 'failed', 'e2e-notification', now(), now())`,
+        [ids.mainCluster, ids.api],
+    );
+
+    const [lonely] = await sql<{ sidecar_url: string }>(
+        "SELECT sidecar_url FROM clusters WHERE id = $1",
+        [ids.lonelyCluster],
+    );
+
+    // Nothing listens there, so the worker's own check agrees with what is stored.
+    await sql(
+        `UPDATE clusters SET sidecar_url = 'http://127.0.0.1:1',
+             health = jsonb_build_object('problem', 'unreachable', 'issues', '[]'::jsonb, 'at', '2026-01-01T00:00:00.000Z')
+         WHERE id = $1`,
+        [ids.lonelyCluster],
+    );
+
+    try {
+        // Not Home: the notifications are on every page. Other specs may have left unhealthy
+        // clusters behind, so only the deployments have a known count.
+        await page.goto("/projects");
+        const sidebar = page.locator("[data-slot=sidebar]");
+
+        await expect(
+            sidebar.getByRole("link", { name: "Deployments 1 notification" }),
+        ).toBeVisible();
+        await expect(
+            sidebar.getByRole("link", { name: /^Clusters \d+ notification/u }),
+        ).toBeVisible();
+
+        await sidebar.getByRole("button", { name: /^Notifications, \d+$/u }).click();
+        await expect(page.getByRole("link", { name: "Lonely is unreachable" })).toBeVisible();
+        await page.getByRole("link", { name: "api failed to deploy" }).click();
+        await expect(page).toHaveURL(new RegExp(`node=${ids.api}`, "u"));
+        await expect(page.getByRole("link", { name: "api failed to deploy" })).toBeHidden();
+    } finally {
+        await sql("UPDATE clusters SET sidecar_url = $2, health = NULL WHERE id = $1", [
+            ids.lonelyCluster,
+            lonely!.sidecar_url,
+        ]);
+        await resetData();
+    }
 });

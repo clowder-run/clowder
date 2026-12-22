@@ -468,6 +468,8 @@ const handlers: Handlers<AppRouterClient> = {
     projects: {
         getProject: () => project(),
         listProjects: () => [{ ...project(), resourceCount: resources.size }],
+        // Only the sidebar's notifications read it, and nothing fails in the story.
+        listFailedResources: () => [],
     },
     resources: {
         listResources: () => [...resources.values()].map(row),
@@ -544,6 +546,7 @@ const handlers: Handlers<AppRouterClient> = {
         },
     },
     cluster: {
+        listUnhealthyClusters: () => [],
         listAllDeployments: (input) => {
             const items = [...runs.values()]
                 .filter(

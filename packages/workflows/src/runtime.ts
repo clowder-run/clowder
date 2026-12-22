@@ -16,6 +16,7 @@ import { createInitializeClusterHandler } from "@clowder/uncloud/initialize-clus
 import { MONITORING_VERSION } from "@clowder/uncloud/monitoring-compose";
 import type { CheckoutSource } from "@clowder/uncloud/build";
 import { deployResource, RESOURCE_FAILURE_MESSAGE } from "./deploy-resource";
+import { watchClusterHealth } from "./cluster-health";
 import { runHealthCheck } from "./health-check";
 import {
     AddMachine,
@@ -28,10 +29,16 @@ import {
     ProvisionSandbox,
     ReapSandboxes,
     RollOutMonitoring,
+    SendClusterNotification,
     SendNotification,
+    WatchClusters,
     WatchGitSources,
 } from "./jobs";
-import { deliverNotification, notifyDeploymentSettled } from "./notifications/send";
+import {
+    deliverClusterNotification,
+    deliverNotification,
+    notifyDeploymentSettled,
+} from "./notifications/send";
 import { provisionCluster } from "@clowder/uncloud/provision-cluster";
 import { reconcileBucket } from "./reconcile-bucket";
 import { destroySandbox, provisionSandbox } from "@clowder/uncloud/sandbox";
@@ -256,6 +263,14 @@ function jobHandlersLive(db: Database, watchGitSources: GitWatcher, checkout: Ch
                 ),
             { concurrency: 1 },
         ),
+        WatchClusters.toLayer(
+            () =>
+                attempt(
+                    (signal) => watchClusterHealth(db, signal),
+                    (error) => error,
+                ),
+            { concurrency: 1 },
+        ),
         WatchGitSources.toLayer(
             ({ connectionId }) =>
                 attempt(
@@ -274,21 +289,30 @@ function jobHandlersLive(db: Database, watchGitSources: GitWatcher, checkout: Ch
                 ),
             { concurrency: 4 },
         ),
+        SendClusterNotification.toLayer(
+            (notification) =>
+                attempt(
+                    (signal) => deliverClusterNotification(db, notification, signal),
+                    (error) => error,
+                ),
+            { concurrency: 4 },
+        ),
     );
 }
 
 // Top of every hour, UTC.
 const HEALTH_CHECK_CRON = "0 * * * *";
 
-const GIT_WATCH_CRON = "* * * * *";
+const MINUTELY_CRON = "* * * * *";
 
 // Upserted on startup. Each tick is claimed atomically, so it runs once across web replicas.
 export const SchedulesLive = JobSchedules.layer({
     group: "stoat",
     schedules: [
         JobSchedules.schedule(HealthCheck, "hourly", { cron: HEALTH_CHECK_CRON, payload: {} }),
-        JobSchedules.schedule(WatchGitSources, "minutely", { cron: GIT_WATCH_CRON, payload: {} }),
-        JobSchedules.schedule(ReapSandboxes, "minutely", { cron: GIT_WATCH_CRON, payload: {} }),
+        JobSchedules.schedule(WatchGitSources, "minutely", { cron: MINUTELY_CRON, payload: {} }),
+        JobSchedules.schedule(ReapSandboxes, "minutely", { cron: MINUTELY_CRON, payload: {} }),
+        JobSchedules.schedule(WatchClusters, "minutely", { cron: MINUTELY_CRON, payload: {} }),
     ],
     // Schedules dropped from this list are removed after the grace window.
     removal: "group",
@@ -426,6 +450,7 @@ function workerLive(db: Database) {
             "sandbox-reap": { concurrency: 1 },
             monitoring: { concurrency: 1 },
             health: { concurrency: 1 },
+            "cluster-health": { concurrency: 1 },
             git: { concurrency: 2 },
             provision: { concurrency: 2 },
             machines: { concurrency: 2 },

@@ -38,6 +38,12 @@ export function render(
     }
 }
 
+function linkLabel(notice: Notice) {
+    if (notice.cluster) return "Open cluster";
+
+    return notice.deployment ? "Open deployment" : "Open Clowder";
+}
+
 function json(url: string, body: string, headers: Delivery["headers"] = {}): Delivery {
     return { url, headers: { "content-type": "application/json", ...headers }, body };
 }
@@ -137,7 +143,7 @@ export function telegram(notice: Notice, chatId: string) {
     for (const fact of notice.facts)
         lines.push(`<b>${escapeHtml(fact.label)}:</b> ${escapeHtml(fact.value)}`);
 
-    if (notice.url) lines.push("", `<a href="${escapeHtml(notice.url)}">Open deployment</a>`);
+    if (notice.url) lines.push("", `<a href="${escapeHtml(notice.url)}">${linkLabel(notice)}</a>`);
 
     return {
         chat_id: chatId,
@@ -165,7 +171,7 @@ export function ntfy(notice: Notice, topic: string) {
         priority: notice.tone === "failure" ? 4 : 3,
         click: notice.url ?? undefined,
         actions: notice.url
-            ? [{ action: "view", label: "Open deployment", url: notice.url }]
+            ? [{ action: "view", label: linkLabel(notice), url: notice.url }]
             : undefined,
     };
 }
@@ -178,7 +184,7 @@ export function gchat(notice: Notice) {
     if (notice.url)
         widgets.push({
             buttonList: {
-                buttons: [{ text: "Open deployment", onClick: { openLink: { url: notice.url } } }],
+                buttons: [{ text: linkLabel(notice), onClick: { openLink: { url: notice.url } } }],
             },
         });
 
@@ -200,9 +206,11 @@ export function gchat(notice: Notice) {
                 card: {
                     header: {
                         title: clip(notice.title, 200),
-                        subtitle: { success: "Succeeded", failure: "Failed", info: "Clowder" }[
-                            notice.tone
-                        ],
+                        subtitle: notice.cluster
+                            ? "Cluster health"
+                            : { success: "Succeeded", failure: "Failed", info: "Clowder" }[
+                                  notice.tone
+                              ],
                     },
                     sections,
                 },
@@ -226,6 +234,7 @@ export function webhook(url: string, notice: Notice, secret?: string): Delivery 
         url: notice.url,
         timestamp: notice.at.toISOString(),
         deployment: notice.deployment,
+        cluster: notice.cluster,
     });
 
     const headers: Delivery["headers"] = {

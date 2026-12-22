@@ -831,6 +831,50 @@ describe("member grants", () => {
         );
     });
 
+    it("lists failed resources only in the environments a grant covers", async () => {
+        const failed = [shopStaging, shopProduction].map((resourceId) => ({
+            id: randomUUID(),
+            clusterId,
+            resourceId,
+            name: "DeployResource",
+            status: "failed",
+            jobId: randomUUID(),
+        }));
+
+        await db.insert(deployments).values(failed);
+        await grant({ projects: ["read"] }, shop, staging);
+
+        const list = (by: Context) =>
+            call(appRouter.projects.listFailedResources, undefined, { context: by });
+
+        await expect(list(context)).resolves.toMatchObject([{ id: shopStaging, projectId: shop }]);
+        await expect(list(owner)).resolves.toHaveLength(2);
+
+        await expect(list(context)).resolves.toMatchObject([{ environmentId: staging }]);
+
+        await db
+            .update(deployments)
+            .set({ name: "ProvisionSandbox" })
+            .where(eq(deployments.id, failed[0]!.id));
+        await expect(list(context)).resolves.toMatchObject([{ job: "ProvisionSandbox" }]);
+
+        // Only the latest deployment counts.
+        const retried = randomUUID();
+
+        await db.insert(deployments).values({
+            ...failed[0]!,
+            id: retried,
+            jobId: retried,
+            status: "ready",
+            createdAt: new Date(Date.now() + 1000),
+        });
+        await expect(list(context)).resolves.toEqual([]);
+
+        await db
+            .delete(deployments)
+            .where(inArray(deployments.id, [retried, ...failed.map(({ id }) => id)]));
+    });
+
     it("lets owners do everything without grants", async () => {
         await expect(
             call(appRouter.projects.listProjects, undefined, { context: owner }),
