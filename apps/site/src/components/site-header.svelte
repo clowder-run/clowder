@@ -199,12 +199,21 @@
         // Throws when the browser blocks storage.
         try {
             theme = localStorage.getItem("theme") ?? "dark";
-            themeHint =
-                !document.documentElement.dataset.accent &&
-                !localStorage.getItem("theme-hint-seen");
         } catch {}
 
-        return () => window.removeEventListener("scroll", update);
+        // Not with the header itself: together they'd block the page as it loads.
+        const hintTimer = setTimeout(() => {
+            try {
+                themeHint =
+                    !document.documentElement.dataset.accent &&
+                    !localStorage.getItem("theme-hint-seen");
+            } catch {}
+        }, 1000);
+
+        return () => {
+            clearTimeout(hintTimer);
+            window.removeEventListener("scroll", update);
+        };
     });
 
     function dismissThemeHint() {
