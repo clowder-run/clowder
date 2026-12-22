@@ -24,7 +24,7 @@ import {
 } from "@clowder/uncloud/monitoring-compose";
 import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { scrapeIntervalOf } from "@clowder/uncloud/scrape-interval";
-import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { audit } from "../../audit";
@@ -45,13 +45,13 @@ import {
     type Access,
 } from "../../scopes";
 import {
-    assertNothingHidden,
     assertSpecVisible,
     canReadSecrets,
     hideContainerValues,
     hideSpecValues,
     patchHiddenEnv,
     readsEveryValue,
+    restoreComments,
     shownEnv,
 } from "../../secrets";
 import { deployedImages, literalImages } from "../cluster/deployments";
@@ -90,14 +90,14 @@ import { resourceConnectionRouter } from "./connection";
 const MAX_ENV_LENGTH = 256 * 1024;
 
 // The Uncloud services a resource runs: the last ready deploy's, or the draft's before one.
-async function resourceServices(db: Database, resource: Resource) {
+async function resourceServiceNames(db: Database, resource: Resource) {
     const monitoring = await isMonitoringResource(db, resource.id);
 
     const snapshot = monitoring
         ? undefined
         : (await deployedSnapshots(db, [resource.id])).get(resource.id);
 
-    return { names: serviceNamesFor(resource, snapshot, monitoring), snapshot };
+    return serviceNamesFor(resource, snapshot, monitoring);
 }
 
 type Resource = typeof resources.$inferSelect;
@@ -139,26 +139,33 @@ async function deployedSnapshots(db: Database, resourceIds: string[]) {
 }
 
 /**
- * Finds the resource whose values a service's containers hold, null unless it's certain: a draft
- * only guesses at what runs, and without prefixes two resources may have deployed the same name.
+ * Tells whether `access` reads the values in a service's containers: those of the resource that
+ * deployed it last. Without prefixes that may be another one than the resource it's shown for, and
+ * a deploy that failed or still runs may have replaced it or not, so it counts too.
  */
-async function serviceOwner(
+async function serviceReader(
     db: Database,
     access: Access,
     place: Pick<Resource, "projectId" | "environmentId">,
     clusterId: string,
     names: string[],
-) {
-    // Whose it is changes nothing for someone who sees every value, or none here.
-    if (readsEveryValue(access) || !canReadSecrets(access, place)) return () => null;
+): Promise<(name: string) => boolean> {
+    if (readsEveryValue(access)) return () => true;
+
+    if (!canReadSecrets(access, place)) return () => false;
 
     const rows = await db
         .selectDistinctOn([deployments.resourceId, deployments.status], {
-            resourceId: deployments.resourceId,
+            projectId: resources.projectId,
+            environmentId: resources.environmentId,
+            status: deployments.status,
             spec: deployments.spec,
             prefix: resourceDeploymentInputs.prefix,
+            createdAt: deployments.createdAt,
+            finishedAt: deployments.finishedAt,
         })
         .from(deployments)
+        .innerJoin(resources, eq(resources.id, deployments.resourceId))
         .leftJoin(
             resourceDeploymentInputs,
             eq(resourceDeploymentInputs.deploymentId, deployments.id),
@@ -166,32 +173,40 @@ async function serviceOwner(
         .where(
             and(
                 eq(deployments.clusterId, clusterId),
-                isNotNull(deployments.resourceId),
                 eq(deployments.name, "DeployResource"),
-                // One that failed or was cancelled may have replaced the service before it stopped.
                 ne(deployments.status, "queued"),
             ),
         )
         .orderBy(deployments.resourceId, deployments.status, desc(deployments.createdAt));
 
-    const owners = new Map<string, Set<string>>();
+    const deploys = new Map<string, typeof rows>();
 
-    for (const { resourceId, ...snapshot } of rows) {
-        const { prefix } = snapshot;
+    for (const row of rows) {
+        const { prefix } = row;
 
         // Most have a prefix of their own, which saves parsing them.
         if (prefix && !names.some((name) => name.startsWith(`${prefix}-`))) continue;
 
-        for (const name of snapshotServices(snapshot))
-            owners.set(name, (owners.get(name) ?? new Set()).add(resourceId!));
+        for (const name of snapshotServices(row))
+            deploys.set(name, [...(deploys.get(name) ?? []), row]);
     }
 
-    return (resource: Resource, snapshot: DeployedSnapshot | undefined, name: string) => {
-        const known = Boolean(snapshot?.spec) && snapshot?.prefix !== null;
+    const end = ({ status, createdAt, finishedAt }: (typeof rows)[number]) =>
+        status === "running" ? Infinity : (finishedAt ?? createdAt).getTime();
 
-        return known && owners.get(name)?.size === 1 && owners.get(name)?.has(resource.id)
-            ? resource
-            : null;
+    return (name) => {
+        const all = deploys.get(name) ?? [];
+
+        const last = all
+            .filter(({ status }) => status === "ready")
+            .toSorted((left, right) => end(right) - end(left))[0];
+
+        // Never deployed as far as anyone knows, so its values may be anyone's.
+        if (!last) return false;
+
+        return all
+            .filter((row) => row === last || end(row) >= last.createdAt.getTime())
+            .every((row) => canReadSecrets(access, row));
     };
 }
 
@@ -309,14 +324,14 @@ export const resourcesRouter = {
             db.transaction(async (tx) => {
                 const locked = await lockedComposeResource(tx, input);
                 assertSpecVisible(access, locked);
-                assertNothingHidden(access, locked, input.spec);
+                const spec = restoreComments(access, locked, input.spec, locked.draftSpec);
 
                 // A Git source would put them back on the next sync, so its file stays as written.
                 // Manifests keep their env too; drafts are only checked on deploy.
                 const { compose, env } =
                     locked.gitSource || locked.type === "manifests"
-                        ? { compose: input.spec, env: resourceEnv(locked) }
-                        : moveComposeEnvironment(input.spec, resourceEnv(locked));
+                        ? { compose: spec, env: resourceEnv(locked) }
+                        : moveComposeEnvironment(spec, resourceEnv(locked));
 
                 if (!canReadEveryReference(access)) {
                     const [project] = await tx
@@ -753,7 +768,7 @@ export const resourcesRouter = {
                 ).catch(unreachableCluster);
 
                 return (containers.get(resource.id) ?? []).map((item) =>
-                    hideContainerValues(access, resource, item),
+                    hideContainerValues(canReadSecrets(access, resource), item),
                 );
             }
 
@@ -775,13 +790,13 @@ export const resourcesRouter = {
                 ).catch(unreachableCluster);
 
                 return (containers.get(resource.id) ?? []).map((item) =>
-                    hideContainerValues(access, resource, item),
+                    hideContainerValues(canReadSecrets(access, resource), item),
                 );
             }
 
             const { uc } = target;
-            const { names, snapshot } = await resourceServices(db, resource);
-            const ownerOf = await serviceOwner(db, access, resource, input.clusterId, names);
+            const names = await resourceServiceNames(db, resource);
+            const reads = await serviceReader(db, access, resource, input.clusterId, names);
 
             const containers = await Promise.all(
                 names.map(async (id) => {
@@ -792,11 +807,8 @@ export const resourcesRouter = {
                     if (result.response.status === 404) return [];
 
                     const service = await unwrap(result);
-                    const owner = ownerOf(resource, snapshot, id);
 
-                    return service.containers.map((item) =>
-                        hideContainerValues(access, owner, item),
-                    );
+                    return service.containers.map((item) => hideContainerValues(reads(id), item));
                 }),
             );
 
@@ -928,15 +940,15 @@ export const resourcesRouter = {
                     ),
                 ]).catch(unreachableCluster);
 
-                const place = {
+                const readable = canReadSecrets(access, {
                     projectId: input.projectId,
                     environmentId: input.environmentId ?? input.projectId,
-                };
+                });
 
                 return Object.fromEntries(
                     [...containers, ...shown].map(([id, items]) => [
                         id,
-                        items.map((item) => hideContainerValues(access, place, item)),
+                        items.map((item) => hideContainerValues(readable, item)),
                     ]),
                 );
             }
@@ -982,7 +994,7 @@ export const resourcesRouter = {
                 }
             });
 
-            const ownerOf = await serviceOwner(
+            const reads = await serviceReader(
                 db,
                 access,
                 list[0]!,
@@ -998,10 +1010,10 @@ export const resourcesRouter = {
                     return [
                         resource.id,
                         names.flatMap((name) => {
-                            const owner = ownerOf(resource, snapshot, name);
+                            const readable = reads(name);
 
                             return (byName.get(name)?.containers ?? []).map((item) => ({
-                                ...hideContainerValues(access, owner, item),
+                                ...hideContainerValues(readable, item),
                                 service:
                                     prefix && name.startsWith(`${prefix}-`)
                                         ? name.slice(prefix.length + 1)
@@ -1058,7 +1070,7 @@ export const resourcesRouter = {
             }
 
             const { uc } = target;
-            const { names } = await resourceServices(db, resource);
+            const names = await resourceServiceNames(db, resource);
 
             if (names.length === 0) {
                 throw new ORPCError("BAD_REQUEST", { message: "Resource has no services to run." });

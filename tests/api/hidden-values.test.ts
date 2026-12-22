@@ -1,5 +1,5 @@
 import { parseEnv } from "node:util";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { MemberPermissions } from "@clowder/db/api-key-scopes";
 import {
@@ -13,6 +13,7 @@ import {
     hideSpecChanges,
     hideSpecValues,
     patchHiddenEnv,
+    restoreComments,
     restoreHiddenValues,
     withVariables,
 } from "../../packages/api/src/secrets";
@@ -34,6 +35,10 @@ function reader(resources: MemberPermissions["resources"], environments = ["p", 
         null,
     );
 }
+
+beforeEach(() => vi.stubEnv("APP_SECRET", "hidden-values-test-secret-at-least-32-bytes"));
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("hiding values", () => {
     it("keeps a .env's names and references, and drops comments that may hold values", () => {
@@ -279,16 +284,14 @@ describe("hiding values", () => {
 
         expect(failed?.container.State.Error).toContain("hunter2");
 
-        const hidden = hideContainerValues(reader(["read"]), production, failed!);
+        const hidden = hideContainerValues(false, failed!);
 
         expect(JSON.stringify(hidden)).not.toContain("hunter2");
         expect(hidden).toMatchObject({
             service: "web",
             container: { State: { Status: "created", Health: { Status: "unhealthy" } } },
         });
-        expect(hideContainerValues(reader(["secrets"]), production, failed!)).toBe(failed);
-        // Nobody knows whose it is, so reading one project's values isn't enough.
-        expect(hideContainerValues(reader(["secrets"]), null, failed!)).toEqual(hidden);
+        expect(hideContainerValues(true, failed!)).toBe(failed);
     });
 
     it("refuses saving a placeholder over the value it hides", () => {
@@ -395,14 +398,62 @@ describe("hiding values", () => {
 
         const check = (draftSpec: string) => () => {
             assertSpecVisible(writer, { ...production, draftSpec });
-            assertPublishable(writer, { ...production, draftSpec, draftConfigFiles: null });
+            assertPublishable(
+                writer,
+                { ...production, draftSpec, draftConfigFiles: null },
+                `# in Git\n${environment}\n`,
+            );
         };
 
         expect(check(`${environment}\n`)).not.toThrow();
-        // A comment may be an old value, so it's hidden and must not be lost.
-        expect(check(`# was hunter2\n${environment}\n`)).toThrow("hidden");
+        // Whoever reads the repository can see this one there.
+        expect(check(`# in Git\n${environment}\n`)).not.toThrow();
+        expect(() =>
+            assertSpecVisible(writer, {
+                ...production,
+                draftSpec: `# was hunter2\n${environment}\n`,
+            }),
+        ).not.toThrow();
+        // This one they'd see only once it's committed.
+        expect(check(`# was hunter2\n${environment}\n`)).toThrow("commit");
         expect(check(`${environment} # was hunter2\n`)).toThrow("hidden");
         expect(check(environment.replace("${T}", "hunter2"))).toThrow("hidden");
+    });
+
+    it("keeps hidden comments when a file is edited", () => {
+        const writer = reader(["write"]);
+
+        const stored = [
+            "# was hunter2",
+            "services:",
+            "  api:   { image: 'nginx#1' }   # old hunter2",
+            "  run:",
+            "    command: |",
+            "      # not a comment",
+            "      true",
+            "    #  indented hunter2",
+            "    image: busybox",
+            "",
+        ].join("\n");
+
+        const shown = hideSpecValues(stored);
+
+        const restore = (sent: string) => restoreComments(writer, production, sent, stored);
+
+        expect(shown).not.toContain("hunter2");
+        expect(shown).toContain("# not a comment");
+        expect(restore(shown)).toBe(stored);
+        expect(restore(`${shown}# Hidden values, revision 3\n`)).toBe(stored);
+        expect(restore(shown.replace("busybox", "alpine # mine"))).toBe(
+            stored.replace("busybox", "alpine # mine"),
+        );
+        expect(restore(shown.split("\n").slice(1).join("\n"))).toBe(
+            stored.replace("# was hunter2\n", ""),
+        );
+        expect(() => restore("# Hidden comment 0123456789ab\n")).toThrow("Reload");
+        // Only as a comment: anywhere else they'd read it.
+        expect(restore(`a: "${shown.split("\n")[0]}"\n`)).not.toContain("hunter2");
+        expect(restoreComments(reader(["secrets"]), production, shown, stored)).toBe(shown);
     });
 
     it("refuses copying values to where the caller could read them", () => {

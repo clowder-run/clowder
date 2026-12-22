@@ -48,7 +48,6 @@ import {
     canReadSecrets,
     HIDDEN_VALUE,
     hideEnvValues,
-    hidesValues,
     hideSpecValues,
     hideValue,
     restoreHiddenValues,
@@ -530,8 +529,8 @@ function visibleValues(row: Resource, access: Access) {
     return {
         ...visible,
         valuesHidden:
-            hidesValues(row.draftSpec) ||
-            hidesValues(row.spec) ||
+            visible.spec !== row.draftSpec ||
+            visible.deployedSpec !== row.spec ||
             Object.values(variables).some((value) => hideValue(value) !== value),
     };
 }

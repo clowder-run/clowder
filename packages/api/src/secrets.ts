@@ -152,16 +152,6 @@ class Hiding {
             if (names.includes(name)) this.values(value, references);
     }
 
-    dropComments() {
-        const drop = (node: { comment?: string | null; commentBefore?: string | null }) => {
-            node.comment = null;
-            node.commentBefore = null;
-        };
-
-        drop(this.document);
-        YAML.visit(this.document, { Node: (_, node) => drop(node) });
-    }
-
     /** Calls `found` with each value in the document that is a list or map, and its key. */
     collections(found: (key: string, value: YAML.YAMLMap | YAML.YAMLSeq) => void) {
         YAML.visit(this.document, {
@@ -223,19 +213,52 @@ function hideManifestValues(hiding: Hiding) {
     });
 }
 
-/** Read from the tokens: the parsed document has no node for some comments. */
-function hasComments(spec: string) {
-    for (const token of new YAML.Lexer().lex(spec)) if (token.startsWith("#")) return true;
+/** `spec` with each comment replaced, read from its tokens so the rest stays exactly as written. */
+function replaceComments(spec: string, replace: (comment: string) => string) {
+    let text = "";
+    let previous = "";
 
-    return false;
+    for (const token of new YAML.Lexer().lex(spec)) {
+        // The lexer announces a scalar, whose own text may start with a `#`.
+        if (previous === YAML.CST.SCALAR) text += token;
+        else if (token.startsWith("#")) text += replace(token.trimEnd());
+        else if (
+            ![YAML.CST.BOM, YAML.CST.DOCUMENT, YAML.CST.FLOW_END, YAML.CST.SCALAR].includes(token)
+        )
+            text += token;
+
+        previous = token;
+    }
+
+    return text;
 }
 
-/**
- * A Compose file or manifests without the values of its environments, Secrets and configs, nor any
- * comment, since a value may be commented out. The rest stays readable, so a password written into
- * a `command` does too.
- */
-export function hideSpecValues(spec: string) {
+/** A short name for a text, which can't be turned back into it. */
+function digest(kind: string, text: string) {
+    return createHmac("sha256", appSecret())
+        .update(`clowder/${kind}:${text}`)
+        .digest("hex")
+        .slice(0, 12);
+}
+
+const hideComment = (comment: string) => `# Hidden comment ${digest("comment", comment)}`;
+
+/** The comments in `spec`, by how they're shown hidden. */
+function commentsOf(spec: string | null) {
+    const comments = new Map<string, string>();
+
+    if (spec)
+        replaceComments(spec, (comment) => {
+            comments.set(hideComment(comment), comment);
+
+            return comment;
+        });
+
+    return comments;
+}
+
+/** `spec` without its values, but with its comments. */
+function hideScalars(spec: string) {
     try {
         const documents = YAML.parseAllDocuments(spec, { merge: true });
 
@@ -255,21 +278,28 @@ export function hideSpecValues(spec: string) {
             return hiding;
         });
 
-        // With nothing to hide, the file stays as it was written.
-        if (!parts.some((hiding) => hiding.hidden) && !hasComments(spec)) return spec;
-
-        for (const hiding of parts) hiding.dropComments();
-
-        return documents.map((document) => document.toString()).join("");
+        // Without a value to hide, the file keeps the formatting it was written with.
+        return parts.some((hiding) => hiding.hidden)
+            ? documents.map((document) => document.toString()).join("")
+            : spec;
     } catch {
         // Nothing says where the values are in a file that can't be read.
         return HIDDEN_VALUE;
     }
 }
 
-/** Whether `spec` looks different to someone who can't see values. */
-export function hidesValues(spec: string | null) {
-    return spec !== null && hideSpecValues(spec) !== spec;
+/**
+ * A Compose file or manifests without the values of its environments, Secrets and configs, nor what
+ * its comments say, since a value may be commented out. The rest stays readable, so a password
+ * written into a `command` does too.
+ */
+export function hideSpecValues(spec: string) {
+    return replaceComments(hideScalars(spec), hideComment);
+}
+
+/** Whether more than comments is hidden in `spec`. */
+function hidesValues(spec: string | null) {
+    return spec !== null && hideScalars(spec) !== spec;
 }
 
 /** `next` as `hideSpecValues` shows it, saying so when only hidden values differ from `live`. */
@@ -300,19 +330,14 @@ const containerSummary = v.object({
 
 /** A hostname, which Variables may be filled into, as a name that still tells it from others. */
 export function hideHost(host: string) {
-    const digest = createHmac("sha256", appSecret()).update(`clowder/host:${host}`).digest("hex");
-
-    return `hidden-${digest.slice(0, 12)}`;
+    return `hidden-${digest("host", host)}`;
 }
 
-/**
- * A running container as `access` may see it, its image only as the id Docker gave it. `place` is
- * where whatever deployed it belongs, or null when that isn't known.
- */
+/** A running container, for someone who can't read its values: its image only as Docker's id for it. */
 export function hideContainerValues<
     Item extends { container: v.InferInput<typeof containerSummary> | Record<string, unknown> },
->(access: Access, place: Place | null, item: Item) {
-    if (place ? canReadSecrets(access, place) : readsEveryValue(access)) return item;
+>(readable: boolean, item: Item) {
+    if (readable) return item;
 
     const summary = v.safeParse(containerSummary, item.container);
 
@@ -332,6 +357,8 @@ const resourceRow = v.looseObject({
     draftRevision: v.number(),
     envRevision: v.number(),
 });
+
+const REVISION = /^# Hidden values, revision \d+\n?/gmu;
 
 /**
  * Marks a text with hidden values with its revision, so that what someone sends back as the
@@ -407,13 +434,36 @@ export function assertNothingHidden(access: Access, place: Place, text: string) 
     if (holdsHidden(text) && !canReadSecrets(access, place)) throw wouldReplace();
 }
 
-/** Refuses replacing a file that's partly hidden: nothing could tell what would be lost. */
+/**
+ * The file someone sent back, with the comments that were hidden from them in `stored`. A comment
+ * they removed stays removed.
+ */
+export function restoreComments(access: Access, place: Place, sent: string, stored: string | null) {
+    if (canReadSecrets(access, place)) return sent;
+
+    assertNothingHidden(access, place, sent);
+
+    const comments = commentsOf(stored);
+
+    return replaceComments(sent.replaceAll(REVISION, ""), (comment) => {
+        const real = comments.get(comment);
+
+        if (real === undefined && /^# Hidden comment [0-9a-f]{12}$/u.test(comment))
+            throw new ORPCError("CONFLICT", {
+                message: "A hidden comment changed. Reload the resource before saving it.",
+            });
+
+        return real ?? comment;
+    });
+}
+
+/** Refuses replacing a file with hidden values: nothing could tell what would be lost. */
 export function assertSpecVisible(access: Access, resource: Place & { draftSpec: string | null }) {
     if (canReadSecrets(access, resource) || !hidesValues(resource.draftSpec)) return;
 
     throw new ORPCError("FORBIDDEN", {
         message:
-            "This file has values or comments that are hidden from you, so changing it takes the Secrets permission.",
+            "This file has values that are hidden from you, so changing it takes the Secrets permission.",
     });
 }
 
@@ -607,16 +657,23 @@ export function withVariables(env: string, variables: Record<string, string>) {
     );
 }
 
-/** Refuses committing a draft to Git with values its committer can't see, where they could. */
+/**
+ * Refuses committing a draft to Git with what its committer can't see, where they could. Comments
+ * that are in `committed`, the file in Git, already are.
+ */
 export function assertPublishable(
     access: Access,
     resource: Place & Pick<v.InferOutput<typeof resourceRow>, "draftSpec" | "draftConfigFiles">,
+    committed: string,
 ) {
     if (canReadSecrets(access, resource)) return;
 
     const { draftSpec, draftConfigFiles } = resource;
 
-    if (!Object.keys(draftConfigFiles ?? {}).length && !hidesValues(draftSpec)) return;
+    const known = commentsOf(committed);
+    const revealed = [...commentsOf(draftSpec).keys()].some((comment) => !known.has(comment));
+
+    if (!Object.keys(draftConfigFiles ?? {}).length && !hidesValues(draftSpec) && !revealed) return;
 
     throw new ORPCError("FORBIDDEN", {
         message:

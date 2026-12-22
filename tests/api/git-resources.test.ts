@@ -2,11 +2,13 @@ import { createHmac, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { call, ORPCError } from "@orpc/server";
 import { createDb } from "@clowder/db";
+import { memberScopeCatalog } from "@clowder/db/api-key-scopes";
 import { relations } from "@clowder/db/relations";
 import {
     clusters,
     deployments,
     gitConnections,
+    memberGrants,
     organization,
     projects,
     resourceDeploymentInputs,
@@ -1887,6 +1889,59 @@ describe("Git connections/resources (PostgreSQL)", () => {
             }
         },
     );
+
+    it("commits a comment its committer can't see only when it's in Git already", async () => {
+        const stored = `# was hunter2\n${rawSpec}`;
+        const all = await db.select().from(memberGrants);
+
+        const { resources: actions, ...rest } = memberScopeCatalog;
+
+        await db.update(memberGrants).set({
+            permissions: { ...rest, resources: actions.filter((action) => action !== "secrets") },
+        });
+        await db.update(resources).set({ draftSpec: stored }).where(eq(resources.id, resourceId));
+
+        try {
+            const shown = await call(
+                resourcesRouter.getResource,
+                { projectId, resourceId },
+                { context: memberContext },
+            );
+
+            expect(shown.draftSpec).not.toContain("hunter2");
+
+            const commit = (content: string) => {
+                read.mockResolvedValueOnce({
+                    revision,
+                    message: "",
+                    path: "deploy/compose.yaml",
+                    content,
+                    blob: gitBlobId(content, revision),
+                    tree,
+                });
+
+                return call(
+                    resourcesRouter.pushGitSource,
+                    {
+                        ...pushInput(),
+                        expectedSpec: shown.draftSpec,
+                        spec: shown.draftSpec!.replace("alpine", "stable"),
+                    },
+                    { context: memberContext },
+                );
+            };
+
+            await expect(commit(rawSpec)).rejects.toMatchObject({ code: "FORBIDDEN" });
+            expect(push).not.toHaveBeenCalled();
+
+            const pushed = await commit(stored);
+            expect(JSON.stringify(pushed)).not.toContain("hunter2");
+            expect(push.mock.calls[0]?.[1].content).toBe(stored.replace("alpine", "stable"));
+        } finally {
+            for (const { id, permissions } of all)
+                await db.update(memberGrants).set({ permissions }).where(eq(memberGrants.id, id));
+        }
+    });
 
     it("imports raw YAML from a directory and uses the read revision, not the earlier listing", async () => {
         read.mockResolvedValueOnce({

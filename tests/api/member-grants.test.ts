@@ -167,6 +167,7 @@ describe("member grants", () => {
     }, 30_000);
 
     beforeEach(async () => {
+        vi.stubEnv("APP_SECRET", "member-grants-test-secret-at-least-32-bytes");
         await db.delete(memberGrants);
     });
 
@@ -417,7 +418,7 @@ describe("member grants", () => {
         await grant({ resources: ["read", "secrets"] }, shop, shop);
         expect(await containers(shop, hidden)).toContain("hunter2");
 
-        // Once both deployed it, nobody can say whose it is.
+        // The other one deployed it since, or tried to, so it may hold either's values.
         const claim = randomUUID();
         await db.insert(deployments).values({
             id: claim,
@@ -427,6 +428,7 @@ describe("member grants", () => {
             name: "DeployResource",
             status: "failed",
             spec: compose,
+            finishedAt: new Date(Date.now() + 1000),
         });
         await db
             .insert(resourceDeploymentInputs)
@@ -447,6 +449,17 @@ describe("member grants", () => {
 
         expect(api).toHaveLength(1);
         expect(JSON.stringify(api)).not.toContain("hunter2");
+
+        // Before the one that runs, it doesn't matter; nor to someone who reads both.
+        await grant({ resources: ["secrets"] }, shop, staging);
+        expect(await containers(shop, hidden)).toContain('"Image":"nginx:hunter2"');
+        await db.delete(memberGrants);
+        await grant({ resources: ["read", "secrets"] }, shop, shop);
+        await db
+            .update(deployments)
+            .set({ createdAt: new Date(0), finishedAt: new Date(1) })
+            .where(eq(deployments.id, claim));
+        expect(await containers(shop, hidden)).toContain('"Image":"nginx:hunter2"');
 
         await db.delete(deployments).where(eq(deployments.id, claim));
         await db.delete(resources).where(eq(resources.id, guess));
@@ -562,6 +575,33 @@ describe("member grants", () => {
         expect(refused.message).toContain("Secrets permission");
         expect(JSON.stringify(refused)).not.toContain("hunter2");
         await db.delete(resources).where(eq(resources.id, id));
+    });
+
+    it("saves a commented file without losing what the member can't see", async () => {
+        await grant({ resources: ["read", "write"] });
+        await db
+            .update(resources)
+            .set({ draftSpec: `# was hunter2\n${compose}` })
+            .where(eq(resources.id, shopStaging));
+
+        const target = { projectId: shop, resourceId: shopStaging };
+        const { draftSpec } = await call(appRouter.resources.getResource, target, { context });
+        expect(draftSpec).not.toContain("hunter2");
+
+        const saved = await call(
+            appRouter.resources.updateComposeSpec,
+            {
+                ...target,
+                spec: draftSpec!.replace("nginx", "caddy"),
+                expectedSpec: draftSpec,
+                expectedSource: null,
+            },
+            { context },
+        );
+
+        expect(saved.draftSpec).not.toContain("hunter2");
+        const [row] = await db.select().from(resources).where(eq(resources.id, shopStaging));
+        expect(row?.draftSpec).toBe(`# was hunter2\n${compose.replace("nginx", "caddy")}`);
     });
 
     it("refuses placeholders in a file, whatever is stored", async () => {

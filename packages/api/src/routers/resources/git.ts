@@ -7,8 +7,20 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { clusterUc, organizationProcedure, requireAuth, resourceMiddleware } from "../..";
-import { assertWrittenReferencesAllowed, canReadEveryReference, scope } from "../../scopes";
-import { assertNothingHidden, assertPublishable, hideFileError, shownDraft } from "../../secrets";
+import {
+    assertWrittenReferencesAllowed,
+    canReadEveryReference,
+    scope,
+    type Access,
+} from "../../scopes";
+import {
+    assertNothingHidden,
+    assertPublishable,
+    canReadSecrets,
+    hideFileError,
+    restoreComments,
+    shownDraft,
+} from "../../secrets";
 import { referenceEnv } from "@clowder/workflows/references";
 import { unwrap } from "@clowder/uncloud";
 import { appCompose } from "@clowder/uncloud/build-spec";
@@ -20,6 +32,7 @@ import {
     pushGitFile,
     readGitFile,
     validateGitPath,
+    type GitRepository,
 } from "../../git";
 import {
     configFilePath,
@@ -297,6 +310,17 @@ export function unpushedGitSource(resource: typeof resources.$inferSelect) {
         return null;
 
     return { connectionId, source, content, files };
+}
+
+/** The file `resource` comes from as it is in Git, for `assertPublishable`, which else needs none. */
+export async function committedSpec(
+    access: Access,
+    resource: typeof resources.$inferSelect,
+    repo: GitRepository,
+) {
+    if (!resource.gitSource || canReadSecrets(access, resource)) return "";
+
+    return (await readGitFile(repo, resource.gitSource.path)).content;
 }
 
 // Lock the row during network operations so a concurrent draft edit cannot be lost.
@@ -606,12 +630,11 @@ export const resourceGitRouter = {
             const source = input.expectedSource;
             assertPushable(resource.type, source.path, resource.gitSource?.app);
             assertConnected(source.connectionId);
-            assertPublishable(access, resource);
+            assertNothingHidden(access, resource, input.spec);
+            // Before its comments are back, since an error may quote one.
+            validateSpec(input.spec, resource.type === "manifests");
 
-            const { spec } = input;
-
-            assertNothingHidden(access, resource, spec);
-            validateSpec(spec, resource.type === "manifests");
+            const spec = restoreComments(access, resource, input.spec, resource.draftSpec);
 
             if (source.revision !== input.expectedRevision)
                 throw new ORPCError("CONFLICT", {
@@ -643,6 +666,8 @@ export const resourceGitRouter = {
                 source.branch,
             );
 
+            const committed = await committedSpec(access, resource, repo);
+
             return db.transaction(async (tx) => {
                 const resource = await lockedComposeResource(tx, input);
 
@@ -656,8 +681,8 @@ export const resourceGitRouter = {
                         message: "The Git source changed. Reload the resource before pushing.",
                     });
 
-                // Again on the locked row, whose config files go along with the spec.
-                assertPublishable(access, resource);
+                // On the locked row, whose config files go along with the spec.
+                assertPublishable(access, resource, committed);
 
                 const request: Parameters<typeof pushGitFile>[1] = {
                     path: resource.gitSource.path,
