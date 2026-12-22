@@ -17,6 +17,19 @@ function isForbidden(error: Error | null) {
     return error instanceof ORPCError && error.code === "FORBIDDEN";
 }
 
+/** The query's rows, but not the ones cached from before the member lost access. */
+function visible<Row>(query: { data: Row[] | undefined; error: Error | null }) {
+    return isForbidden(query.error) ? [] : (query.data ?? []);
+}
+
+function failureTitle(name: string, job: string | null) {
+    if (job === "ProvisionSandbox") return `Creating sandbox ${name} failed`;
+
+    if (job === "DestroySandbox") return `Destroying sandbox ${name} failed`;
+
+    return `${name} failed to deploy`;
+}
+
 const polling = {
     retry: false,
     refetchInterval: ({ state }: { state: { error: Error | null } }) =>
@@ -32,7 +45,7 @@ export function useNotifications() {
     const failedQuery = createQuery(() => orpc.projects.listFailedResources.queryOptions(polling));
 
     const clusters = $derived(
-        (clustersQuery.data ?? []).map(({ id, name, problem, issues, at }): AppNotification => {
+        visible(clustersQuery).map(({ id, name, problem, issues, at }): AppNotification => {
             const unreachable = problem === "unreachable";
 
             return {
@@ -47,16 +60,16 @@ export function useNotifications() {
     );
 
     const deployments = $derived(
-        (failedQuery.data ?? []).flatMap((resource): AppNotification[] =>
+        visible(failedQuery).flatMap((resource): AppNotification[] =>
             resource.isBucket
                 ? []
                 : [
                       {
                           id: resource.id,
                           severity: "error",
-                          title: `${resource.name} failed to deploy`,
+                          title: failureTitle(resource.name, resource.job),
                           detail: resource.projectName,
-                          href: `${resourceHref(resource.projectId, resource.id)}&tab=deployments`,
+                          href: `${resourceHref(resource.projectId, resource.id, resource.environmentId)}&tab=deployments`,
                           at: resource.failedAt,
                       },
                   ],
@@ -64,7 +77,7 @@ export function useNotifications() {
     );
 
     const buckets = $derived(
-        (failedQuery.data ?? []).flatMap((resource): AppNotification[] =>
+        visible(failedQuery).flatMap((resource): AppNotification[] =>
             resource.isBucket
                 ? [
                       {
@@ -72,7 +85,11 @@ export function useNotifications() {
                           severity: "error",
                           title: `Bucket ${resource.name} failed`,
                           detail: resource.projectName,
-                          href: resourceHref(resource.projectId, resource.id),
+                          href: resourceHref(
+                              resource.projectId,
+                              resource.id,
+                              resource.environmentId,
+                          ),
                           at: null,
                       },
                   ]

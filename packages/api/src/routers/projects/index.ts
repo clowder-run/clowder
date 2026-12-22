@@ -265,12 +265,20 @@ export const projectsRouter = {
         .meta(scope("projects", "read"))
         .handler(async ({ context: { access, db, organizationId } }) => {
             const latest = db
-                .select({ status: deployments.status, createdAt: deployments.createdAt })
+                .select({
+                    name: deployments.name,
+                    status: deployments.status,
+                    createdAt: deployments.createdAt,
+                })
                 .from(deployments)
                 .where(
                     and(
                         eq(deployments.resourceId, resources.id),
-                        eq(deployments.name, "DeployResource"),
+                        inArray(deployments.name, [
+                            "DeployResource",
+                            "ProvisionSandbox",
+                            "DestroySandbox",
+                        ]),
                     ),
                 )
                 .orderBy(desc(deployments.createdAt))
@@ -284,6 +292,8 @@ export const projectsRouter = {
                     projectId: projects.id,
                     projectName: projects.name,
                     environmentId: resources.environmentId,
+                    /** The job that failed; null for a bucket. */
+                    job: latest.name,
                     isBucket: sql<boolean>`${s3Buckets.resourceId} is not null`,
                     // Buckets are reconciled, not deployed, so a failed one has no date.
                     failedAt: latest.createdAt,

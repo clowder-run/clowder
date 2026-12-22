@@ -29,7 +29,10 @@ let db: ReturnType<typeof createDb>;
 /** What the cluster answers next, the last one again once they run out; null fails the request. */
 let answers: (string[] | null)[] = [];
 
+let requests = 0;
+
 const sidecar = createServer((_request, response) => {
+    requests++;
     const issues = answers.length > 1 ? answers.shift()! : answers[0]!;
 
     if (!issues) {
@@ -143,7 +146,10 @@ async function storedHealth() {
     return cluster!.health;
 }
 
-beforeEach(() => db.update(clusters).set({ health: null }));
+beforeEach(async () => {
+    requests = 0;
+    await db.update(clusters).set({ health: null });
+});
 
 it("notifies once per change, and only the channels that asked", async () => {
     await expect(check([[]])).resolves.toEqual([]);
@@ -190,6 +196,15 @@ it("ignores what the second check doesn't confirm", async () => {
     await expect(storedHealth()).resolves.toBeNull();
 });
 
+it("keeps a known issue that only one of the checks missed", async () => {
+    const both = ["prod-2 is down", "prod-3 is down"];
+
+    await check([both]);
+    await expect(check([["prod-2 is down"], both])).resolves.toEqual([]);
+    await expect(storedHealth()).resolves.toMatchObject({ issues: both });
+    await expect(check([both])).resolves.toEqual([]);
+});
+
 it("sends one notification when two workers check at once", async () => {
     await expect(check([null], 2)).resolves.toHaveLength(1);
 });
@@ -217,6 +232,22 @@ it("leaves a cluster alone while a machine is added to it", async () => {
 
     await db.update(deployments).set({ status: "failed" }).where(eq(deployments.id, id));
     await expect(check([["prod-3 is down"]])).resolves.toHaveLength(1);
+});
+
+it("notices a machine being added between the two checks", async () => {
+    const id = randomUUID();
+
+    answers = [["prod-3 is down"]];
+    const watching = watchClusterHealth(db, new AbortController().signal, 1000);
+
+    await vi.waitFor(() => expect(requests).toBe(1));
+    await db
+        .insert(deployments)
+        .values({ id, clusterId, name: "AddMachine", status: "queued", jobId: id });
+    await watching;
+
+    await expect(storedHealth()).resolves.toBeNull();
+    await db.delete(deployments).where(eq(deployments.id, id));
 });
 
 it("drops a late delivery once the cluster's health changed again", async () => {

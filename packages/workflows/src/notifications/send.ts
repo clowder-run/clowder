@@ -222,12 +222,15 @@ export async function deliverClusterNotification(
     // A retry that comes after a newer change would report a state that has passed.
     if (row.health && row.health.at > notification.at) return;
 
+    // Issues may have cleared since; the health of an older notification isn't saved yet.
+    const issues = row.health?.at === notification.at ? row.health.issues : notification.issues;
+
     await sendNotice(
         readChannelConfig(row.channel.config),
         row.channel.name,
         clusterNotice(
             { ...row.cluster, problem: notification.problem },
-            notification.issues,
+            issues,
             new Date(notification.at),
         ),
         signal,

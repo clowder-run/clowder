@@ -850,6 +850,14 @@ describe("member grants", () => {
         await expect(list(context)).resolves.toMatchObject([{ id: shopStaging, projectId: shop }]);
         await expect(list(owner)).resolves.toHaveLength(2);
 
+        await expect(list(context)).resolves.toMatchObject([{ environmentId: staging }]);
+
+        await db
+            .update(deployments)
+            .set({ name: "ProvisionSandbox" })
+            .where(eq(deployments.id, failed[0]!.id));
+        await expect(list(context)).resolves.toMatchObject([{ job: "ProvisionSandbox" }]);
+
         // Only the latest deployment counts.
         const retried = randomUUID();
 

@@ -46,38 +46,49 @@ export async function clusterDiagnostics(
         AbortSignal.timeout(CHECK_TIMEOUT_MS),
     ]);
 
-    try {
-        // This runs every minute, so only whether the API server takes the token. The full check's
-        // ~60 access reviews run on the cluster's page and in the hourly health check, which store
-        // the access the token lacks.
-        if (cluster.kind === "kubernetes") {
-            const credentials = await kubernetesCredentials(db, cluster.id);
+    // Only the cluster's own silence is an answer; an error from Clowder's database throws.
+    async function answer<T>(request: Promise<T>) {
+        try {
+            return await request;
+        } catch (error) {
+            if (signal?.aborted) throw error;
 
-            if (!credentials) return null;
-
-            await kubernetesClient(credentials).send("GET", "/version", { signal: timeout });
-
-            const [stored] = await db
-                .select({ missing: kubernetesClusters.missingAccess })
-                .from(kubernetesClusters)
-                .where(eq(kubernetesClusters.clusterId, cluster.id));
-
-            return kubernetesDiagnostics(stored?.missing ?? []);
+            return null;
         }
-
-        if (!hasSidecar(cluster)) return null;
-
-        const uc = ucClient(cluster.sidecarUrl, {
-            token: cluster.sidecarToken,
-            certificate: cluster.sidecarCertificate,
-        });
-
-        return await unwrap(uc.GET("/api/v1/cluster/diagnostics", { signal: timeout }));
-    } catch (error) {
-        if (signal?.aborted) throw error;
-
-        return null;
     }
+
+    // This runs every minute, so only whether the API server takes the token. The full check's
+    // ~60 access reviews run on the cluster's page and in the hourly health check, which store
+    // the access the token lacks.
+    if (cluster.kind === "kubernetes") {
+        const credentials = await kubernetesCredentials(db, cluster.id);
+
+        if (!credentials) return null;
+
+        const answered = await answer(
+            kubernetesClient(credentials)
+                .send("GET", "/version", { signal: timeout })
+                .then(() => true),
+        );
+
+        if (!answered) return null;
+
+        const [stored] = await db
+            .select({ missing: kubernetesClusters.missingAccess })
+            .from(kubernetesClusters)
+            .where(eq(kubernetesClusters.clusterId, cluster.id));
+
+        return kubernetesDiagnostics(stored?.missing ?? []);
+    }
+
+    if (!hasSidecar(cluster)) return null;
+
+    const uc = ucClient(cluster.sidecarUrl, {
+        token: cluster.sidecarToken,
+        certificate: cluster.sidecarCertificate,
+    });
+
+    return answer(unwrap(uc.GET("/api/v1/cluster/diagnostics", { signal: timeout })));
 }
 
 /** What follows an issue's first colon is an error's own text, which can differ on every check. */
@@ -90,16 +101,28 @@ function newIssues(current: string[], previous: string[]) {
     return current.filter((issue) => !known.has(issueKey(issue)));
 }
 
-/** What both checks agree on, or null when they don't: then it was a blip, or it is still changing. */
-function confirmed(first: ClusterDiagnostics | null, second: ClusterDiagnostics | null) {
+/** What two checks agree on, or null when they don't: then it was a blip, or it is still changing. */
+function confirmed(
+    first: ClusterDiagnostics | null,
+    second: ClusterDiagnostics | null,
+    stored: string[],
+) {
     if (!first && !second) return { problem: "unreachable" as const, issues: [] };
 
     if (!first || !second) return null;
 
-    if (!first.issues.length && !second.issues.length) return { problem: null, issues: [] };
+    const seen = [...second.issues, ...newIssues(first.issues, second.issues)];
 
-    const passing = new Set(newIssues(second.issues, first.issues));
-    const issues = second.issues.filter((issue) => !passing.has(issue));
+    if (!seen.length) return { problem: null, issues: [] };
+
+    const seenOnce = [
+        ...newIssues(second.issues, first.issues),
+        ...newIssues(first.issues, second.issues),
+    ];
+
+    // A new issue has to be in both checks, and a stored one has to be gone from both.
+    const unconfirmed = new Set(newIssues(seenOnce, stored));
+    const issues = seen.filter((issue) => !unconfirmed.has(issue));
 
     return issues.length ? { problem: "degraded" as const, issues } : null;
 }
@@ -116,21 +139,21 @@ function matches(health: ClusterHealth | null, diagnostics: ClusterDiagnostics |
     );
 }
 
-/**
- * Checks every cluster that finished setting up, stores what it finds and notifies the organization
- * when a cluster gets a new problem or recovers. A change has to survive a second check, so a blip
- * notifies nobody.
- */
-export async function watchClusterHealth(
-    db: Database,
-    signal: AbortSignal,
-    recheckDelay = RECHECK_DELAY_MS,
-) {
-    const watched = await db
-        .select({ id: clusters.id, health: clusters.health })
+/** A cluster to check, or undefined when it's gone, being set up or getting a machine. */
+async function watchedCluster(db: Database, id: string) {
+    const [cluster] = await db
+        .select({
+            id: clusters.id,
+            kind: clusters.kind,
+            sidecarUrl: clusters.sidecarUrl,
+            sidecarToken: clusters.sidecarToken,
+            sidecarCertificate: clusters.sidecarCertificate,
+            health: clusters.health,
+        })
         .from(clusters)
         .where(
             and(
+                eq(clusters.id, id),
                 isNull(clusters.provisioning),
                 // A machine being added counts as down until it has joined.
                 notExists(
@@ -148,31 +171,47 @@ export async function watchClusterHealth(
             ),
         );
 
+    return cluster;
+}
+
+/**
+ * Checks every cluster that finished setting up, stores what it finds and notifies the organization
+ * when a cluster gets a new problem or recovers. A change has to survive a second check, so a blip
+ * notifies nobody.
+ */
+export async function watchClusterHealth(
+    db: Database,
+    signal: AbortSignal,
+    recheckDelay = RECHECK_DELAY_MS,
+) {
+    const ids = await db.select({ id: clusters.id }).from(clusters);
+
     await Promise.all(
-        watched.map(async ({ id, health }) => {
+        ids.map(async ({ id }) => {
             try {
                 // Read one by one: a token that can't be decrypted fails its own cluster only.
-                const [cluster] = await db
-                    .select({
-                        id: clusters.id,
-                        kind: clusters.kind,
-                        sidecarUrl: clusters.sidecarUrl,
-                        sidecarToken: clusters.sidecarToken,
-                        sidecarCertificate: clusters.sidecarCertificate,
-                    })
-                    .from(clusters)
-                    .where(eq(clusters.id, id));
+                const cluster = await watchedCluster(db, id);
 
                 if (!cluster) return;
 
                 const first = await clusterDiagnostics(db, cluster, signal);
 
-                if (matches(health, first)) return;
+                if (matches(cluster.health, first)) return;
 
                 await sleep(recheckDelay, undefined, { signal });
-                const found = confirmed(first, await clusterDiagnostics(db, cluster, signal));
 
-                if (found) await saveHealth(db, id, health, found);
+                // Its connection may have been fixed meanwhile, or a machine is being added now.
+                const current = await watchedCluster(db, id);
+
+                if (!current) return;
+
+                const found = confirmed(
+                    first,
+                    await clusterDiagnostics(db, current, signal),
+                    cluster.health?.issues ?? [],
+                );
+
+                if (found) await saveHealth(db, id, cluster.health, found);
             } catch (error) {
                 // One cluster's failure must not stop the others.
                 signal.throwIfAborted();
