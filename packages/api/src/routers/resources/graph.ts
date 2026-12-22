@@ -224,10 +224,12 @@ export const resourceGraphRouter = {
             const preview = await isPreview(db, input.environmentId ?? input.projectId);
             const shown = (spec: string | null) => (spec && preview ? previewCompose(spec) : spec);
 
-            const readable = canReadSecrets(access, {
+            const place = {
                 projectId: input.projectId,
                 environmentId: input.environmentId ?? input.projectId,
-            });
+            };
+
+            const readable = canReadSecrets(access, place);
 
             // Hidden first, since a preview has its aliases written out.
             const hiddenSpec = (
@@ -298,15 +300,11 @@ export const resourceGraphRouter = {
 
             return {
                 ...graph,
-                // Whether the panel offers the tabs that run SQL, which takes `queryPostgres`.
-                canRunSql: hasScopeIn(
-                    access,
-                    { domain: "resources", action: "exec" },
-                    {
-                        projectId: input.projectId,
-                        environmentId: input.environmentId ?? input.projectId,
-                    },
-                ),
+                // Which of a database's tools the panel offers: `queryPostgres` takes exec.
+                databaseAccess: {
+                    query: hasScopeIn(access, { domain: "resources", action: "exec" }, place),
+                    write: hasScopeIn(access, { domain: "resources", action: "write" }, place),
+                },
                 resources: graph.resources.map((drawn) => {
                     const entry = readable
                         ? drawn

@@ -596,6 +596,22 @@ export const resourcePostgresRouter = {
             queryPostgres(postgresExec(db, target, input.clusterId, access), resource, input.query),
         ),
 
+    /** The role the database runs as, which `renamePostgresRole` may have to fix. */
+    getPostgresRole: organizationProcedure
+        .meta(scope("resources", "write"))
+        .input(postgresInput)
+        .use(resourceMiddleware)
+        .use(uncloudMiddleware)
+        .handler(async ({ context: { access, db, resource, uc }, input }) => {
+            const { rows } = await queryPostgres(
+                uncloudPostgresExec(db, uc, input.clusterId, access),
+                resource,
+                "SELECT current_user",
+            );
+
+            return { role: rows[0]?.[0] ?? null };
+        }),
+
     /**
      * Renames the database's role to its POSTGRES_USER Variable. Deploys used to give template
      * databases the prefixed service name as their user; Variables and references said otherwise.

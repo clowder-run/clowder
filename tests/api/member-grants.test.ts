@@ -1250,24 +1250,32 @@ describe("member grants", () => {
                 { context },
             );
 
-        const canRunSql = async () =>
+        const databaseAccess = async () =>
             (
                 await call(
                     appRouter.resources.getProjectGraph,
                     { projectId: shop, environmentId: staging },
                     { context },
                 )
-            ).canRunSql;
+            ).databaseAccess;
 
         await grant({ resources: ["read", "write"] }, shop, staging);
         await expect(query()).rejects.toMatchObject(forbidden);
-        await expect(canRunSql()).resolves.toBe(false);
+        await expect(databaseAccess()).resolves.toEqual({ query: false, write: true });
+        // Its fixed query is fine without exec: it gets as far as finding no PostgreSQL deployed.
+        await expect(
+            call(
+                appRouter.resources.getPostgresRole,
+                { projectId: shop, resourceId: shopStaging, clusterId },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
 
         await db.delete(memberGrants);
         await grant({ resources: ["read", "exec"] }, shop, staging);
         // Allowed, so it gets as far as finding no PostgreSQL deployed.
         await expect(query()).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
-        await expect(canRunSql()).resolves.toBe(true);
+        await expect(databaseAccess()).resolves.toEqual({ query: true, write: false });
 
         // Not even a full-access key, which passes every permission check.
         await expect(

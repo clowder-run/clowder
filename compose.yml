@@ -72,7 +72,10 @@ services:
         image: postgres:18
         environment:
             POSTGRES_DB: clowder
-            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env. If this install never set it, set it to password, which its database was created with}
+            # Required, except with your own DATABASE_URL, which leaves this database unused. Without
+            # either, Postgres refuses to create a database, and Clowder can't sign in to an old one.
+            # Not `:?`, which uc checks even where a default makes it unnecessary.
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${DATABASE_URL:+password}}
         volumes:
             - clowder_db_data:/var/lib/postgresql
         healthcheck:

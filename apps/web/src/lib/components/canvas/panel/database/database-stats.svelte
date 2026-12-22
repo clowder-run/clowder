@@ -16,7 +16,10 @@
     } from "@tanstack/svelte-query";
     import { sqlQuery, type DatabaseInput } from "./query";
 
-    let { input }: { input: DatabaseInput } = $props();
+    let {
+        input,
+        canEnable,
+    }: { input: DatabaseInput; canEnable: boolean } = $props();
 
     const stats = createQuery(() => ({
         ...sqlQuery(
@@ -231,12 +234,14 @@
                 {/if}
             </div>
             {#if !enabled}
-                <Button
-                    loading={enable.isPending}
-                    onclick={() => enable.mutate(input)}
-                >
-                    Enable
-                </Button>
+                {#if canEnable}
+                    <Button
+                        loading={enable.isPending}
+                        onclick={() => enable.mutate(input)}
+                    >
+                        Enable
+                    </Button>
+                {/if}
             {:else}
                 <div class="flex items-center gap-2">
                     {#if since}

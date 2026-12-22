@@ -34,7 +34,7 @@ uc deploy
             required: true,
             default: "Generated",
             description:
-                "Password of the bundled clowder-db Postgres, set when its volume is first created. compose.yml won't deploy without it.",
+                "Password of the bundled clowder-db Postgres, set when its volume is first created. Not needed if you set DATABASE_URL.",
         },
         CACHE_PASSWORD: {
             type: "string",

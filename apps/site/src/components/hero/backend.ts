@@ -472,7 +472,7 @@ const handlers: Handlers<AppRouterClient> = {
     resources: {
         listResources: () => [...resources.values()].map(row),
         getProjectGraph: () => ({
-            canRunSql: true,
+            databaseAccess: { query: true, write: true },
             resources: [...resources.values()].map(graphEntry),
             logos: {
                 redis: "/icons/redis.svg",

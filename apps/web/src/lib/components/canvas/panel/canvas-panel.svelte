@@ -32,11 +32,12 @@
     import { queryClient } from "$lib/api/orpc";
     import { revealInScroller } from "$lib/reveal-in-scroller";
     import { clusterImageSizes } from "./cluster-image-sizes";
+    import type { DatabaseAccess } from "./database/query";
     import { getCanvasCluster } from "../context";
 
     let {
         clusterId,
-        canRunSql,
+        databaseAccess,
         resource,
         services,
         selectedService,
@@ -49,8 +50,7 @@
         onclose,
     }: {
         clusterId: string;
-        /** Tables, SQL and query statistics need `resources:exec`. */
-        canRunSql: boolean;
+        databaseAccess: DatabaseAccess;
         resource: CanvasResource;
         services: CanvasService[];
         selectedService: string | undefined;
@@ -152,7 +152,9 @@
               : isManifests
                 ? ([
                       "deployments",
-                      ...(isPostgres && canExec && canRunSql
+                      ...(isPostgres &&
+                      canExec &&
+                      databaseAccess.query
                           ? (["tables"] as const)
                           : []),
                       ...(isPostgres && canExec
@@ -182,7 +184,8 @@
                         (name) =>
                             name !== "overview" &&
                             name !== "files" &&
-                            (name !== "tables" || canRunSql) &&
+                            (name !== "tables" ||
+                                databaseAccess.query) &&
                             ((name !== "tables" &&
                                 name !== "config") ||
                                 isPostgres),
@@ -374,7 +377,7 @@
             active === "metrics" &&
             isPostgres &&
             !isManifests &&
-            canRunSql
+            databaseAccess.query
         )
             databaseStats.load();
 
@@ -588,7 +591,7 @@
                 {#if databaseConfig.current}
                     <databaseConfig.current
                         input={databaseInput}
-                        {canRunSql}
+                        {databaseAccess}
                     />
                 {/if}
             {:else if active === "variables" && isBucket}
@@ -619,9 +622,10 @@
                 {/if}
             {:else if active === "metrics"}
                 <!-- Its query statistics are a Compose edit. -->
-                {#if isPostgres && !isManifests && canRunSql && databaseStats.current}
+                {#if isPostgres && !isManifests && databaseAccess.query && databaseStats.current}
                     <div class="@container mb-10">
                         <databaseStats.current
+                            canEnable={databaseAccess.write}
                             input={databaseInput}
                         />
                     </div>

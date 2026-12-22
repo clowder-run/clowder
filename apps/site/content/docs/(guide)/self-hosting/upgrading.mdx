@@ -40,7 +40,7 @@ If you run an [external worker](/docs/self-hosting/external-worker), it reads th
 
 ## Database password
 
-The current `compose.yml` no longer falls back to `password` when `POSTGRES_PASSWORD` is unset. If your install never set it and you update `compose.yml`, add `POSTGRES_PASSWORD=password` to `.env`: Postgres keeps the password its volume was created with, so a new value would lock Clowder out.
+The current `compose.yml` no longer falls back to `password` when `POSTGRES_PASSWORD` is unset. If your install never set it, or `DATABASE_URL`, and you update `compose.yml`, the deploy fails because Clowder can't sign in to its database. Add `POSTGRES_PASSWORD=password` to `.env` first: Postgres keeps the password its volume was created with, so a new value would lock Clowder out.
 
 ## Client IP addresses
 
