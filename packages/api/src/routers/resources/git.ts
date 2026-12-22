@@ -8,7 +8,7 @@ import * as v from "valibot";
 import { audit } from "../../audit";
 import { clusterUc, organizationProcedure, requireAuth, resourceMiddleware } from "../..";
 import { assertWrittenReferencesAllowed, canReadEveryReference, scope } from "../../scopes";
-import { assertNothingHidden, assertPublishable, shownDraft } from "../../secrets";
+import { assertPublishable, restoreHiddenSpec, shownDraft } from "../../secrets";
 import { referenceEnv } from "@clowder/workflows/references";
 import { unwrap } from "@clowder/uncloud";
 import { appCompose } from "@clowder/uncloud/build-spec";
@@ -599,8 +599,8 @@ export const resourceGitRouter = {
             const source = input.expectedSource;
             assertPushable(resource.type, source.path, resource.gitSource?.app);
             assertConnected(source.connectionId);
-            assertNothingHidden(access, resource, input.spec);
-            validateSpec(input.spec, resource.type === "manifests");
+            const spec = restoreHiddenSpec(access, resource, input.spec, resource.draftSpec);
+            validateSpec(spec, resource.type === "manifests");
 
             if (source.revision !== input.expectedRevision)
                 throw new ORPCError("CONFLICT", {
@@ -618,7 +618,7 @@ export const resourceGitRouter = {
                         db,
                         access,
                         project.clusterId,
-                        referenceEnv({ type: "manifests", settings: null }, input.spec),
+                        referenceEnv({ type: "manifests", settings: null }, spec),
                         referenceEnv(resource, resource.draftSpec ?? resource.spec),
                         resource.id,
                     );
@@ -645,12 +645,15 @@ export const resourceGitRouter = {
                         message: "The Git source changed. Reload the resource before pushing.",
                     });
 
-                // The edited config files go along with the spec.
-                assertPublishable(access, { ...resource, draftSpec: null });
+                // The edited config files go along with the spec, and so do comments it got back.
+                assertPublishable(access, {
+                    ...resource,
+                    draftSpec: spec === input.spec ? null : resource.draftSpec,
+                });
 
                 const request: Parameters<typeof pushGitFile>[1] = {
                     path: resource.gitSource.path,
-                    content: input.spec,
+                    content: spec,
                     expectedRevision: input.expectedRevision,
                     message: input.message,
                     author: { name: session.user.name, email: session.user.email },
@@ -658,7 +661,7 @@ export const resourceGitRouter = {
                     expectedTree: resource.gitSource.tree,
                 };
 
-                const active = new Set(composeConfigFiles(input.spec));
+                const active = new Set(composeConfigFiles(spec));
 
                 const stagedFiles = Object.fromEntries(
                     Object.entries(resource.draftConfigFiles ?? {}).filter(([file]) =>
@@ -678,7 +681,7 @@ export const resourceGitRouter = {
                 const [updated] = await tx
                     .update(resources)
                     .set({
-                        draftSpec: input.spec,
+                        draftSpec: spec,
                         // Committed config edits stay staged until a deploy ships them.
                         draftConfigFiles: Object.keys(stagedFiles).length ? stagedFiles : null,
                         gitSource: { ...resource.gitSource, ...result },

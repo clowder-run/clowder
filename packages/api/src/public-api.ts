@@ -43,11 +43,12 @@ import {
     type Access,
 } from "./scopes";
 import {
-    assertNothingHidden,
     canReadSecrets,
     hideEnvValues,
+    hidesValues,
     hideSpecValues,
     hideValue,
+    restoreHiddenSpec,
     restoreHiddenValues,
     withVariables,
 } from "./secrets";
@@ -524,8 +525,8 @@ function visibleValues(row: Resource, access: Access) {
     return {
         ...visible,
         valuesHidden:
-            visible.spec !== row.draftSpec ||
-            visible.deployedSpec !== row.spec ||
+            hidesValues(row.draftSpec) ||
+            hidesValues(row.spec) ||
             Object.values(variables).some((value) => hideValue(value) !== value),
     };
 }
@@ -1302,9 +1303,23 @@ export const publicRouter = {
                           ? undefined
                           : input.git;
 
+                // Sent back as it was shown, a spec with hidden values hasn't changed.
+                const shown = resource.draftSpec && hideSpecValues(resource.draftSpec);
+
+                const spec =
+                    input.spec === undefined || canReadSecrets(context.access, resource)
+                        ? input.spec
+                        : input.spec === shown
+                          ? (resource.draftSpec ?? undefined)
+                          : restoreHiddenSpec(
+                                context.access,
+                                resource,
+                                input.spec,
+                                resource.draftSpec,
+                            );
+
                 // Detaching keeps the spec saved, so a Compose `environment` moves into Variables.
-                const newSpec =
-                    input.spec === resource.draftSpec && newGit !== null ? undefined : input.spec;
+                const newSpec = spec === resource.draftSpec && newGit !== null ? undefined : spec;
 
                 // An app source's Compose file is Clowder's own, so it takes a spec.
                 const fromGit =
@@ -1322,8 +1337,6 @@ export const publicRouter = {
                 // Checked before any part saves. Like updateComposeSpec, only a Compose spec without Git
                 // moves its `environment` into the Variables that `variables` then replaces.
                 if (newSpec !== undefined) validateSpec(newSpec, manifests);
-
-                assertNothingHidden(context.access, resource, newSpec ?? "");
 
                 const keepsGit = newGit === undefined && resource.gitSource;
 

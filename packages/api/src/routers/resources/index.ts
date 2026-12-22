@@ -46,11 +46,11 @@ import {
     type Access,
 } from "../../scopes";
 import {
-    assertNothingHidden,
     canReadSecrets,
     hideContainerValues,
     hideSpecValues,
     restoreHiddenEnv,
+    restoreHiddenSpec,
     shownEnv,
 } from "../../secrets";
 import { deployedImages, literalImages } from "../cluster/deployments";
@@ -244,14 +244,14 @@ export const resourcesRouter = {
         .handler(async ({ context: { access, db }, input }) =>
             db.transaction(async (tx) => {
                 const locked = await lockedComposeResource(tx, input);
-                assertNothingHidden(access, locked, input.spec);
+                const spec = restoreHiddenSpec(access, locked, input.spec, locked.draftSpec);
 
                 // A Git source would put them back on the next sync, so its file stays as written.
                 // Manifests keep their env too; drafts are only checked on deploy.
                 const { compose, env } =
                     locked.gitSource || locked.type === "manifests"
-                        ? { compose: input.spec, env: resourceEnv(locked) }
-                        : moveComposeEnvironment(input.spec, resourceEnv(locked));
+                        ? { compose: spec, env: resourceEnv(locked) }
+                        : moveComposeEnvironment(spec, resourceEnv(locked));
 
                 if (!canReadEveryReference(access)) {
                     const [project] = await tx

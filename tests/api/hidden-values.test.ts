@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { MemberPermissions } from "@clowder/db/api-key-scopes";
 import {
     assertNothingHidden,
+    assertPublishable,
     assertValuesStayHidden,
     hideEnvValues,
     hideResourceValues,
@@ -11,7 +12,9 @@ import {
     hideSpecValues,
     holdsValues,
     restoreHiddenEnv,
+    restoreHiddenSpec,
     restoreHiddenValues,
+    shownDraft,
 } from "../../packages/api/src/secrets";
 import { accessFor } from "../../packages/api/src/scopes";
 
@@ -244,14 +247,6 @@ describe("hiding values", () => {
                 hideEnvValues("A=hunter2", "A=hunter1"),
             ),
         ).toThrow("hidden");
-        // What marks its revision isn't part of a draft either.
-        expect(() =>
-            assertNothingHidden(
-                reader(["write"]),
-                production,
-                "a: 1\n# Hidden values, revision 3\n",
-            ),
-        ).toThrow("hidden");
         expect(() => assertNothingHidden(reader(["write"]), production, "A=1")).not.toThrow();
         expect(() => assertNothingHidden(reader(["secrets"]), production, text)).not.toThrow();
     });
@@ -273,6 +268,50 @@ describe("hiding values", () => {
         // A new name for it, or something around it.
         expect(() => restore({ B: "(hidden)" })).toThrow("hidden");
         expect(() => restore({ A: "x(hidden)" })).toThrow("hidden");
+    });
+
+    it("gives a file its hidden comments back when it's saved", () => {
+        const writer = reader(["write"]);
+
+        const stored = [
+            "# Why it runs",
+            "# twice",
+            "services:",
+            "  a:",
+            "    image: nginx # pinned",
+            "    environment:",
+            "      # was hunter2",
+            "      TOKEN: ${TOKEN}",
+            "",
+        ].join("\n");
+
+        const shown = shownDraft({ draftSpec: stored, draftRevision: 3 })!;
+
+        expect(shown).not.toMatch(/hunter2|twice|pinned/u);
+        expect(shown).toContain("revision 3");
+        expect(restoreHiddenSpec(writer, production, shown.replace("nginx", "caddy"), stored)).toBe(
+            stored.replace("nginx", "caddy"),
+        );
+        // A number nothing had, and values, which can't come back.
+        expect(() =>
+            restoreHiddenSpec(writer, production, "a: 1 # Hidden comment 9\n", stored),
+        ).toThrow("hidden");
+        expect(() => restoreHiddenSpec(writer, production, "a: (hidden)\n", stored)).toThrow(
+            "hidden",
+        );
+    });
+
+    it("only refuses committing a comment that is among the values", () => {
+        const writer = reader(["write", "deploy"]);
+
+        const publish = (draftSpec: string) => () =>
+            assertPublishable(writer, { ...production, draftSpec, draftConfigFiles: null });
+
+        const environment = "services: \n  a:\n    environment:\n      T: ${T}";
+
+        expect(publish(`# Why\n${environment}\n`)).not.toThrow();
+        expect(publish(`${environment} # was hunter2\n`)).toThrow("hidden");
+        expect(publish(environment.replace("${T}", "hunter2"))).toThrow("hidden");
     });
 
     it("keeps a sent .env as written, but for the lines left hidden", () => {
