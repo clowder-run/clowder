@@ -212,7 +212,7 @@ export function manifestVolumes(spec: string) {
 
 export type ManifestVolume = ReturnType<typeof manifestVolumes>[number];
 
-const STORAGE_UNITS = new Map([
+export const STORAGE_UNITS = new Map([
     ["", 1],
     ["k", 1e3],
     ["M", 1e6],

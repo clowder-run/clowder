@@ -1,6 +1,6 @@
 # For a Clowder limited to some namespaces: lets it read StorageClasses and IngressClasses, which
 # belong to no namespace, and Gateways in every namespace, for volumes and domains. It can't change
-# them or read anything else.
+# them or read anything else. It also lists the nodes, for the cluster page.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -15,6 +15,9 @@ rules:
     - apiGroups: [networking.k8s.io]
       resources: [ingressclasses]
       verbs: [get, list]
+    - apiGroups: [""]
+      resources: [nodes]
+      verbs: [list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

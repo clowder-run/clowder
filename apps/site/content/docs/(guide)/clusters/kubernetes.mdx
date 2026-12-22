@@ -40,7 +40,7 @@ kubectl label namespace <namespace> pod-security.kubernetes.io/enforce=baseline
 
 `baseline` blocks those pods and lets most images run. `restricted` is stricter, and also refuses images that run as root.
 
-Volumes and domains start off on such a cluster: StorageClasses and IngressClasses belong to no namespace, and the Gateway that serves a domain is often in another one. The cluster page has a command that lets Clowder read StorageClasses and IngressClasses, and Gateways in every namespace, including those you didn't list. It grants nothing else.
+Volumes and domains start off on such a cluster: StorageClasses and IngressClasses belong to no namespace, and the Gateway that serves a domain is often in another one. The cluster page has a command that lets Clowder read StorageClasses and IngressClasses, and Gateways in every namespace, including those you didn't list, and list the cluster's nodes. It grants nothing else.
 
 A cluster can have up to 20. With [Alchemy](/docs/iac/alchemy/projects#create-a-project), set `namespace` on each project and environment.
 
@@ -57,6 +57,10 @@ The cluster page lists what the cluster supports. Each one needs its permissions
 - **Importing workloads**: reading workloads in every namespace, which the full role allows. See [Workloads Clowder didn't deploy](#workloads-clowder-didnt-deploy).
 
 A role applied before a feature existed lacks its permissions; apply the current `clowder.yaml` again.
+
+## Nodes and pods
+
+The cluster page lists the nodes with the CPU and memory their pods request, how many pods run in each environment's namespace, and why the ones that aren't running are stuck. You only see the environments you have access to. Listing nodes needs a permission that roles applied before it existed lack; the page shows how to add it.
 
 ## Workloads Clowder didn't deploy
 

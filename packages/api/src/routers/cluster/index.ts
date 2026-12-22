@@ -42,6 +42,7 @@ import { domainRouter } from "./domain";
 import { gatewaysRouter } from "./gateways";
 import { checkAccess, isShippedAccount, namespacesInput, namespacesRouter } from "./namespaces";
 import { initializationRouter, monitoringRouter } from "./initialization";
+import { inventoryRouter } from "./inventory";
 import { machinesRouter } from "./machines";
 import { metricsRouter } from "./metrics";
 import { observabilityRouter } from "./observability";
@@ -262,6 +263,7 @@ export const clusterRouter = {
     ...gatewaysRouter,
     ...namespacesRouter,
     ...workloadsRouter,
+    ...inventoryRouter,
     ...provisioningRouter,
     ...machinesRouter,
     ...buildersRouter,

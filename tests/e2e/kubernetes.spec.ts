@@ -63,6 +63,7 @@ test("a Kubernetes cluster is connected in a dialog, runs an image and streams i
     await expect(
         page.getByRole("listitem").filter({ hasText: "Domains: Needs the Gateway API" }),
     ).toBeVisible();
+    await expect(page.getByRole("row").filter({ hasText: "control-plane" })).toContainText("Ready");
 
     const project = await rpc(page, "projects/createProject", {
         name: `Kubernetes project ${Date.now()}`,

@@ -33,6 +33,10 @@ const containerStatusSchema = v.object({
 const quantitiesSchema = v.optional(v.record(v.string(), v.string()));
 
 // Env and volume details are left out: they can hold values `describePod` must not show.
+const resourcesSchema = v.optional(
+    v.object({ requests: quantitiesSchema, limits: quantitiesSchema }),
+);
+
 const podSchema = v.object({
     metadata: v.object({
         name: v.string(),
@@ -40,6 +44,7 @@ const podSchema = v.object({
         namespace: v.optional(v.string()),
         labels: v.optional(v.record(v.string(), v.string())),
         deletionTimestamp: v.optional(v.string()),
+        ownerReferences: v.optional(v.array(v.object({ kind: v.string() }))),
     }),
     spec: v.optional(
         v.object({
@@ -56,11 +61,19 @@ const podSchema = v.object({
                             }),
                         ),
                     ),
-                    resources: v.optional(
-                        v.object({ requests: quantitiesSchema, limits: quantitiesSchema }),
-                    ),
+                    resources: resourcesSchema,
                 }),
             ),
+            initContainers: v.optional(
+                v.array(
+                    v.object({
+                        restartPolicy: v.optional(v.string()),
+                        resources: resourcesSchema,
+                    }),
+                ),
+            ),
+            overhead: quantitiesSchema,
+            resources: resourcesSchema,
         }),
         { containers: [] },
     ),
@@ -91,8 +104,11 @@ const podSchema = v.object({
     ),
 });
 
-const podListSchema = v.object({
-    metadata: v.optional(v.object({ resourceVersion: v.optional(v.string()) }), {}),
+export const podListSchema = v.object({
+    metadata: v.optional(
+        v.object({ resourceVersion: v.optional(v.string()), continue: v.optional(v.string()) }),
+        {},
+    ),
     items: v.array(podSchema),
 });
 

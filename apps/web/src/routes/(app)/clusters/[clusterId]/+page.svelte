@@ -17,9 +17,8 @@
     import KubernetesMonitoringDialog from "$lib/components/clusters/kubernetes-monitoring-dialog.svelte";
     import KubernetesGatewayCard from "$lib/components/clusters/kubernetes-gateway-card.svelte";
     import KubernetesNamespacesCard from "$lib/components/clusters/kubernetes-namespaces-card.svelte";
-    import KubernetesCapabilitiesAlert, {
-        kubernetesFeatures,
-    } from "$lib/components/clusters/kubernetes-capabilities-alert.svelte";
+    import KubernetesCapabilitiesAlert from "$lib/components/clusters/kubernetes-capabilities-alert.svelte";
+    import KubernetesInventory from "$lib/components/clusters/kubernetes-inventory.svelte";
     import RemoveMachineDialog from "$lib/components/clusters/remove-machine-dialog.svelte";
     import RetentionDialog from "$lib/components/clusters/retention-dialog.svelte";
     import ScrapeIntervalDialog from "$lib/components/clusters/scrape-interval-dialog.svelte";
@@ -52,10 +51,9 @@
     import CircleAlert from "phosphor-svelte/lib/WarningCircleIcon";
     import CircleCheck from "phosphor-svelte/lib/CheckCircleIcon";
     import Folder from "phosphor-svelte/lib/FolderIcon";
-    import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
+    import Cube from "phosphor-svelte/lib/CubeIcon";
     import Globe from "phosphor-svelte/lib/GlobeIcon";
     import Plug from "phosphor-svelte/lib/PlugIcon";
-    import PuzzlePiece from "phosphor-svelte/lib/PuzzlePieceIcon";
     import Server from "phosphor-svelte/lib/HardDrivesIcon";
     import {
         createMutation,
@@ -131,13 +129,49 @@
     // Kubernetes clusters have no sidecar: no machines, Caddy, domain or monitoring to show.
     const kubernetes = $derived(cluster?.kind === "kubernetes");
 
-    const availableFeatures = $derived(
-        kubernetesFeatures.filter((feature) =>
-            feature.capabilities.some(
-                (entry) => cluster?.kubernetes?.capabilities[entry],
-            ),
-        ).length,
+    const inventoryQuery = createQuery(() =>
+        orpc.cluster.getKubernetesInventory.queryOptions({
+            input: { clusterId },
+            // Only once the API server answered, so an unreachable one isn't asked twice.
+            enabled: kubernetes && diagnostics !== null,
+        }),
     );
+
+    const inventory = $derived(inventoryQuery.data);
+
+    const notReadyNodes = $derived(
+        inventory?.nodes?.filter((node) => !node.ready).length ?? 0,
+    );
+
+    const nodesHint = $derived.by(() => {
+        if (!inventory) return "In the cluster";
+
+        if (!inventory.nodes) return "The token can't list them";
+
+        return notReadyNodes
+            ? `${notReadyNodes} not ready`
+            : "All ready";
+    });
+
+    const unreadable = $derived(
+        inventory?.namespaces.filter(({ pods }) => !pods).length ?? 0,
+    );
+
+    const podsHint = $derived.by(() => {
+        if (!inventory) return "In Clowder's namespaces";
+
+        const { pending, failing } = inventory.pods;
+
+        const stuck = [
+            ...(unreadable
+                ? [`${unreadable} namespaces unreadable`]
+                : []),
+            ...(failing ? [`${failing} failing`] : []),
+            ...(pending ? [`${pending} pending`] : []),
+        ];
+
+        return stuck.join(", ") || "All running";
+    });
 
     const kubernetesStats = $derived(
         cluster?.kubernetes
@@ -146,19 +180,29 @@
                       label: "API server",
                       icon: Globe,
                       value: new URL(cluster.kubernetes.server).host,
-                      hint: "Reached with the ServiceAccount token",
+                      hint: cluster.kubernetes.version,
                   },
                   {
-                      label: "Version",
-                      icon: GitBranch,
-                      value: cluster.kubernetes.version,
-                      hint: "Reported by the API server",
+                      label: "Nodes",
+                      icon: Server,
+                      value: String(inventory?.nodes?.length ?? "—"),
+                      hint: nodesHint,
+                      warning: notReadyNodes > 0,
                   },
                   {
-                      label: "Features",
-                      icon: PuzzlePiece,
-                      value: `${availableFeatures} of ${kubernetesFeatures.length}`,
-                      hint: "Optional features this cluster supports",
+                      label: "Pods",
+                      icon: Cube,
+                      value: inventory
+                          ? String(
+                                inventory.pods.running +
+                                    inventory.pods.pending +
+                                    inventory.pods.failing,
+                            )
+                          : "—",
+                      hint: podsHint,
+                      warning:
+                          unreadable > 0 ||
+                          (inventory?.pods.failing ?? 0) > 0,
                   },
                   {
                       label: "Projects",
@@ -613,6 +657,31 @@
                         />
                     {/if}
                 </div>
+                {#if inventory}
+                    <KubernetesInventory
+                        {inventory}
+                        namespaces={cluster.kubernetes.namespaces}
+                    />
+                {:else if inventoryQuery.isError}
+                    <Alert variant="error">
+                        <CircleAlert aria-hidden="true" />
+                        <AlertDescription>
+                            Unable to load nodes and pods: {inventoryQuery
+                                .error.message}
+                        </AlertDescription>
+                    </Alert>
+                {:else if diagnostics}
+                    <Skeleton loading label="Loading nodes and pods">
+                        <Card class="min-h-48">
+                            <CardPanel class="p-5">
+                                <h2 class="font-semibold">Nodes</h2>
+                                <p class="mt-2 text-sm">
+                                    Node name and status
+                                </p>
+                            </CardPanel>
+                        </Card>
+                    </Skeleton>
+                {/if}
             {/if}
         {:else if diagnostics}
             <ClusterSummaryStrip

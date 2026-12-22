@@ -6,7 +6,7 @@
 
     /**
      * The optional features Clowder offers on Kubernetes so far; the cluster page lists the ones
-     * that are off and counts them all. Add a feature here when it ships.
+     * that are off. Add a feature here when it ships.
      */
     const monitoringHints: Record<KubernetesDistribution, string> = {
         gke: "GKE Autopilot doesn't allow the host paths Alloy reads; use a Standard cluster.",
@@ -26,7 +26,7 @@
             "Install the Gateway API plus Envoy Gateway or Traefik, or an Ingress controller.",
     };
 
-    export const kubernetesFeatures: {
+    const kubernetesFeatures: {
         /** The feature is on when the cluster has any of these. */
         capabilities: KubernetesCapability[];
         name: string;
@@ -163,8 +163,9 @@
                         Volumes and domains need to read
                         StorageClasses and IngressClasses, which
                         belong to no namespace, and Gateways in every
-                        namespace. This allows only that; reload this
-                        page after running it.
+                        namespace. This allows only that and listing
+                        the nodes this page shows; reload it after
+                        running this.
                     </p>
                     <ConnectionField
                         label="Allow reading them"
