@@ -10,6 +10,7 @@
     import Sun from "phosphor-svelte/lib/SunIcon";
     import { onMount, tick } from "svelte";
     import { fade } from "svelte/transition";
+    import ClowderFavicon from "$lib/components/clowder-favicon.svelte";
     import ClowderLogo from "$lib/components/clowder-logo.svelte";
     import { buttonVariants } from "$lib/components/ui/button";
     import {
@@ -21,6 +22,7 @@
         ToggleGroup,
         ToggleGroupItem,
     } from "$lib/components/ui/toggle-group";
+    import ThemeHint from "./theme-hint.svelte";
     import {
         apiReferenceRoute,
         appName,
@@ -149,6 +151,11 @@
 
     let accent = $state("lime");
 
+    let themeOpen = $state(false);
+
+    // Points at the theme button until it's opened, dismissed, or an accent was already picked.
+    let themeHint = $state(false);
+
     let scrolled = $state(false);
 
     let docsOpen = $state(false);
@@ -192,10 +199,21 @@
         // Throws when the browser blocks storage.
         try {
             theme = localStorage.getItem("theme") ?? "dark";
+            themeHint =
+                !document.documentElement.dataset.accent &&
+                !localStorage.getItem("theme-hint-seen");
         } catch {}
 
         return () => window.removeEventListener("scroll", update);
     });
+
+    function dismissThemeHint() {
+        themeHint = false;
+
+        try {
+            localStorage.setItem("theme-hint-seen", "1");
+        } catch {}
+    }
 
     /** Saved where the docs' theme provider (next-themes) keeps it; Layout.astro applies it on load. */
     function setTheme(value: string) {
@@ -355,6 +373,8 @@
     </div>
 {/snippet}
 
+<ClowderFavicon />
+
 <header id="site-header" class="sticky top-0 z-40 bg-background">
     <dither-field
         pattern="edge"
@@ -465,28 +485,53 @@
         <div class="ms-auto flex items-center gap-1">
             <div class="contents max-lg:hidden">
                 {@render searchButton(iconButton)}
-                <Popover>
-                    <PopoverTrigger
-                        aria-label="Theme"
-                        class={iconButton}
+                <div class="relative">
+                    <Popover
+                        bind:open={themeOpen}
+                        onOpenChange={(open) => {
+                            if (open) dismissThemeHint();
+                        }}
                     >
-                        <Sun
-                            weight="bold"
-                            class="dark:hidden"
-                            aria-hidden="true"
+                        <PopoverTrigger
+                            aria-label="Theme"
+                            class={[
+                                iconButton,
+                                "w-auto gap-1 px-2.5 sm:w-auto",
+                            ]}
+                        >
+                            <Sun
+                                weight="bold"
+                                class="dark:hidden"
+                                aria-hidden="true"
+                            />
+                            <Moon
+                                weight="bold"
+                                class="not-dark:hidden"
+                                aria-hidden="true"
+                            />
+                            <ChevronDown
+                                weight="bold"
+                                class={[
+                                    "size-3 transition-transform",
+                                    themeOpen && "rotate-180",
+                                ]}
+                                aria-hidden="true"
+                            />
+                        </PopoverTrigger>
+                        <PopoverPopup align="end" class="w-80">
+                            <div class="flex flex-col gap-3">
+                                {@render appearance()}
+                            </div>
+                        </PopoverPopup>
+                    </Popover>
+                    <!-- It would cover the docs panel, and closes it when the pointer crosses over. -->
+                    {#if themeHint && !docsOpen}
+                        <ThemeHint
+                            {accents}
+                            ondismiss={dismissThemeHint}
                         />
-                        <Moon
-                            weight="bold"
-                            class="not-dark:hidden"
-                            aria-hidden="true"
-                        />
-                    </PopoverTrigger>
-                    <PopoverPopup align="end" class="w-80">
-                        <div class="flex flex-col gap-3">
-                            {@render appearance()}
-                        </div>
-                    </PopoverPopup>
-                </Popover>
+                    {/if}
+                </div>
                 <a
                     href={github}
                     target="_blank"
