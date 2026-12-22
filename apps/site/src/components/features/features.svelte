@@ -201,38 +201,44 @@
     copy: string,
     wide = false,
 )}
+    <!-- Skipped until scrolled near: together they are most of the page to lay out. -->
     <article
         class={[
-            // Skipped until scrolled near: together they are most of the page to lay out.
-            "flex flex-col overflow-hidden rounded-2xl border bg-card [contain-intrinsic-size:auto_30rem] [content-visibility:auto]",
-            wide && "lg:col-span-2 lg:flex-row lg:items-center",
+            "[contain-intrinsic-size:auto_30rem] [content-visibility:auto]",
+            wide && "lg:col-span-2",
         ]}
     >
-        <div
-            class={[
-                "relative isolate h-80 overflow-hidden border-b",
-                wide && "lg:w-1/2 lg:border-r lg:border-b-0",
-            ]}
+        <Frame
+            class={["h-full", wide && "lg:flex-row lg:items-center"]}
         >
-            <dither-field pattern="corner"></dither-field>
-            {@render plate()}
-        </div>
-        <div class="px-6 pt-5 pb-6">
-            <h3 class="text-lg font-semibold">
-                <a
-                    {href}
-                    class="group inline-flex items-center gap-2 hover:underline"
+            <FramePanel
+                class={[
+                    "isolate h-80 overflow-hidden p-0",
+                    wide && "lg:w-1/2",
+                ]}
+            >
+                <dither-field pattern="corner"></dither-field>
+                {@render plate()}
+            </FramePanel>
+            <div class="px-6 pt-5 pb-6">
+                <h3 class="text-lg font-semibold">
+                    <a
+                        {href}
+                        class="group inline-flex items-center gap-2 hover:underline"
+                    >
+                        {title}
+                        <ArrowRight
+                            class="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+                        />
+                    </a>
+                </h3>
+                <p
+                    class="mt-2 max-w-md leading-7 text-muted-foreground"
                 >
-                    {title}
-                    <ArrowRight
-                        class="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5"
-                    />
-                </a>
-            </h3>
-            <p class="mt-2 max-w-md leading-7 text-muted-foreground">
-                {copy}
-            </p>
-        </div>
+                    {copy}
+                </p>
+            </div>
+        </Frame>
     </article>
 {/snippet}
 

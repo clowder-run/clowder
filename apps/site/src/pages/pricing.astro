@@ -1,6 +1,7 @@
 ---
 import Check from 'phosphor-svelte/lib/CheckIcon';
 import { Button } from '$lib/components/ui/button';
+import { Frame, FramePanel } from '$lib/components/ui/frame';
 import Layout from '@/layouts/Layout.astro';
 import '@/styles/landing.css';
 import SiteHeader from '@/components/site-header.svelte';
@@ -60,27 +61,30 @@ const structuredData = [
       </div>
     </section>
 
-    <section
-      class="relative isolate mt-20 grid items-center gap-x-12 gap-y-8 overflow-hidden rounded-2xl border bg-card p-8 lg:mt-28 lg:grid-cols-[1fr_1.2fr_auto]"
-    >
-      <dither-field pattern="corner" class="-scale-100"></dither-field>
-      <div>
-        <h2 class="text-3xl font-semibold tracking-tight">Enterprise</h2>
-        <p class="mt-2 text-muted-foreground">The same Clowder, with us on your side.</p>
-      </div>
-      <ul class="grid gap-2">
-        {enterprise.map((item) => (
-          <li class="flex gap-2.5">
-            <Check class="mt-1 size-4 shrink-0 text-lit" aria-hidden="true" />
-            {item}
-          </li>
-        ))}
-      </ul>
-      <div class="flex flex-col items-start gap-3">
-        <Button href={mailto} size="lg">Contact us</Button>
-        <!-- For people without a mail app, where the button does nothing. -->
-        <a href={mailto} class="rounded-sm bg-card text-sm underline underline-offset-4">{contactEmail}</a>
-      </div>
+    <section class="mt-20 lg:mt-28">
+      <Frame class="lg:grid lg:grid-cols-[1fr_1.6fr] lg:items-center">
+        <div class="px-7 py-6">
+          <h2 class="text-3xl font-semibold tracking-tight">Enterprise</h2>
+          <p class="mt-2 text-muted-foreground">The same Clowder, with us on your side.</p>
+        </div>
+        <FramePanel class="isolate flex flex-wrap items-center justify-between gap-x-12 gap-y-8 overflow-hidden p-7">
+          <!-- Small and dim, so the text stays clear. -->
+          <dither-field pattern="corner" class="-scale-100 opacity-30 [--square:6px]!"></dither-field>
+          <ul class="grid gap-2">
+            {enterprise.map((item) => (
+              <li class="flex gap-2.5">
+                <Check class="mt-1 size-4 shrink-0 text-lit" aria-hidden="true" />
+                {item}
+              </li>
+            ))}
+          </ul>
+          <div class="flex flex-col items-start gap-3">
+            <Button href={mailto} size="lg">Contact us</Button>
+            <!-- For people without a mail app, where the button does nothing. -->
+            <a href={mailto} class="rounded-sm bg-background text-sm underline underline-offset-4">{contactEmail}</a>
+          </div>
+        </FramePanel>
+      </Frame>
     </section>
   </main>
   <SiteFooter />
