@@ -228,7 +228,7 @@ describe("member grants", () => {
                 Id: "c",
                 Name: "/api",
                 Config: { Image: "nginx:hunter2", Env: ["PASSWORD=hunter2"], Cmd: ["hunter2"] },
-                State: { Status: "running" },
+                State: { Status: "running", Error: "exec: hunter2: not found" },
                 ServiceSpec: { Container: { Env: { PASSWORD: "hunter2" } } },
             },
         };
@@ -397,6 +397,10 @@ describe("member grants", () => {
         await expect(save({ env: "NEW=2\n", expectedEnv: opened.env })).rejects.toMatchObject({
             code: "CONFLICT",
         });
+        await db
+            .update(resources)
+            .set({ draftSpec: spec.replace("INLINE: hunter2", "INLINE: hunter3") })
+            .where(eq(resources.id, hidden));
         await expect(
             call(
                 appRouter.resources.updateComposeSpec,
@@ -410,6 +414,11 @@ describe("member grants", () => {
                 { context },
             ),
         ).rejects.toMatchObject({ code: "CONFLICT" });
+
+        // Saving Variables doesn't make the draft they had open stale.
+        const { draftSpec } = await shown();
+        await save({ env: "PASSWORD=(hidden)\nNEW=3\n" });
+        await expect(shown()).resolves.toMatchObject({ draftSpec });
 
         // Without the version they started from, what they left alone still keeps its value.
         await save({ env: "PASSWORD=(hidden)\n" });

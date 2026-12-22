@@ -1,8 +1,8 @@
 {
-    "id": "ec498fd0-938f-48cd-989d-da468c8dd63f",
-    "prevIds": ["caac537d-8ee3-4f5c-8d12-a0655b0f5d55"],
     "version": "8",
     "dialect": "postgres",
+    "id": "7a3f5822-d23e-4a69-8c46-cb5ad012497a",
+    "prevIds": ["caac537d-8ee3-4f5c-8d12-a0655b0f5d55"],
     "ddl": [
         {
             "isRlsEnabled": false,
@@ -2514,6 +2514,32 @@
             "generated": null,
             "identity": null,
             "name": "settings",
+            "entityType": "columns",
+            "schema": "public",
+            "table": "resources"
+        },
+        {
+            "type": "integer",
+            "typeSchema": null,
+            "notNull": true,
+            "dimensions": 0,
+            "default": "0",
+            "generated": null,
+            "identity": null,
+            "name": "draft_revision",
+            "entityType": "columns",
+            "schema": "public",
+            "table": "resources"
+        },
+        {
+            "type": "integer",
+            "typeSchema": null,
+            "notNull": true,
+            "dimensions": 0,
+            "default": "0",
+            "generated": null,
+            "identity": null,
+            "name": "env_revision",
             "entityType": "columns",
             "schema": "public",
             "table": "resources"

@@ -41,13 +41,11 @@ import {
 } from "../../scopes";
 import {
     canReadSecrets,
+    HIDDEN_VALUE,
     hideEnvValues,
-    hideFilledValues,
     hideSpecValues,
-    hideValue,
-    interpolates,
+    holdsValues,
 } from "../../secrets";
-import { parseEnvLines } from "@clowder/config/env-lines";
 import { cancellableStream } from "../../stream";
 
 const STREAM_AUTH_RECHECK_MS = 60_000;
@@ -137,30 +135,50 @@ const imagesSchema = v.object({
     services: v.record(v.string(), v.fallback(v.object({ image: v.optional(v.string()) }), {})),
 });
 
+/** Each service's image, as written. */
+function composeImages(spec: string | null) {
+    try {
+        const compose = v.safeParse(imagesSchema, YAML.parse(spec ?? ""));
+
+        return compose.success
+            ? Object.entries(compose.output.services).flatMap(([service, { image }]) =>
+                  image ? [{ service, image }] : [],
+              )
+            : [];
+    } catch {
+        // An unreadable snapshot has no images; the panel falls back to the resource name.
+        return [];
+    }
+}
+
+/** The images a resource names without Variables. */
+export function literalImages({
+    spec,
+    draftSpec,
+}: {
+    spec: string | null;
+    draftSpec: string | null;
+}) {
+    return new Set(
+        [spec, draftSpec]
+            .flatMap(composeImages)
+            .flatMap(({ image }) => (image.includes("$") ? [] : image)),
+    );
+}
+
 /**
  * Each service's image, with `${VAR:-default}` resolved from that deployment's Variables. Only for
  * deployments the worker hasn't resolved yet (queued, or from before it saved `metadata.images`).
  */
 export function deployedImages(spec: string | null, envText: string | null) {
-    let compose;
-
-    try {
-        compose = v.safeParse(imagesSchema, YAML.parse(spec ?? ""));
-    } catch {
-        // An unreadable snapshot has no images; the panel falls back to the resource name.
-        return {};
-    }
-
-    if (!compose.success) return {};
-
     const env = parseEnv(envText ?? "");
-    const images: Record<string, string> = {};
 
-    for (const [service, definition] of Object.entries(compose.output.services))
-        if (definition.image)
-            images[service] = interpolateComposeVariables(definition.image, (name) => env[name]);
-
-    return images;
+    return Object.fromEntries(
+        composeImages(spec).map(({ service, image }) => [
+            service,
+            interpolateComposeVariables(image, (name) => env[name]),
+        ]),
+    );
 }
 
 /** A deployment, run with `env`, without the values in it for someone they're hidden from. */
@@ -193,28 +211,17 @@ function hideDeploymentValues<
 
     if (readable) return row;
 
-    const { images, urls } = row.metadata ?? {};
-    const filled = interpolates(row.spec);
-
-    const values = [
-        // References resolve to values only these show.
-        ...(filled ? [...Object.values(images ?? {}), ...(urls ?? [])] : []),
-        ...parseEnvLines(env ?? "").flatMap(({ value }) =>
-            hideValue(value) === value ? [] : value,
-        ),
-    ];
+    const withheld = holdsValues(row.spec, env);
 
     return {
         ...row,
         spec: row.spec && hideSpecValues(row.spec),
         ...(row.buildSpec && { buildSpec: hideSpecValues(row.buildSpec) }),
-        metadata:
-            filled && row.metadata
-                ? { ...row.metadata, images: undefined, urls: undefined }
-                : row.metadata,
-        error: row.error && hideFilledValues(row.error, values),
-        ...(row.logs && {
-            logs: row.logs.map((log) => ({ ...log, text: hideFilledValues(log.text, values) })),
+        // Variables were filled into these, and logs and errors may quote any value.
+        ...(withheld && {
+            metadata: row.metadata && { ...row.metadata, images: undefined, urls: undefined },
+            error: row.error && HIDDEN_VALUE,
+            ...(row.logs && { logs: row.logs.map((log) => ({ ...log, text: HIDDEN_VALUE })) }),
         }),
     };
 }

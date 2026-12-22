@@ -399,6 +399,10 @@ export const resources = t.pgTable(
         // never applies, changes or deletes it in the cluster. Removing it removes only the row.
         imported: t.boolean("imported").notNull().default(false),
         settings: t.jsonb("settings"),
+        // How often `draft_spec` and the Variables in `settings` changed, counted by a trigger. They
+        // tell versions apart for someone the values in them are hidden from.
+        draftRevision: t.integer("draft_revision").notNull().default(0),
+        envRevision: t.integer("env_revision").notNull().default(0),
         // Migration makes this FK deferred so organization-wide cascades can finish.
         gitConnectionId: t
             .uuid("git_connection_id")

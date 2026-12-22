@@ -1,5 +1,6 @@
 import {
     formatEnvValue,
+    parseAllAssignments,
     parseEnvLines,
     removeEnvVariable,
     setEnvVariable,
@@ -75,18 +76,21 @@ class Hiding {
         return YAML.isAlias(node) ? node.resolve(this.document) : node;
     }
 
-    #hide(node: YAML.Scalar, value: string, prefix = "") {
-        if (!value || isReference(value) || (this.interpolates && /^\$\{\w+\}$/u.test(value)))
-            return;
+    #hide(node: YAML.Scalar, value: string, prefix = "", references = false) {
+        if (!value || (this.interpolates && /^\$\{\w+\}$/u.test(value))) return;
+
+        const hidden = references ? hideValue(value) : HIDDEN_VALUE;
+
+        if (hidden === value) return;
 
         this.hidden = true;
-        node.value = prefix + hideValue(value);
+        node.value = prefix + hidden;
         // `!!int (hidden)` wouldn't be written back.
         node.tag = undefined;
     }
 
-    /** Every value of a map, or of a `NAME=value` list. */
-    values<T>(target: T) {
+    /** Every value of a map, or of a `NAME=value` list; `references` in them stay if they resolve. */
+    values<T>(target: T, references = false) {
         const node = this.resolve(target);
 
         if (!YAML.isNode(node) || YAML.isAlias(node) || this.#seen.has(node)) return;
@@ -99,7 +103,7 @@ class Hiding {
         node.comment = null;
         node.commentBefore = null;
 
-        if (YAML.isScalar(node)) this.#hide(node, String(node.value ?? ""));
+        if (YAML.isScalar(node)) this.#hide(node, String(node.value ?? ""), "", references);
         else if (YAML.isMap(node))
             for (const { key, value } of node.items) {
                 if (YAML.isNode(key) && key.commentBefore) {
@@ -107,13 +111,13 @@ class Hiding {
                     key.commentBefore = null;
                 }
 
-                this.values(value);
+                this.values(value, references);
             }
         else
             for (const item of node.items) {
                 // `<<: [*one, *two]` merges maps; anything else is `NAME=value`.
                 if (!YAML.isScalar(item)) {
-                    this.values(item);
+                    this.values(item, references);
                     continue;
                 }
 
@@ -124,12 +128,12 @@ class Hiding {
 
                 const [name = "", ...value] = String(item.value).split("=");
 
-                this.#hide(item, value.join("="), `${name}=`);
+                this.#hide(item, value.join("="), `${name}=`, references);
             }
     }
 
     /** What `node` holds under the keys in `names`, or merges in, which may bring them. */
-    under<T>(node: T, names: string[]) {
+    under<T>(node: T, names: string[], references = false) {
         const map = this.resolve(node);
 
         if (!YAML.isMap(map)) return;
@@ -138,7 +142,7 @@ class Hiding {
             const name = this.resolve(key);
 
             if (YAML.isScalar(name) && (names.includes(String(name.value)) || name.source === "<<"))
-                this.values(value);
+                this.values(value, references);
         }
     }
 
@@ -167,7 +171,9 @@ function hideComposeValues(hiding: Hiding) {
         const files = hiding.resolve(hiding.document.get(list, true));
 
         if (YAML.isMap(files))
-            for (const { value } of files.items) hiding.under(value, ["content"]);
+            for (const { key, value } of files.items)
+                if (YAML.isScalar(key) && key.source === "<<") hiding.values(value);
+                else hiding.under(value, ["content"]);
     }
 }
 
@@ -201,7 +207,7 @@ function hideManifestValues(hiding: Hiding) {
         for (const entry of value.items) {
             const variable = hiding.resolve(entry);
 
-            hiding.under(variable, ["value"]);
+            hiding.under(variable, ["value"], true);
         }
     });
 }
@@ -254,58 +260,48 @@ export function hideSpecChanges(live: string, next: string) {
 const inspected = v.optional(v.string());
 
 // What the canvas shows of a container. Docker's whole answer also holds its environment, and the
-// command and configs that Variables were filled into.
+// command, configs and errors that Variables were filled into.
 const containerSummary = v.object({
     Id: inspected,
     Name: inspected,
     Image: inspected,
     Created: inspected,
-    Config: v.optional(v.object({ Image: inspected })),
     State: v.optional(
         v.object({
             Status: inspected,
             Health: v.nullish(v.object({ Status: inspected })),
-            Error: inspected,
         }),
     ),
 });
 
-/** Whether Variables are filled into `spec`, so what was made from it may hold their values. */
-export function interpolates(spec: string | null | undefined) {
-    return spec?.includes("$") ?? false;
+/** Whether what ran `spec` with `env` may say something hidden, in its logs or the images it used. */
+export function holdsValues(spec: string | null, env: string | null) {
+    return Boolean(
+        spec && (spec.includes("$") || hideSpecValues(spec) !== spec || hideEnvValues(env ?? "")),
+    );
 }
 
-/** `text`, like a log line, without the values that were filled into what it's about. */
-export function hideFilledValues(text: string, values: readonly string[]) {
-    // The longest first, so none leaves part of another behind.
-    return values
-        .flatMap((value) => value.split("\n"))
-        .filter((value) => value.trim())
-        .toSorted((a, b) => b.length - a.length)
-        .reduce(
-            (line, value) =>
-                line.replaceAll(
-                    new RegExp(`(?<!\\w)${value.replaceAll(/[^\w\s]/gu, "\\$&")}(?!\\w)`, "g"),
-                    HIDDEN_VALUE,
-                ),
-            text,
-        );
-}
+const namedImage = v.looseObject({ Config: v.looseObject({ Image: v.string() }) });
 
-/** A running container of what `spec` deployed, as `access` may see it. */
+/**
+ * A running container as `access` may see it. Its image is only named when it's one of `images`,
+ * the ones its resource names without Variables; `Image` is its id.
+ */
 export function hideContainerValues<
     Item extends { container: v.InferInput<typeof containerSummary> | Record<string, unknown> },
->(access: Access, place: Place, spec: string | null | undefined, item: Item) {
+>(access: Access, place: Place, images: ReadonlySet<string>, item: Item) {
     if (canReadSecrets(access, place)) return item;
 
     const summary = v.safeParse(containerSummary, item.container);
 
-    if (!summary.success) return { ...item, container: {} };
+    const container = summary.success ? summary.output : {};
 
-    const { Config, ...container } = summary.output;
+    const image = v.is(namedImage, item.container) ? item.container.Config.Image : "";
 
-    // The image's name has its Variables filled in; `Image` is its id.
-    return { ...item, container: interpolates(spec) ? container : { ...container, Config } };
+    return {
+        ...item,
+        container: images.has(image) ? { ...container, Config: { Image: image } } : container,
+    };
 }
 
 const nullableText = v.nullable(v.string());
@@ -319,33 +315,33 @@ const resourceRow = v.looseObject({
     draftSpec: nullableText,
     settings: v.nullable(settingsRow),
     draftConfigFiles: v.nullable(v.record(v.string(), v.string())),
-    updatedAt: v.date(),
+    draftRevision: v.number(),
+    envRevision: v.number(),
 });
 
+const MARK = /^# Hidden values, revision \d+$/mu;
+
 /**
- * Marks a text with hidden values with when its resource last changed, so that what someone sends
- * back as the version they started from tells whether a value they couldn't see changed since.
+ * Marks a text with hidden values with its revision, so that what someone sends back as the
+ * version they started from tells whether a value they couldn't see changed since.
  */
-function marked(text: string, original: string, updatedAt: Date) {
-    return text === original
-        ? text
-        : `${text.trimEnd()}\n# Hidden values as of ${updatedAt.toISOString()}\n`;
+function marked(text: string, original: string, revision: number) {
+    return text === original ? text : `${text.trimEnd()}\n# Hidden values, revision ${revision}\n`;
 }
 
-type Draft = {
-    draftSpec: string | null;
-    settings: v.InferOutput<typeof settingsRow> | null;
-    updatedAt: Date;
-};
+type Revisions = v.InferOutput<typeof resourceRow>;
 
 /** The draft as someone its values are hidden from was shown it. */
-export function shownDraft({ draftSpec, updatedAt }: Pick<Draft, "draftSpec" | "updatedAt">) {
-    return draftSpec && marked(hideSpecValues(draftSpec), draftSpec, updatedAt);
+export function shownDraft({
+    draftSpec,
+    draftRevision,
+}: Pick<Revisions, "draftSpec" | "draftRevision">) {
+    return draftSpec && marked(hideSpecValues(draftSpec), draftSpec, draftRevision);
 }
 
 /** The Variables as someone their values are hidden from was shown them. */
-export function shownEnv(env: string, updatedAt: Date) {
-    return marked(hideEnvValues(env), env, updatedAt);
+export function shownEnv(env: string, { envRevision }: Pick<Revisions, "envRevision">) {
+    return marked(hideEnvValues(env), env, envRevision);
 }
 
 /** A resource's settings without the values of its Variables; see `hideEnvValues` for `live`. */
@@ -362,9 +358,7 @@ function hideRow<Row extends v.InferOutput<typeof resourceRow>>(row: Row): Row {
         ...row,
         spec: row.spec && hideSpecValues(row.spec),
         draftSpec: shownDraft(row),
-        settings: settings?.env
-            ? { ...settings, env: shownEnv(settings.env, row.updatedAt) }
-            : settings,
+        settings: settings?.env ? { ...settings, env: shownEnv(settings.env, row) } : settings,
         draftConfigFiles:
             draftConfigFiles &&
             Object.fromEntries(Object.keys(draftConfigFiles).map((file) => [file, HIDDEN_VALUE])),
@@ -384,6 +378,9 @@ export function hideResourceValues<TOutput>(access: Access, output: TOutput): TO
 
 const holdsHidden = (text: string) => text.includes(HIDDEN_VALUE) || text.includes(CHANGED_VALUE);
 
+const isShownAs = (value: string, shown: string) =>
+    shown === hideValue(value) || shown === hideValue(value, true);
+
 const wouldReplace = () =>
     new ORPCError("FORBIDDEN", {
         message: "Some values here are hidden from you, so saving would replace them.",
@@ -391,7 +388,45 @@ const wouldReplace = () =>
 
 /** Refuses saving what hiding left, which would replace the real values. */
 export function assertNothingHidden(access: Access, place: Place, text: string) {
-    if (holdsHidden(text) && !canReadSecrets(access, place)) throw wouldReplace();
+    if ((holdsHidden(text) || MARK.test(text)) && !canReadSecrets(access, place))
+        throw wouldReplace();
+}
+
+const linesOf = (text: string) => text.replaceAll("\r", "").trimEnd().split("\n");
+
+/** Each variable's lines, and the comments above it. */
+function assignments(env: string) {
+    const lines = linesOf(env);
+    let next = 0;
+
+    return parseAllAssignments(env).map(({ key, value, start, end }) => {
+        const above = lines.slice(next, start).filter((line) => line.trim() && !MARK.test(line));
+        next = end + 1;
+
+        return { key, value, above, lines: lines.slice(start, end + 1) };
+    });
+}
+
+/**
+ * The `.env` someone sent back who can't see its values: as they wrote it, except that a variable
+ * left as it was shown gets its stored line again, and stored comments, never shown, stay.
+ */
+export function restoreHiddenEnv(sent: string, stored: string) {
+    const before = new Map(assignments(stored).map((entry) => [entry.key, entry]));
+
+    return assignments(sent)
+        .flatMap(({ key, value, above, lines }) => {
+            const kept = before.get(key);
+            const comments = [...(kept?.above ?? []), ...above];
+
+            if (!holdsHidden(value)) return [...comments, ...lines];
+
+            if (!kept || !isShownAs(kept.value, value)) throw wouldReplace();
+
+            return [...comments, ...kept.lines];
+        })
+        .map((line) => `${line}\n`)
+        .join("");
 }
 
 /** `variables` with the stored value for each one sent back as it was shown, hidden. */
@@ -411,8 +446,7 @@ export function restoreHiddenValues(
 
             const kept = real.get(key);
 
-            if (kept === undefined || ![hideValue(kept), hideValue(kept, true)].includes(value))
-                throw wouldReplace();
+            if (kept === undefined || !isShownAs(kept, value)) throw wouldReplace();
 
             return [key, kept];
         }),

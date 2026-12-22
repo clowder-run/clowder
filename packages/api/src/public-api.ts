@@ -1377,7 +1377,15 @@ export const publicRouter = {
                 if (newEnv !== undefined)
                     await call(
                         resourcesRouter.updateVariables,
-                        { projectId: resource.projectId, resourceId: resource.id, env: newEnv },
+                        {
+                            projectId: resource.projectId,
+                            resourceId: resource.id,
+                            env: newEnv,
+                            // Hidden values were restored from these, so they must still be stored.
+                            expectedEnv: canReadSecrets(context.access, resource)
+                                ? undefined
+                                : baseEnv,
+                        },
                         { context: inner },
                     );
 

@@ -6,10 +6,11 @@ import {
     assertNothingHidden,
     assertValuesStayHidden,
     hideEnvValues,
-    hideFilledValues,
     hideResourceValues,
     hideSpecChanges,
     hideSpecValues,
+    holdsValues,
+    restoreHiddenEnv,
     restoreHiddenValues,
 } from "../../packages/api/src/secrets";
 import { accessFor } from "../../packages/api/src/scopes";
@@ -93,6 +94,8 @@ describe("hiding values", () => {
         "kind: SecretList\nitems: [{ stringData: { a: hunter2 } }]",
         "kind: Secret\nstringData: { a: $hunter2, b: '${hunter2}' }",
         "kind: ConfigMap\ndata: { 'app.conf': 'password hunter2' }",
+        "x: &f { app: { content: hunter2 } }\nservices: {}\nconfigs: { <<: *f }",
+        "configs: { c: { content: '{{ hunter2.KEY }}' } }",
         "x: &k Secret\nkind: *k\nstringData: { a: hunter2 }",
         "stringData: { a: hunter2 }\nspec: { containers: [{ env: [{ name: A, value: hunter2 }] }] }",
         "kind: Deployment\nservices: { a: { environment: { A: hunter2 } } }",
@@ -197,7 +200,8 @@ describe("hiding values", () => {
             draftSpec: "services: { a: { environment: { A: hunter2 } } }",
             settings: { env: "A=hunter2", engine: "postgresql" },
             draftConfigFiles: { "nginx.conf": "hunter2" },
-            updatedAt: new Date(0),
+            draftRevision: 1,
+            envRevision: 2,
         };
 
         const hidden = hideResourceValues(reader(["read"]), [row]);
@@ -209,7 +213,7 @@ describe("hiding values", () => {
                 settings: {
                     engine: "postgresql",
                     // Tells a value changed since, though it looks the same.
-                    env: "A=(hidden)\n# Hidden values as of 1970-01-01T00:00:00.000Z\n",
+                    env: "A=(hidden)\n# Hidden values, revision 2\n",
                 },
             },
         ]);
@@ -226,6 +230,14 @@ describe("hiding values", () => {
                 reader(["write"]),
                 production,
                 hideEnvValues("A=hunter2", "A=hunter1"),
+            ),
+        ).toThrow("hidden");
+        // What marks its revision isn't part of a draft either.
+        expect(() =>
+            assertNothingHidden(
+                reader(["write"]),
+                production,
+                "a: 1\n# Hidden values, revision 3\n",
             ),
         ).toThrow("hidden");
         expect(() => assertNothingHidden(reader(["write"]), production, "A=1")).not.toThrow();
@@ -251,12 +263,22 @@ describe("hiding values", () => {
         expect(() => restore({ A: "x(hidden)" })).toThrow("hidden");
     });
 
-    it("takes filled in values out of a line of text", () => {
-        const line = "Pulling nginx:1.2 for app-1.2.example.test (a+b) x1.2y";
+    it("keeps a sent .env as written, but for the lines left hidden", () => {
+        const stored = "# rotate monthly\nA='hunter2 $x'\nB=1\nC=3\n";
+        const sent = `B='$HOME'\nNEW='$raw'\n${hideEnvValues("A=hunter2")}# Hidden values, revision 4\n`;
 
-        expect(hideFilledValues(line, ["1.2", "a+b", ""])).toBe(
-            "Pulling nginx:(hidden) for app-(hidden).example.test ((hidden)) x1.2y",
+        expect(restoreHiddenEnv(sent, stored)).toBe(
+            "B='$HOME'\nNEW='$raw'\n# rotate monthly\nA='hunter2 $x'\n",
         );
+        expect(() => restoreHiddenEnv("B=(hidden)x\n", stored)).toThrow("hidden");
+        expect(() => restoreHiddenEnv("D=(hidden)\n", stored)).toThrow("hidden");
+    });
+
+    it("says whether logs and images may hold a value", () => {
+        expect(holdsValues("services: { a: { image: nginx } }", "")).toBe(false);
+        expect(holdsValues("services: { a: { image: nginx } }", "A=1")).toBe(true);
+        expect(holdsValues("services: { a: { image: 'nginx:${T}' } }", "")).toBe(true);
+        expect(holdsValues("services: { a: { environment: { A: 1 } } }", "")).toBe(true);
     });
 
     it("refuses copying values to where the caller could read them", () => {

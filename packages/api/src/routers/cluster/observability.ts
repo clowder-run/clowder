@@ -40,7 +40,9 @@ import {
     uncloudClient,
     uncloudOnly,
 } from "../..";
-import { scope } from "../../scopes";
+import { hasScope, scope, type Access } from "../../scopes";
+import { canReadSecrets } from "../../secrets";
+import { literalImages } from "./deployments";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { pinnedVolumeName } from "@clowder/uncloud/compose-volumes";
 import {
@@ -774,6 +776,43 @@ async function kubernetesServices(
     }));
 }
 
+/** Leaves out images Variables may have been filled into, for someone those are hidden from. */
+async function hideServiceImages(db: Database, access: Access, services: ObservabilityService[]) {
+    if (hasScope(access.grants, { domain: "resources", action: "secrets", orgWideOnly: true }))
+        return services;
+
+    const ids = services.flatMap(({ resource }) => (resource ? [resource.resourceId] : []));
+
+    const rows = ids.length
+        ? await db
+              .select({
+                  id: resources.id,
+                  projectId: resources.projectId,
+                  environmentId: resources.environmentId,
+                  spec: resources.spec,
+                  draftSpec: resources.draftSpec,
+              })
+              .from(resources)
+              .where(inArray(resources.id, ids))
+        : [];
+
+    return services.map((service) => {
+        const row = rows.find(({ id }) => id === service.resource?.resourceId);
+
+        if (row && canReadSecrets(access, row)) return service;
+
+        const images = row ? literalImages(row) : new Set();
+
+        return {
+            ...service,
+            containers: service.containers.map((container) => ({
+                ...container,
+                image: images.has(container.image) ? container.image : "",
+            })),
+        };
+    });
+}
+
 export const observabilityRouter = {
     listObservableClusters: organizationProcedure
         .meta(scope("clusters", "read"))
@@ -823,8 +862,8 @@ export const observabilityRouter = {
         .meta(scope("clusters", "read"))
         .input(clusterInput)
         .use(monitoringMiddleware)
-        .handler(({ context: { db, cluster, target } }) =>
-            swr(
+        .handler(async ({ context: { access, db, cluster, target } }) => {
+            const services = await swr(
                 `services:${cluster.id}`,
                 currentWindow(),
                 async (): Promise<ObservabilityService[]> => {
@@ -935,8 +974,11 @@ export const observabilityRouter = {
                         })
                         .sort((a, b) => a.name.localeCompare(b.name));
                 },
-            ),
-        ),
+            );
+
+            // Shared by everyone who asks, so what this caller may see is decided after it.
+            return target.kubernetes ? services : hideServiceImages(db, access, services);
+        }),
     getHttpSummary: organizationProcedure
         .meta(scope("clusters", "read"))
         .input(

@@ -600,8 +600,6 @@ export const resourceGitRouter = {
             assertPushable(resource.type, source.path, resource.gitSource?.app);
             assertConnected(source.connectionId);
             assertNothingHidden(access, resource, input.spec);
-            // The edited config files go along with the spec.
-            assertPublishable(access, { ...resource, draftSpec: null });
             validateSpec(input.spec, resource.type === "manifests");
 
             if (source.revision !== input.expectedRevision)
@@ -646,6 +644,9 @@ export const resourceGitRouter = {
                     throw new ORPCError("CONFLICT", {
                         message: "The Git source changed. Reload the resource before pushing.",
                     });
+
+                // The edited config files go along with the spec.
+                assertPublishable(access, { ...resource, draftSpec: null });
 
                 const request: Parameters<typeof pushGitFile>[1] = {
                     path: resource.gitSource.path,

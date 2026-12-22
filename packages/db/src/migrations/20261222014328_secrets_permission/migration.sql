@@ -1,3 +1,13 @@
+ALTER TABLE "resources" ADD COLUMN "draft_revision" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "resources" ADD COLUMN "env_revision" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+CREATE FUNCTION "count_resource_revisions"() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	IF NEW."draft_spec" IS DISTINCT FROM OLD."draft_spec" THEN NEW."draft_revision" := OLD."draft_revision" + 1; END IF;
+	IF NEW."settings"->>'env' IS DISTINCT FROM OLD."settings"->>'env' THEN NEW."env_revision" := OLD."env_revision" + 1; END IF;
+	RETURN NEW;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "resource_revisions" BEFORE UPDATE ON "resources" FOR EACH ROW EXECUTE FUNCTION "count_resource_revisions"();--> statement-breakpoint
 -- Reading a resource no longer shows the values of its Variables, which `resources:secrets` does
 -- instead. Everything that could read them so far gets it.
 UPDATE "apikey" SET "permissions" = jsonb_insert("permissions"::jsonb, '{resources,0}', '"secrets"', true)::text WHERE CASE WHEN "permissions" IS JSON OBJECT THEN "permissions"::jsonb->'resources' ? 'read' ELSE false END;--> statement-breakpoint

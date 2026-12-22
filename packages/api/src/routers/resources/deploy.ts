@@ -88,8 +88,6 @@ export const resourceDeployRouter = {
                     message: "Committing the draft to Git requires a signed-in user.",
                 });
 
-            if (preview && expected) assertPublishable(access, preview.resource);
-
             // Resolved before the row lock, like pushGitSource: it opens its own transaction.
             const repo = expected
                 ? await getGitConnection(
@@ -157,6 +155,9 @@ export const resourceDeployRouter = {
 
                 const unpushed = unpushedGitSource(resource);
                 const commits = Boolean(committing && unpushed?.connectionId);
+
+                if (commits) assertPublishable(access, resource);
+
                 const active = new Set(composeConfigFiles(resource.draftSpec ?? ""));
 
                 const stagedFiles = Object.fromEntries(

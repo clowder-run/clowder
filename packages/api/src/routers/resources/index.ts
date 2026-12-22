@@ -49,14 +49,11 @@ import {
     assertNothingHidden,
     canReadSecrets,
     hideContainerValues,
-    hideEnvValues,
     hideSpecValues,
-    restoreHiddenValues,
+    restoreHiddenEnv,
     shownEnv,
-    withVariables,
 } from "../../secrets";
-import { parseEnvLines } from "@clowder/config/env-lines";
-import { deployedImages } from "../cluster/deployments";
+import { deployedImages, literalImages } from "../cluster/deployments";
 import { referenceEnv } from "@clowder/workflows/references";
 import { parseManifests, stopBlocker, type KubernetesObject } from "@clowder/kubernetes/manifests";
 import { runtimeContainers, setWorkloadsRunning } from "@clowder/kubernetes/runtime";
@@ -208,17 +205,15 @@ async function readableImages(db: Database, access: Access, projectId: string) {
             ),
         );
 
-    const images = rows.flatMap((row) => {
-        const env = canReadSecrets(access, row)
-            ? resourceEnv(row)
-            : hideEnvValues(resourceEnv(row));
+    const images = rows.flatMap((row) =>
+        canReadSecrets(access, row)
+            ? [row.spec, row.draftSpec].flatMap((spec) =>
+                  Object.values(deployedImages(spec, resourceEnv(row))),
+              )
+            : [...literalImages(row)],
+    );
 
-        return [row.spec, row.draftSpec].flatMap((spec) =>
-            Object.values(deployedImages(spec, env)).map((image) => imageKey(image)),
-        );
-    });
-
-    return new Set(images);
+    return new Set(images.map((image) => imageKey(image)));
 }
 
 export const resourcesRouter = {
@@ -307,14 +302,9 @@ export const resourcesRouter = {
 
             // Someone the values are hidden from sends back the ones they left alone as shown.
             if (!canReadSecrets(access, current)) {
-                const sent = parseEnvLines(env).map(({ key, value }) => [key, value]);
+                env = restoreHiddenEnv(env, stored);
 
-                env = withVariables(
-                    stored,
-                    restoreHiddenValues(access, current, Object.fromEntries(sent), stored),
-                );
-
-                if ([undefined, shownEnv(stored, current.updatedAt)].includes(expectedEnv))
+                if ([undefined, shownEnv(stored, current)].includes(expectedEnv))
                     expectedEnv = stored;
             }
 
@@ -737,9 +727,11 @@ export const resourcesRouter = {
                 }),
             );
 
+            const images = literalImages(resource);
+
             return containers
                 .flat()
-                .map((item) => hideContainerValues(access, resource, resource.spec, item));
+                .map((item) => hideContainerValues(access, resource, images, item));
         }),
 
     // What `uc images` reports for the cluster, keyed by `imageKey`; images not pulled yet are missing.
@@ -913,6 +905,8 @@ export const resourcesRouter = {
                         names = [];
                     }
 
+                    const images = literalImages(resource);
+
                     // Uncloud knows services by their prefixed names; the canvas by Compose's.
                     const prefix =
                         snapshots.get(resource.id)?.prefix ?? resourceComposePrefix(resource);
@@ -921,7 +915,7 @@ export const resourcesRouter = {
                         resource.id,
                         names.flatMap((name) =>
                             (byName.get(name)?.containers ?? []).map((item) => ({
-                                ...hideContainerValues(access, resource, resource.spec, item),
+                                ...hideContainerValues(access, resource, images, item),
                                 service:
                                     prefix && name.startsWith(`${prefix}-`)
                                         ? name.slice(prefix.length + 1)
