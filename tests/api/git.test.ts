@@ -88,7 +88,7 @@ const spawn = vi
                     ["hang", "setInterval(() => {}, 1000)"],
                     [
                         "stdout",
-                        'process.stdout.write("a".repeat(5 * 1024 * 1024)); setInterval(() => {}, 1000)',
+                        'process.stdout.write("a".repeat(17 * 1024 * 1024)); setInterval(() => {}, 1000)',
                     ],
                     [
                         "stderr",
@@ -96,7 +96,7 @@ const spawn = vi
                     ],
                     [
                         "disk",
-                        'const fs = require("node:fs"); fs.ftruncateSync(fs.openSync("huge.pack", "w"), 129 * 1024 * 1024);',
+                        'const fs = require("node:fs"); fs.ftruncateSync(fs.openSync("huge.pack", "w"), 1025 * 1024 * 1024);',
                     ],
                 ]);
 
@@ -1046,15 +1046,26 @@ describe("Git plumbing and transport isolation", () => {
         const blob = fixtureGit(["hash-object", "-w", "--stdin"], "small");
         fixtureGit(
             ["update-index", "-z", "--index-info"],
+            Array.from({ length: 50_001 }, (_, i) => `120000 ${blob}\tfiles/${i}\0`).join(""),
+        );
+        commitFixture(initial);
+        await expect(listGitFiles(repo)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    });
+
+    it("connects, watches and checks out an application with many files", async () => {
+        const blob = fixtureGit(["hash-object", "-w", "--stdin"], "small");
+        fixtureGit(
+            ["update-index", "-z", "--index-info"],
             Array.from({ length: 10_001 }, (_, i) => `100644 ${blob}\tfiles/${i}.txt\0`).join(""),
         );
         const revision = commitFixture(initial);
-        await expect(listGitFiles(repo)).rejects.toMatchObject({ code: "BAD_REQUEST" });
-
-        // Building an application's images takes all of its files.
         const checkout = await mkdtemp("/tmp/clowder-checkout-test-");
 
         try {
+            expect((await listGitFiles(repo)).files).toContain("files/10000.txt");
+            expect(await readGitSources(repo, [{ path: null, watchPath: "files" }])).toMatchObject([
+                { revision },
+            ]);
             await checkoutGitCommit(repo, revision, checkout);
             expect(await readdir(join(checkout, "files"))).toHaveLength(10_001);
         } finally {
@@ -1346,7 +1357,7 @@ describe("Git plumbing and transport isolation", () => {
                     fn: (...args: unknown[]) => void,
                     ms?: number,
                     ...args: unknown[]
-                ) => original(fn, ms === 30_000 ? 100 : ms, ...args)) as typeof setTimeout);
+                ) => original(fn, (ms ?? 0) >= 30_000 ? 100 : ms, ...args)) as typeof setTimeout);
 
             const kill = vi.spyOn(process, "kill");
 

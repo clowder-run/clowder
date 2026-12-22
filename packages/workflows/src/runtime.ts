@@ -58,10 +58,9 @@ async function runAttemptAsync(
 
     const deployment = await getDeploymentByJobId(db, jobId).catch(() => null);
 
-    // Checked first: cancelling settles the cluster, and nothing would move it on from "running".
     if (deployment?.status === "cancelled") return;
 
-    await setInitializationStatus(db, clusterId, "running", null).catch(() => {});
+    await setInitializationStatus(db, clusterId, "running", null, jobId).catch(() => {});
 
     if (deployment && deployment.status !== "running") {
         await setDeploymentStatus(db, deployment.id, "running").catch(() => {});
@@ -140,9 +139,9 @@ function attempt(run: (signal: AbortSignal) => Promise<void>, failure: (error: E
     });
 }
 
-// Deploys mostly wait on clusters and builders. Each holds one of the worker pool's 25 connections
-// (packages/db/src/index.ts), which every other job shares.
-const DEPLOY_CONCURRENCY = 12;
+// Each deploy holds one of the worker pool's 25 connections (packages/db/src/index.ts) and borrows
+// others. The remaining jobs can hold 8 more, so this leaves room for queries and Git watches.
+const DEPLOY_CONCURRENCY = 8;
 
 type GitWatcher = (db: Database, signal: AbortSignal, connectionId?: string) => Promise<void>;
 
@@ -366,7 +365,7 @@ async function recordFailureAsync(db: Database, failure: Worker.JobFailure) {
         await setDeploymentStatus(db, deployment.id, "queued", TERMINAL_FAILURE_MESSAGE).catch(
             () => {},
         );
-        await setInitializationStatus(db, clusterId, "retrying", null).catch(() => {});
+        await setInitializationStatus(db, clusterId, "retrying", null, key).catch(() => {});
 
         return;
     }

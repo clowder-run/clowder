@@ -730,7 +730,12 @@ export const resourcePostgresRouter = {
 
                     // The answer got lost, so the server may have the new password already. Setting
                     // it again is harmless, while keeping the old Variable would lose it.
-                    return change();
+                    return change().catch(() => {
+                        throw new ORPCError("BAD_GATEWAY", {
+                            message:
+                                "The cluster stopped answering, so the database may have a new password that wasn't saved. Regenerate it again once the cluster is reachable.",
+                        });
+                    });
                 });
             }),
         ),

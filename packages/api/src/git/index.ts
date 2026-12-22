@@ -25,35 +25,13 @@ export type GitRepository = { url: string; branch: string; credentials: GitCrede
 
 const maxTextBytes = 1024 * 1024;
 
-const maxTreeBytes = 4 * 1024 * 1024;
+// The same for every operation: a repository that can be connected can be watched and built too.
+// Each list of files is held in memory, by up to as many builds as a worker runs at a time.
+const maxTreeBytes = 16 * 1024 * 1024;
 
-type Limits = {
-    /** Of the fetched repository on disk. */
-    repositoryBytes: number;
-    files: number;
-    /** Of what `ls-tree` prints for those files. */
-    treeBytes: number;
-    commandMs: number;
-    totalMs: number;
-};
+const maxFiles = 50_000;
 
-// Reading or writing a few text files.
-const fileLimits: Limits = {
-    repositoryBytes: 128 * 1024 * 1024,
-    files: 10_000,
-    treeBytes: maxTreeBytes,
-    commandMs: 30_000,
-    totalMs: 120_000,
-};
-
-// A whole application, to build images from.
-const checkoutLimits: Limits = {
-    repositoryBytes: 1024 * 1024 * 1024,
-    files: 200_000,
-    treeBytes: 64 * 1024 * 1024,
-    commandMs: 5 * 60_000,
-    totalMs: 5 * 60_000,
-};
+const maxRepositoryBytes = 1024 * 1024 * 1024;
 
 const control = /[\x00-\x1f\x7f]/u;
 
@@ -236,7 +214,7 @@ type Run = (
 
 type Entry = { mode: string; oid: string; size: number; path: string };
 
-async function repositorySize(directory: string, maxBytes: number): Promise<void> {
+async function repositorySize(directory: string): Promise<void> {
     let bytes = 0;
     let count = 0;
     const pending = [directory];
@@ -259,7 +237,7 @@ async function repositorySize(directory: string, maxBytes: number): Promise<void
                     throw error;
                 }
 
-                if (bytes > maxBytes) throw new Error();
+                if (bytes > maxRepositoryBytes) throw new Error();
             } else throw new Error();
         }
     }
@@ -269,7 +247,7 @@ async function withRepository<T>(
     repo: Omit<GitRepository, "branch"> & { branch?: string; commit?: string },
     action: (run: Run, revision: string, url: string, branch: string) => Promise<T>,
     fetchSnapshot = true,
-    limits = fileLimits,
+    timeoutMs = 120_000,
 ): Promise<T> {
     const url = new URL(validateGitUrl(repo.url));
     const branch = fetchSnapshot ? validateGitBranch(repo.branch ?? "") : "";
@@ -309,7 +287,7 @@ async function withRepository<T>(
         invalid("Invalid HTTPS username");
     const address = await pinnedAddress(host);
     const directory = await mkdtemp(join(tmpdir(), "clowder-git-"));
-    const deadline = Date.now() + limits.totalMs;
+    const deadline = Date.now() + timeoutMs;
 
     const env: NodeJS.ProcessEnv = {
         PATH: process.env.PATH ?? "/usr/bin:/bin",
@@ -337,7 +315,8 @@ async function withRepository<T>(
 
     const run: Run = (args, input, limit = maxTreeBytes, extraEnv = {}) =>
         new Promise((resolve, reject) => {
-            const remaining = Math.min(limits.commandMs, deadline - Date.now());
+            // Asking for a branch's head is quick; fetching a large repository isn't.
+            const remaining = Math.min(fetchSnapshot ? timeoutMs : 30_000, deadline - Date.now());
 
             if (remaining <= 0)
                 return reject(new ORPCError("TIMEOUT", { message: "Git operation timed out" }));
@@ -381,7 +360,7 @@ async function withRepository<T>(
             // a best-effort disk bound, not a replacement for container memory/disk quotas.
             const monitor = setInterval(() => {
                 if (!scanning)
-                    scanning = repositorySize(directory, limits.repositoryBytes)
+                    scanning = repositorySize(directory)
                         .catch(() => stop("PAYLOAD_TOO_LARGE"))
                         .finally(() => {
                             scanning = undefined;
@@ -410,7 +389,7 @@ async function withRepository<T>(
                 await scanning;
 
                 try {
-                    await repositorySize(directory, limits.repositoryBytes);
+                    await repositorySize(directory);
                 } catch {
                     stop("PAYLOAD_TOO_LARGE");
                 }
@@ -579,11 +558,11 @@ function text(buffer: Buffer): string {
     }
 }
 
-async function entries(run: Run, revision: string, limits = fileLimits): Promise<Entry[]> {
+async function entries(run: Run, revision: string): Promise<Entry[]> {
     const output = await run(
         ["ls-tree", "-r", "-t", "-l", "-z", revision],
         undefined,
-        limits.treeBytes,
+        maxTreeBytes,
     );
 
     let decoded: string;
@@ -596,7 +575,7 @@ async function entries(run: Run, revision: string, limits = fileLimits): Promise
 
     const records = decoded.split("\0");
 
-    if (records.pop() !== "" || records.length > limits.files * 2)
+    if (records.pop() !== "" || records.length > maxFiles * 2)
         invalid("Git tree exceeds operation limits");
     let files = 0;
 
@@ -612,7 +591,8 @@ async function entries(run: Run, revision: string, limits = fileLimits): Promise
         const size = match[3]!;
         const path = match[4]!;
 
-        if ((mode === "100644" || mode === "100755") && ++files > limits.files)
+        // Links and submodules too: a checkout creates them all.
+        if (mode !== "040000" && ++files > maxFiles)
             invalid("Git file list exceeds operation limits");
 
         return { mode, oid, size: Number(size), path };
@@ -637,19 +617,19 @@ export async function checkoutGitCommit(repo: GitRepository, commit: string, dir
     await withRepository(
         { ...repo, commit },
         async (run, revision) => {
-            const bytes = (await entries(run, revision, checkoutLimits)).reduce(
+            const bytes = (await entries(run, revision)).reduce(
                 (total, { size }) => total + (size || 0),
                 0,
             );
 
-            if (bytes > checkoutLimits.repositoryBytes)
+            if (bytes > maxRepositoryBytes)
                 invalid("The repository's files are larger than 1 GiB, too large to build from");
 
             // Git never writes through a symlink, so every file lands inside the directory.
             await run(["--work-tree", directory, "checkout", "--force", "--quiet", revision]);
         },
         true,
-        checkoutLimits,
+        5 * 60_000,
     );
 }
 
@@ -1035,7 +1015,7 @@ export async function pushGitFile(
         if (
             tree.filter((entry) => entry.mode === "100644" || entry.mode === "100755").length +
                 changes.filter((file) => !file.existing).length >
-            fileLimits.files
+            maxFiles
         )
             invalid("Git file list exceeds operation limits");
         await run(["read-tree", current]);
