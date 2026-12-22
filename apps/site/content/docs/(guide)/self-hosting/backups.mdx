@@ -22,13 +22,26 @@ Clowder's state lives in the bundled `clowder-db` Postgres, or the one `DATABASE
 uc exec -T clowder-db pg_dump -U postgres -Fc clowder > clowder.dump
 ```
 
-To restore, stop Clowder first with `uc stop clowder` (and the worker, if you run one), restore, then run `uc deploy --recreate`. That starts Clowder again and runs the database migrations, which a backup from an older version needs:
+To restore:
 
-```bash
-cat clowder.dump | uc exec -T clowder-db pg_restore -U postgres -d clowder --clean --if-exists
-```
+1. Stop Clowder with `uc stop clowder`, and the worker, if you run one.
 
-With your own Postgres in `DATABASE_URL`, run `pg_dump` and `pg_restore` against it directly instead.
+2. Set the current database aside and restore into an empty one. Restoring over the current one fails when the backup is from an older version.
+
+    ```bash
+    uc exec -T clowder-db psql -U postgres -c "ALTER DATABASE clowder RENAME TO clowder_before_restore" -c "CREATE DATABASE clowder"
+    cat clowder.dump | uc exec -T clowder-db pg_restore -U postgres -d clowder
+    ```
+
+3. Run `uc deploy --recreate`. It starts Clowder again and runs the database migrations, which a backup from an older version needs.
+
+4. Once everything works, delete the database you set aside:
+
+    ```bash
+    uc exec -T clowder-db psql -U postgres -c "DROP DATABASE clowder_before_restore"
+    ```
+
+With your own Postgres in `DATABASE_URL`, run these against it directly instead.
 
 Run the dump on a schedule, such as a cron job, and copy it off the server.
 
