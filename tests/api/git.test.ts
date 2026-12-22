@@ -1048,8 +1048,18 @@ describe("Git plumbing and transport isolation", () => {
             ["update-index", "-z", "--index-info"],
             Array.from({ length: 10_001 }, (_, i) => `100644 ${blob}\tfiles/${i}.txt\0`).join(""),
         );
-        commitFixture(initial);
+        const revision = commitFixture(initial);
         await expect(listGitFiles(repo)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+        // Building an application's images takes all of its files.
+        const checkout = await mkdtemp("/tmp/clowder-checkout-test-");
+
+        try {
+            await checkoutGitCommit(repo, revision, checkout);
+            expect(await readdir(join(checkout, "files"))).toHaveLength(10_001);
+        } finally {
+            await rm(checkout, { recursive: true, force: true });
+        }
     });
 
     it.each([listGitFiles, inspectGitRemote])(

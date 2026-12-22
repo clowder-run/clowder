@@ -56,10 +56,12 @@ async function runAttemptAsync(
 ) {
     const jobId = `${clusterId}:${requestId}`;
 
-    await setInitializationStatus(db, clusterId, "running", null).catch(() => {});
     const deployment = await getDeploymentByJobId(db, jobId).catch(() => null);
 
+    // Checked first: cancelling settles the cluster, and nothing would move it on from "running".
     if (deployment?.status === "cancelled") return;
+
+    await setInitializationStatus(db, clusterId, "running", null).catch(() => {});
 
     if (deployment && deployment.status !== "running") {
         await setDeploymentStatus(db, deployment.id, "running").catch(() => {});
@@ -138,6 +140,10 @@ function attempt(run: (signal: AbortSignal) => Promise<void>, failure: (error: E
     });
 }
 
+// Deploys mostly wait on clusters and builders. Each holds one of the worker pool's 25 connections
+// (packages/db/src/index.ts), which every other job shares.
+const DEPLOY_CONCURRENCY = 12;
+
 type GitWatcher = (db: Database, signal: AbortSignal, connectionId?: string) => Promise<void>;
 
 // The Git code lives in @clowder/api (it needs Git and deploy logic), which depends on this
@@ -163,7 +169,7 @@ function jobHandlersLive(db: Database, watchGitSources: GitWatcher, checkout: Ch
                             ? error
                             : new Error(RESOURCE_FAILURE_MESSAGE),
                 ),
-            { concurrency: 4 },
+            { concurrency: DEPLOY_CONCURRENCY },
         ),
         ProvisionCluster.toLayer(
             ({ deploymentId }) =>
@@ -420,7 +426,7 @@ function workerLive(db: Database) {
     return Worker.layer({
         queues: {
             initialize: { concurrency: 1 },
-            deploy: { concurrency: 4 },
+            deploy: { concurrency: DEPLOY_CONCURRENCY },
             buckets: { concurrency: 2 },
             sandboxes: { concurrency: 2 },
             "sandbox-reap": { concurrency: 1 },

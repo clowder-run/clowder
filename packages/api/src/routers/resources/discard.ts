@@ -1,4 +1,5 @@
 import { ORPCError } from "@orpc/server";
+import { liveDeploymentFirst } from "@clowder/db/deployments";
 import {
     clusters,
     deployments,
@@ -6,7 +7,7 @@ import {
     resourceDeploymentInputs,
     resources,
 } from "@clowder/db/schema/index";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { audit } from "../../audit";
@@ -116,10 +117,7 @@ export const resourceDiscardRouter = {
                                 eq(deployments.status, "ready"),
                             ),
                         )
-                        .orderBy(
-                            sql`${deployments.finishedAt} desc nulls last`,
-                            desc(deployments.createdAt),
-                        )
+                        .orderBy(...liveDeploymentFirst)
                         .limit(1);
 
                     // Deploys before inputs were recorded only know their Compose; keep the rest.

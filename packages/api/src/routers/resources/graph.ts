@@ -1,4 +1,5 @@
 import { ORPCError } from "@orpc/server";
+import { liveDeploymentFirst } from "@clowder/db/deployments";
 import {
     clusterMonitoring,
     clusters,
@@ -104,11 +105,7 @@ export const resourceGraphRouter = {
                         ),
                     ),
                 )
-                .orderBy(
-                    deployments.resourceId,
-                    sql`${deployments.finishedAt} desc nulls last`,
-                    desc(deployments.createdAt),
-                )
+                .orderBy(deployments.resourceId, ...liveDeploymentFirst)
                 .as("last_deploy");
 
             // What each resource last shipped, live or not; a cancelled deploy shipped nothing.
@@ -363,10 +360,7 @@ export const resourceGraphRouter = {
                         eq(deployments.status, "ready"),
                     ),
                 )
-                .orderBy(
-                    sql`${deployments.finishedAt} desc nulls last`,
-                    desc(deployments.createdAt),
-                )
+                .orderBy(...liveDeploymentFirst)
                 .limit(1);
 
             const configFiles = new Set([

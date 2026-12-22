@@ -924,9 +924,6 @@ importers:
       '@clowder/db':
         specifier: workspace:*
         version: link:../db
-      '@clowder/s3':
-        specifier: workspace:*
-        version: link:../s3
       openapi-fetch:
         specifier: ^0.17.0
         version: 0.17.0

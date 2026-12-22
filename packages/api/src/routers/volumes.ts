@@ -19,7 +19,8 @@ import {
 } from "@clowder/kubernetes/claims";
 import { kubernetesClient } from "@clowder/kubernetes/client";
 import { environmentNamespace } from "@clowder/kubernetes/manifests";
-import { UcApiError, unwrap, type SidecarColumns } from "@clowder/uncloud";
+import type { SidecarColumns } from "@clowder/uncloud";
+import { removeVolume } from "@clowder/uncloud/sandbox";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
@@ -33,28 +34,8 @@ const id = v.pipe(v.string(), v.uuid());
 export async function deleteDockerVolume(volume: SidecarColumns & { name: string }) {
     const uc = uncloudClient(volume);
 
-    const signal = AbortSignal.timeout(30_000);
-
     try {
-        const found = await unwrap(
-            uc.GET("/api/v1/volumes", {
-                params: { query: { names: volume.name } },
-                signal,
-            }),
-        );
-
-        // Never forced: Docker refuses a volume a container still uses.
-        for (const machine of new Set(found.items.map((item) => item.machineName))) {
-            await unwrap(
-                uc.DELETE("/api/v1/machines/{machine}/volumes/{volume}", {
-                    params: { path: { machine, volume: volume.name } },
-                    signal,
-                }),
-            ).catch((error) => {
-                // Already gone is what we wanted.
-                if (!(error instanceof UcApiError && error.status === 404)) throw error;
-            });
-        }
+        await removeVolume(uc, volume.name, AbortSignal.timeout(30_000));
     } catch (error) {
         throw new ORPCError("BAD_GATEWAY", {
             message: `Could not delete "${volume.name}" from the cluster: ${

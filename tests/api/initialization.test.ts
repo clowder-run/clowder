@@ -949,10 +949,15 @@ describe("cluster initialization API (PostgreSQL)", () => {
                 name: "Custom",
                 sidecarUrl: "http://sidecar.test",
                 sidecarToken: "token",
-                greptimeUrl: "http://greptime.custom:4006",
             },
             { context },
         );
+
+        // Clusters added while the API still took one keep it.
+        await db
+            .update(clusters)
+            .set({ greptimeUrl: "http://greptime.custom:4006" })
+            .where(eq(clusters.id, created.id!));
 
         const plain = await call(
             clusterRouter.createCluster,

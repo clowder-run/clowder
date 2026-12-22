@@ -132,7 +132,11 @@ async function removeService(uc: UcClient, service: string, signal: AbortSignal)
     });
 }
 
-async function removeVolume(uc: UcClient, volumeName: string, signal: AbortSignal) {
+/**
+ * Deletes a Docker volume from every machine that has one by its name. Never forced: Docker refuses
+ * a volume a container still uses.
+ */
+export async function removeVolume(uc: UcClient, volumeName: string, signal: AbortSignal) {
     const found = await unwrap(
         uc.GET("/api/v1/volumes", { params: { query: { names: volumeName } }, signal }),
     );

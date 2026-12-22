@@ -2,6 +2,7 @@ import { openapi } from "@orpc/openapi";
 import { call, ORPCError } from "@orpc/server";
 import { parseEnvLines } from "@clowder/config/env-lines";
 import type { Database } from "@clowder/db";
+import { liveDeploymentFirst } from "@clowder/db/deployments";
 import {
     clusters,
     deployments,
@@ -578,11 +579,7 @@ async function publicResources(db: Database, rows: Resource[], access: Access) {
                       eq(deployments.status, "ready"),
                   ),
               )
-              .orderBy(
-                  deployments.resourceId,
-                  sql`${deployments.finishedAt} desc nulls last`,
-                  desc(deployments.createdAt),
-              )
+              .orderBy(deployments.resourceId, ...liveDeploymentFirst)
         : [];
 
     const deployedInputs = new Map(lastReady.map(({ resourceId, ...row }) => [resourceId, row]));

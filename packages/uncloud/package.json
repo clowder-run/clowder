@@ -22,7 +22,6 @@
     "dependencies": {
         "@clowder/config": "workspace:*",
         "@clowder/db": "workspace:*",
-        "@clowder/s3": "workspace:*",
         "openapi-fetch": "^0.17.0",
         "selfsigned": "^5.5.0",
         "undici": "^8.10.2",

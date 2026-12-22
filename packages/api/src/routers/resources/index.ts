@@ -2,6 +2,7 @@ import { appSecret } from "@clowder/config/env";
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
 import { clusterBuilders } from "@clowder/db/builders";
+import { liveDeploymentFirst } from "@clowder/db/deployments";
 import {
     clusterMonitoring,
     clusters,
@@ -145,7 +146,7 @@ async function deployedSnapshots(db: Database, resourceIds: string[]) {
                 eq(deployments.status, "ready"),
             ),
         )
-        .orderBy(deployments.resourceId, desc(deployments.finishedAt), desc(deployments.createdAt));
+        .orderBy(deployments.resourceId, ...liveDeploymentFirst);
 
     return new Map<string, DeployedSnapshot>(
         rows.map(({ resourceId, ...row }) => [resourceId!, row]),

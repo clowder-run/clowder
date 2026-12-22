@@ -1,6 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
 import { deleteEmptyGroups } from "@clowder/db/groups";
+import { liveDeploymentFirst } from "@clowder/db/deployments";
 import {
     builders,
     clusterMonitoring,
@@ -32,7 +33,7 @@ import {
     reservedServices,
     snapshotServices,
 } from "@clowder/uncloud/stale-services";
-import { and, desc, eq, gt, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
 
 type Resource = typeof resources.$inferSelect;
 
@@ -66,7 +67,7 @@ async function lastDeploy(tx: Transaction, resource: Resource) {
                 eq(deployments.status, "ready"),
             ),
         )
-        .orderBy(desc(deployments.finishedAt), desc(deployments.createdAt))
+        .orderBy(...liveDeploymentFirst)
         .limit(1);
 
     const attempted = await tx
@@ -477,11 +478,7 @@ export async function removeResources(
                         eq(deployments.status, "ready"),
                     ),
                 )
-                .orderBy(
-                    deployments.resourceId,
-                    sql`${deployments.finishedAt} desc nulls last`,
-                    desc(deployments.createdAt),
-                )
+                .orderBy(deployments.resourceId, ...liveDeploymentFirst)
         ).flatMap(snapshotServices),
     );
 

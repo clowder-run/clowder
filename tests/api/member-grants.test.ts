@@ -1385,6 +1385,35 @@ describe("member grants", () => {
         vi.restoreAllMocks();
     });
 
+    it.each([
+        ["InitializeCluster", null, "clusters"],
+        ["ProvisionCluster", null, "clusters"],
+        ["AddMachine", null, "clusters"],
+        ["ProvisionSandbox", shopProduction, "sandboxes"],
+        ["DestroySandbox", shopProduction, "sandboxes"],
+    ] as const)(
+        "needs the permission that starts %s to cancel or delete it",
+        async (name, resourceId, domain) => {
+            const deploymentId = randomUUID();
+            await db
+                .insert(deployments)
+                .values({ id: deploymentId, jobId: deploymentId, clusterId, resourceId, name });
+            await grant({ resources: ["read", "deploy"] });
+
+            const { cancelDeployment, deleteDeployment } = appRouter.cluster;
+
+            for (const procedure of [cancelDeployment, deleteDeployment])
+                await expect(call(procedure, { deploymentId }, { context })).rejects.toMatchObject(
+                    forbidden,
+                );
+
+            await db.delete(memberGrants);
+            await grant({ resources: ["read", "deploy"], [domain]: ["write"] });
+            await call(cancelDeployment, { deploymentId }, { context });
+            await call(deleteDeployment, { deploymentId }, { context });
+        },
+    );
+
     it("stops a stream once its grant is gone", async () => {
         await grant({ environments: ["read"] }, shop);
 

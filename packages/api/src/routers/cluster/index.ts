@@ -555,9 +555,6 @@ export const clusterRouter = {
                 name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
                 sidecarUrl: sidecarUrlInput,
                 sidecarToken: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(500)),
-                greptimeUrl: v.optional(
-                    v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(500)),
-                ),
             }),
         )
         .handler(async ({ context: { db, organizationId }, input }) => {
@@ -571,7 +568,6 @@ export const clusterRouter = {
                     name: input.name.trim(),
                     sidecarUrl: input.sidecarUrl.trim(),
                     sidecarToken: input.sidecarToken.trim(),
-                    greptimeUrl: input.greptimeUrl?.trim() ? input.greptimeUrl.trim() : null,
                     organizationId,
                 })
                 .returning({
