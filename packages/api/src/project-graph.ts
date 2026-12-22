@@ -12,6 +12,8 @@ import { environmentNamespace, WORKLOAD_KINDS } from "@clowder/kubernetes/manife
 import { manifestVolumes } from "@clowder/kubernetes/documents";
 import { manifestServices } from "@clowder/kubernetes/services";
 import { importedWorkload } from "@clowder/kubernetes/workloads";
+import { HIDDEN_VALUE, hideHost } from "./secrets";
+import { isObject } from "@clowder/uncloud/guards";
 import type { Template } from "./templates";
 
 const volumeSchema = v.union([
@@ -123,6 +125,11 @@ export type GraphResourceInput = {
     /** A workload Clowder didn't deploy, shown from the snapshot in `spec`, in its own namespace. */
     imported?: boolean;
     settings: unknown;
+    /**
+     * The drawn spec without its values, for someone who can't see them: an anchor may use one in an
+     * image or a hostname too.
+     */
+    visibleSpec?: string | null;
     /** The `.env` and name prefix of the latest successful deploy; null if it never deployed. */
     deployed: { env: string; prefix: string } | null;
     /**
@@ -369,6 +376,58 @@ function serviceDomains(compose: string, row: GraphResourceInput, clusterDomain?
     return domains;
 }
 
+/** The spec the canvas draws, like Railway: the draft wins. */
+export function savedSpec({ spec, draftSpec }: Pick<GraphResourceInput, "spec" | "draftSpec">) {
+    return draftSpec?.trim() ? draftSpec : spec?.trim() ? spec : null;
+}
+
+/** Calls `found` with each text `visible` lacks at the same place, and the name of its field. */
+function hiddenTexts<Node>(
+    whole: Node,
+    visible: Node,
+    found: (field: string, text: string) => void,
+    field = "",
+) {
+    if (Array.isArray(whole))
+        for (const [index, item] of whole.entries())
+            hiddenTexts(item, Array.isArray(visible) ? visible[index] : undefined, found, field);
+    else if (isObject(whole))
+        for (const [key, value] of Object.entries(whole))
+            hiddenTexts(value, isObject(visible) ? visible[key] : undefined, found, key);
+    else if (whole !== visible) found(field, String(whole));
+}
+
+/**
+ * Hides what's drawn of the manifests in `spec` where `visible`, the same ones without their values,
+ * hides the field it came from.
+ */
+function manifestMask(spec: string, visible: string | null) {
+    const hidden = new Map<string, Set<string>>();
+    const shown = YAML.parseAllDocuments(visible ?? "");
+
+    for (const [index, document] of YAML.parseAllDocuments(spec).entries())
+        hiddenTexts(document.toJS(), shown[index]?.toJS(), (field, text) =>
+            hidden.set(field, (hidden.get(field) ?? new Set()).add(text)),
+        );
+
+    const names = [...(hidden.get("claimName") ?? []), ...(hidden.get("name") ?? [])];
+
+    return {
+        text: (text: string, ...fields: string[]) =>
+            fields.some((field) => hidden.get(field)?.has(text)) ? HIDDEN_VALUE : text,
+        // Still told apart, since cards are known by it. A StatefulSet's claims join two names.
+        volume: (volume: string) =>
+            names.some(
+                (name) =>
+                    volume === name || volume.startsWith(`${name}-`) || volume.endsWith(`-${name}`),
+            )
+                ? hideHost(volume)
+                : volume,
+    };
+}
+
+const noMask: ReturnType<typeof manifestMask> = { text: (text) => text, volume: (name) => name };
+
 /**
  * Services and same-project references for each resource on the project canvas.
  * The deployed spec wins over the draft, and a broken spec never fails the whole graph.
@@ -384,10 +443,17 @@ export function buildProjectGraph(
     const logos: Record<string, string> = {};
 
     const resources = rows.map((row) => {
-        // The canvas shows staged edits, like Railway: the draft wins, and what changed is flagged.
-        const compose = row.draftSpec?.trim() ? row.draftSpec : row.spec?.trim() ? row.spec : null;
+        // The canvas shows staged edits, and what changed is flagged.
+        const saved = savedSpec(row);
+
+        // Compose is drawn without its values. Manifests name workloads by values an anchor may share,
+        // so they're drawn whole and lose the rest after.
+        const compose =
+            row.type === "manifests" || row.visibleSpec === undefined ? saved : row.visibleSpec;
+
+        let mask = noMask;
         const deployed = deployedServiceNames(row.spec, row.type, row.imported);
-        const workload = row.imported ? importedWorkload(compose) : null;
+        const live = row.imported ? importedWorkload(compose) : null;
         let services: GraphService[] = [];
         let volumes: GraphVolume[] = [];
         let configs: GraphConfig[] = [];
@@ -395,18 +461,33 @@ export function buildProjectGraph(
 
         if (compose && row.type === "manifests") {
             try {
+                if (row.visibleSpec !== undefined) mask = manifestMask(compose, row.visibleSpec);
+
                 // An imported CronJob is its card's one workload, so it is drawn as a service.
-                volumes = manifestGraphVolumes(compose, { cronJobs: row.imported });
+                volumes = manifestGraphVolumes(compose, { cronJobs: row.imported }).map(
+                    (volume) => ({
+                        ...volume,
+                        name: mask.volume(volume.name),
+                        mounts: volume.mounts.map((mount) => ({
+                            ...mount,
+                            target: mask.text(mount.target, "mountPath"),
+                        })),
+                    }),
+                );
                 services = manifestServices(
                     compose,
                     row.imported
-                        ? (workload?.namespace ?? "")
+                        ? (live?.namespace ?? "")
                         : environmentNamespace(row.environmentId, row.namespace),
                     { cronJobs: row.imported },
                 ).map((service) => ({
                     ...service,
+                    image: service.image && mask.text(service.image, "image"),
+                    domains: service.domains.map((host) => mask.text(host, "host", "hostnames")),
                     isNew: deployed !== undefined && !deployed.has(service.name),
-                    template: images.get(imageRepository(service.image) ?? ""),
+                    template: images.get(
+                        imageRepository(service.image && mask.text(service.image, "image")) ?? "",
+                    ),
                     // Only a deployed workload's Service answers at that name; an imported one runs.
                     internalHostname:
                         (row.deployed || row.imported) && deployed?.has(service.name)
@@ -427,9 +508,17 @@ export function buildProjectGraph(
                 const domains = serviceDomains(compose, row, clusterDomain);
                 const resolved = resolveCompose(compose, row);
 
+                // By name, which an anchor may share with a value.
+                const edges = new Map(
+                    saved && saved !== compose
+                        ? composeServices(saved).map(({ name, dependsOn }) => [name, dependsOn])
+                        : [],
+                );
+
                 configs = safeConfigs(compose);
                 services = composeServices(resolved).map((service) => ({
                     ...service,
+                    dependsOn: edges.get(service.name) ?? service.dependsOn,
                     configs: configs.flatMap((config) =>
                         config.services.includes(service.name) ? [config.name] : [],
                     ),
@@ -527,7 +616,10 @@ export function buildProjectGraph(
             id: row.id,
             imported: row.imported ?? false,
             // What an imported resource runs, as its snapshot records it; null on any other.
-            importedWorkload: workload,
+            importedWorkload: live && {
+                ...live,
+                schedule: live.schedule && mask.text(live.schedule, "schedule"),
+            },
             draftOnly,
             pendingDelete: row.pendingDelete ?? false,
             // Anything the next deploy would change: a first deploy, Compose edits, variables,

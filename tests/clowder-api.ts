@@ -6,6 +6,7 @@ import { createDb } from "@clowder/db";
 import { OpenAPIHandler } from "@orpc/openapi/node";
 import { ORPCError, onError } from "@orpc/server";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import type { ApiKeyContext } from "../packages/api/src/context";
 import { publicRouter } from "../packages/api/src/public-api";
 import { dropTestDatabase } from "./database";
 import { insertUserWithOrganization } from "./users";
@@ -61,6 +62,8 @@ export async function serveClowderApi(prefix: string) {
         ],
     });
 
+    const key: ApiKeyContext = { id: "test-key", name: "test", organizationId };
+
     const server = await listen(
         createServer((req, res) => {
             if (req.headers["x-api-key"] !== apiKey) {
@@ -75,7 +78,7 @@ export async function serveClowderApi(prefix: string) {
                 context: {
                     db,
                     session: null,
-                    apiKey: { id: "test-key", name: "test", organizationId },
+                    apiKey: key,
                 },
             });
         }),
@@ -87,6 +90,8 @@ export async function serveClowderApi(prefix: string) {
     return {
         db,
         organizationId,
+        /** The served key, whose permissions a test may limit. */
+        key,
         server,
         async stop() {
             await close(server);

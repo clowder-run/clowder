@@ -10,11 +10,13 @@ import { memberScopeCatalog, type MemberPermissions } from "@clowder/db/api-key-
 import {
     clusters,
     deployments,
+    deploymentLogs,
     environments,
     gitConnections,
     member,
     memberGrants,
     projects,
+    resourceDeploymentInputs,
     resources,
 } from "@clowder/db/schema/index";
 import { eq, inArray } from "drizzle-orm";
@@ -27,6 +29,7 @@ import * as webServices from "../../apps/web/src/services";
 import type { Context } from "../../packages/api/src/context";
 import { organizationProcedure } from "../../packages/api/src";
 import { requireGitOAuthMember } from "../../packages/api/src/git/oauth";
+import { publicRouter } from "../../packages/api/src/public-api";
 import { appRouter } from "../../packages/api/src/routers";
 import { summarizeVersion, templates } from "../../packages/api/src/templates";
 import { dropTestDatabase } from "../database";
@@ -46,6 +49,18 @@ function plainTemplate() {
                 return { appId, version };
 
     throw new Error("Every template asks for something.");
+}
+
+/** Every procedure of the app's router, by its path. */
+function procedures() {
+    const found: [string, AnyProcedure][] = [];
+
+    walkProcedureContractsSync(appRouter, (procedure, path) => {
+        // SAFETY: appRouter holds procedures, which are what its contracts are read from.
+        found.push([path.join("."), procedure as AnyProcedure]);
+    });
+
+    return found;
 }
 
 /** An empty database, migrated with the folders of `from`. */
@@ -152,6 +167,7 @@ describe("member grants", () => {
     }, 30_000);
 
     beforeEach(async () => {
+        vi.stubEnv("APP_SECRET", "member-grants-test-secret-at-least-32-bytes");
         await db.delete(memberGrants);
     });
 
@@ -165,16 +181,7 @@ describe("member grants", () => {
     it("refuses a member without grants on every procedure", async () => {
         // Not of an organization, or answering for a shell its own caller opened.
         const others = new Set(["healthCheck", "terminal.send"]);
-        const procedures: [string, AnyProcedure][] = [];
-
-        walkProcedureContractsSync(appRouter, (procedure, path) => {
-            const name = path.join(".");
-
-            if (others.has(name)) return;
-
-            // SAFETY: appRouter holds procedures, which are what its contracts are read from.
-            procedures.push([name, procedure as AnyProcedure]);
-        });
+        const checked = procedures().filter(([name]) => !others.has(name));
 
         const input = {
             projectId: shop,
@@ -185,7 +192,7 @@ describe("member grants", () => {
         };
 
         const outcomes = await Promise.all(
-            procedures.map(([name, procedure]) =>
+            checked.map(([name, procedure]) =>
                 call(procedure, input, { context }).then(
                     () => `${name}: allowed`,
                     (error: { code?: string }) => `${name}: ${error.code}`,
@@ -193,9 +200,628 @@ describe("member grants", () => {
             ),
         );
 
-        expect(procedures.length).toBeGreaterThan(150);
+        expect(checked.length).toBeGreaterThan(150);
         expect(outcomes.filter((outcome) => !outcome.endsWith(": FORBIDDEN"))).toEqual([]);
     }, 20_000);
+
+    it("shows no value to a member who may do everything but see them", async () => {
+        const hidden = randomUUID();
+        const deployment = randomUUID();
+        const env = "PASSWORD=hunter2\n";
+
+        const spec = [
+            "x-secret: &secret hunter2",
+            "services:",
+            "  aliased: { image: *secret, environment: { A: *secret } }",
+            "  api:",
+            "    image: nginx:${PASSWORD}",
+            "    x-ports: ['${PASSWORD}.example.test:80/https']",
+            "    environment:",
+            "      INLINE: hunter2",
+            "configs:",
+            "  app: { content: hunter2 }",
+            "",
+        ].join("\n");
+
+        // Docker's inspection, as the sidecar passes it on.
+        const container = {
+            machineId: "m",
+            machineName: "m",
+            container: {
+                Id: "c",
+                Created: new Date(500).toISOString(),
+                Name: "/api",
+                Config: { Image: "nginx:hunter2", Env: ["PASSWORD=hunter2"], Cmd: ["hunter2"] },
+                State: { Status: "running", Error: "exec: hunter2: not found" },
+                ServiceSpec: { Container: { Env: { PASSWORD: "hunter2" } } },
+            },
+        };
+
+        const service = { id: "api", name: "api", mode: "replicated", containers: [container] };
+
+        const sidecar = createServer((request, response) => {
+            response.setHeader("Content-Type", "application/json");
+
+            if (request.url === "/api/v1/caddy")
+                response.end(
+                    JSON.stringify({
+                        deployed: true,
+                        image: "caddy:hunter2",
+                        caddyfile: "",
+                        upstreams: [],
+                    }),
+                );
+            else if (request.url === "/api/v1/caddy/configs")
+                response.end(
+                    JSON.stringify({
+                        items: [{ machineName: "m", lastReconciliationError: "bad hunter2" }],
+                    }),
+                );
+            else if (request.url === "/api/v1/services")
+                response.end(JSON.stringify({ items: [service] }));
+            else if (request.url === "/api/v1/images")
+                response.end(
+                    JSON.stringify({
+                        items: [{ images: [{ RepoTags: ["nginx:hunter2"], Size: 1 }] }],
+                    }),
+                );
+            else if (request.url?.startsWith("/api/v1/services/"))
+                response.end(JSON.stringify(service));
+            else response.writeHead(404).end(JSON.stringify({ error: "Not found." }));
+        });
+
+        await new Promise<void>((done) => sidecar.listen(0, "127.0.0.1", done));
+        // SAFETY: a listening TCP server's address is an AddressInfo.
+        const { port } = sidecar.address() as AddressInfo;
+        await db
+            .update(clusters)
+            .set({ sidecarUrl: `http://127.0.0.1:${port}` })
+            .where(eq(clusters.id, clusterId));
+
+        await db.insert(resources).values({
+            id: hidden,
+            projectId: shop,
+            environmentId: shop,
+            name: "hidden",
+            draftSpec: spec,
+            spec,
+            settings: { env },
+        });
+        await db
+            .update(clusters)
+            .set({ caddyResourceId: hidden })
+            .where(eq(clusters.id, clusterId));
+        await db.insert(deployments).values({
+            id: deployment,
+            jobId: randomUUID(),
+            clusterId,
+            resourceId: hidden,
+            name: "DeployResource",
+            status: "ready",
+            createdAt: new Date(0),
+            finishedAt: new Date(1000),
+            spec,
+            buildSpec:
+                "services: {}\nx-builder: { name: b, configs: { c: { content: hunter2 } } }\n",
+            error: "hunter2.example.test didn't answer",
+            metadata: {
+                source: "docker",
+                trigger: "manual",
+                images: { api: "nginx:hunter2" },
+                urls: ["https://hunter2.example.test"],
+            },
+        });
+        await db
+            .insert(deploymentLogs)
+            .values({ deploymentId: deployment, text: "Pulling nginx:hunter2" });
+        await db
+            .insert(resourceDeploymentInputs)
+            .values({ deploymentId: deployment, env, prefix: "", configFiles: {} });
+
+        const { resources: actions, buckets: _, ...rest } = memberScopeCatalog;
+        await grant({ ...rest, resources: actions.filter((action) => action !== "secrets") });
+
+        const input = {
+            projectId: shop,
+            environmentId: shop,
+            resourceId: hidden,
+            deploymentId: deployment,
+            clusterId,
+        };
+
+        const answers: [string, string][] = [];
+
+        const reads = /^(get|list|describe|test|webhook|compose$)/u;
+
+        for (const [name, procedure] of procedures()) {
+            if (!reads.test(name.split(".").at(-1)!)) continue;
+
+            // Failing is fine here: only what comes back matters.
+            const answer = await call(procedure, input, { context }).catch(() => null);
+
+            answers.push([name, JSON.stringify(answer) ?? ""]);
+        }
+
+        const stream = await call(
+            appRouter.cluster.streamDeployment,
+            { deploymentId: deployment },
+            { context },
+        );
+
+        answers.push(["cluster.streamDeployment", JSON.stringify(await stream.next())]);
+        await stream.return(undefined);
+
+        const publicly = await call(
+            publicRouter.resources.get,
+            { resourceId: hidden },
+            {
+                context: {
+                    db,
+                    session: null,
+                    apiKey: {
+                        id: "key",
+                        name: null,
+                        organizationId,
+                        permissions: { projects: ["read"], resources: ["read"] },
+                    },
+                },
+            },
+        );
+
+        answers.push(["public resources.get", JSON.stringify(publicly)]);
+
+        const deployed = await call(
+            publicRouter.deployments.get,
+            { deploymentId: deployment },
+            {
+                context: {
+                    db,
+                    session: null,
+                    apiKey: {
+                        id: "key",
+                        name: null,
+                        organizationId,
+                        permissions: { resources: ["read"] },
+                    },
+                },
+            },
+        );
+
+        answers.push(["public deployments.get", JSON.stringify(deployed)]);
+
+        expect(answers.filter(([, answer]) => answer.includes("hunter2"))).toEqual([]);
+
+        // The ones that hold values did answer.
+        for (const name of [
+            "resources.getResource",
+            "resources.getPendingChanges",
+            "resources.getFormattedCompose",
+            "cluster.getCaddy",
+            "cluster.getDeployment",
+            "cluster.listAllDeployments",
+            "cluster.listDeployments",
+            "cluster.streamDeployment",
+            "resources.getProjectGraph",
+            "public resources.get",
+            "public deployments.get",
+        ])
+            expect(new Map(answers).get(name), name).toContain("(hidden)");
+
+        for (const name of ["resources.getContainers", "resources.getProjectContainers"])
+            expect(new Map(answers).get(name), name).toContain("running");
+
+        // Someone who reads this environment's values sees its containers whole, though not through
+        // a draft elsewhere that names the same service.
+        const containers = async (environmentId: string, resourceId: string) => {
+            const target = { clusterId, projectId: shop, environmentId, resourceId };
+
+            return JSON.stringify([
+                await call(appRouter.resources.getContainers, target, { context }),
+                (await call(appRouter.resources.getProjectContainers, target, { context }))[
+                    resourceId
+                ],
+            ]);
+        };
+
+        const guess = randomUUID();
+        await db.insert(resources).values({
+            id: guess,
+            projectId: shop,
+            environmentId: staging,
+            name: "guess",
+            draftSpec: compose,
+            settings: { prefixNames: false },
+        });
+
+        await db.delete(memberGrants);
+        await grant({ resources: ["read", "secrets"] }, shop, staging);
+        const guessed = await containers(staging, guess);
+        expect(guessed).toContain("running");
+        expect(guessed).not.toContain("hunter2");
+
+        await db.delete(memberGrants);
+        await grant({ resources: ["read", "secrets"] }, shop, shop);
+        expect(await containers(shop, hidden)).toContain("hunter2");
+
+        // The builder is another resource.
+        const built = await call(
+            appRouter.cluster.getDeployment,
+            { deploymentId: deployment },
+            { context },
+        );
+
+        expect(built.spec).toContain("hunter2");
+        expect(built.buildSpec).toContain("x-builder");
+        expect(built.buildSpec).not.toContain("hunter2");
+
+        // Without a prefix, whose container it is depends on when it was created.
+        const failed = Date.now() - 60_000;
+        const claim = randomUUID();
+        await db.insert(deployments).values({
+            id: claim,
+            jobId: randomUUID(),
+            clusterId,
+            resourceId: guess,
+            name: "DeployResource",
+            status: "failed",
+            spec: compose,
+            createdAt: new Date(failed),
+            finishedAt: new Date(failed + 10_000),
+        });
+        await db
+            .insert(resourceDeploymentInputs)
+            .values({ deploymentId: claim, env: "", prefix: "", configFiles: {} });
+        expect(await containers(shop, hidden)).toContain("hunter2");
+
+        // Created by the other's attempt, then by nobody known, as once that attempt is deleted.
+        for (const created of [failed + 5000, failed + 20_000]) {
+            container.container.Created = new Date(created).toISOString();
+            const seen = await containers(shop, hidden);
+            expect(seen).toContain("running");
+            expect(seen).not.toContain("hunter2");
+        }
+
+        container.container.Created = new Date(failed + 5000).toISOString();
+        await grant({ resources: ["read", "secrets"] }, shop, staging);
+        expect(await containers(shop, hidden)).toContain("hunter2");
+        await db.delete(deployments).where(eq(deployments.id, claim));
+
+        // A prefix is one resource's own, so any deployment of it will do, but a draft won't.
+        await db.update(resources).set({ settings: null }).where(eq(resources.id, guess));
+        expect(await containers(staging, guess)).not.toContain("hunter2");
+        await db.insert(deployments).values({
+            id: claim,
+            jobId: randomUUID(),
+            clusterId,
+            resourceId: guess,
+            name: "DeployResource",
+            status: "running",
+            spec: compose,
+        });
+        expect(await containers(staging, guess)).toContain("hunter2");
+
+        await db.delete(resources).where(eq(resources.id, guess));
+        await db.delete(memberGrants);
+        await grant({ ...rest, resources: actions.filter((action) => action !== "secrets") });
+
+        const stored = async () => {
+            const [row] = await db.select().from(resources).where(eq(resources.id, hidden));
+
+            return row!.settings;
+        };
+
+        const shown = async () => {
+            const row = await call(
+                appRouter.resources.getResource,
+                { projectId: shop, resourceId: hidden },
+                { context },
+            );
+
+            // SAFETY: a Compose resource's settings hold its Variables.
+            return { env: (row.settings as { env: string }).env, draftSpec: row.draftSpec };
+        };
+
+        const save = (values: { env: string; expectedEnv?: string }, by = context) =>
+            call(
+                appRouter.resources.updateVariables,
+                { projectId: shop, resourceId: hidden, ...values },
+                { context: by },
+            );
+
+        // Adding one keeps the ones they can't see.
+        const before = await shown();
+        await save({ env: `${before.env}NEW=1\n`, expectedEnv: before.env });
+        expect(await stored()).toMatchObject({ env: "PASSWORD=hunter2\nNEW=1\n" });
+
+        // Whether a guess at the real text is right isn't told.
+        await expect(
+            save({ env: before.env, expectedEnv: "PASSWORD=hunter2\nNEW=1\n" }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+
+        // Someone else's change to a hidden value is noticed, though it looks the same.
+        const opened = await shown();
+        await save({ env: "PASSWORD=rotated\nNEW=1\n" }, owner);
+        await expect(save({ env: "NEW=2\n", expectedEnv: opened.env })).rejects.toMatchObject({
+            code: "CONFLICT",
+        });
+        await db
+            .update(resources)
+            .set({ draftSpec: spec.replace("INLINE: hunter2", "INLINE: hunter3") })
+            .where(eq(resources.id, hidden));
+        await expect(
+            call(
+                appRouter.resources.updateComposeSpec,
+                {
+                    projectId: shop,
+                    resourceId: hidden,
+                    spec: "services: { api: { image: nginx } }\n",
+                    expectedSpec: opened.draftSpec,
+                    expectedSource: null,
+                },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+
+        // Saving Variables doesn't make the draft they had open stale.
+        const { draftSpec } = await shown();
+        await save({ env: "PASSWORD=(hidden)\nNEW=3\n" });
+        await expect(shown()).resolves.toMatchObject({ draftSpec });
+
+        // Without the version they started from, what they left alone still keeps its value.
+        await save({ env: "PASSWORD=(hidden)\n" });
+        expect(await stored()).toMatchObject({ env: "PASSWORD=rotated\n" });
+        await expect(save({ env: "OTHER=(hidden)\n" })).rejects.toMatchObject(forbidden);
+        await save({ env: "PASSWORD=hunter2\n" }, owner);
+
+        // Edits return the resource too.
+        const edited = await call(
+            appRouter.resources.updateDetails,
+            { projectId: shop, resourceId: hidden, name: "renamed" },
+            { context },
+        );
+
+        expect(edited).toMatchObject({
+            name: "renamed",
+            settings: { env: expect.stringContaining("PASSWORD=(hidden)\n") },
+        });
+        expect(JSON.stringify(edited)).not.toContain("hunter2");
+
+        await db.delete(resources).where(eq(resources.id, hidden));
+        await db
+            .update(clusters)
+            .set({ sidecarUrl: "http://127.0.0.1:9" })
+            .where(eq(clusters.id, clusterId));
+        sidecar.closeAllConnections();
+        sidecar.close();
+    }, 30_000);
+
+    it("follows a resource that moved when showing its deployments", async () => {
+        const id = randomUUID();
+        await db.insert(deployments).values({
+            id,
+            jobId: randomUUID(),
+            clusterId,
+            resourceId: shopStaging,
+            name: "DeployResource",
+            status: "ready",
+            spec: compose,
+        });
+        await db.insert(deploymentLogs).values({ deploymentId: id, text: "hunter2" });
+        await grant({ resources: ["read"] });
+        await grant({ resources: ["secrets"] }, shop, staging);
+
+        const read = async () =>
+            JSON.stringify(
+                await call(appRouter.cluster.getDeployment, { deploymentId: id }, { context }),
+            );
+
+        expect(await read()).toContain("hunter2");
+        await db
+            .update(resources)
+            .set({ environmentId: shop })
+            .where(eq(resources.id, shopStaging));
+
+        try {
+            expect(await read()).not.toContain("hunter2");
+        } finally {
+            await db
+                .update(resources)
+                .set({ environmentId: staging })
+                .where(eq(resources.id, shopStaging));
+            await db.delete(deployments).where(eq(deployments.id, id));
+        }
+    });
+
+    it("doesn't quote a malformed draft to a member who can't see its values", async () => {
+        const id = randomUUID();
+        await db.insert(resources).values({
+            id,
+            projectId: shop,
+            environmentId: shop,
+            name: "malformed",
+            type: "manifests",
+            draftSpec: "kind: Secret\nstringData:\n  a: 'hunter2\n",
+        });
+        await grant({ resources: ["read", "deploy"] });
+
+        const deploy = (by: Context) =>
+            call(appRouter.resources.deploy, { projectId: shop, resourceId: id }, { context: by });
+
+        await expect(deploy(owner)).rejects.toThrow("hunter2");
+
+        const refused = await deploy(context).catch((error) => error);
+
+        expect(refused).toMatchObject({ code: "BAD_REQUEST" });
+        expect(refused.message).toContain("Secrets permission");
+        expect(JSON.stringify(refused)).not.toContain("hunter2");
+        await db.delete(resources).where(eq(resources.id, id));
+    });
+
+    it("saves a commented file without losing what the member can't see", async () => {
+        await grant({ resources: ["read", "write"] });
+        await db
+            .update(resources)
+            .set({ draftSpec: `# was hunter2\n${compose}` })
+            .where(eq(resources.id, shopStaging));
+
+        const target = { projectId: shop, resourceId: shopStaging };
+        const { draftSpec } = await call(appRouter.resources.getResource, target, { context });
+        expect(draftSpec).not.toContain("hunter2");
+
+        const saved = await call(
+            appRouter.resources.updateComposeSpec,
+            {
+                ...target,
+                spec: draftSpec!.replace("nginx", "caddy"),
+                expectedSpec: draftSpec,
+                expectedSource: null,
+            },
+            { context },
+        );
+
+        expect(saved.draftSpec).not.toContain("hunter2");
+        const [row] = await db.select().from(resources).where(eq(resources.id, shopStaging));
+        expect(row?.draftSpec).toBe(`# was hunter2\n${compose.replace("nginx", "caddy")}`);
+
+        // A comment that names a variable keeps it inline, in the check before saving too.
+        await db
+            .update(resources)
+            .set({ draftSpec: `# uses $TARGET\n${compose}`, settings: { env: "" } })
+            .where(eq(resources.id, shopStaging));
+
+        const keyed: Context = {
+            db,
+            session: null,
+            apiKey: {
+                id: "key",
+                name: null,
+                organizationId,
+                permissions: { projects: ["read"], resources: ["read", "write"] },
+            },
+        };
+
+        const { spec } = await call(
+            publicRouter.resources.get,
+            { resourceId: shopStaging },
+            { context: keyed },
+        );
+
+        await call(
+            publicRouter.resources.update,
+            {
+                resourceId: shopStaging,
+                spec: `${spec}    environment:\n      TARGET: foo\n`,
+                variables: { NEW: "1" },
+            },
+            { context: keyed },
+        );
+        const [patched] = await db.select().from(resources).where(eq(resources.id, shopStaging));
+        expect(patched?.draftSpec).toContain("# uses $TARGET");
+        expect(patched?.settings).toMatchObject({ env: "NEW=1\n" });
+
+        // Detaching Git with the file as it was shown changes nothing else.
+        const inline = `${compose}    environment:\n      A: hunter2\n`;
+        await db
+            .update(resources)
+            .set({
+                draftSpec: inline,
+                gitSource: {
+                    repositoryUrl: "https://git.example.test/app.git",
+                    branch: "main",
+                    path: "compose.yaml",
+                    revision: "a".repeat(40),
+                    message: "",
+                    blob: "",
+                    tree: "t",
+                    watchPath: ".",
+                    autoDeploy: false,
+                },
+            })
+            .where(eq(resources.id, shopStaging));
+
+        const seen = await call(
+            publicRouter.resources.get,
+            { resourceId: shopStaging },
+            { context: keyed },
+        );
+
+        await call(
+            publicRouter.resources.update,
+            { resourceId: shopStaging, spec: seen.spec!, git: null },
+            { context: keyed },
+        );
+        const [detached] = await db.select().from(resources).where(eq(resources.id, shopStaging));
+        expect(detached).toMatchObject({ draftSpec: inline, gitSource: null });
+        await db
+            .update(resources)
+            .set({ draftSpec: compose, settings: null })
+            .where(eq(resources.id, shopStaging));
+    });
+
+    it("refuses placeholders in a file, whatever is stored", async () => {
+        await grant({ projects: ["read"], resources: ["read", "write"] });
+        const spec = "services: { api: { image: nginx, environment: { A: (hidden) } } }\n";
+        const refused = { code: "FORBIDDEN", message: expect.stringContaining("hidden") };
+
+        const save = (by: Context, text = spec) =>
+            call(
+                appRouter.resources.updateComposeSpec,
+                {
+                    projectId: shop,
+                    resourceId: shopStaging,
+                    spec: text,
+                    expectedSpec: compose,
+                    expectedSource: null,
+                },
+                { context: by },
+            );
+
+        await db
+            .update(resources)
+            .set({ draftSpec: compose, settings: { env: "A=1\n" } })
+            .where(eq(resources.id, shopStaging));
+
+        await expect(save(context)).rejects.toMatchObject(refused);
+        // Nobody could tell its values from the rest, so its author couldn't fix it.
+        await expect(save(context, "services: [broken")).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+        });
+        await expect(
+            call(
+                appRouter.resources.createResource,
+                { projectId: shop, name: "new", compose: spec },
+                { context },
+            ),
+        ).rejects.toMatchObject(refused);
+
+        const keyed: Context = {
+            db,
+            session: null,
+            apiKey: {
+                id: "key",
+                name: null,
+                organizationId,
+                permissions: { projects: ["read"], resources: ["read", "write"] },
+            },
+        };
+
+        await expect(
+            call(
+                publicRouter.resources.update,
+                { resourceId: shopStaging, spec },
+                { context: keyed },
+            ),
+        ).rejects.toMatchObject(refused);
+
+        for (const values of [{ spec }, { spec: compose, variables: { A: "(hidden)" } }])
+            await expect(
+                call(
+                    publicRouter.resources.create,
+                    { projectId: shop, name: "new", ...values },
+                    { context: keyed },
+                ),
+            ).rejects.toMatchObject(refused);
+    });
 
     it("refuses a procedure nobody tagged, even to an owner", async () => {
         const untagged = organizationProcedure.handler(() => "ran");
@@ -444,6 +1070,19 @@ describe("member grants", () => {
             ),
         ).rejects.toMatchObject({ message: "You don't have access to a referenced resource." });
 
+        await expect(
+            call(
+                appRouter.resources.pushGitSource,
+                {
+                    ...edited,
+                    spec: "apiVersion: v1\nkind: Secret\nmetadata: { name: a }\nstringData: { a: (hidden) }\n",
+                    expectedRevision: source.revision,
+                    message: "Hide it",
+                },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("hidden") });
+
         // Its later commits would be saved without anyone to check.
         await expect(
             call(
@@ -470,6 +1109,61 @@ describe("member grants", () => {
                 { context },
             ),
         ).rejects.toMatchObject({ message: "You don't have access to a referenced resource." });
+    });
+
+    it("patches an app built from Git without seeing its values", async () => {
+        const id = randomUUID();
+        await db.insert(resources).values({
+            id,
+            projectId: shop,
+            environmentId: staging,
+            name: "built",
+            draftSpec: compose,
+            settings: { env: "# rotate\nA=hunter2\n" },
+            gitSource: {
+                app: true,
+                repositoryUrl: "https://git.example.test/app.git",
+                branch: "main",
+                path: ".",
+                revision: "a".repeat(40),
+                message: "",
+                blob: "",
+                tree: "t",
+                watchPath: ".",
+                autoDeploy: false,
+            },
+        });
+
+        const patched = await call(
+            publicRouter.resources.update,
+            {
+                resourceId: id,
+                spec: "services:\n  api:\n    image: nginx\n    environment:\n      INLINE: x\n",
+                variables: { A: "(hidden)", B: "1" },
+            },
+            {
+                context: {
+                    db,
+                    session: null,
+                    apiKey: {
+                        id: "key",
+                        name: null,
+                        organizationId,
+                        permissions: { projects: ["read"], resources: ["read", "write"] },
+                    },
+                },
+            },
+        );
+
+        expect(patched).toMatchObject({
+            valuesHidden: true,
+            variables: { A: "(hidden)", B: "(hidden)" },
+        });
+
+        const [row] = await db.select().from(resources).where(eq(resources.id, id));
+
+        expect(row?.settings).toMatchObject({ env: "# rotate\nA=hunter2\nB=1\n" });
+        await db.delete(resources).where(eq(resources.id, id));
     });
 
     it("only syncs from a parent whose resources the member can read", async () => {
@@ -695,15 +1389,44 @@ describe("member grants migration", () => {
         const db = await testDatabase(admin, name, before);
 
         try {
-            await insertUserWithOrganization(db, "owner", "Owner", "owner@x.test");
+            const organization = await insertUserWithOrganization(
+                db,
+                "owner",
+                "Owner",
+                "owner@x.test",
+            );
+
+            await db.$client.query(
+                `INSERT INTO apikey (id, reference_id, key, permissions, created_at, updated_at) VALUES
+                 ('reads', $1, 'a', '{"resources":["read","deploy"]}', now(), now()),
+                 ('writes', $1, 'b', '{"resources":["write"]}', now(), now()),
+                 ('broken', $1, 'c', 'not json', now(), now()),
+                 ('everything', $1, 'd', NULL, now(), now())`,
+                [organization],
+            );
             await migrate(db, { migrationsFolder: migrations });
 
             expect(await db.select().from(memberGrants)).toEqual([
                 expect.objectContaining({
                     projectId: null,
                     environmentId: null,
-                    permissions: memberScopeCatalog,
+                    permissions: {
+                        ...memberScopeCatalog,
+                        resources: expect.arrayContaining([...memberScopeCatalog.resources]),
+                    },
                 }),
+            ]);
+
+            const { rows } = await db.$client.query(
+                "SELECT id, permissions FROM apikey ORDER BY id",
+            );
+
+            // Whatever could read a resource keeps seeing its values.
+            expect(rows).toEqual([
+                { id: "broken", permissions: "not json" },
+                { id: "everything", permissions: null },
+                { id: "reads", permissions: '{"resources": ["read", "secrets", "deploy"]}' },
+                { id: "writes", permissions: '{"resources":["write"]}' },
             ]);
         } finally {
             await db.$client.end();

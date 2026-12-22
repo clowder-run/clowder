@@ -9,6 +9,7 @@ import * as v from "valibot";
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import { assertEnvironmentAccess, scope } from "../../scopes";
+import { assertValuesStayHidden } from "../../secrets";
 import { deployTarget } from "./deploy";
 import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { getBoundGitRepository } from "../connections";
@@ -118,6 +119,8 @@ export const resourceMoveRouter = {
 
                 if (!from || (input.toResourceId && !existing))
                     throw new ORPCError("NOT_FOUND", { message: "Resource not found." });
+
+                if (existing) assertValuesStayHidden(access, from.resource, existing.resource);
 
                 // A new resource starts empty and takes the service's name; it is only saved once the move works.
                 const to = existing?.resource ?? {

@@ -21,6 +21,7 @@ import {
     canReadEveryReference,
     scope,
 } from "../../scopes";
+import { assertNothingHidden, hideFileError } from "../../secrets";
 import { referenceEnv } from "@clowder/workflows/references";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import {
@@ -196,8 +197,15 @@ export const resourceCreateRouter = {
             const environmentId = await projectEnvironment(db, project.id, input.environmentId);
             assertEnvironmentAccess(access, project.id, environmentId);
 
+            const place = { projectId: project.id, environmentId };
+            assertNothingHidden(access, place, input.compose ?? input.manifests ?? "");
+
             const loadedGit = input.git
-                ? await loadGitSource(db, organizationId, input.git, kubernetes, project.id)
+                ? await loadGitSource(db, organizationId, input.git, kubernetes, project.id).catch(
+                      (error) => {
+                          throw hideFileError(access, place, error);
+                      },
+                  )
                 : null;
 
             const source = loadedGit ?? {};

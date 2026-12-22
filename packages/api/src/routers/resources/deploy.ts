@@ -15,9 +15,10 @@ import * as v from "valibot";
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import { assertEnvironmentAccess, scope } from "../../scopes";
+import { assertPublishable, hideFileError } from "../../secrets";
 import { composeConfigFiles } from "@clowder/uncloud/compose";
 import { editableResource } from "./access";
-import { assertPushable, unpushedGitSource } from "./git";
+import { assertPushable, committedSpec, unpushedGitSource } from "./git";
 import { getBoundGitRepository, getGitConnection, gitMessage } from "../connections";
 import { removeResources } from "../../resources/removal";
 import {
@@ -98,6 +99,9 @@ export const resourceDeployRouter = {
                   )
                 : null;
 
+            const committed =
+                preview && repo ? await committedSpec(access, preview.resource, repo) : "";
+
             const forcedRevision = repo && input.force ? await readGitHead(repo) : null;
 
             // Config files come from the commit the deployment records, or the head a forced push builds on.
@@ -154,6 +158,9 @@ export const resourceDeployRouter = {
 
                 const unpushed = unpushedGitSource(resource);
                 const commits = Boolean(committing && unpushed?.connectionId);
+
+                if (commits) assertPublishable(access, resource, committed);
+
                 const active = new Set(composeConfigFiles(resource.draftSpec ?? ""));
 
                 const stagedFiles = Object.fromEntries(
@@ -202,7 +209,9 @@ export const resourceDeployRouter = {
                     metadata,
                     // Edited files ship as edited; the push below commits them when committing.
                     { ...configFiles, ...stagedFiles },
-                );
+                ).catch((error) => {
+                    throw hideFileError(access, resource, error);
+                });
 
                 if (!unpushed?.connectionId || !committing) {
                     const remaining = Object.fromEntries(

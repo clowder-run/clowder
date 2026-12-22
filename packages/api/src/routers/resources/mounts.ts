@@ -8,6 +8,7 @@ import * as v from "valibot";
 import { audit } from "../../audit";
 import { organizationProcedure, resourceMiddleware } from "../..";
 import { scope } from "../../scopes";
+import { assertNothingHidden, canReadSecrets, HIDDEN_VALUE } from "../../secrets";
 import { composeConfigFiles } from "@clowder/uncloud/compose";
 import { getBoundGitRepository } from "../connections";
 import { readComposeConfigFiles } from "../../resources/deployment";
@@ -278,24 +279,28 @@ export const resourceMountsRouter = {
         .meta(audit("resource.update_config", "resource", ["config"]))
         .input(v.object({ ...configInput, content: v.pipe(v.string(), v.maxLength(1024 * 1024)) }))
         .use(resourceMiddleware)
-        .handler(({ context: { db }, input }) =>
-            editComposeDraft(db, input.resourceId, (compose) =>
+        .handler(({ context: { access, db, resource }, input }) => {
+            assertNothingHidden(access, resource, input.content);
+
+            return editComposeDraft(db, input.resourceId, (compose) =>
                 setConfigContent(compose, input.config, input.content),
-            ),
-        ),
+            );
+        }),
 
     // A Git config file: its staged edit if there is one, and what the branch has.
+    // The files services read their configuration from often hold passwords, so they're hidden whole.
     readConfigFile: organizationProcedure
         .meta(scope("resources", "read"))
         .input(v.object(configFileInput))
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, organizationId, resource }, input }) => {
+        .handler(async ({ context: { access, db, organizationId, resource }, input }) => {
             const original = await readGitConfigFile(db, organizationId, resource, input.file);
             const draft = resource.draftConfigFiles?.[input.file];
+            const readable = canReadSecrets(access, resource);
 
             return {
-                content: draft ?? original,
-                original,
+                content: readable ? (draft ?? original) : HIDDEN_VALUE,
+                original: readable ? original : HIDDEN_VALUE,
                 edited: draft !== undefined && draft !== original,
             };
         }),
@@ -312,7 +317,9 @@ export const resourceMountsRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, organizationId, resource }, input }) => {
+        .handler(async ({ context: { access, db, organizationId, resource }, input }) => {
+            assertNothingHidden(access, resource, input.content ?? "");
+
             // Read before the row lock: it fetches the branch.
             const original = await readGitConfigFile(db, organizationId, resource, input.file);
 

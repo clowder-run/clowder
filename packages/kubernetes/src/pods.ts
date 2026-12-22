@@ -370,9 +370,10 @@ type ContainerState = v.InferOutput<typeof containerStateSchema>;
 
 /**
  * A pod as `kubectl describe pod` prints it, minus events (the ServiceAccount can't read them) and
- * container env and mounts (they can hold secrets).
+ * container env and mounts (they can hold secrets). Without `values`, also minus what may repeat an
+ * env value: images, labels and messages.
  */
-export function describePod(pod: Pod) {
+export function describePod(pod: Pod, values = true) {
     const lines: string[] = [];
 
     const field = (label: string, value: string | number | null | undefined, indent = 0) => {
@@ -387,14 +388,17 @@ export function describePod(pod: Pod) {
         } else if (value?.terminated) {
             field(label, "Terminated", indent);
             field("Reason", value.terminated.reason, indent + 2);
-            field("Message", value.terminated.message, indent + 2);
+
+            if (values) field("Message", value.terminated.message, indent + 2);
+
             field("Exit Code", value.terminated.exitCode, indent + 2);
             field("Started", value.terminated.startedAt, indent + 2);
             field("Finished", value.terminated.finishedAt, indent + 2);
         } else if (value?.waiting) {
             field(label, "Waiting", indent);
             field("Reason", value.waiting.reason, indent + 2);
-            field("Message", value.waiting.message, indent + 2);
+
+            if (values) field("Message", value.waiting.message, indent + 2);
         }
     };
 
@@ -407,13 +411,15 @@ export function describePod(pod: Pod) {
     // One label per line, aligned under the first, like kubectl.
     field(
         "Labels",
-        Object.entries(metadata.labels ?? {})
+        Object.entries((values && metadata.labels) || {})
             .map(([key, value]) => `${key}=${value}`)
             .join(`\n${" ".repeat(20)}`),
     );
     field("Status", status.phase);
     field("Reason", status.reason);
-    field("Message", status.message);
+
+    if (values) field("Message", status.message);
+
     field("IP", status.podIP);
     lines.push("Containers:");
 
@@ -423,8 +429,12 @@ export function describePod(pod: Pod) {
         );
 
         lines.push(`  ${container.name}:`);
-        field("Image", container.image, 4);
-        field("Image ID", containerStatus?.imageID, 4);
+
+        if (values) {
+            field("Image", container.image, 4);
+            field("Image ID", containerStatus?.imageID, 4);
+        }
+
         field(
             "Ports",
             container.ports

@@ -72,7 +72,7 @@ export function validateManifests(spec: string) {
     } catch (error) {
         if (!(error instanceof ManifestError)) throw error;
 
-        throw new ORPCError("BAD_REQUEST", { message: error.message });
+        throw new ORPCError("BAD_REQUEST", { message: error.message, cause: error });
     }
 }
 
@@ -152,7 +152,7 @@ export async function insertResourceDeployment(
         }
     } catch (error) {
         if (!(error instanceof ComposeVariableError || error instanceof ManifestError)) throw error;
-        throw new ORPCError("BAD_REQUEST", { message: error.message });
+        throw new ORPCError("BAD_REQUEST", { message: error.message, cause: error });
     }
 
     if (builds && !resource.gitSource)

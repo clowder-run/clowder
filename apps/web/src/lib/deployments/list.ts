@@ -18,6 +18,7 @@ export const placeholderDeployment: DeploymentItem = {
     clusterName: "Cluster name",
     projectId: null,
     projectName: "Project",
+    environmentId: null,
     resourceId: null,
     resourceName: "resource",
     resourceIcon: null,

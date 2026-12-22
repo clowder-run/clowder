@@ -37,11 +37,24 @@ import {
     uncloudMiddleware,
 } from "../..";
 import {
+    allowedEnvironmentColumns,
     assertEnvironmentAccess,
     assertWrittenReferencesAllowed,
     canReadEveryReference,
     scope,
+    type Access,
 } from "../../scopes";
+import {
+    assertSpecVisible,
+    canReadSecrets,
+    hideContainerValues,
+    hideSpecValues,
+    patchHiddenEnv,
+    readsEveryValue,
+    restoreComments,
+    shownEnv,
+} from "../../secrets";
+import { deployedImages, literalImages } from "../cluster/deployments";
 import { referenceEnv } from "@clowder/workflows/references";
 import { parseManifests, stopBlocker, type KubernetesObject } from "@clowder/kubernetes/manifests";
 import { runtimeContainers, setWorkloadsRunning } from "@clowder/kubernetes/runtime";
@@ -49,6 +62,7 @@ import { importedContainers } from "@clowder/kubernetes/workloads";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import { formatComposeFile, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { composeResourceTypes } from "../../databases";
+import { serviceReader } from "../../service-values";
 import { imageKey } from "../../image-reference";
 import { registryImageSize } from "../../registry";
 import { namespaceOf } from "../../environment-kind";
@@ -86,6 +100,12 @@ async function resourceServiceNames(db: Database, resource: Resource) {
     return serviceNamesFor(resource, snapshot, monitoring);
 }
 
+const variablesChanged = () =>
+    new ORPCError("CONFLICT", {
+        message:
+            "These Variables changed while you were editing. Copy your edits, reopen the editor and try again.",
+    });
+
 type Resource = typeof resources.$inferSelect;
 
 type DeployedSnapshot = { spec: string | null; prefix: string | null };
@@ -96,6 +116,15 @@ const dockerImageSchema = v.object({
     RepoDigests: v.nullish(v.array(v.string())),
     Size: v.number(),
 });
+
+const createdSchema = v.object({ Created: v.string() });
+
+/** When Docker created a container, by its inspection. */
+function createdAt<Container>(container: Container) {
+    const parsed = v.safeParse(createdSchema, container);
+
+    return parsed.success ? parsed.output.Created : null;
+}
 
 /** The latest successful deploy of each resource, which says what actually runs. */
 async function deployedSnapshots(db: Database, resourceIds: string[]) {
@@ -174,6 +203,62 @@ function serviceNamesFor(
     }
 }
 
+/**
+ * The images a project's resources name, by `imageKey`, for a caller who may not read every value in
+ * the organization: the cluster's list has the tags other resources' Variables were filled into.
+ */
+async function readableImages(db: Database, access: Access, projectId: string) {
+    if (readsEveryValue(access)) return null;
+
+    const rows = await db
+        .select()
+        .from(resources)
+        .where(
+            and(
+                eq(resources.projectId, projectId),
+                allowedEnvironmentColumns(access, resources.projectId, resources.environmentId),
+                inArray(resources.type, composeResourceTypes),
+            ),
+        );
+
+    const readable = rows.flatMap((row) => (canReadSecrets(access, row) ? [row.id] : []));
+
+    // What ran, by the names builds and earlier Variables gave it.
+    const deployed = readable.length
+        ? await db
+              .selectDistinct({
+                  images: sql<Record<string, string>>`${deployments.metadata} -> 'images'`,
+              })
+              .from(deployments)
+              .where(
+                  and(
+                      inArray(deployments.resourceId, readable),
+                      sql`jsonb_typeof(${deployments.metadata} -> 'images') = 'object'`,
+                  ),
+              )
+        : [];
+
+    const images = rows.flatMap((row) =>
+        canReadSecrets(access, row)
+            ? [row.spec, row.draftSpec].flatMap((spec) =>
+                  Object.values(deployedImages(spec, resourceEnv(row))),
+              )
+            : // An anchor may use a hidden value as an image too.
+              [
+                  ...literalImages({
+                      spec: row.spec && hideSpecValues(row.spec),
+                      draftSpec: row.draftSpec && hideSpecValues(row.draftSpec),
+                  }),
+              ],
+    );
+
+    return new Set(
+        [...images, ...deployed.flatMap((row) => Object.values(row.images))].map((image) =>
+            imageKey(image),
+        ),
+    );
+}
+
 export const resourcesRouter = {
     ...resourceGitRouter,
     ...resourceTransferRouter,
@@ -201,14 +286,16 @@ export const resourcesRouter = {
         .use(resourceMiddleware)
         .handler(async ({ context: { access, db }, input }) =>
             db.transaction(async (tx) => {
-                const locked = await lockedComposeResource(tx, input);
+                const locked = await lockedComposeResource(tx, access, input);
+                assertSpecVisible(access, locked);
+                const spec = restoreComments(access, locked, input.spec, locked.draftSpec);
 
                 // A Git source would put them back on the next sync, so its file stays as written.
                 // Manifests keep their env too; drafts are only checked on deploy.
                 const { compose, env } =
                     locked.gitSource || locked.type === "manifests"
-                        ? { compose: input.spec, env: resourceEnv(locked) }
-                        : moveComposeEnvironment(input.spec, resourceEnv(locked));
+                        ? { compose: spec, env: resourceEnv(locked) }
+                        : moveComposeEnvironment(spec, resourceEnv(locked));
 
                 if (!canReadEveryReference(access)) {
                     const [project] = await tx
@@ -254,6 +341,20 @@ export const resourcesRouter = {
         )
         .use(resourceMiddleware)
         .handler(async ({ context: { access, db, organizationId, resource: current }, input }) => {
+            const stored = resourceEnv(current);
+            let { env, expectedEnv } = input;
+
+            // Someone the values are hidden from sends back the ones they left alone as shown.
+            if (!canReadSecrets(access, current)) {
+                env = patchHiddenEnv(stored, env);
+
+                // Whether another text is the real one isn't theirs to know.
+                if (![undefined, shownEnv(stored, current)].includes(expectedEnv))
+                    throw variablesChanged();
+
+                expectedEnv = stored;
+            }
+
             if (!canReadEveryReference(access)) {
                 const [project] = await db
                     .select({ clusterId: projects.clusterId })
@@ -265,8 +366,8 @@ export const resourcesRouter = {
                         db,
                         access,
                         project.clusterId,
-                        input.env,
-                        resourceEnv(current),
+                        env,
+                        stored,
                         current.id,
                     );
             }
@@ -282,26 +383,22 @@ export const resourcesRouter = {
             const [resource] = await db
                 .update(resources)
                 .set({
-                    settings: sql`coalesce(${resources.settings}, '{}'::jsonb) || jsonb_build_object('env', ${input.env}::text)`,
+                    settings: sql`coalesce(${resources.settings}, '{}'::jsonb) || jsonb_build_object('env', ${env}::text)`,
                 })
                 .where(
                     and(
                         scope,
-                        input.expectedEnv === undefined
+                        expectedEnv === undefined
                             ? undefined
-                            : sql`coalesce(${resources.settings}->>'env', '') = ${input.expectedEnv}`,
+                            : sql`coalesce(${resources.settings}->>'env', '') = ${expectedEnv}`,
                     ),
                 )
                 .returning();
 
-            if (!resource && input.expectedEnv !== undefined) {
+            if (!resource && expectedEnv !== undefined) {
                 const [exists] = await db.select({ id: resources.id }).from(resources).where(scope);
 
-                if (exists)
-                    throw new ORPCError("CONFLICT", {
-                        message:
-                            "These Variables changed while you were editing. Copy your edits, reopen the editor and try again.",
-                    });
+                if (exists) throw variablesChanged();
             }
 
             if (!resource) {
@@ -625,7 +722,7 @@ export const resourcesRouter = {
         )
         .use(clusterMiddleware)
         .use(resourceReadMiddleware)
-        .handler(async ({ context: { db, resource, target } }) => {
+        .handler(async ({ context: { access, db, resource, target }, input }) => {
             if ("kubernetes" in target && resource.imported) {
                 const containers = await importedContainers(
                     target.kubernetes,
@@ -633,7 +730,9 @@ export const resourcesRouter = {
                     AbortSignal.timeout(15_000),
                 ).catch(unreachableCluster);
 
-                return containers.get(resource.id) ?? [];
+                return (containers.get(resource.id) ?? []).map((item) =>
+                    hideContainerValues(canReadSecrets(access, resource), item),
+                );
             }
 
             if ("kubernetes" in target) {
@@ -653,14 +752,17 @@ export const resourcesRouter = {
                     AbortSignal.timeout(15_000),
                 ).catch(unreachableCluster);
 
-                return containers.get(resource.id) ?? [];
+                return (containers.get(resource.id) ?? []).map((item) =>
+                    hideContainerValues(canReadSecrets(access, resource), item),
+                );
             }
 
             const { uc } = target;
-            const serviceNames = await resourceServiceNames(db, resource);
+            const names = await resourceServiceNames(db, resource);
+            const reads = await serviceReader(db, access, input.clusterId, names);
 
             const containers = await Promise.all(
-                serviceNames.map(async (id) => {
+                names.map(async (id) => {
                     const result = await uc.GET("/api/v1/services/{id}", {
                         params: { path: { id } },
                     });
@@ -669,7 +771,9 @@ export const resourcesRouter = {
 
                     const service = await unwrap(result);
 
-                    return service.containers;
+                    return service.containers.map((item) =>
+                        hideContainerValues(reads(id, createdAt(item.container)), item),
+                    );
                 }),
             );
 
@@ -686,7 +790,7 @@ export const resourcesRouter = {
             }),
         )
         .use(uncloudMiddleware)
-        .handler(async ({ context: { db, organizationId, uc }, input }) => {
+        .handler(async ({ context: { access, db, organizationId, uc }, input }) => {
             const project = await assertProjectVisible(db, organizationId, input.projectId);
 
             if (project.clusterId !== input.clusterId)
@@ -695,6 +799,8 @@ export const resourcesRouter = {
             const { items } = await unwrap(
                 uc.GET("/api/v1/images", { signal: AbortSignal.timeout(10_000) }),
             );
+
+            const named = await readableImages(db, access, input.projectId);
 
             const sizes: Record<string, number> = {};
 
@@ -708,7 +814,8 @@ export const resourcesRouter = {
                     const key = imageKey(reference);
 
                     // Machines report one image differently (a partial unpack is smaller), so keep the largest.
-                    if (key) sizes[key] = Math.max(sizes[key] ?? 0, Size);
+                    if (key && (!named || named.has(key)))
+                        sizes[key] = Math.max(sizes[key] ?? 0, Size);
                 }
             }
 
@@ -798,7 +905,17 @@ export const resourcesRouter = {
                     ),
                 ]).catch(unreachableCluster);
 
-                return Object.fromEntries([...containers, ...shown]);
+                const readable = canReadSecrets(access, {
+                    projectId: input.projectId,
+                    environmentId: input.environmentId ?? input.projectId,
+                });
+
+                return Object.fromEntries(
+                    [...containers, ...shown].map(([id, items]) => [
+                        id,
+                        items.map((item) => hideContainerValues(readable, item)),
+                    ]),
+                );
             }
 
             const { uc } = target;
@@ -830,35 +947,44 @@ export const resourcesRouter = {
             const monitoring = new Set(monitoringRows.map((row) => row.id));
             const byName = new Map(services.items.map((service) => [service.name, service]));
 
+            const named = list.map((resource) => {
+                const snapshot = snapshots.get(resource.id);
+
+                try {
+                    const names = serviceNamesFor(resource, snapshot, monitoring.has(resource.id));
+
+                    return { resource, snapshot, names };
+                } catch {
+                    return { resource, snapshot, names: [] };
+                }
+            });
+
+            const reads = await serviceReader(
+                db,
+                access,
+                input.clusterId,
+                named.flatMap(({ names }) => names),
+            );
+
             return Object.fromEntries(
-                list.map((resource) => {
-                    let names: string[];
-
-                    try {
-                        names = serviceNamesFor(
-                            resource,
-                            snapshots.get(resource.id),
-                            monitoring.has(resource.id),
-                        );
-                    } catch {
-                        names = [];
-                    }
-
+                named.map(({ resource, snapshot, names }) => {
                     // Uncloud knows services by their prefixed names; the canvas by Compose's.
-                    const prefix =
-                        snapshots.get(resource.id)?.prefix ?? resourceComposePrefix(resource);
+                    const prefix = snapshot?.prefix ?? resourceComposePrefix(resource);
 
                     return [
                         resource.id,
-                        names.flatMap((name) =>
-                            (byName.get(name)?.containers ?? []).map((item) => ({
-                                ...item,
+                        names.flatMap((name) => {
+                            return (byName.get(name)?.containers ?? []).map((item) => ({
+                                ...hideContainerValues(
+                                    reads(name, createdAt(item.container)),
+                                    item,
+                                ),
                                 service:
                                     prefix && name.startsWith(`${prefix}-`)
                                         ? name.slice(prefix.length + 1)
                                         : name,
-                            })),
-                        ),
+                            }));
+                        }),
                     ];
                 }),
             );
@@ -909,9 +1035,9 @@ export const resourcesRouter = {
             }
 
             const { uc } = target;
-            const serviceNames = await resourceServiceNames(db, resource);
+            const names = await resourceServiceNames(db, resource);
 
-            if (serviceNames.length === 0) {
+            if (names.length === 0) {
                 throw new ORPCError("BAD_REQUEST", { message: "Resource has no services to run." });
             }
 
@@ -920,7 +1046,7 @@ export const resourcesRouter = {
                 : "/api/v1/services/{id}/stop";
 
             await Promise.all(
-                serviceNames.map((id) => unwrap(uc.POST(path, { params: { path: { id } } }))),
+                names.map((id) => unwrap(uc.POST(path, { params: { path: { id } } }))),
             );
         }),
     getFormattedCompose: organizationProcedure
@@ -932,7 +1058,7 @@ export const resourcesRouter = {
             }),
         )
         .use(resourceReadMiddleware)
-        .handler(({ context: { resource } }) => {
+        .handler(({ context: { access, resource } }) => {
             if (!resource.draftSpec) {
                 throw new ORPCError("NOT_FOUND", { message: "Resource has no compose draft." });
             }
@@ -940,7 +1066,12 @@ export const resourcesRouter = {
             const prefix = resourceComposePrefix(resource);
 
             try {
-                const formatted = formatComposeFile(resource.draftSpec, prefix);
+                const formatted = formatComposeFile(
+                    canReadSecrets(access, resource)
+                        ? resource.draftSpec
+                        : hideSpecValues(resource.draftSpec),
+                    prefix,
+                );
 
                 return { ...formatted, prefix };
             } catch (error) {

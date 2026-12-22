@@ -1380,6 +1380,7 @@ describe("core project and resource isolation (PostgreSQL)", () => {
             expect(updated).toEqual({
                 ...row,
                 settings: expectedSettings,
+                envRevision: updated.envRevision,
                 updatedAt: expect.any(Date),
             });
             expect(updated.updatedAt.getTime()).toBeGreaterThan(row.updatedAt.getTime());
@@ -1402,6 +1403,7 @@ describe("core project and resource isolation (PostgreSQL)", () => {
             expect(updated).toEqual({
                 ...row,
                 settings: operation === "updateSettings" ? { prefixNames: false } : { env: "" },
+                envRevision: updated.envRevision,
                 updatedAt: expect.any(Date),
             });
             expect(await storedResource(row.id)).toEqual(updated);
@@ -1414,6 +1416,7 @@ describe("core project and resource isolation (PostgreSQL)", () => {
         expect(await storedResource(row.id)).toEqual({
             ...row,
             settings: { ...settings, env: "" },
+            envRevision: updated.envRevision,
             updatedAt: updated.updatedAt,
         });
     });
@@ -1460,6 +1463,7 @@ describe("core project and resource isolation (PostgreSQL)", () => {
             expect(await storedResource(row.id)).toEqual({
                 ...row,
                 settings: { ...initialSettings, prefixNames: false, env: "CONCURRENT=1\n" },
+                envRevision: 1,
                 updatedAt: expect.any(Date),
             });
         },

@@ -32,6 +32,7 @@ import {
     hasScopeIn,
     scope,
 } from "../scopes";
+import { assertValuesStayHidden, hideFileError } from "../secrets";
 import { composeResourceTypes } from "../databases";
 import { assertNamespaceFree, namespaceInput, removeAllResources } from "../environments";
 import { registerGitWebhook } from "./connections";
@@ -324,6 +325,7 @@ export async function pullFromParent(
 
                 throw new ORPCError("BAD_REQUEST", {
                     message: `"${child.name}" can't sync: ${error.message}`,
+                    cause: error,
                 });
             }
 
@@ -535,7 +537,13 @@ export const environmentsRouter = {
                         tx,
                         { ...created!, clusterId: source.clusterId },
                         source.id,
-                    );
+                    ).catch((error) => {
+                        throw hideFileError(
+                            access,
+                            { projectId: input.projectId, environmentId: source.id },
+                            error,
+                        );
+                    });
 
                 return created!;
             });
@@ -599,7 +607,23 @@ export const environmentsRouter = {
                         message: "You don't have access to the parent environment's resources.",
                     });
 
-                await pullFromParent(tx, environment, environment.parentId);
+                assertValuesStayHidden(access, parent, {
+                    projectId: environment.projectId,
+                    environmentId: environment.id,
+                });
+
+                // It may quote either one's manifests.
+                await pullFromParent(tx, environment, environment.parentId).catch((error) => {
+                    throw hideFileError(
+                        access,
+                        parent,
+                        hideFileError(
+                            access,
+                            { projectId: environment.projectId, environmentId: environment.id },
+                            error,
+                        ),
+                    );
+                });
 
                 return { id: environment.id };
             }),

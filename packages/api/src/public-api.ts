@@ -1,6 +1,6 @@
 import { openapi } from "@orpc/openapi";
 import { call, ORPCError } from "@orpc/server";
-import { parseEnvLines, removeEnvVariable, setEnvVariable } from "@clowder/config/env-lines";
+import { parseEnvLines } from "@clowder/config/env-lines";
 import type { Database } from "@clowder/db";
 import {
     clusters,
@@ -42,6 +42,21 @@ import {
     scope,
     type Access,
 } from "./scopes";
+import {
+    assertNothingHidden,
+    assertSpecVisible,
+    canReadSecrets,
+    HIDDEN_VALUE,
+    hideEnvValues,
+    hideSpecValues,
+    hideValue,
+    hidesValues,
+    shownDraft,
+    shownEnv,
+    restoreComments,
+    restoreHiddenValues,
+    withVariables,
+} from "./secrets";
 import { bucketsRouter } from "./routers/buckets";
 import { environmentName, environmentsRouter } from "./routers/environments";
 import { projectsRouter } from "./routers/projects";
@@ -223,6 +238,11 @@ const resourceSchema = v.object({
     deployedSpec: v.nullable(v.string()),
     variables: v.pipe(v.record(v.string(), v.string()), sensitive),
     /**
+     * Whether the key lacks the Secrets permission, so `spec`, `deployedSpec` and `variables` show
+     * `(hidden)` for any value they hold. A Variable sent back that way keeps its value.
+     */
+    valuesHidden: v.boolean(),
+    /**
      * The variables Clowder adds, like `<SERVICE>_INTERNAL_HOST` and `CLOWDER_DOMAIN`, as the
      * deployed spec (else the saved one) sees them. Read-only; a Variable of the same name wins.
      * Compose resources only.
@@ -348,38 +368,14 @@ function variablesOf(resource: Resource) {
     );
 }
 
-/**
- * `env` holding exactly `variables`. Only changed lines are rewritten, so comments and quoting
- * survive: a single-quoted value keeps its `$` literal when the same value is sent back.
- */
-function withVariables(env: string, variables: Record<string, string>) {
-    const current = new Map(parseEnvLines(env).map(({ key, value }) => [key, value]));
-
-    try {
-        let text = env;
-
-        for (const key of current.keys())
-            if (!Object.hasOwn(variables, key)) text = removeEnvVariable(text, key);
-
-        for (const [key, value] of Object.entries(variables))
-            if (current.get(key) !== value) text = setEnvVariable(text, key, value);
-
-        return text;
-    } catch (error) {
-        throw new ORPCError("BAD_REQUEST", {
-            message: error instanceof Error ? error.message : "Invalid variable value.",
-        });
-    }
-}
-
 /** What a resource's Git snapshot checks expect: its draft and source as they are now. */
-function snapshot(resource: Resource) {
+function snapshot(access: Access, resource: Resource) {
     const { gitConnectionId: connectionId, gitSource: source } = resource;
 
     return {
         projectId: resource.projectId,
         resourceId: resource.id,
-        expectedSpec: resource.draftSpec,
+        expectedSpec: canReadSecrets(access, resource) ? resource.draftSpec : shownDraft(resource),
         expectedSource: source
             ? {
                   connectionId,
@@ -474,9 +470,12 @@ async function builtinVariables(
     const { projectName, clusterId, domain } = context;
     // The live spec and the inputs it shipped with come from one deployment row, so a deploy
     // finishing meanwhile can't pair one deploy's services with another's names.
-    const compose = live?.spec ?? row.spec ?? row.draftSpec;
+    const written = live?.spec ?? row.spec ?? row.draftSpec;
 
-    if (row.type === "manifests" || !compose?.trim()) return {};
+    if (row.type === "manifests" || !written?.trim()) return {};
+
+    // An anchor may use a hidden value in a public domain too.
+    const compose = canReadSecrets(access, row) ? written : hideSpecValues(written);
 
     const identity = {
         projectId: row.projectId,
@@ -485,7 +484,9 @@ async function builtinVariables(
         resourceName: row.name,
     };
 
-    const envText = live ? live.env : resourceEnv(row);
+    const stored = live ? live.env : resourceEnv(row);
+    // Public domains are built from Variables.
+    const envText = canReadSecrets(access, row) ? stored : hideEnvValues(stored);
     const references = await builtinReferences(db, clusterId, row.id, envText, domain, access);
 
     const list = (env: string) =>
@@ -512,6 +513,23 @@ async function builtinVariables(
     }
 
     return Object.fromEntries(system.map(({ key, value }) => [key, value]));
+}
+
+/** A resource's specs and Variables, whose values take their own permission. */
+function visibleValues(row: Resource, access: Access) {
+    const variables = variablesOf(row);
+
+    if (canReadSecrets(access, row))
+        return { spec: row.draftSpec, deployedSpec: row.spec, variables, valuesHidden: false };
+
+    return {
+        spec: row.draftSpec && hideSpecValues(row.draftSpec),
+        deployedSpec: row.spec && hideSpecValues(row.spec),
+        variables: Object.fromEntries(
+            Object.entries(variables).map(([key, value]) => [key, hideValue(value)]),
+        ),
+        valuesHidden: true,
+    };
 }
 
 async function publicResources(db: Database, rows: Resource[], access: Access) {
@@ -597,11 +615,9 @@ async function publicResources(db: Database, rows: Resource[], access: Access) {
         description: row.description,
         // SAFETY: callers only select rows whose type is one of resourceTypes.
         type: row.type as (typeof resourceTypes)[number],
-        spec: row.draftSpec,
-        deployedSpec: row.spec,
-        variables: variablesOf(row),
+        ...visibleValues(row, access),
         builtins: builtins.get(row.id)!,
-        git: snapshot(row).expectedSource,
+        git: snapshot(access, row).expectedSource,
         latestDeployment: deployment.get(row.id) ?? null,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
@@ -1175,6 +1191,15 @@ export const publicRouter = {
                 const manifests = project.clusterKind === "kubernetes";
 
                 // Checked before creating, so a refused request leaves nothing behind.
+                assertNothingHidden(
+                    context.access,
+                    {
+                        projectId: project.id,
+                        environmentId: input.environmentId ?? project.id,
+                    },
+                    [input.spec, ...Object.values(input.variables ?? {})].join("\n"),
+                );
+
                 if (manifests && Object.keys(input.variables ?? {}).length)
                     throw new ORPCError("BAD_REQUEST", {
                         message: "Manifests resources have no Variables.",
@@ -1288,9 +1313,23 @@ export const publicRouter = {
                           ? undefined
                           : input.git;
 
-                // Detaching keeps the spec saved, so a Compose `environment` moves into Variables.
+                // Sent back as it was shown, a spec with hidden values hasn't changed.
+                const shown = resource.draftSpec && hideSpecValues(resource.draftSpec);
+
+                const readable = canReadSecrets(context.access, resource);
+
+                const spec =
+                    !readable && input.spec === shown
+                        ? (resource.draftSpec ?? undefined)
+                        : input.spec;
+
+                // Detaching keeps the spec saved, so a Compose `environment` moves into Variables, unless
+                // its values are hidden.
                 const newSpec =
-                    input.spec === resource.draftSpec && newGit !== null ? undefined : input.spec;
+                    spec === resource.draftSpec &&
+                    (newGit !== null || (!readable && hidesValues(resource.draftSpec)))
+                        ? undefined
+                        : spec;
 
                 // An app source's Compose file is Clowder's own, so it takes a spec.
                 const fromGit =
@@ -1305,16 +1344,39 @@ export const publicRouter = {
                             "This resource's spec comes from Git. Commit to its branch, or send git: null to detach it.",
                     });
 
-                // Checked before any part saves. Like updateComposeSpec, a Compose spec without Git
+                if (newSpec !== undefined) {
+                    assertSpecVisible(context.access, resource);
+                    assertNothingHidden(context.access, resource, newSpec);
+                }
+
+                // Checked before any part saves. Like updateComposeSpec, only a Compose spec without Git
                 // moves its `environment` into the Variables that `variables` then replaces.
                 if (newSpec !== undefined) validateSpec(newSpec, manifests);
 
+                // As it will be saved: what moves depends on its comments too.
+                const savedSpec =
+                    newSpec &&
+                    restoreComments(context.access, resource, newSpec, resource.draftSpec);
+
+                const keepsGit = newGit === undefined && resource.gitSource;
+
                 const baseEnv =
-                    newSpec !== undefined && !manifests
-                        ? moveComposeEnvironment(newSpec, resourceEnv(resource)).env
+                    savedSpec !== undefined && !manifests && !keepsGit
+                        ? moveComposeEnvironment(savedSpec, resourceEnv(resource)).env
                         : resourceEnv(resource);
 
-                const env = input.variables && withVariables(baseEnv, input.variables);
+                const env =
+                    input.variables &&
+                    withVariables(
+                        baseEnv,
+                        restoreHiddenValues(
+                            context.access,
+                            resource,
+                            input.variables,
+                            resourceEnv(resource),
+                        ),
+                    );
+
                 const newEnv = env === baseEnv ? undefined : env;
 
                 // Their details and Variables have no editor yet; see composeResourceTypes.
@@ -1329,28 +1391,46 @@ export const publicRouter = {
                 const inner = internalContext(context);
 
                 if (newGit === null)
-                    resource = await call(resourcesRouter.detachGitSource, snapshot(resource), {
-                        context: inner,
-                    });
+                    resource = await call(
+                        resourcesRouter.detachGitSource,
+                        snapshot(context.access, resource),
+                        {
+                            context: inner,
+                        },
+                    );
 
                 if (newGit)
                     resource = await call(
                         resourcesRouter.setGitSource,
-                        { ...snapshot(resource), ...newGit },
+                        { ...snapshot(context.access, resource), ...newGit },
                         { context: inner },
                     );
 
                 if (newSpec !== undefined)
                     resource = await call(
                         resourcesRouter.updateComposeSpec,
-                        { ...snapshot(resource), spec: newSpec },
+                        { ...snapshot(context.access, resource), spec: newSpec },
                         { context: inner },
                     );
+
+                // Someone else changed them since they were read above.
+                if (newEnv !== undefined && !readable && resourceEnv(resource) !== baseEnv)
+                    throw new ORPCError("CONFLICT", {
+                        message: "The resource's Variables changed. Send the request again.",
+                    });
 
                 if (newEnv !== undefined)
                     await call(
                         resourcesRouter.updateVariables,
-                        { projectId: resource.projectId, resourceId: resource.id, env: newEnv },
+                        {
+                            projectId: resource.projectId,
+                            resourceId: resource.id,
+                            env: newEnv,
+                            // Hidden values were restored from these, so they must still be stored.
+                            expectedEnv: canReadSecrets(context.access, resource)
+                                ? undefined
+                                : shownEnv(baseEnv, resource),
+                        },
                         { context: inner },
                     );
 
@@ -1492,7 +1572,10 @@ export const publicRouter = {
 
                 const { projectId: _projectId, environmentId: _environmentId, ...deployment } = row;
 
-                return deployment;
+                // It may quote a value.
+                return canReadSecrets(access, row)
+                    ? deployment
+                    : { ...deployment, error: deployment.error && HIDDEN_VALUE };
             }),
     },
 

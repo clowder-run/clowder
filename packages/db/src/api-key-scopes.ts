@@ -5,7 +5,7 @@
 export const apiKeyScopeCatalog = {
     projects: ["read", "write"],
     environments: ["read", "write"],
-    resources: ["read", "write", "deploy"],
+    resources: ["read", "secrets", "write", "deploy"],
     buckets: ["read", "write", "credentials"],
     sandboxes: ["read", "write", "exec"],
     clusters: ["read", "write"],
@@ -76,7 +76,7 @@ export const scopeDomainMeta: Record<
     },
     resources: {
         label: "Resources",
-        actions: { read: "Read", write: "Write", deploy: "Deploy" },
+        actions: { read: "Read", secrets: "Secrets", write: "Write", deploy: "Deploy" },
     },
     buckets: {
         label: "Buckets",
@@ -136,7 +136,7 @@ export const apiKeyPresets: readonly {
         id: "read_only",
         label: "Read-only",
         description:
-            "Read projects, environments, resources (including variables), sandboxes, and clusters without making changes or reading bucket credentials.",
+            "Read projects, environments, resources, sandboxes, and clusters without making changes or reading variables' values and bucket credentials.",
         permissions: {
             projects: ["read"],
             environments: ["read"],

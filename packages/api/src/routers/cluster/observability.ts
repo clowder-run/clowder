@@ -40,7 +40,9 @@ import {
     uncloudClient,
     uncloudOnly,
 } from "../..";
-import { scope } from "../../scopes";
+import { scope, type Access } from "../../scopes";
+import { canReadSecrets, hideHost, readsEveryValue } from "../../secrets";
+import { serviceReader } from "../../service-values";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { pinnedVolumeName } from "@clowder/uncloud/compose-volumes";
 import {
@@ -86,6 +88,7 @@ import {
     type MysqlMetricName,
     type PostgresMetricName,
     type VolumeMetricName,
+    databaseImageName,
     volumeMetricNames,
     volumeMetricQueries,
     type ObservabilityContainer,
@@ -96,6 +99,7 @@ const containerInspect = v.fallback(
     v.object({
         Id: v.optional(v.string()),
         Name: v.optional(v.string()),
+        Created: v.optional(v.string()),
         RestartCount: v.optional(v.number()),
         State: v.nullish(
             v.object({
@@ -774,6 +778,69 @@ async function kubernetesServices(
     }));
 }
 
+function hideMetricHosts(metric: MetricResponse): MetricResponse {
+    return {
+        ...metric,
+        series: metric.series.map((series) =>
+            series.host ? { ...series, host: hideHost(series.host) } : series,
+        ),
+    };
+}
+
+/**
+ * Leaves out images Variables may have been filled into, for someone those are hidden from. Which
+ * database one runs stays, since that decides the metrics there are.
+ */
+async function hideServiceImages(
+    db: Database,
+    access: Access,
+    clusterId: string,
+    services: ObservabilityService[],
+    kubernetes: boolean,
+) {
+    // A resource's pods carry its label, but an Uncloud service only shares a name with one.
+    const reads = kubernetes
+        ? await resourceReader(db, access, services)
+        : await serviceReader(
+              db,
+              access,
+              clusterId,
+              services.map(({ name }) => name),
+          );
+
+    return services.map((service) => ({
+        ...service,
+        containers: service.containers.map((container) =>
+            reads(kubernetes ? service.id : service.name, container.createdAt)
+                ? container
+                : { ...container, image: databaseImageName(container.image) },
+        ),
+    }));
+}
+
+/** Tells whether `access` reads the values of a resource, by its id. */
+async function resourceReader(db: Database, access: Access, list: { id: string }[]) {
+    const rows = list.length
+        ? await db
+              .select({
+                  id: resources.id,
+                  projectId: resources.projectId,
+                  environmentId: resources.environmentId,
+              })
+              .from(resources)
+              .where(
+                  inArray(
+                      resources.id,
+                      list.map(({ id }) => id),
+                  ),
+              )
+        : [];
+
+    const readable = new Set(rows.flatMap((row) => (canReadSecrets(access, row) ? [row.id] : [])));
+
+    return (id: string) => readable.has(id);
+}
+
 export const observabilityRouter = {
     listObservableClusters: organizationProcedure
         .meta(scope("clusters", "read"))
@@ -823,8 +890,8 @@ export const observabilityRouter = {
         .meta(scope("clusters", "read"))
         .input(clusterInput)
         .use(monitoringMiddleware)
-        .handler(({ context: { db, cluster, target } }) =>
-            swr(
+        .handler(async ({ context: { access, db, cluster, target } }) => {
+            const services = await swr(
                 `services:${cluster.id}`,
                 currentWindow(),
                 async (): Promise<ObservabilityService[]> => {
@@ -935,8 +1002,11 @@ export const observabilityRouter = {
                         })
                         .sort((a, b) => a.name.localeCompare(b.name));
                 },
-            ),
-        ),
+            );
+
+            // Shared by everyone who asks, so what this caller may see is decided after it.
+            return hideServiceImages(db, access, cluster.id, services, target.kubernetes !== null);
+        }),
     getHttpSummary: organizationProcedure
         .meta(scope("clusters", "read"))
         .input(
@@ -955,12 +1025,14 @@ export const observabilityRouter = {
         .meta(scope("clusters", "read"))
         .input(clusterInput)
         .use(monitoringMiddleware)
-        .handler(async ({ context: { cluster, target } }) => {
+        .handler(async ({ context: { access, cluster, target } }) => {
+            const shown = (host: string) => (readsEveryValue(access) ? host : hideHost(host));
+
             try {
                 const hosts = await serviceHostMap(cluster, target.uc, []);
 
                 return [...hosts].flatMap(([serviceId, names]) =>
-                    names.length ? [{ serviceId, hosts: names }] : [],
+                    names.length ? [{ serviceId, hosts: names.map(shown) }] : [],
                 );
             } catch {
                 throw unreachable();
@@ -1004,11 +1076,11 @@ export const observabilityRouter = {
         .use(monitoringMiddleware)
         .handler(
             async ({
-                context: { db, cluster, target },
+                context: { access, db, cluster, target },
                 input: { name, range, points, serviceIds, volume, after },
             }): Promise<MetricResponse> => {
-                if (isHttpMetric(name))
-                    return httpMetric(
+                if (isHttpMetric(name)) {
+                    const metric = await httpMetric(
                         cluster,
                         target,
                         name,
@@ -1017,6 +1089,9 @@ export const observabilityRouter = {
                         serviceIds ?? [],
                         after,
                     );
+
+                    return readsEveryValue(access) ? metric : hideMetricHosts(metric);
+                }
 
                 if (isVolumeMetric(name)) {
                     if (!volume)

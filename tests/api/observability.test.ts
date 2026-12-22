@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 import type { Context } from "../../packages/api/src/context";
 import { assembleCluster, unpackMetric } from "../../apps/web/src/lib/observability";
 import {
+    databaseImageName,
     metricNames,
     parseMetricSeries,
     unpackSeries,
@@ -380,6 +381,36 @@ it("queries real GreptimeDB through the private transport, showing percent CPU a
         call(observabilityRouter.getObservabilityServices, { clusterId }, { context }),
         ...metricNames.map((name) => metric(name, range)),
     ]);
+
+    const images = async () => {
+        const limited = {
+            db,
+            session: null,
+            apiKey: {
+                id: "k",
+                name: null,
+                organizationId,
+                permissions: { clusters: ["read" as const] },
+            },
+        };
+
+        const seen = await call(
+            observabilityRouter.getObservabilityServices,
+            { clusterId },
+            { context: limited },
+        );
+
+        return seen.flatMap(({ containers }) => containers.map(({ image }) => image));
+    };
+
+    // Variables may have been filled into it.
+    expect(await images()).toEqual([""]);
+    // Which database runs decides the metrics there are.
+    expect(
+        ["registry.test/hunter2/postgres:hunter2", "prom/mysqld-exporter:v1", "hunter2"].map(
+            databaseImageName,
+        ),
+    ).toEqual(["postgres", "mysqld-exporter", ""]);
 
     const result = assembleCluster(
         { id: clusterId, name: "Metrics" },

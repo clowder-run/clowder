@@ -7,7 +7,21 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { clusterUc, organizationProcedure, requireAuth, resourceMiddleware } from "../..";
-import { assertWrittenReferencesAllowed, canReadEveryReference, scope } from "../../scopes";
+import {
+    assertWrittenReferencesAllowed,
+    canReadEveryReference,
+    scope,
+    type Access,
+} from "../../scopes";
+import {
+    assertNothingHidden,
+    assertPublishable,
+    assertSpecVisible,
+    canReadSecrets,
+    hideFileError,
+    restoreComments,
+    shownDraft,
+} from "../../secrets";
 import { referenceEnv } from "@clowder/workflows/references";
 import { unwrap } from "@clowder/uncloud";
 import { appCompose } from "@clowder/uncloud/build-spec";
@@ -19,6 +33,7 @@ import {
     pushGitFile,
     readGitFile,
     validateGitPath,
+    type GitRepository,
 } from "../../git";
 import {
     configFilePath,
@@ -198,6 +213,7 @@ export function validateCompose(spec: string) {
     } catch (error) {
         throw new ORPCError("BAD_REQUEST", {
             message: error instanceof Error ? error.message : "Invalid Compose file.",
+            cause: error,
         });
     }
 }
@@ -297,9 +313,36 @@ export function unpushedGitSource(resource: typeof resources.$inferSelect) {
     return { connectionId, source, content, files };
 }
 
+/** Refuses replacing uncommitted edits that are hidden from whoever would lose them. */
+function assertEditsVisible(access: Access, resource: typeof resources.$inferSelect) {
+    if (canReadSecrets(access, resource)) return;
+
+    if (Object.keys(resource.draftConfigFiles ?? {}).length)
+        throw new ORPCError("FORBIDDEN", {
+            message:
+                "This resource has uncommitted config files that are hidden from you, so replacing them takes the Secrets permission.",
+        });
+
+    const committed = resource.gitSource && !resource.gitSource.app && !unpushedGitSource(resource);
+
+    if (!committed) assertSpecVisible(access, resource);
+}
+
+/** The file `resource` comes from as it is in Git, for `assertPublishable`, which else needs none. */
+export async function committedSpec(
+    access: Access,
+    resource: typeof resources.$inferSelect,
+    repo: GitRepository,
+) {
+    if (!resource.gitSource || canReadSecrets(access, resource)) return "";
+
+    return (await readGitFile(repo, resource.gitSource.path)).content;
+}
+
 // Lock the row during network operations so a concurrent draft edit cannot be lost.
 export async function lockedComposeResource(
     db: Pick<Database, "select">,
+    access: Access,
     input: v.InferOutput<typeof resourceEditSchema>,
 ) {
     const { resourceId, projectId } = input;
@@ -311,18 +354,23 @@ export async function lockedComposeResource(
         .for("update");
 
     if (!resource) throw new ORPCError("NOT_FOUND", { message: "Compose resource not found." });
-    assertComposeSnapshot(resource, input);
+    assertComposeSnapshot(access, resource, input);
 
     return resource;
 }
 
 function assertComposeSnapshot(
+    access: Access,
     resource: typeof resources.$inferSelect,
     input: v.InferOutput<typeof resourceEditSchema>,
 ) {
     const { expectedSpec, expectedSource } = input;
 
-    if (resource.draftSpec !== expectedSpec) {
+    // Someone its values are hidden from sends back the draft they were shown. Whether another text
+    // is the real one isn't theirs to know.
+    const shown = canReadSecrets(access, resource) ? resource.draftSpec : shownDraft(resource);
+
+    if (shown !== expectedSpec) {
         throw new ORPCError("CONFLICT", {
             message: "The saved draft changed. Reload the resource before replacing or pushing it.",
         });
@@ -349,7 +397,7 @@ export const resourceGitRouter = {
         .input(v.object({ ...resourceEditInput, ...gitSourceInput.entries }))
         .use(resourceMiddleware)
         .handler(async ({ context: { access, db, organizationId, resource }, input }) => {
-            assertComposeSnapshot(resource, input);
+            assertComposeSnapshot(access, resource, input);
 
             const source = await loadGitSource(
                 db,
@@ -357,7 +405,9 @@ export const resourceGitRouter = {
                 input,
                 resource.type === "manifests",
                 input.projectId,
-            );
+            ).catch((error) => {
+                throw hideFileError(access, resource, error);
+            });
 
             if (!canReadEveryReference(access) && resource.type === "manifests") {
                 const [project] = await db
@@ -377,7 +427,7 @@ export const resourceGitRouter = {
             }
 
             return db.transaction(async (tx) => {
-                await lockedComposeResource(tx, input);
+                assertEditsVisible(access, await lockedComposeResource(tx, access, input));
 
                 const [updated] = await tx
                     .update(resources)
@@ -394,7 +444,7 @@ export const resourceGitRouter = {
         .input(v.object(resourceEditInput))
         .use(resourceMiddleware)
         .handler(async ({ context: { access, db, organizationId, resource }, input }) => {
-            assertComposeSnapshot(resource, input);
+            assertComposeSnapshot(access, resource, input);
 
             if (!input.expectedSource)
                 throw new ORPCError("BAD_REQUEST", { message: "This resource has no Git source." });
@@ -416,7 +466,11 @@ export const resourceGitRouter = {
                 resource.gitSource?.watchPath,
             );
 
-            if (!app) validateSpec(file.content, resource.type === "manifests");
+            try {
+                if (!app) validateSpec(file.content, resource.type === "manifests");
+            } catch (error) {
+                throw hideFileError(access, resource, error);
+            }
 
             if (!canReadEveryReference(access) && !app && resource.type === "manifests") {
                 const [project] = await db
@@ -436,12 +490,14 @@ export const resourceGitRouter = {
             }
 
             return db.transaction(async (tx) => {
-                const resource = await lockedComposeResource(tx, input);
+                const resource = await lockedComposeResource(tx, access, input);
 
                 if (!resource.gitSource)
                     throw new ORPCError("BAD_REQUEST", {
                         message: "This resource has no Git source.",
                     });
+
+                if (!resource.gitSource.app) assertEditsVisible(access, resource);
 
                 const [updated] = await tx
                     .update(resources)
@@ -470,9 +526,17 @@ export const resourceGitRouter = {
         .meta(audit("resource.detach_git", "resource"))
         .input(v.object(resourceEditInput))
         .use(resourceMiddleware)
-        .handler(async ({ context: { db }, input }) =>
+        .handler(async ({ context: { access, db }, input }) =>
             db.transaction(async (tx) => {
-                await lockedComposeResource(tx, input);
+                const { draftConfigFiles, ...locked } = await lockedComposeResource(
+                    tx,
+                    access,
+                    input,
+                );
+
+                // The draft stays, but not the edits to files next to it.
+                if (Object.keys(draftConfigFiles ?? {}).length)
+                    assertEditsVisible(access, { ...locked, draftConfigFiles });
 
                 const [updated] = await tx
                     .update(resources)
@@ -495,7 +559,7 @@ export const resourceGitRouter = {
         )
         .use(resourceMiddleware)
         .handler(async ({ context: { access, db, organizationId, resource }, input }) => {
-            assertComposeSnapshot(resource, input);
+            assertComposeSnapshot(access, resource, input);
 
             // Later commits deploy without a caller whose access to their references could be checked.
             if (
@@ -538,7 +602,7 @@ export const resourceGitRouter = {
                 });
 
             const updated = await db.transaction(async (tx) => {
-                const resource = await lockedComposeResource(tx, input);
+                const resource = await lockedComposeResource(tx, access, input);
 
                 if (!resource.gitSource)
                     throw new ORPCError("BAD_REQUEST", {
@@ -589,7 +653,7 @@ export const resourceGitRouter = {
         )
         .use(resourceMiddleware)
         .handler(async ({ context: { access, db, organizationId, session, resource }, input }) => {
-            assertComposeSnapshot(resource, input);
+            assertComposeSnapshot(access, resource, input);
 
             if (!input.expectedSource)
                 throw new ORPCError("BAD_REQUEST", { message: "This resource has no Git source." });
@@ -597,7 +661,11 @@ export const resourceGitRouter = {
             const source = input.expectedSource;
             assertPushable(resource.type, source.path, resource.gitSource?.app);
             assertConnected(source.connectionId);
+            assertNothingHidden(access, resource, input.spec);
+            // Before its comments are back, since an error may quote one.
             validateSpec(input.spec, resource.type === "manifests");
+
+            const spec = restoreComments(access, resource, input.spec, resource.draftSpec);
 
             if (source.revision !== input.expectedRevision)
                 throw new ORPCError("CONFLICT", {
@@ -615,7 +683,7 @@ export const resourceGitRouter = {
                         db,
                         access,
                         project.clusterId,
-                        referenceEnv({ type: "manifests", settings: null }, input.spec),
+                        referenceEnv({ type: "manifests", settings: null }, spec),
                         referenceEnv(resource, resource.draftSpec ?? resource.spec),
                         resource.id,
                     );
@@ -629,8 +697,10 @@ export const resourceGitRouter = {
                 source.branch,
             );
 
+            const committed = await committedSpec(access, resource, repo);
+
             return db.transaction(async (tx) => {
-                const resource = await lockedComposeResource(tx, input);
+                const resource = await lockedComposeResource(tx, access, input);
 
                 if (!resource.gitSource)
                     throw new ORPCError("BAD_REQUEST", {
@@ -642,9 +712,12 @@ export const resourceGitRouter = {
                         message: "The Git source changed. Reload the resource before pushing.",
                     });
 
+                // On the locked row, whose config files go along with the spec.
+                assertPublishable(access, resource, committed);
+
                 const request: Parameters<typeof pushGitFile>[1] = {
                     path: resource.gitSource.path,
-                    content: input.spec,
+                    content: spec,
                     expectedRevision: input.expectedRevision,
                     message: input.message,
                     author: { name: session.user.name, email: session.user.email },
@@ -652,7 +725,7 @@ export const resourceGitRouter = {
                     expectedTree: resource.gitSource.tree,
                 };
 
-                const active = new Set(composeConfigFiles(input.spec));
+                const active = new Set(composeConfigFiles(spec));
 
                 const stagedFiles = Object.fromEntries(
                     Object.entries(resource.draftConfigFiles ?? {}).filter(([file]) =>
@@ -672,7 +745,7 @@ export const resourceGitRouter = {
                 const [updated] = await tx
                     .update(resources)
                     .set({
-                        draftSpec: input.spec,
+                        draftSpec: spec,
                         // Committed config edits stay staged until a deploy ships them.
                         draftConfigFiles: Object.keys(stagedFiles).length ? stagedFiles : null,
                         gitSource: { ...resource.gitSource, ...result },

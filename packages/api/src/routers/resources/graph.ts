@@ -18,11 +18,19 @@ import * as v from "valibot";
 import { clusterUc, organizationProcedure, resourceReadMiddleware } from "../..";
 import { assertEnvironmentAccess, canListReferenceTarget, scope } from "../../scopes";
 import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
+import {
+    canReadSecrets,
+    HIDDEN_VALUE,
+    hideEnvValues,
+    hideSettings,
+    hideSpecChanges,
+    hideSpecValues,
+} from "../../secrets";
 import { templates } from "../../templates";
 import { assertProjectVisible } from "./access";
 import { getBoundGitRepository } from "../connections";
 import { readComposeConfigFiles } from "../../resources/deployment";
-import { buildProjectGraph, volumeGraph } from "../../project-graph";
+import { buildProjectGraph, savedSpec, volumeGraph } from "../../project-graph";
 import { readBranchConfigFiles } from "./git";
 import { environmentIdInput } from "../../environments";
 import { isPreview } from "../../environment-kind";
@@ -216,6 +224,28 @@ export const resourceGraphRouter = {
             const preview = await isPreview(db, input.environmentId ?? input.projectId);
             const shown = (spec: string | null) => (spec && preview ? previewCompose(spec) : spec);
 
+            const readable = canReadSecrets(access, {
+                projectId: input.projectId,
+                environmentId: input.environmentId ?? input.projectId,
+            });
+
+            // Hidden first, since a preview has its aliases written out.
+            const hiddenSpec = (
+                row: { spec: string | null; draftSpec: string | null },
+                managed: boolean,
+            ) => {
+                const saved = savedSpec({
+                    ...row,
+                    draftSpec: managed ? (row.spec ?? row.draftSpec) : row.draftSpec,
+                });
+
+                return shown(saved && hideSpecValues(saved));
+            };
+
+            // Images and addresses are drawn with the Variables filled in.
+            const filled = (env: string | null, live?: string | null) =>
+                readable || env === null ? env : hideEnvValues(env, live ?? undefined);
+
             const graph = buildProjectGraph(
                 rows.map(
                     ({
@@ -233,6 +263,12 @@ export const resourceGraphRouter = {
                         ...row
                     }) => ({
                         ...row,
+                        settings: readable
+                            ? row.settings
+                            : hideSettings(row.settings, (env) =>
+                                  hideEnvValues(env, attemptedEnv ?? undefined),
+                              ),
+                        visibleSpec: readable ? undefined : hiddenSpec(row, managed),
                         spec: shown(row.spec),
                         // System-managed resources roll out through InitializeCluster, never staged drafts.
                         draftSpec: shown(managed ? (row.spec ?? row.draftSpec) : row.draftSpec),
@@ -240,7 +276,7 @@ export const resourceGraphRouter = {
                         deployed:
                             deployedEnv === null || deployedPrefix === null
                                 ? null
-                                : { env: deployedEnv, prefix: deployedPrefix },
+                                : { env: filled(deployedEnv)!, prefix: deployedPrefix },
                         attempted:
                             attemptedSpec === null ||
                             attemptedEnv === null ||
@@ -248,7 +284,7 @@ export const resourceGraphRouter = {
                                 ? null
                                 : {
                                       spec: shown(attemptedSpec) ?? attemptedSpec,
-                                      env: attemptedEnv,
+                                      env: filled(attemptedEnv)!,
                                       prefix: attemptedPrefix,
                                       configFiles: attemptedConfigFiles ?? {},
                                       configOverrides: attemptedMetadata?.configOverrides ?? [],
@@ -262,7 +298,17 @@ export const resourceGraphRouter = {
 
             return {
                 ...graph,
-                resources: graph.resources.map((entry) => {
+                resources: graph.resources.map((drawn) => {
+                    const entry = readable
+                        ? drawn
+                        : {
+                              ...drawn,
+                              configs: drawn.configs.map((config) => ({
+                                  ...config,
+                                  content: config.content && HIDDEN_VALUE,
+                              })),
+                          };
+
                     const disk = disks.find((row) => row.resourceId === entry.id);
 
                     // A kept PersistentVolumeClaim's card is `<namespace>/<claim>`; the canvas
@@ -278,7 +324,6 @@ export const resourceGraphRouter = {
         }),
 
     // Railway's "Details" on staged changes: what is live next to what the next deploy ships.
-    // Variables are included because getResource already shows them to the same readers.
     getPendingChanges: organizationProcedure
         .meta(scope("resources", "read"))
         .input(
@@ -288,7 +333,7 @@ export const resourceGraphRouter = {
             }),
         )
         .use(resourceReadMiddleware)
-        .handler(async ({ context: { db, organizationId, resource } }) => {
+        .handler(async ({ context: { access, db, organizationId, resource } }) => {
             const edited = resource.draftConfigFiles ?? {};
             const { gitSource, gitConnectionId } = resource;
 
@@ -346,19 +391,33 @@ export const resourceGraphRouter = {
                 // An unreadable `.env` shows as empty; the Variables page reports it.
             }
 
+            const readable = canReadSecrets(access, resource);
+            const liveSpec = resource.spec ?? "";
+            const nextSpec = resource.draftSpec ?? liveSpec;
+            const liveEnv = live?.env ?? "";
+
             return {
                 firstDeploy: !resource.spec?.trim(),
                 compose: {
-                    live: resource.spec ?? "",
-                    next: resource.draftSpec ?? resource.spec ?? "",
+                    live: readable ? liveSpec : hideSpecValues(liveSpec),
+                    next: readable ? nextSpec : hideSpecChanges(liveSpec, nextSpec),
                 },
-                env: { live: live?.env ?? "", next: env },
+                env: {
+                    live: readable ? liveEnv : hideEnvValues(liveEnv),
+                    next: readable ? env : hideEnvValues(env, liveEnv),
+                },
                 configFiles: [...configFiles].flatMap((file) => {
                     const branch = committed[file] ?? "";
                     const liveText = live?.configFiles?.[file] ?? branch;
                     const next = edited[file] ?? branch;
 
-                    return liveText === next ? [] : [{ file, live: liveText, next }];
+                    if (liveText === next) return [];
+
+                    return [
+                        readable
+                            ? { file, live: liveText, next }
+                            : { file, live: "", next: HIDDEN_VALUE },
+                    ];
                 }),
                 prefix: {
                     live: live?.prefix ?? null,
@@ -377,14 +436,17 @@ export const resourceGraphRouter = {
             }),
         )
         .use(resourceReadMiddleware)
-        .handler(async ({ context: { db, resource } }) => {
+        .handler(async ({ context: { access, db, resource } }) => {
             const saved = resource.draftSpec?.trim() ? resource.draftSpec : resource.spec;
 
             if (!saved?.trim()) return [];
 
+            // An anchor may use a hidden value in a public domain too.
+            const visible = canReadSecrets(access, resource) ? saved : hideSpecValues(saved);
+
             const compose = (await isPreview(db, resource.environmentId))
-                ? previewCompose(saved)
-                : saved;
+                ? previewCompose(visible)
+                : visible;
 
             const [project] = await db
                 .select({
@@ -423,7 +485,10 @@ export const resourceGraphRouter = {
                 );
 
             try {
-                return list(resourceEnv(resource));
+                const env = resourceEnv(resource);
+
+                // Public domains are built from Variables.
+                return list(canReadSecrets(access, resource) ? env : hideEnvValues(env));
             } catch {
                 // Broken Variables only cost the public domains built from them.
                 try {

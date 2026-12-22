@@ -6,7 +6,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { postgresService } from "../../packages/uncloud/src/compose-ports";
 import type { Context } from "../../packages/api/src/context";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
@@ -120,6 +120,7 @@ describe("external connection API", () => {
     }, 30_000);
 
     beforeEach(async () => {
+        vi.stubEnv("APP_SECRET", "postgres-connection-test-secret-at-least-32-bytes");
         failSidecar = false;
         sidecarRequests = 0;
         publicIp = "203.0.113.10";
@@ -416,6 +417,26 @@ spec:
         expect(await call(resourcesRouter.getConnection, changedPort, { context })).toMatchObject({
             pendingDeployment: true,
         });
+    });
+
+    it("leaves out an address that is also a hidden value", async () => {
+        const input = await resource(
+            'services:\n  postgres:\n    image: postgres\n    environment: { ADDRESS: &a "198.51.100.7:15432:5432/tcp@host" }\n    x-ports: [*a]\n',
+        );
+
+        const connection = (resources: ("read" | "secrets")[]) =>
+            call(resourcesRouter.getConnection, input, {
+                context: {
+                    db,
+                    session: null,
+                    apiKey: { id: "key", name: null, organizationId, permissions: { resources } },
+                },
+            });
+
+        expect(await connection(["read", "secrets"])).toMatchObject({
+            external: expect.stringContaining("198.51.100.7"),
+        });
+        expect(await connection(["read"])).toMatchObject({ enabled: true, external: null });
     });
 
     it("allocates different ports for simultaneous requests in the same cluster", async () => {

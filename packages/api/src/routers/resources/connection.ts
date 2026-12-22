@@ -3,6 +3,7 @@ import { clusters, deployments, projects, resources } from "@clowder/db/schema/i
 import { unwrap } from "@clowder/uncloud";
 import { and, eq, inArray } from "drizzle-orm";
 import { isIPv6 } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 
 import type { Database } from "@clowder/db";
@@ -23,6 +24,7 @@ import {
     type ClusterTarget,
 } from "../..";
 import { scope, type Access } from "../../scopes";
+import { canReadSecrets, HIDDEN_VALUE, hideSpecValues } from "../../secrets";
 import {
     composePublishedPorts,
     enablePostgresPort,
@@ -52,8 +54,27 @@ const connectionInput = v.object({
 });
 
 /** A PostgreSQL URL with the database's credentials; an IPv6 host goes in brackets. */
+// Leaves a URL that still says where the database is.
+const hiddenCredentials = {
+    POSTGRES_USER: HIDDEN_VALUE,
+    POSTGRES_PASSWORD: HIDDEN_VALUE,
+    POSTGRES_DB: HIDDEN_VALUE,
+};
+
 function postgresUrl(env: Record<string, string | undefined>, host: string, port: number) {
     return `postgresql://${encodeURIComponent(env.POSTGRES_USER ?? "postgres")}:${encodeURIComponent(env.POSTGRES_PASSWORD ?? "")}@${isIPv6(host) ? `[${host}]` : host}:${port}/${encodeURIComponent(env.POSTGRES_DB ?? env.POSTGRES_USER ?? "postgres")}`;
+}
+
+/** Whether the published address in `spec` says the same without the file's values. */
+function addressIsVisible(
+    spec: string,
+    { published }: NonNullable<ReturnType<typeof postgresService>>,
+) {
+    try {
+        return isDeepStrictEqual(postgresService(hideSpecValues(spec))?.published, published);
+    } catch {
+        return false;
+    }
 }
 
 /** Whether opening the database would take a NodePort, since load balancers get no address. */
@@ -74,11 +95,12 @@ async function needsNodePort(target: KubernetesTarget) {
 /** Adds a `<statefulset>-external` Service to the manifests draft; the next deploy opens it. */
 function enableKubernetesConnection(
     db: Database,
+    access: Access,
     target: KubernetesTarget,
     input: v.InferOutput<typeof connectionInput>,
 ) {
     return db.transaction(async (tx) => {
-        const resource = await lockedComposeResource(tx, input);
+        const resource = await lockedComposeResource(tx, access, input);
         let database;
 
         try {
@@ -145,7 +167,10 @@ async function kubernetesConnection(
 
     if (!database || !host) return null;
 
-    const env = await manifestPostgresEnv(db, clusterId, resource, resource.draftSpec, access);
+    const env = canReadSecrets(access, resource)
+        ? await manifestPostgresEnv(db, clusterId, resource, resource.draftSpec, access)
+        : hiddenCredentials;
+
     const internal = postgresUrl(env, host, POSTGRES_PORT);
 
     if (!database.external)
@@ -202,8 +227,9 @@ export const resourceConnectionRouter = {
         .input(connectionInput)
         .use(resourceMiddleware)
         .use(clusterMiddleware)
-        .handler(async ({ context: { db, target }, input }) => {
-            if ("kubernetes" in target) return enableKubernetesConnection(db, target, input);
+        .handler(async ({ context: { access, db, target }, input }) => {
+            if ("kubernetes" in target)
+                return enableKubernetesConnection(db, access, target, input);
 
             const { uc } = target;
 
@@ -214,7 +240,7 @@ export const resourceConnectionRouter = {
                     .from(clusters)
                     .where(eq(clusters.id, input.clusterId))
                     .for("update");
-                const resource = await lockedComposeResource(tx, input);
+                const resource = await lockedComposeResource(tx, access, input);
 
                 if (databaseEngine(resource) !== "postgresql" || !resource.draftSpec?.trim())
                     throw new ORPCError("BAD_REQUEST", {
@@ -335,14 +361,18 @@ export const resourceConnectionRouter = {
 
             const prefix = resourceComposePrefix(resource);
 
-            const env = await postgresCredentials(
-                db,
-                input.clusterId,
-                resource,
-                resource.draftSpec,
-                service.name,
-                access,
-            );
+            const readable = canReadSecrets(access, resource);
+
+            const env = readable
+                ? await postgresCredentials(
+                      db,
+                      input.clusterId,
+                      resource,
+                      resource.draftSpec,
+                      service.name,
+                      access,
+                  )
+                : hiddenCredentials;
 
             const url = (host: string, port: number) => postgresUrl(env, host, port);
 
@@ -371,6 +401,17 @@ export const resourceConnectionRouter = {
                 service.name !== deployedService?.name ||
                 service.published.port !== deployedService?.published?.port ||
                 service.published.host !== deployedService?.published?.host;
+
+            // An anchor may use a hidden value in it.
+            if (!readable && !addressIsVisible(resource.draftSpec, service))
+                return {
+                    internal,
+                    external: null,
+                    externalPort: null,
+                    pendingDeployment,
+                    enabled: true,
+                    nodePort: false,
+                };
 
             let host = service.published.host;
 

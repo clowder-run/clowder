@@ -379,6 +379,7 @@ export type ObservabilityContainer = {
     restarts: number;
     oomKilled: boolean;
     startedAt: string | null;
+    createdAt?: string;
     memoryLimit: number | null;
     cpuLimit: number | null;
 };
@@ -427,6 +428,13 @@ export function databaseExporterEngine(image: string) {
     return metricsEngines.find((engine) =>
         databaseImages[engine].exporters.includes(imageRepository(image)),
     );
+}
+
+/** The name of a database server's or exporter's image, without its registry or tag; else empty. */
+export function databaseImageName(image: string) {
+    return databaseServerEngine(image) || databaseExporterEngine(image)
+        ? imageRepository(image)
+        : "";
 }
 
 /** Whether the service runs postgres-exporter. */

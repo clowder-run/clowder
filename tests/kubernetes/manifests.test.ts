@@ -956,6 +956,36 @@ describe("describePod", () => {
     });
 });
 
+describe("describePod without values", () => {
+    it("leaves out what may repeat an env value", () => {
+        const failed = { reason: "Error", message: "bad URL hunter2", exitCode: 1 };
+
+        const pod = {
+            metadata: { name: "web-1", uid: "web-1", labels: { token: "hunter2" } },
+            spec: { containers: [{ name: "web", image: "app:hunter2" }] },
+            status: {
+                phase: "Failed",
+                message: "hunter2",
+                conditions: [],
+                containerStatuses: [
+                    {
+                        name: "web",
+                        imageID: "app:hunter2",
+                        state: { waiting: { reason: "CrashLoopBackOff", message: "hunter2" } },
+                        lastState: { terminated: failed },
+                    },
+                ],
+            },
+        };
+
+        expect(describePod(pod)).toContain("bad URL hunter2");
+        const hidden = describePod(pod, false);
+        expect(hidden).not.toContain("hunter2");
+        expect(hidden).toContain("CrashLoopBackOff");
+        expect(hidden).toContain("Exit Code:    1");
+    });
+});
+
 describe("kubernetesDistribution", () => {
     it("tells distributions apart by their version suffix", () => {
         expect(kubernetesDistribution("v1.31.2+k3s1")).toBe("k3s");

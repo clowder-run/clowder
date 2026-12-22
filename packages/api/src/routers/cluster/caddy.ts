@@ -13,6 +13,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import * as v from "valibot";
 import { organizationProcedure, uncloudMiddleware } from "../..";
 import { scope } from "../../scopes";
+import { canReadSecrets, HIDDEN_VALUE } from "../../secrets";
 
 const clusterInput = v.object({
     clusterId: v.pipe(v.string(), v.uuid()),
@@ -135,7 +136,7 @@ export const caddyRouter = {
         .meta(scope("clusters", "read"))
         .input(clusterInput)
         .use(uncloudMiddleware)
-        .handler(async ({ context: { db, uc }, input, signal }) => {
+        .handler(async ({ context: { access, db, uc }, input, signal }) => {
             const [settings, configs, [cluster]] = await Promise.all([
                 unwrap(uc.GET("/api/v1/caddy", { signal })),
                 unwrap(uc.GET("/api/v1/caddy/configs", { signal })),
@@ -178,10 +179,16 @@ export const caddyRouter = {
                 )
                 .limit(1);
 
+            // Its Variables were filled into the image and the config an error may quote.
+            const readable = canReadSecrets(access, {
+                projectId: resource.projectId,
+                environmentId: resource.projectId,
+            });
+
             return {
                 ...resource,
                 deployed: settings.deployed,
-                image: settings.image,
+                image: readable ? settings.image : settings.image && HIDDEN_VALUE,
                 hasCaddyfile: settings.caddyfile !== "",
                 // Caddy pushes HTTP metrics only while monitoring runs.
                 monitoring: !!cluster?.initializedAt,
@@ -197,7 +204,12 @@ export const caddyRouter = {
                 // Caddy keeps serving its previous config on these machines.
                 reconciliationErrors: configs.items.flatMap((item) =>
                     item.lastReconciliationError
-                        ? [{ machine: item.machineName, error: item.lastReconciliationError }]
+                        ? [
+                              {
+                                  machine: item.machineName,
+                                  error: readable ? item.lastReconciliationError : HIDDEN_VALUE,
+                              },
+                          ]
                         : [],
                 ),
                 activeDeploymentId: active?.id ?? null,

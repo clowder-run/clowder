@@ -28,6 +28,7 @@ import {
     canAccessEnvironment,
     scope,
 } from "../../scopes";
+import { canReadSecrets, hideSpecValues } from "../../secrets";
 import { resourceEnv } from "@clowder/uncloud/compose";
 import { composeServices, templateMatcher } from "../../project-graph";
 import { templates } from "../../templates";
@@ -379,7 +380,13 @@ export const projectsRouter = {
                     lastActivityAt: new Date(activity),
                     resources: items.flatMap((item) => {
                         // Specs stay server-side; the card only needs what its tile shows.
-                        const image = serviceImages(item.draftSpec ?? item.spec)[0] ?? null;
+                        const saved = item.draftSpec ?? item.spec;
+
+                        // An anchor may use a hidden value as an image too.
+                        const visible =
+                            saved && !canReadSecrets(access, item) ? hideSpecValues(saved) : saved;
+
+                        const image = serviceImages(visible)[0] ?? null;
 
                         // The canvas shows it as a tray on its database's card, so it gets no tile.
                         if (foldsIntoDatabase(item, items)) return [];
