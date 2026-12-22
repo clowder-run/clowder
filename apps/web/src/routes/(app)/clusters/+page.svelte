@@ -503,6 +503,7 @@
             dialog: "provision",
             clusterId,
             source: null,
+            next: null,
         })}
 />
 
