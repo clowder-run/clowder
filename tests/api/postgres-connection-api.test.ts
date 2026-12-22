@@ -419,6 +419,26 @@ spec:
         });
     });
 
+    it("leaves out an address that is also a hidden value", async () => {
+        const input = await resource(
+            'services:\n  postgres:\n    image: postgres\n    environment: { ADDRESS: &a "198.51.100.7:15432:5432/tcp@host" }\n    x-ports: [*a]\n',
+        );
+
+        const connection = (resources: ("read" | "secrets")[]) =>
+            call(resourcesRouter.getConnection, input, {
+                context: {
+                    db,
+                    session: null,
+                    apiKey: { id: "key", name: null, organizationId, permissions: { resources } },
+                },
+            });
+
+        expect(await connection(["read", "secrets"])).toMatchObject({
+            external: expect.stringContaining("198.51.100.7"),
+        });
+        expect(await connection(["read"])).toMatchObject({ enabled: true, external: null });
+    });
+
     it("allocates different ports for simultaneous requests in the same cluster", async () => {
         const first = await resource();
         const second = await resource();

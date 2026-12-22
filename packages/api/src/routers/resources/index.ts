@@ -111,6 +111,15 @@ const dockerImageSchema = v.object({
     Size: v.number(),
 });
 
+const createdSchema = v.object({ Created: v.string() });
+
+/** When Docker created a container, by its inspection. */
+function createdAt<Container>(container: Container) {
+    const parsed = v.safeParse(createdSchema, container);
+
+    return parsed.success ? parsed.output.Created : null;
+}
+
 /** The latest successful deploy of each resource, which says what actually runs. */
 async function deployedSnapshots(db: Database, resourceIds: string[]) {
     const rows = await db
@@ -736,7 +745,9 @@ export const resourcesRouter = {
 
                     const service = await unwrap(result);
 
-                    return service.containers.map((item) => hideContainerValues(reads(id), item));
+                    return service.containers.map((item) =>
+                        hideContainerValues(reads(id, createdAt(item.container)), item),
+                    );
                 }),
             );
 
@@ -937,10 +948,11 @@ export const resourcesRouter = {
                     return [
                         resource.id,
                         names.flatMap((name) => {
-                            const readable = reads(name);
-
                             return (byName.get(name)?.containers ?? []).map((item) => ({
-                                ...hideContainerValues(readable, item),
+                                ...hideContainerValues(
+                                    reads(name, createdAt(item.container)),
+                                    item,
+                                ),
                                 service:
                                     prefix && name.startsWith(`${prefix}-`)
                                         ? name.slice(prefix.length + 1)

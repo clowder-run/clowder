@@ -39,12 +39,28 @@ import {
     scope,
     type Access,
 } from "../../scopes";
-import { canReadSecrets, HIDDEN_VALUE, hideEnvValues, hideSpecValues } from "../../secrets";
+import {
+    canReadSecrets,
+    HIDDEN_VALUE,
+    hideEnvValues,
+    hideSpecValues,
+    readsEveryValue,
+} from "../../secrets";
 import { cancellableStream } from "../../stream";
 
 const STREAM_AUTH_RECHECK_MS = 60_000;
 
 const MAX_OWNED_CLUSTER_CACHE = 500;
+
+/** `buildSpec` without its builder's Compose file, whose values belong to another resource. */
+function withoutBuilder(buildSpec: string) {
+    const document = YAML.parseDocument(buildSpec);
+    const name: unknown = document.getIn(["x-builder", "name"]);
+
+    if (document.has("x-builder")) document.set("x-builder", { name });
+
+    return document.toString();
+}
 
 async function canAccessDeployment(
     db: Database,
@@ -208,18 +224,17 @@ function hideDeploymentValues<
                   environmentId: place.environmentId,
               })
             : // A cluster's own deployments, like its monitoring stack's, belong to no project.
-              hasScope(access.grants, {
-                  domain: "resources",
-                  action: "secrets",
-                  orgWideOnly: true,
-              });
+              readsEveryValue(access);
 
-    if (readable) return row;
+    const buildSpec =
+        row.buildSpec && !readsEveryValue(access) ? withoutBuilder(row.buildSpec) : row.buildSpec;
+
+    if (readable) return buildSpec === row.buildSpec ? row : { ...row, buildSpec };
 
     return {
         ...row,
         spec: row.spec && hideSpecValues(row.spec),
-        ...(row.buildSpec && { buildSpec: hideSpecValues(row.buildSpec) }),
+        ...(buildSpec && { buildSpec: hideSpecValues(buildSpec) }),
         // Variables were filled into these, and logs and errors may quote any value.
         metadata: row.metadata && { ...row.metadata, images: undefined, urls: undefined },
         error: row.error && HIDDEN_VALUE,
@@ -289,10 +304,23 @@ export const deploymentsRouter = {
                             if (authAbort.signal.aborted) return;
                         }
 
+                        const place = await deploymentPlace(db, deployment.resourceId);
+
+                        // It may have moved since the last check of who may read it.
+                        if (current.targets.scope !== "all") {
+                            const { projectId, environmentId } = place;
+
+                            if (
+                                !projectId ||
+                                !canAccessEnvironment(current, projectId, environmentId)
+                            )
+                                return;
+                        }
+
                         const { logs, ...visible } = hideDeploymentValues(
                             current,
                             { ...event.deployment, logs: event.logs },
-                            await deploymentPlace(db, deployment.resourceId),
+                            place,
                         );
 
                         yield { ...event, deployment: visible, logs };

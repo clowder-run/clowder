@@ -358,7 +358,7 @@ const resourceRow = v.looseObject({
     envRevision: v.number(),
 });
 
-const REVISION = /^# Hidden values, revision \d+\n?/gmu;
+const REVISION = /^# Hidden values, revision \d+$/u;
 
 /**
  * Marks a text with hidden values with its revision, so that what someone sends back as the
@@ -443,9 +443,16 @@ export function restoreComments(access: Access, place: Place, sent: string, stor
 
     assertNothingHidden(access, place, sent);
 
+    // Saved, it would be hidden whole, from its author too.
+    if (sent.trim() && hideScalars(sent) === HIDDEN_VALUE)
+        throw new ORPCError("BAD_REQUEST", { message: "Fix the YAML errors before saving." });
+
     const comments = commentsOf(stored);
 
-    return replaceComments(sent.replaceAll(REVISION, ""), (comment) => {
+    // NUL can't be in a stored file, so it marks the line to take out.
+    const restored = replaceComments(sent, (comment) => {
+        if (REVISION.test(comment)) return "\0";
+
         const real = comments.get(comment);
 
         if (real === undefined && /^# Hidden comment [0-9a-f]{12}$/u.test(comment))
@@ -455,6 +462,8 @@ export function restoreComments(access: Access, place: Place, sent: string, stor
 
         return real ?? comment;
     });
+
+    return restored.replaceAll(/\0\n?/gu, "");
 }
 
 /** Refuses replacing a file with hidden values: nothing could tell what would be lost. */

@@ -50,6 +50,7 @@ import {
     hideEnvValues,
     hideSpecValues,
     hideValue,
+    restoreComments,
     restoreHiddenValues,
     withVariables,
 } from "./secrets";
@@ -1319,13 +1320,19 @@ export const publicRouter = {
                 // Sent back as it was shown, a spec with hidden values hasn't changed.
                 const shown = resource.draftSpec && hideSpecValues(resource.draftSpec);
 
+                const readable = canReadSecrets(context.access, resource);
+
                 const spec =
-                    !canReadSecrets(context.access, resource) && input.spec === shown
+                    !readable && input.spec === shown
                         ? (resource.draftSpec ?? undefined)
                         : input.spec;
 
-                // Detaching keeps the spec saved, so a Compose `environment` moves into Variables.
-                const newSpec = spec === resource.draftSpec && newGit !== null ? undefined : spec;
+                // Detaching keeps the spec saved, so a Compose `environment` moves into Variables, unless
+                // its values are hidden.
+                const newSpec =
+                    spec === resource.draftSpec && (newGit !== null || !readable)
+                        ? undefined
+                        : spec;
 
                 // An app source's Compose file is Clowder's own, so it takes a spec.
                 const fromGit =
@@ -1349,11 +1356,16 @@ export const publicRouter = {
                 // moves its `environment` into the Variables that `variables` then replaces.
                 if (newSpec !== undefined) validateSpec(newSpec, manifests);
 
+                // As it will be saved: what moves depends on its comments too.
+                const savedSpec =
+                    newSpec &&
+                    restoreComments(context.access, resource, newSpec, resource.draftSpec);
+
                 const keepsGit = newGit === undefined && resource.gitSource;
 
                 const baseEnv =
-                    newSpec !== undefined && !manifests && !keepsGit
-                        ? moveComposeEnvironment(newSpec, resourceEnv(resource)).env
+                    savedSpec !== undefined && !manifests && !keepsGit
+                        ? moveComposeEnvironment(savedSpec, resourceEnv(resource)).env
                         : resourceEnv(resource);
 
                 const env =

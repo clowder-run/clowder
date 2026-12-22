@@ -379,6 +379,7 @@ export type ObservabilityContainer = {
     restarts: number;
     oomKilled: boolean;
     startedAt: string | null;
+    createdAt?: string;
     memoryLimit: number | null;
     cpuLimit: number | null;
 };

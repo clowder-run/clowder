@@ -99,6 +99,7 @@ const containerInspect = v.fallback(
     v.object({
         Id: v.optional(v.string()),
         Name: v.optional(v.string()),
+        Created: v.optional(v.string()),
         RestartCount: v.optional(v.number()),
         State: v.nullish(
             v.object({
@@ -807,17 +808,14 @@ async function hideServiceImages(
               services.map(({ name }) => name),
           );
 
-    return services.map((service) =>
-        reads(kubernetes ? service.id : service.name)
-            ? service
-            : {
-                  ...service,
-                  containers: service.containers.map((container) => ({
-                      ...container,
-                      image: databaseImageName(container.image),
-                  })),
-              },
-    );
+    return services.map((service) => ({
+        ...service,
+        containers: service.containers.map((container) =>
+            reads(kubernetes ? service.id : service.name, container.createdAt)
+                ? container
+                : { ...container, image: databaseImageName(container.image) },
+        ),
+    }));
 }
 
 /** Tells whether `access` reads the values of a resource, by its id. */

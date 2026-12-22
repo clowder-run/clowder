@@ -34,10 +34,16 @@ spec:
       containers:
         - name: main
           image: &${name}-image registry.test/hunter2-${name}
-          env: [{ name: SELF, value: *${name} }, { name: IMAGE, value: *${name}-image }]
+          env: [{ name: SELF, value: *${name} }, { name: IMAGE, value: *${name}-image }, { name: DISK, value: &${name}-disk disk-hunter2 }]
+          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: *${name}-disk } }]
 `;
 
-        const spec = `${deployment("web")}---\n${deployment("worker")}`;
+        // The same text elsewhere doesn't say that the image is it.
+        const other =
+            "apiVersion: v1\nkind: Service\nmetadata: { name: s, labels: { a: registry.test/hunter2-web } }\n";
+
+        const spec = [deployment("web"), deployment("worker"), other].join("---\n");
 
         const { resources } = buildProjectGraph(
             [
@@ -60,7 +66,12 @@ spec:
             changed: false,
             removed: [],
             services: [
-                { name: "web", isNew: false, image: "(hidden)" },
+                {
+                    name: "web",
+                    isNew: false,
+                    image: "(hidden)",
+                    volumes: [expect.stringMatching(/^hidden-/u)],
+                },
                 { name: "worker", isNew: false, image: "(hidden)" },
             ],
         });

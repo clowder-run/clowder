@@ -3,6 +3,7 @@ import { clusters, deployments, projects, resources } from "@clowder/db/schema/i
 import { unwrap } from "@clowder/uncloud";
 import { and, eq, inArray } from "drizzle-orm";
 import { isIPv6 } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 
 import type { Database } from "@clowder/db";
@@ -23,7 +24,7 @@ import {
     type ClusterTarget,
 } from "../..";
 import { scope, type Access } from "../../scopes";
-import { canReadSecrets, HIDDEN_VALUE } from "../../secrets";
+import { canReadSecrets, HIDDEN_VALUE, hideSpecValues } from "../../secrets";
 import {
     composePublishedPorts,
     enablePostgresPort,
@@ -62,6 +63,18 @@ const hiddenCredentials = {
 
 function postgresUrl(env: Record<string, string | undefined>, host: string, port: number) {
     return `postgresql://${encodeURIComponent(env.POSTGRES_USER ?? "postgres")}:${encodeURIComponent(env.POSTGRES_PASSWORD ?? "")}@${isIPv6(host) ? `[${host}]` : host}:${port}/${encodeURIComponent(env.POSTGRES_DB ?? env.POSTGRES_USER ?? "postgres")}`;
+}
+
+/** Whether the published address in `spec` says the same without the file's values. */
+function addressIsVisible(
+    spec: string,
+    { published }: NonNullable<ReturnType<typeof postgresService>>,
+) {
+    try {
+        return isDeepStrictEqual(postgresService(hideSpecValues(spec))?.published, published);
+    } catch {
+        return false;
+    }
 }
 
 /** Whether opening the database would take a NodePort, since load balancers get no address. */
@@ -346,7 +359,9 @@ export const resourceConnectionRouter = {
 
             const prefix = resourceComposePrefix(resource);
 
-            const env = canReadSecrets(access, resource)
+            const readable = canReadSecrets(access, resource);
+
+            const env = readable
                 ? await postgresCredentials(
                       db,
                       input.clusterId,
@@ -384,6 +399,17 @@ export const resourceConnectionRouter = {
                 service.name !== deployedService?.name ||
                 service.published.port !== deployedService?.published?.port ||
                 service.published.host !== deployedService?.published?.host;
+
+            // An anchor may use a hidden value in it.
+            if (!readable && !addressIsVisible(resource.draftSpec, service))
+                return {
+                    internal,
+                    external: null,
+                    externalPort: null,
+                    pendingDeployment,
+                    enabled: true,
+                    nodePort: false,
+                };
 
             let host = service.published.host;
 

@@ -12,7 +12,8 @@ import { environmentNamespace, WORKLOAD_KINDS } from "@clowder/kubernetes/manife
 import { manifestVolumes } from "@clowder/kubernetes/documents";
 import { manifestServices } from "@clowder/kubernetes/services";
 import { importedWorkload } from "@clowder/kubernetes/workloads";
-import { HIDDEN_VALUE } from "./secrets";
+import { HIDDEN_VALUE, hideHost } from "./secrets";
+import { isObject } from "@clowder/uncloud/guards";
 import type { Template } from "./templates";
 
 const volumeSchema = v.union([
@@ -380,17 +381,52 @@ export function savedSpec({ spec, draftSpec }: Pick<GraphResourceInput, "spec" |
     return draftSpec?.trim() ? draftSpec : spec?.trim() ? spec : null;
 }
 
-/** Replaces a text of the manifests that `visible`, the same ones without their values, lacks. */
-function manifestMask(visible: string | null | undefined) {
-    if (visible === undefined) return (text: string) => text;
-
-    const texts = new Set<string>();
-
-    for (const document of YAML.parseAllDocuments(visible ?? ""))
-        YAML.visit(document, { Scalar: (_, { value }) => void texts.add(String(value)) });
-
-    return (text: string) => (texts.has(text) ? text : HIDDEN_VALUE);
+/** Calls `found` with each text `visible` lacks at the same place, and the name of its field. */
+function hiddenTexts<Node>(
+    whole: Node,
+    visible: Node,
+    found: (field: string, text: string) => void,
+    field = "",
+) {
+    if (Array.isArray(whole))
+        for (const [index, item] of whole.entries())
+            hiddenTexts(item, Array.isArray(visible) ? visible[index] : undefined, found, field);
+    else if (isObject(whole))
+        for (const [key, value] of Object.entries(whole))
+            hiddenTexts(value, isObject(visible) ? visible[key] : undefined, found, key);
+    else if (whole !== visible) found(field, String(whole));
 }
+
+/**
+ * Hides what's drawn of the manifests in `spec` where `visible`, the same ones without their values,
+ * hides the field it came from.
+ */
+function manifestMask(spec: string, visible: string | null) {
+    const hidden = new Map<string, Set<string>>();
+    const shown = YAML.parseAllDocuments(visible ?? "");
+
+    for (const [index, document] of YAML.parseAllDocuments(spec).entries())
+        hiddenTexts(document.toJS(), shown[index]?.toJS(), (field, text) =>
+            hidden.set(field, (hidden.get(field) ?? new Set()).add(text)),
+        );
+
+    const names = [...(hidden.get("claimName") ?? []), ...(hidden.get("name") ?? [])];
+
+    return {
+        text: (text: string, ...fields: string[]) =>
+            fields.some((field) => hidden.get(field)?.has(text)) ? HIDDEN_VALUE : text,
+        // Still told apart, since cards are known by it. A StatefulSet's claims join two names.
+        volume: (volume: string) =>
+            names.some(
+                (name) =>
+                    volume === name || volume.startsWith(`${name}-`) || volume.endsWith(`-${name}`),
+            )
+                ? hideHost(volume)
+                : volume,
+    };
+}
+
+const noMask: ReturnType<typeof manifestMask> = { text: (text) => text, volume: (name) => name };
 
 /**
  * Services and same-project references for each resource on the project canvas.
@@ -415,10 +451,9 @@ export function buildProjectGraph(
         const compose =
             row.type === "manifests" || row.visibleSpec === undefined ? saved : row.visibleSpec;
 
-        const mask = manifestMask(row.type === "manifests" ? row.visibleSpec : undefined);
+        let mask = noMask;
         const deployed = deployedServiceNames(row.spec, row.type, row.imported);
         const live = row.imported ? importedWorkload(compose) : null;
-        const workload = live && { ...live, schedule: live.schedule && mask(live.schedule) };
         let services: GraphService[] = [];
         let volumes: GraphVolume[] = [];
         let configs: GraphConfig[] = [];
@@ -426,29 +461,32 @@ export function buildProjectGraph(
 
         if (compose && row.type === "manifests") {
             try {
+                if (row.visibleSpec !== undefined) mask = manifestMask(compose, row.visibleSpec);
+
                 // An imported CronJob is its card's one workload, so it is drawn as a service.
                 volumes = manifestGraphVolumes(compose, { cronJobs: row.imported }).map(
                     (volume) => ({
                         ...volume,
+                        name: mask.volume(volume.name),
                         mounts: volume.mounts.map((mount) => ({
                             ...mount,
-                            target: mask(mount.target),
+                            target: mask.text(mount.target, "mountPath"),
                         })),
                     }),
                 );
                 services = manifestServices(
                     compose,
                     row.imported
-                        ? (workload?.namespace ?? "")
+                        ? (live?.namespace ?? "")
                         : environmentNamespace(row.environmentId, row.namespace),
                     { cronJobs: row.imported },
                 ).map((service) => ({
                     ...service,
-                    image: service.image && mask(service.image),
-                    domains: service.domains.map(mask),
+                    image: service.image && mask.text(service.image, "image"),
+                    domains: service.domains.map((host) => mask.text(host, "host", "hostnames")),
                     isNew: deployed !== undefined && !deployed.has(service.name),
                     template: images.get(
-                        imageRepository(service.image && mask(service.image)) ?? "",
+                        imageRepository(service.image && mask.text(service.image, "image")) ?? "",
                     ),
                     // Only a deployed workload's Service answers at that name; an imported one runs.
                     internalHostname:
@@ -578,7 +616,10 @@ export function buildProjectGraph(
             id: row.id,
             imported: row.imported ?? false,
             // What an imported resource runs, as its snapshot records it; null on any other.
-            importedWorkload: workload,
+            importedWorkload: live && {
+                ...live,
+                schedule: live.schedule && mask.text(live.schedule, "schedule"),
+            },
             draftOnly,
             pendingDelete: row.pendingDelete ?? false,
             // Anything the next deploy would change: a first deploy, Compose edits, variables,

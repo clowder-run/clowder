@@ -229,6 +229,7 @@ describe("member grants", () => {
             machineName: "m",
             container: {
                 Id: "c",
+                Created: new Date(0).toISOString(),
                 Name: "/api",
                 Config: { Image: "nginx:hunter2", Env: ["PASSWORD=hunter2"], Cmd: ["hunter2"] },
                 State: { Status: "running", Error: "exec: hunter2: not found" },
@@ -241,7 +242,22 @@ describe("member grants", () => {
         const sidecar = createServer((request, response) => {
             response.setHeader("Content-Type", "application/json");
 
-            if (request.url === "/api/v1/services")
+            if (request.url === "/api/v1/caddy")
+                response.end(
+                    JSON.stringify({
+                        deployed: true,
+                        image: "caddy:hunter2",
+                        caddyfile: "",
+                        upstreams: [],
+                    }),
+                );
+            else if (request.url === "/api/v1/caddy/configs")
+                response.end(
+                    JSON.stringify({
+                        items: [{ machineName: "m", lastReconciliationError: "bad hunter2" }],
+                    }),
+                );
+            else if (request.url === "/api/v1/services")
                 response.end(JSON.stringify({ items: [service] }));
             else if (request.url === "/api/v1/images")
                 response.end(
@@ -271,6 +287,10 @@ describe("member grants", () => {
             spec,
             settings: { env },
         });
+        await db
+            .update(clusters)
+            .set({ caddyResourceId: hidden })
+            .where(eq(clusters.id, clusterId));
         await db.insert(deployments).values({
             id: deployment,
             jobId: randomUUID(),
@@ -279,6 +299,8 @@ describe("member grants", () => {
             name: "DeployResource",
             status: "ready",
             spec,
+            buildSpec:
+                "services: {}\nx-builder: { name: b, configs: { c: { content: hunter2 } } }\n",
             error: "hunter2.example.test didn't answer",
             metadata: {
                 source: "docker",
@@ -372,6 +394,7 @@ describe("member grants", () => {
             "resources.getResource",
             "resources.getPendingChanges",
             "resources.getFormattedCompose",
+            "cluster.getCaddy",
             "cluster.getDeployment",
             "cluster.listAllDeployments",
             "cluster.listDeployments",
@@ -418,7 +441,19 @@ describe("member grants", () => {
         await grant({ resources: ["read", "secrets"] }, shop, shop);
         expect(await containers(shop, hidden)).toContain("hunter2");
 
-        // The other one deployed it since, or tried to, so it may hold either's values.
+        // The builder is another resource.
+        const built = await call(
+            appRouter.cluster.getDeployment,
+            { deploymentId: deployment },
+            { context },
+        );
+
+        expect(built.spec).toContain("hunter2");
+        expect(built.buildSpec).toContain("x-builder");
+        expect(built.buildSpec).not.toContain("hunter2");
+
+        // Without a prefix, whose container it is depends on when it was created.
+        const failed = Date.now() + 60_000;
         const claim = randomUUID();
         await db.insert(deployments).values({
             id: claim,
@@ -428,63 +463,31 @@ describe("member grants", () => {
             name: "DeployResource",
             status: "failed",
             spec: compose,
-            finishedAt: new Date(Date.now() + 1000),
+            createdAt: new Date(failed),
+            finishedAt: new Date(failed + 10_000),
         });
         await db
             .insert(resourceDeploymentInputs)
             .values({ deploymentId: claim, env: "", prefix: "", configFiles: {} });
+        expect(await containers(shop, hidden)).toContain("hunter2");
 
-        // The other service shares its container here, but nobody claimed that one.
-        const api = async () =>
-            JSON.stringify(
-                v
-                    .parse(
-                        v.array(v.object({ service: v.string(), container: v.unknown() })),
-                        (
-                            await call(
-                                appRouter.resources.getProjectContainers,
-                                { clusterId, projectId: shop },
-                                { context },
-                            )
-                        )[hidden],
-                    )
-                    .filter(({ service: name }) => name === "api"),
-            );
+        // Created by the other's attempt, then by nobody known, as once that attempt is deleted.
+        for (const created of [failed + 5000, failed + 20_000]) {
+            container.container.Created = new Date(created).toISOString();
+            const seen = await containers(shop, hidden);
+            expect(seen).toContain("running");
+            expect(seen).not.toContain("hunter2");
+        }
 
-        expect(await api()).toContain("running");
-        expect(await api()).not.toContain("hunter2");
-
-        // Before the one that runs, it doesn't matter; nor to someone who reads both.
-        await grant({ resources: ["secrets"] }, shop, staging);
-        expect(await api()).toContain("hunter2");
-        await db.delete(memberGrants);
-        await grant({ resources: ["read", "secrets"] }, shop, shop);
-        await db
-            .update(deployments)
-            .set({ createdAt: new Date(0), finishedAt: new Date(1) })
-            .where(eq(deployments.id, claim));
-        expect(await api()).toContain("hunter2");
-
-        // A later attempt without the service doesn't undo one that may have replaced it.
-        const retry = randomUUID();
-        await db
-            .update(deployments)
-            .set({ createdAt: new Date(), finishedAt: new Date(Date.now() + 1000) })
-            .where(eq(deployments.id, claim));
-        await db.insert(deployments).values({
-            id: retry,
-            jobId: randomUUID(),
-            clusterId,
-            resourceId: guess,
-            name: "DeployResource",
-            status: "failed",
-            spec: compose.replace("api", "other"),
-            createdAt: new Date(Date.now() + 2000),
-        });
-        expect(await api()).not.toContain("hunter2");
-        await db.delete(deployments).where(eq(deployments.id, retry));
-
+        container.container.Created = new Date(failed + 5000).toISOString();
+        await grant({ resources: ["read", "secrets"] }, shop, staging);
+        expect(await containers(shop, hidden)).toContain("hunter2");
         await db.delete(deployments).where(eq(deployments.id, claim));
+
+        // A prefix is one resource's own, so nothing needs to have been deployed.
+        await db.update(resources).set({ settings: null }).where(eq(resources.id, guess));
+        expect(await containers(staging, guess)).toContain("hunter2");
+
         await db.delete(resources).where(eq(resources.id, guess));
         await db.delete(memberGrants);
         await grant({ ...rest, resources: actions.filter((action) => action !== "secrets") });
@@ -662,6 +665,80 @@ describe("member grants", () => {
         expect(saved.draftSpec).not.toContain("hunter2");
         const [row] = await db.select().from(resources).where(eq(resources.id, shopStaging));
         expect(row?.draftSpec).toBe(`# was hunter2\n${compose.replace("nginx", "caddy")}`);
+
+        // A comment that names a variable keeps it inline, in the check before saving too.
+        await db
+            .update(resources)
+            .set({ draftSpec: `# uses $TARGET\n${compose}`, settings: { env: "" } })
+            .where(eq(resources.id, shopStaging));
+
+        const keyed: Context = {
+            db,
+            session: null,
+            apiKey: {
+                id: "key",
+                name: null,
+                organizationId,
+                permissions: { projects: ["read"], resources: ["read", "write"] },
+            },
+        };
+
+        const { spec } = await call(
+            publicRouter.resources.get,
+            { resourceId: shopStaging },
+            { context: keyed },
+        );
+
+        await call(
+            publicRouter.resources.update,
+            {
+                resourceId: shopStaging,
+                spec: `${spec}    environment:\n      TARGET: foo\n`,
+                variables: { NEW: "1" },
+            },
+            { context: keyed },
+        );
+        const [patched] = await db.select().from(resources).where(eq(resources.id, shopStaging));
+        expect(patched?.draftSpec).toContain("# uses $TARGET");
+        expect(patched?.settings).toMatchObject({ env: "NEW=1\n" });
+
+        // Detaching Git with the file as it was shown changes nothing else.
+        const inline = `${compose}    environment:\n      A: hunter2\n`;
+        await db
+            .update(resources)
+            .set({
+                draftSpec: inline,
+                gitSource: {
+                    repositoryUrl: "https://git.example.test/app.git",
+                    branch: "main",
+                    path: "compose.yaml",
+                    revision: "a".repeat(40),
+                    message: "",
+                    blob: "",
+                    tree: "t",
+                    watchPath: ".",
+                    autoDeploy: false,
+                },
+            })
+            .where(eq(resources.id, shopStaging));
+
+        const seen = await call(
+            publicRouter.resources.get,
+            { resourceId: shopStaging },
+            { context: keyed },
+        );
+
+        await call(
+            publicRouter.resources.update,
+            { resourceId: shopStaging, spec: seen.spec!, git: null },
+            { context: keyed },
+        );
+        const [detached] = await db.select().from(resources).where(eq(resources.id, shopStaging));
+        expect(detached).toMatchObject({ draftSpec: inline, gitSource: null });
+        await db
+            .update(resources)
+            .set({ draftSpec: compose, settings: null })
+            .where(eq(resources.id, shopStaging));
     });
 
     it("refuses placeholders in a file, whatever is stored", async () => {
@@ -669,13 +746,13 @@ describe("member grants", () => {
         const spec = "services: { api: { image: nginx, environment: { A: (hidden) } } }\n";
         const refused = { code: "FORBIDDEN", message: expect.stringContaining("hidden") };
 
-        const save = (by: Context) =>
+        const save = (by: Context, text = spec) =>
             call(
                 appRouter.resources.updateComposeSpec,
                 {
                     projectId: shop,
                     resourceId: shopStaging,
-                    spec,
+                    spec: text,
                     expectedSpec: compose,
                     expectedSource: null,
                 },
@@ -688,6 +765,10 @@ describe("member grants", () => {
             .where(eq(resources.id, shopStaging));
 
         await expect(save(context)).rejects.toMatchObject(refused);
+        // Nobody could tell its values from the rest, so its author couldn't fix it.
+        await expect(save(context, "services: [broken")).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+        });
         await expect(
             call(
                 appRouter.resources.createResource,

@@ -1,5 +1,10 @@
 import type { Database } from "@clowder/db";
-import { deployments, resourceDeploymentInputs, resources } from "@clowder/db/schema/index";
+import {
+    deployments,
+    projects,
+    resourceDeploymentInputs,
+    resources,
+} from "@clowder/db/schema/index";
 import { snapshotServices } from "@clowder/uncloud/stale-services";
 import { and, desc, eq, ne, sql } from "drizzle-orm";
 
@@ -7,81 +12,112 @@ import { hasScope, type Access } from "./scopes";
 import { canReadSecrets, readsEveryValue } from "./secrets";
 
 /**
- * Tells whether `access` reads the values in an Uncloud service's containers: those of the resource
- * that deployed it last. Without prefixes that may be another one than the resource it's shown for,
- * and a deploy that failed or still runs may have replaced it or not, so it counts too.
+ * Tells whether `access` reads the values in a container of an Uncloud service, by the service's
+ * name and when Docker created the container.
+ *
+ * A name with a prefix says whose it is. One without may be several resources', so the container
+ * has to match a deployment: one that succeeded after it was created left it running, so it has
+ * that deployment's values, and one that failed or still runs may have created it.
  */
 export async function serviceReader(
     db: Database,
     access: Access,
     clusterId: string,
     names: string[],
-): Promise<(name: string) => boolean> {
+): Promise<(name: string, created: string | null | undefined) => boolean> {
     if (readsEveryValue(access)) return () => true;
 
     if (!names.length || !hasScope(access.grants, { domain: "resources", action: "secrets" }))
         return () => false;
 
+    // A container created after this isn't from any deployment read here.
+    const now = Date.now();
     const { prefix } = resourceDeploymentInputs;
     const specHash = sql`md5(${deployments.spec})`;
 
-    // Every attempt that reached the cluster is kept, so a service's last one is among these.
-    const rows = await db
-        .selectDistinctOn([deployments.resourceId, deployments.status, prefix, specHash], {
-            projectId: resources.projectId,
-            environmentId: resources.environmentId,
-            status: deployments.status,
-            spec: deployments.spec,
-            prefix,
-            createdAt: deployments.createdAt,
-            finishedAt: deployments.finishedAt,
-        })
-        .from(deployments)
-        .innerJoin(resources, eq(resources.id, deployments.resourceId))
-        .leftJoin(
-            resourceDeploymentInputs,
-            eq(resourceDeploymentInputs.deploymentId, deployments.id),
-        )
-        .where(
-            and(
-                eq(deployments.clusterId, clusterId),
-                eq(deployments.name, "DeployResource"),
-                ne(deployments.status, "queued"),
-                // Most have a prefix of their own, which saves reading them.
-                sql`(coalesce(${prefix}, '') = '' or exists (
-                    select 1 from jsonb_array_elements_text(${JSON.stringify(names)}::jsonb) as service(name)
-                    where starts_with(service.name, ${prefix} || '-')
-                ))`,
+    const [owners, unprefixed] = await Promise.all([
+        db
+            .select({
+                slug: resources.slug,
+                projectId: resources.projectId,
+                environmentId: resources.environmentId,
+            })
+            .from(resources)
+            .innerJoin(projects, eq(projects.id, resources.projectId))
+            .where(
+                and(
+                    eq(projects.clusterId, clusterId),
+                    sql`exists (
+                        select 1 from jsonb_array_elements_text(${JSON.stringify(names)}::jsonb) as service(name)
+                        where starts_with(service.name, ${resources.slug} || '-')
+                    )`,
+                ),
             ),
-        )
-        .orderBy(
-            deployments.resourceId,
-            deployments.status,
-            prefix,
-            specHash,
-            desc(deployments.createdAt),
-        );
+        db
+            .selectDistinctOn([deployments.resourceId, deployments.status, prefix, specHash], {
+                projectId: resources.projectId,
+                environmentId: resources.environmentId,
+                status: deployments.status,
+                spec: deployments.spec,
+                prefix,
+                createdAt: deployments.createdAt,
+                finishedAt: deployments.finishedAt,
+            })
+            .from(deployments)
+            .innerJoin(resources, eq(resources.id, deployments.resourceId))
+            .leftJoin(
+                resourceDeploymentInputs,
+                eq(resourceDeploymentInputs.deploymentId, deployments.id),
+            )
+            .where(
+                and(
+                    eq(deployments.clusterId, clusterId),
+                    eq(deployments.name, "DeployResource"),
+                    ne(deployments.status, "queued"),
+                    sql`coalesce(${prefix}, '') = ''`,
+                ),
+            )
+            .orderBy(
+                deployments.resourceId,
+                deployments.status,
+                prefix,
+                specHash,
+                desc(deployments.createdAt),
+            ),
+    ]);
 
-    const deploys = Map.groupBy(
-        rows.flatMap((row) => snapshotServices(row).map((name) => ({ name, row }))),
+    const claims = Map.groupBy(
+        unprefixed.flatMap((row) => snapshotServices(row).map((name) => ({ name, row }))),
         ({ name }) => name,
     );
 
-    const end = ({ status, createdAt, finishedAt }: (typeof rows)[number]) =>
-        status === "running" ? Infinity : (finishedAt ?? createdAt).getTime();
+    return (name, created) => {
+        const deploys = (claims.get(name) ?? []).map(({ row }) => ({
+            ...row,
+            readable: canReadSecrets(access, row),
+            start: row.createdAt.getTime(),
+            end: row.status === "running" ? now : (row.finishedAt ?? row.createdAt).getTime(),
+        }));
 
-    return (name) => {
-        const all = (deploys.get(name) ?? []).map(({ row }) => row);
+        if (!deploys.length) {
+            const named = owners.filter(({ slug }) => name.startsWith(`${slug}-`));
 
-        const last = all
-            .filter(({ status }) => status === "ready")
-            .toSorted((left, right) => end(right) - end(left))[0];
+            return named.length > 0 && named.every((owner) => canReadSecrets(access, owner));
+        }
 
-        // Never deployed as far as anyone knows, so its values may be anyone's.
-        if (!last) return false;
+        const time = Date.parse(created ?? "");
 
-        return all
-            .filter((row) => row === last || end(row) >= last.createdAt.getTime())
-            .every((row) => canReadSecrets(access, row));
+        // Without its recorded prefix, the names of an old deployment are a guess.
+        if (
+            deploys.some(
+                ({ status, prefix, readable, end }) =>
+                    status === "ready" && prefix === "" && readable && time <= end,
+            )
+        )
+            return true;
+
+        const during = deploys.filter(({ start, end }) => start <= time && time <= end);
+
+        return during.length > 0 && during.every(({ readable }) => readable);
     };
 }

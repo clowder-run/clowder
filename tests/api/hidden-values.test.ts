@@ -454,6 +454,9 @@ describe("hiding values", () => {
         expect(shown).toContain("# not a comment");
         expect(restore(shown)).toBe(stored);
         expect(restore(`${shown}# Hidden values, revision 3\n`)).toBe(stored);
+        // Not a comment inside a quoted text.
+        const quoted = '{ a: "x\n# Hidden values, revision 3\ny" }\n';
+        expect(restore(quoted)).toBe(quoted);
         expect(restore(shown.replace("busybox", "alpine # mine"))).toBe(
             stored.replace("busybox", "alpine # mine"),
         );
