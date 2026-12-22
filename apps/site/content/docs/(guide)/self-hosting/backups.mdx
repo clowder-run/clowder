@@ -8,9 +8,9 @@ To restore Clowder you need two things: its **Postgres database** and its **`APP
 
 ## APP_SECRET
 
-`APP_SECRET` in the `.env` next to your `compose.yml` encrypts the credentials Clowder stores: sidecar and Kubernetes tokens, Git and S3 credentials, SSO client secrets, sandbox passwords and notification channels. A database backup without it can't decrypt any of them.
+`APP_SECRET` in the `.env` next to your `compose.yml` encrypts the secrets Clowder stores: your apps' [Variables](/docs/deploy/configs#storage), sidecar and Kubernetes tokens, Git and S3 credentials, SSO client secrets, sandbox passwords and notification channels. A database backup without it can't decrypt any of them.
 
-[Variables](/docs/deploy/configs#storage) aren't encrypted, so anyone with a database backup can read your apps' passwords and keys. Store backups as carefully as the `.env`.
+Compose files, manifests and config files aren't encrypted, so keep passwords and keys in Variables. Backups made before Clowder encrypted Variables still hold them as plain text.
 
 Keep a copy of the `.env` somewhere other than the server, like a password manager.
 

@@ -16,6 +16,7 @@ import { assertEnvironmentAccess, scope } from "../../scopes";
 import { composeResourceTypes } from "../../databases";
 import { removeResources } from "../../resources/removal";
 import { editableResource } from "./access";
+import { settingsWithEnv } from "../../resources/variables";
 
 export const resourceDiscardRouter = {
     /**
@@ -122,7 +123,7 @@ export const resourceDiscardRouter = {
 
                     // Deploys before inputs were recorded only know their Compose; keep the rest.
                     const settings = last
-                        ? sql`coalesce(${resources.settings}, '{}'::jsonb) || jsonb_build_object('env', ${last.env}::text, 'prefixNames', ${last.prefix !== ""}::boolean)`
+                        ? sql`${settingsWithEnv(row, last.env)} || jsonb_build_object('prefixNames', ${last.prefix !== ""}::boolean)`
                         : resources.settings;
 
                     const shipped = last?.configFiles ?? {};

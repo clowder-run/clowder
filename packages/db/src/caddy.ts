@@ -9,6 +9,7 @@ import {
     resourceDeploymentInputs,
     resources,
 } from "./schema";
+import { decryptVariables } from "./secret-column";
 import { resourceSlug } from "./slug";
 
 /** The cluster's Caddy resource, if it has one yet. */
@@ -124,7 +125,7 @@ export async function queueCaddyDeployment(
         // An empty prefix deploys the service as plain `caddy`.
         await tx
             .insert(resourceDeploymentInputs)
-            .values({ deploymentId, prefix: "", env: resource.env });
+            .values({ deploymentId, prefix: "", env: decryptVariables(resource.env) });
         await tx.insert(deploymentLogs).values({
             deploymentId,
             text: "Resource deployment queued. Saved Compose snapshot captured.",

@@ -1,5 +1,6 @@
 import type { Database } from "@clowder/db";
 import { s3Buckets, s3Connections, type S3BucketStatus } from "@clowder/db/schema/index";
+import { decryptResourceSettings, type ResourceSettings } from "@clowder/db/secret-column";
 import { s3BucketTarget, type S3ConnectionRecord } from "@clowder/s3";
 import { eq, inArray, sql } from "drizzle-orm";
 import { parseEnv } from "node:util";
@@ -31,8 +32,8 @@ export type ReferenceTarget = {
     projectName: string;
     // "manifests" exposes its container env; anything else its Compose and Variables.
     type?: string;
-    // Raw jsonb; read through `resourceEnv` and `resourceComposePrefix`.
-    settings: unknown;
+    // Read through `resourceEnv` and `resourceComposePrefix`.
+    settings: ResourceSettings;
     // Last deployed spec, so built-in hosts match what is running.
     spec: string;
     // Saved draft, for keys the deployed spec doesn't have yet, like a service moved in.
@@ -161,6 +162,9 @@ async function queryTargets(db: QueryDb, clusterId: string, ids?: string[]) {
            ${idFilter}
          ORDER BY p.name, r.created_at`,
     );
+
+    // Raw SQL skips the column type that decrypts the Variables.
+    for (const row of rows) row.settings = decryptResourceSettings(row.settings);
 
     // What a preview runs, so its public domains aren't the ones it was forked with.
     for (const row of rows)

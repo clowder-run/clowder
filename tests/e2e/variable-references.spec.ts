@@ -1,8 +1,12 @@
 /// <reference lib="dom" />
+import { resources } from "@clowder/db/schema/index";
+import { resourceEnv } from "@clowder/uncloud/compose";
 import { expect, test, type Page } from "@playwright/test";
+import { eq } from "drizzle-orm";
 import { parse } from "yaml";
 import { SIDECAR_DOMAIN } from "./fake-sidecar";
 import {
+    e2eDb,
     ids,
     receivedComposes,
     ref,
@@ -50,13 +54,13 @@ async function typeOnNewLine(page: Page, text: string) {
 }
 
 async function savedEnv(resourceId: string = ids.api) {
-    const [row] = await sql<{ env: string | null }>(
-        "SELECT settings->>'env' AS env FROM resources WHERE id = $1",
-        [resourceId],
-    );
+    const [row] = await e2eDb()
+        .select({ settings: resources.settings })
+        .from(resources)
+        .where(eq(resources.id, resourceId));
 
     // The Raw Editor saves the file with a final newline.
-    return row?.env?.trimEnd();
+    return resourceEnv(row!).trimEnd();
 }
 
 async function save(page: Page) {

@@ -3,6 +3,7 @@ import { checkoutSource } from "./git/checkout";
 import { watchGitSources } from "./git/watch";
 import { appSecret, databaseUrl } from "@clowder/config/env";
 import { encryptLegacySidecarTokens } from "@clowder/db/clusters";
+import { encryptLegacyVariables } from "@clowder/db/legacy-variables";
 import { monitoringWorkerLive, pollInitializationOutbox } from "@clowder/workflows/runtime";
 import { JobStoreLive } from "@clowder/workflows/store";
 import { Effect, Layer } from "effect";
@@ -22,6 +23,10 @@ export function startMonitoringWorker(db: Database) {
 
     encryptLegacySidecarTokens(db).catch((error: Error) =>
         console.error("[worker] Could not encrypt legacy sidecar tokens:", error.message),
+    );
+
+    encryptLegacyVariables(db).catch((error: Error) =>
+        console.error("[worker] Could not encrypt legacy Variables:", error.message),
     );
 
     startWorker(

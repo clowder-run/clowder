@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import * as t from "drizzle-orm/pg-core";
 import type { AuditAction, AuditTargetType } from "../audit-actions";
-import { encryptedText } from "../secret-column";
+import { encryptedText, resourceSettings } from "../secret-column";
 import { resourceSlug } from "../slug";
 import type { MemberPermissions } from "../api-key-scopes";
 import { apikey, member, organization, user } from "./auth";
@@ -410,7 +410,8 @@ export const resources = t.pgTable(
         // A workload Clowder didn't deploy, shown read-only: `spec` is a snapshot of it, and Clowder
         // never applies, changes or deletes it in the cluster. Removing it removes only the row.
         imported: t.boolean("imported").notNull().default(false),
-        settings: t.jsonb("settings"),
+        // `env` holds the Variables, encrypted at rest.
+        settings: resourceSettings("settings"),
         // How often `draft_spec` and the Variables in `settings` changed, counted by a trigger. They
         // tell versions apart for someone the values in them are hidden from.
         draftRevision: t.integer("draft_revision").notNull().default(0),
@@ -616,7 +617,8 @@ export const resourceDeploymentInputs = t.pgTable("resource_deployment_inputs", 
         .primaryKey()
         .references(() => deployments.id, { onDelete: "cascade" }),
     prefix: t.text("prefix").notNull(),
-    env: t.text("env").notNull().default(""),
+    // The Variables this deployment shipped, encrypted like `resources.settings.env`.
+    env: encryptedText("env", "resource-variables", "clowder").notNull().default(""),
     recreate: t.boolean("recreate").notNull().default(false),
     // Contents of relative `configs.*.file` paths read from Git, keyed as written in the Compose file.
     configFiles: t.jsonb("config_files").$type<Record<string, string>>().notNull().default({}),

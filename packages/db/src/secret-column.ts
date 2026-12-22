@@ -2,6 +2,7 @@ import { open, seal } from "@clowder/config/aes-gcm";
 import { appSecret } from "@clowder/config/env";
 import { customType } from "drizzle-orm/pg-core";
 import { hkdfSync, randomBytes } from "node:crypto";
+import * as v from "valibot";
 
 const PREFIX = "enc:v1:";
 
@@ -56,5 +57,44 @@ export function encryptedText(name: string, purpose: string, label = "stoat") {
         toDriver: (value) =>
             process.env.APP_SECRET ? encryptColumnValue(purpose, value, label) : value,
         fromDriver: (value) => decryptColumnValue(purpose, value, label),
+    })(name);
+}
+
+const VARIABLES = "resource-variables";
+
+/** A resource's Variables (`.env` text) as `resources.settings.env` stores them. */
+export const encryptVariables = (env: string) =>
+    process.env.APP_SECRET ? encryptColumnValue(VARIABLES, env, "clowder") : env;
+
+/** Stored Variables as plain text; ones saved before encryption read back as they are. */
+export const decryptVariables = (stored: string) =>
+    decryptColumnValue(VARIABLES, stored, "clowder");
+
+const settingsSchema = v.nullable(v.looseObject({}));
+
+const withEnv = v.looseObject({ env: v.string() });
+
+/** A resource's `settings`: its Variables in `env`, plus per-type options like `prefixNames`. */
+export type ResourceSettings = v.InferOutput<typeof settingsSchema>;
+
+// Settings without a string `env`, like `{"env": null}`, stay as they are.
+const mapEnv = (settings: ResourceSettings, map: (env: string) => string): ResourceSettings =>
+    v.is(withEnv, settings) ? { ...settings, env: map(settings.env) } : settings;
+
+/** Decrypts settings read with raw SQL, which skips the column type below. */
+export const decryptResourceSettings = (settings: ResourceSettings) =>
+    mapEnv(settings, decryptVariables);
+
+/**
+ * `resources.settings`: jsonb whose `env`, the resource's Variables, is encrypted at rest. Raw SQL
+ * skips this, so whatever writes `env` with it passes `encryptVariables(...)`.
+ */
+export function resourceSettings(name: string) {
+    return customType<{ data: ResourceSettings; driverData: string | ResourceSettings }>({
+        dataType: () => "jsonb",
+        toDriver: (settings) => JSON.stringify(mapEnv(settings, encryptVariables)),
+        // node-postgres parses jsonb already; a string only arrives through other drivers.
+        fromDriver: (stored) =>
+            decryptResourceSettings(v.is(v.string(), stored) ? JSON.parse(stored) : stored),
     })(name);
 }

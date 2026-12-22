@@ -32,7 +32,7 @@ import { manifestDatabase } from "@clowder/kubernetes/databases";
 import { podRun, type ExecResult } from "@clowder/kubernetes/exec";
 import { namespaceOf } from "../../environment-kind";
 import { runningPod, workloadNames } from "@clowder/kubernetes/pods";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
 import { parseEnv } from "node:util";
 import * as v from "valibot";
@@ -53,6 +53,7 @@ import { assertReferenceTargetsAccessible, scope, type Access } from "../../scop
 import { postgresService } from "@clowder/uncloud/compose-ports";
 import { databaseEngine } from "../../databases";
 import { composeServices } from "../../project-graph";
+import { settingsWithEnv } from "../../resources/variables";
 
 type Resource = typeof resources.$inferSelect;
 
@@ -686,7 +687,7 @@ export const resourcePostgresRouter = {
                 await tx
                     .update(resources)
                     .set({
-                        settings: sql`coalesce(${resources.settings}, '{}'::jsonb) || jsonb_build_object('env', ${next.env}::text)`,
+                        settings: settingsWithEnv(resource, next.env),
                     })
                     .where(eq(resources.id, resource.id));
 
