@@ -360,7 +360,8 @@ describe("environments API (PostgreSQL)", () => {
             { context, signal: controller.signal },
         );
 
-        const names = async () => (await stream.next()).value?.map(({ name }) => name);
+        const names = async () =>
+            (await stream.next()).value?.map(({ name }: { name: string }) => name);
 
         try {
             expect(await names()).toEqual(["production"]);

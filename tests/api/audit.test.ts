@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { call, ORPCError, walkProcedureContractsSync, type AnyProcedure } from "@orpc/server";
 import { createDb } from "@clowder/db";
 import { deleteExpiredAuditLogs } from "@clowder/db/audit";
+import type { AuditAction } from "@clowder/db/audit-actions";
 import { listUserOrganizations } from "@clowder/db/organizations";
 import { auditLogs, clusters, deployments, projects, resources } from "@clowder/db/schema/index";
 import { setSignupsEnabled } from "@clowder/db/settings";
@@ -291,7 +292,7 @@ describe("audit log (PostgreSQL)", () => {
         await expect(
             call(
                 appRouter.resources.updateVariables,
-                // @ts-expect-error: an invalid id, so validation rejects the call.
+                // An invalid id, so validation rejects the call.
                 { projectId: "nope", resourceId: "s".repeat(5000), env: "TOKEN=s3cret" },
                 { context: owner.context },
             ),
@@ -562,7 +563,7 @@ describe("audit log (PostgreSQL)", () => {
                 entry("project.delete", stranger.organizationId),
             ]);
 
-        const list = (input: Parameters<typeof call<typeof appRouter.audit.list>>[1]) =>
+        const list = (input: { cursor?: number; action?: AuditAction; actorId?: string }) =>
             call(appRouter.audit.list, input, { context: owner.context });
 
         const first = await list({});
@@ -652,10 +653,11 @@ describe("audit log (PostgreSQL)", () => {
         ]);
 
         const list = (
-            input: Omit<
-                Parameters<typeof call<typeof appRouter.projects.listActivity>>[1],
-                "projectId"
-            >,
+            input: {
+                cursor?: { at: string; id: string };
+                kind?: "changed" | "removed";
+                resourceId?: string;
+            },
             context = owner.context,
         ) => call(appRouter.projects.listActivity, { projectId, ...input }, { context });
 

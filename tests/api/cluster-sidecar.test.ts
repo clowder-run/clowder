@@ -195,7 +195,7 @@ describe("cluster sidecar verification and updates (PostgreSQL)", () => {
 
         const fetched = await call(
             clusterRouter.getCluster,
-            { clusterId: created.id },
+            { clusterId: created.id! },
             { context },
         );
 

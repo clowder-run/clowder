@@ -65,7 +65,7 @@ export const requireNamespace = <A, E, R>(
     wanted: InNamespace,
     created: InNamespace,
     remove: Effect.Effect<A, E, R>,
-) =>
+): Effect.Effect<void, ClowderApiError, R> =>
     namespaceOf(wanted) === namespaceOf(created)
         ? Effect.void
         : remove.pipe(
