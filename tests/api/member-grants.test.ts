@@ -343,6 +343,25 @@ describe("member grants", () => {
 
         answers.push(["public resources.get", JSON.stringify(publicly)]);
 
+        const deployed = await call(
+            publicRouter.deployments.get,
+            { deploymentId: deployment },
+            {
+                context: {
+                    db,
+                    session: null,
+                    apiKey: {
+                        id: "key",
+                        name: null,
+                        organizationId,
+                        permissions: { resources: ["read"] },
+                    },
+                },
+            },
+        );
+
+        answers.push(["public deployments.get", JSON.stringify(deployed)]);
+
         expect(answers.filter(([, answer]) => answer.includes("hunter2"))).toEqual([]);
 
         // The ones that hold values did answer.
@@ -356,6 +375,7 @@ describe("member grants", () => {
             "cluster.streamDeployment",
             "resources.getProjectGraph",
             "public resources.get",
+            "public deployments.get",
         ])
             expect(new Map(answers).get(name), name).toContain("(hidden)");
 

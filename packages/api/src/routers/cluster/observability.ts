@@ -41,8 +41,7 @@ import {
     uncloudOnly,
 } from "../..";
 import { hasScope, scope, type Access } from "../../scopes";
-import { canReadSecrets } from "../../secrets";
-import { literalImages } from "./deployments";
+import { canReadSecrets, hideHost } from "../../secrets";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { pinnedVolumeName } from "@clowder/uncloud/compose-volumes";
 import {
@@ -776,10 +775,22 @@ async function kubernetesServices(
     }));
 }
 
+function readsEveryValue({ grants }: Access) {
+    return hasScope(grants, { domain: "resources", action: "secrets", orgWideOnly: true });
+}
+
+function hideMetricHosts(metric: MetricResponse): MetricResponse {
+    return {
+        ...metric,
+        series: metric.series.map((series) =>
+            series.host ? { ...series, host: hideHost(series.host) } : series,
+        ),
+    };
+}
+
 /** Leaves out images Variables may have been filled into, for someone those are hidden from. */
 async function hideServiceImages(db: Database, access: Access, services: ObservabilityService[]) {
-    if (hasScope(access.grants, { domain: "resources", action: "secrets", orgWideOnly: true }))
-        return services;
+    if (readsEveryValue(access)) return services;
 
     const ids = services.flatMap(({ resource }) => (resource ? [resource.resourceId] : []));
 
@@ -789,8 +800,6 @@ async function hideServiceImages(db: Database, access: Access, services: Observa
                   id: resources.id,
                   projectId: resources.projectId,
                   environmentId: resources.environmentId,
-                  spec: resources.spec,
-                  draftSpec: resources.draftSpec,
               })
               .from(resources)
               .where(inArray(resources.id, ids))
@@ -801,14 +810,9 @@ async function hideServiceImages(db: Database, access: Access, services: Observa
 
         if (row && canReadSecrets(access, row)) return service;
 
-        const images = row ? literalImages(row) : new Set();
-
         return {
             ...service,
-            containers: service.containers.map((container) => ({
-                ...container,
-                image: images.has(container.image) ? container.image : "",
-            })),
+            containers: service.containers.map((container) => ({ ...container, image: "" })),
         };
     });
 }
@@ -997,12 +1001,14 @@ export const observabilityRouter = {
         .meta(scope("clusters", "read"))
         .input(clusterInput)
         .use(monitoringMiddleware)
-        .handler(async ({ context: { cluster, target } }) => {
+        .handler(async ({ context: { access, cluster, target } }) => {
+            const shown = (host: string) => (readsEveryValue(access) ? host : hideHost(host));
+
             try {
                 const hosts = await serviceHostMap(cluster, target.uc, []);
 
                 return [...hosts].flatMap(([serviceId, names]) =>
-                    names.length ? [{ serviceId, hosts: names }] : [],
+                    names.length ? [{ serviceId, hosts: names.map(shown) }] : [],
                 );
             } catch {
                 throw unreachable();
@@ -1046,11 +1052,11 @@ export const observabilityRouter = {
         .use(monitoringMiddleware)
         .handler(
             async ({
-                context: { db, cluster, target },
+                context: { access, db, cluster, target },
                 input: { name, range, points, serviceIds, volume, after },
             }): Promise<MetricResponse> => {
-                if (isHttpMetric(name))
-                    return httpMetric(
+                if (isHttpMetric(name)) {
+                    const metric = await httpMetric(
                         cluster,
                         target,
                         name,
@@ -1059,6 +1065,9 @@ export const observabilityRouter = {
                         serviceIds ?? [],
                         after,
                     );
+
+                    return readsEveryValue(access) ? metric : hideMetricHosts(metric);
+                }
 
                 if (isVolumeMetric(name)) {
                     if (!volume)

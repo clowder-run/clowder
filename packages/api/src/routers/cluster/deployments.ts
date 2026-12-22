@@ -39,13 +39,7 @@ import {
     scope,
     type Access,
 } from "../../scopes";
-import {
-    canReadSecrets,
-    HIDDEN_VALUE,
-    hideEnvValues,
-    hideSpecValues,
-    holdsValues,
-} from "../../secrets";
+import { canReadSecrets, HIDDEN_VALUE, hideEnvValues, hideSpecValues } from "../../secrets";
 import { cancellableStream } from "../../stream";
 
 const STREAM_AUTH_RECHECK_MS = 60_000;
@@ -181,7 +175,7 @@ export function deployedImages(spec: string | null, envText: string | null) {
     );
 }
 
-/** A deployment, run with `env`, without the values in it for someone they're hidden from. */
+/** A deployment without what may show a value, for someone they're hidden from. */
 function hideDeploymentValues<
     Row extends {
         spec: string | null;
@@ -194,7 +188,6 @@ function hideDeploymentValues<
     access: Access,
     row: Row,
     place: { projectId: string | null; environmentId: string | null },
-    env: string | null,
 ): Row {
     const readable =
         place.projectId && place.environmentId
@@ -211,18 +204,14 @@ function hideDeploymentValues<
 
     if (readable) return row;
 
-    const withheld = holdsValues(row.spec, env);
-
     return {
         ...row,
         spec: row.spec && hideSpecValues(row.spec),
         ...(row.buildSpec && { buildSpec: hideSpecValues(row.buildSpec) }),
         // Variables were filled into these, and logs and errors may quote any value.
-        ...(withheld && {
-            metadata: row.metadata && { ...row.metadata, images: undefined, urls: undefined },
-            error: row.error && HIDDEN_VALUE,
-            ...(row.logs && { logs: row.logs.map((log) => ({ ...log, text: HIDDEN_VALUE })) }),
-        }),
+        metadata: row.metadata && { ...row.metadata, images: undefined, urls: undefined },
+        error: row.error && HIDDEN_VALUE,
+        ...(row.logs && { logs: row.logs.map((log) => ({ ...log, text: HIDDEN_VALUE })) }),
     };
 }
 
@@ -243,14 +232,9 @@ export const deploymentsRouter = {
                         resourceId: deployments.resourceId,
                         projectId: resources.projectId,
                         environmentId: resources.environmentId,
-                        env: resourceDeploymentInputs.env,
                     })
                     .from(deployments)
                     .leftJoin(resources, eq(resources.id, deployments.resourceId))
-                    .leftJoin(
-                        resourceDeploymentInputs,
-                        eq(resourceDeploymentInputs.deploymentId, deployments.id),
-                    )
                     .where(eq(deployments.id, input.deploymentId));
 
                 if (!deployment)
@@ -300,7 +284,6 @@ export const deploymentsRouter = {
                             current,
                             { ...event.deployment, logs: event.logs },
                             deployment,
-                            deployment.env,
                         );
 
                         yield { ...event, deployment: visible, logs };
@@ -397,8 +380,8 @@ export const deploymentsRouter = {
             const cluster = await requireOrgCluster(db, organizationId, input.clusterId);
             const rows = await listDeployments(db, cluster.id, input.limit ?? 20);
 
-            return rows.map(({ projectId, environmentId, env, ...row }) =>
-                hideDeploymentValues(access, row, { projectId, environmentId }, env),
+            return rows.map(({ projectId, environmentId, ...row }) =>
+                hideDeploymentValues(access, row, { projectId, environmentId }),
             );
         }),
 
@@ -407,16 +390,6 @@ export const deploymentsRouter = {
         .input(v.object({ deploymentId: v.pipe(v.string(), v.uuid()) }))
         .handler(async ({ context: { access, db, organizationId }, input }) => {
             const key = `deployment:${input.deploymentId}`;
-
-            // Apart from the cached deployment, which never holds it.
-            const env = async () => {
-                const [inputs] = await db
-                    .select({ env: resourceDeploymentInputs.env })
-                    .from(resourceDeploymentInputs)
-                    .where(eq(resourceDeploymentInputs.deploymentId, input.deploymentId));
-
-                return inputs?.env ?? null;
-            };
 
             // Terminal deployments are immutable, so a cached copy stays valid.
 
@@ -427,7 +400,7 @@ export const deploymentsRouter = {
                 await requireOrgCluster(db, organizationId, cached.clusterId);
                 await assertDeploymentAccess(db, access, cached.resourceId);
 
-                return hideDeploymentValues(access, cached, cached, await env());
+                return hideDeploymentValues(access, cached, cached);
             }
 
             const deployment = await getDeploymentWithLogs(db, input.deploymentId);
@@ -438,7 +411,7 @@ export const deploymentsRouter = {
 
             if (isTerminalStatus(deployment.status)) await cache.setItem(key, deployment);
 
-            return hideDeploymentValues(access, deployment, deployment, await env());
+            return hideDeploymentValues(access, deployment, deployment);
         }),
 
     cancelDeployment: organizationProcedure
@@ -641,7 +614,7 @@ export const deploymentsRouter = {
             // The Variables never leave the server; only the images they resolve do.
             return {
                 items: items.map(({ env, ...item }) => {
-                    const visible = hideDeploymentValues(access, item, item, env);
+                    const visible = hideDeploymentValues(access, item, item);
 
                     return {
                         ...visible,

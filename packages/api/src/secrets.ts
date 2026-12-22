@@ -1,11 +1,12 @@
 import {
     formatEnvValue,
-    parseAllAssignments,
     parseEnvLines,
     removeEnvVariable,
     setEnvVariable,
 } from "@clowder/config/env-lines";
 import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
+import { appSecret } from "@clowder/config/env";
+import { createHmac } from "node:crypto";
 import { ORPCError } from "@orpc/server";
 import * as v from "valibot";
 import YAML from "yaml";
@@ -61,12 +62,6 @@ export function hideEnvValues(env: string, live?: string) {
 class Hiding {
     hidden = false;
 
-    /** Whether the document has a place for values, so a comment anywhere may hold an old one. */
-    holds = false;
-
-    /** Whether there's a comment among the values, where it most likely does. */
-    commented = false;
-
     // Anchors can be used many times over, or by themselves.
     readonly #seen = new Set<YAML.Node>();
 
@@ -102,7 +97,6 @@ class Hiding {
         if (!YAML.isNode(node) || YAML.isAlias(node) || this.#seen.has(node)) return;
 
         this.#seen.add(node);
-        this.holds = true;
         this.lookForComments(node);
 
         if (YAML.isScalar(node)) this.#hide(node, String(node.value ?? ""), "", references);
@@ -152,25 +146,23 @@ class Hiding {
             if (names.includes(name)) this.values(value, references);
     }
 
+    /** A comment among the values may be an old one. */
     lookForComments(root: YAML.Node) {
         YAML.visit(root, {
             Node: (_, { comment, commentBefore }) => {
-                if (comment || commentBefore) this.commented = true;
+                if (comment || commentBefore) this.hidden = true;
             },
         });
     }
 
-    /** Moves every comment to `comments`, leaving its number there. */
-    hideComments(comments: string[]) {
-        const hide = (node: { comment?: string | null; commentBefore?: string | null }) => {
-            if (node.commentBefore)
-                node.commentBefore = ` Hidden comment ${comments.push(node.commentBefore)}`;
-
-            if (node.comment) node.comment = ` Hidden comment ${comments.push(node.comment)}`;
+    dropComments() {
+        const drop = (node: { comment?: string | null; commentBefore?: string | null }) => {
+            node.comment = null;
+            node.commentBefore = null;
         };
 
-        hide(this.document);
-        YAML.visit(this.document, { Node: (_, node) => hide(node) });
+        drop(this.document);
+        YAML.visit(this.document, { Node: (_, node) => drop(node) });
     }
 
     /** Calls `found` with each value in the document that is a list or map, and its key. */
@@ -194,9 +186,9 @@ function hideComposeValues(hiding: Hiding) {
         if (key === "environment" || key === "args") hiding.values(value);
     });
 
-    for (const list of ["configs", "secrets"])
-        for (const [, file] of hiding.entries(hiding.document.get(list, true)))
-            hiding.under(file, ["content"]);
+    for (const [name, files] of hiding.entries(hiding.document.contents))
+        if (name === "configs" || name === "secrets")
+            for (const [, file] of hiding.entries(files)) hiding.under(file, ["content"]);
 }
 
 const DATA = ["data", "stringData", "binaryData"];
@@ -226,7 +218,6 @@ function hideManifestValues(hiding: Hiding) {
     hiding.collections((key, value) => {
         if (key !== "env" || !YAML.isSeq(value)) return;
 
-        hiding.holds = true;
         hiding.lookForComments(value);
 
         for (const entry of value.items) {
@@ -237,17 +228,12 @@ function hideManifestValues(hiding: Hiding) {
     });
 }
 
-type HiddenSpec = {
-    text: string;
-    /** The comments `text` only has numbers for, from 1. */
-    comments: string[];
-    /** Whether any value is hidden in `text`. */
-    values: boolean;
-    /** Whether one of `comments` is among the values. */
-    commented: boolean;
-};
-
-function hideSpec(spec: string): HiddenSpec {
+/**
+ * A Compose file or manifests without the values of its environments, Secrets and configs. A file
+ * with any loses its comments too, wherever they are. The rest stays readable, so a password
+ * written into a `command` does too.
+ */
+export function hideSpecValues(spec: string) {
     try {
         const documents = YAML.parseAllDocuments(spec, { merge: true });
 
@@ -267,41 +253,21 @@ function hideSpec(spec: string): HiddenSpec {
             return hiding;
         });
 
-        // The whole file's, since one above `---` belongs to the document before it.
-        const comments: string[] = [];
+        // Without a value to hide, the file stays as it was written.
+        if (!parts.some((hiding) => hiding.hidden)) return spec;
 
-        if (parts.some((hiding) => hiding.holds))
-            for (const hiding of parts) hiding.hideComments(comments);
+        for (const hiding of parts) hiding.dropComments();
 
-        const values = parts.some((hiding) => hiding.hidden);
-
-        return {
-            // With nothing to hide, the file keeps the formatting it was written with.
-            text:
-                values || comments.length
-                    ? documents.map((document) => document.toString()).join("")
-                    : spec,
-            comments,
-            values,
-            commented: parts.some((hiding) => hiding.commented),
-        };
+        return documents.map((document) => document.toString()).join("");
     } catch {
         // Nothing says where the values are in a file that can't be read.
-        return { text: HIDDEN_VALUE, comments: [], values: true, commented: true };
+        return HIDDEN_VALUE;
     }
 }
 
-/**
- * A Compose file or manifests without the values of its environments, Secrets and configs, nor
- * the comments of a file with any. The rest of the file stays readable, so a password written
- * into a `command` does too.
- */
-export function hideSpecValues(spec: string) {
-    return hideSpec(spec).text;
-}
-
+/** Whether `spec` looks different to someone who can't see values. */
 export function hidesValues(spec: string | null) {
-    return spec !== null && hideSpec(spec).values;
+    return spec !== null && hideSpecValues(spec) !== spec;
 }
 
 /** `next` as `hideSpecValues` shows it, saying so when only hidden values differ from `live`. */
@@ -330,32 +296,22 @@ const containerSummary = v.object({
     ),
 });
 
-/** Whether what ran `spec` with `env` may say something hidden, in its logs or the images it used. */
-export function holdsValues(spec: string | null, env: string | null) {
-    return Boolean(spec && (spec.includes("$") || hidesValues(spec) || hideEnvValues(env ?? "")));
+/** A hostname, which Variables may be filled into, as a name that still tells it from others. */
+export function hideHost(host: string) {
+    const digest = createHmac("sha256", appSecret()).update(`clowder/host:${host}`).digest("hex");
+
+    return `hidden-${digest.slice(0, 12)}`;
 }
 
-const namedImage = v.looseObject({ Config: v.looseObject({ Image: v.string() }) });
-
-/**
- * A running container as `access` may see it. Its image is only named when it's one of `images`,
- * the ones its resource names without Variables; `Image` is its id.
- */
+/** A running container as `access` may see it, its image only as the id Docker gave it. */
 export function hideContainerValues<
     Item extends { container: v.InferInput<typeof containerSummary> | Record<string, unknown> },
->(access: Access, place: Place, images: ReadonlySet<string>, item: Item) {
+>(access: Access, place: Place, item: Item) {
     if (canReadSecrets(access, place)) return item;
 
     const summary = v.safeParse(containerSummary, item.container);
 
-    const container = summary.success ? summary.output : {};
-
-    const image = v.is(namedImage, item.container) ? item.container.Config.Image : "";
-
-    return {
-        ...item,
-        container: images.has(image) ? { ...container, Config: { Image: image } } : container,
-    };
+    return { ...item, container: summary.success ? summary.output : {} };
 }
 
 const nullableText = v.nullable(v.string());
@@ -372,8 +328,6 @@ const resourceRow = v.looseObject({
     draftRevision: v.number(),
     envRevision: v.number(),
 });
-
-const MARK = /^# Hidden values, revision \d+$/mu;
 
 /**
  * Marks a text with hidden values with its revision, so that what someone sends back as the
@@ -445,70 +399,55 @@ export function assertNothingHidden(access: Access, place: Place, text: string) 
     if (holdsHidden(text) && !canReadSecrets(access, place)) throw wouldReplace();
 }
 
-/** The file someone sent back who was shown `stored` hidden, with its comments again. */
-export function restoreHiddenSpec(
-    access: Access,
-    place: Place,
-    sent: string,
-    stored: string | null,
-) {
-    if (canReadSecrets(access, place)) return sent;
+/** Refuses replacing a file that's partly hidden: nothing could tell what would be lost. */
+export function assertSpecVisible(access: Access, resource: Place & { draftSpec: string | null }) {
+    if (canReadSecrets(access, resource) || !hidesValues(resource.draftSpec)) return;
 
-    const { comments } = hideSpec(stored ?? "");
-
-    const text = sent
-        .replace(new RegExp(`${MARK.source}\\n?`, "mu"), "")
-        .replaceAll(/^(.*?)# Hidden comment (\d+)$/gmu, (_, before: string, number: string) => {
-            const comment = comments[Number(number) - 1];
-
-            if (comment === undefined) throw wouldReplace();
-
-            const indent = /^\s*/u.exec(before)?.[0] ?? "";
-
-            return `${before}#${comment.replaceAll("\n", `\n${indent}#`)}`;
-        });
-
-    assertNothingHidden(access, place, text);
-
-    return text;
-}
-
-const linesOf = (text: string) => text.replaceAll("\r", "").trimEnd().split("\n");
-
-/** Each variable's lines, and the comments above it. */
-function assignments(env: string) {
-    const lines = linesOf(env);
-    let next = 0;
-
-    return parseAllAssignments(env).map(({ key, value, start, end }) => {
-        const above = lines.slice(next, start).filter((line) => line.trim() && !MARK.test(line));
-        next = end + 1;
-
-        return { key, value, above, lines: lines.slice(start, end + 1) };
+    throw new ORPCError("FORBIDDEN", {
+        message:
+            "This file has values that are hidden from you, so changing it takes the Secrets permission.",
     });
 }
 
 /**
- * The `.env` someone sent back who can't see its values: as they wrote it, except that a variable
- * left as it was shown gets its stored line again, and stored comments, never shown, stay.
+ * `stored` with what someone who can't see its values changed in `sent`. The rest keeps its lines:
+ * their order, quoting and comments, which they were never shown.
  */
-export function restoreHiddenEnv(sent: string, stored: string) {
-    const before = new Map(assignments(stored).map((entry) => [entry.key, entry]));
+export function patchHiddenEnv(stored: string, sent: string) {
+    const before = new Map(parseEnvLines(stored).map(({ key, value }) => [key, value]));
+    const entries = parseEnvLines(sent);
+    const kept = new Set(entries.map(({ key }) => key));
 
-    return assignments(sent)
-        .flatMap(({ key, value, above, lines }) => {
-            const kept = before.get(key);
-            const unseen = kept?.above.filter((line) => !above.includes(line)) ?? [];
-            const comments = [...unseen, ...above];
+    return edited(() => {
+        let text = stored;
 
-            if (!holdsHidden(value)) return [...comments, ...lines];
+        for (const key of before.keys()) if (!kept.has(key)) text = removeEnvVariable(text, key);
 
-            if (!kept || !isShownAs(kept.value, value)) throw wouldReplace();
+        for (const { key, value, quote } of entries) {
+            const real = before.get(key);
 
-            return [...comments, ...kept.lines];
-        })
-        .map((line) => `${line}\n`)
-        .join("");
+            if (value === real || (real !== undefined && isShownAs(real, value))) continue;
+
+            if (holdsHidden(value)) throw wouldReplace();
+
+            text = setEnvVariable(text, key, value, key, quote === "'");
+        }
+
+        return text;
+    });
+}
+
+/** Runs an edit of a `.env`, whose helpers refuse one that would change other variables. */
+function edited(edit: () => string) {
+    try {
+        return edit();
+    } catch (error) {
+        if (error instanceof ORPCError) throw error;
+
+        throw new ORPCError("BAD_REQUEST", {
+            message: error instanceof Error ? error.message : "Invalid variable value.",
+        });
+    }
 }
 
 /** `variables` with the stored value for each one sent back as it was shown, hidden. */
@@ -542,7 +481,7 @@ export function restoreHiddenValues(
 export function withVariables(env: string, variables: Record<string, string>) {
     const current = new Map(parseEnvLines(env).map(({ key, value }) => [key, value]));
 
-    try {
+    return edited(() => {
         let text = env;
 
         for (const key of current.keys())
@@ -552,11 +491,7 @@ export function withVariables(env: string, variables: Record<string, string>) {
             if (current.get(key) !== value) text = setEnvVariable(text, key, value);
 
         return text;
-    } catch (error) {
-        throw new ORPCError("BAD_REQUEST", {
-            message: error instanceof Error ? error.message : "Invalid variable value.",
-        });
-    }
+    });
 }
 
 /** Refuses committing a draft to Git with values its committer can't see, where they could. */
@@ -567,9 +502,8 @@ export function assertPublishable(
     if (canReadSecrets(access, resource)) return;
 
     const { draftSpec, draftConfigFiles } = resource;
-    const draft = hideSpec(draftSpec ?? "");
 
-    if (!Object.keys(draftConfigFiles ?? {}).length && !draft.values && !draft.commented) return;
+    if (!Object.keys(draftConfigFiles ?? {}).length && !hidesValues(draftSpec)) return;
 
     throw new ORPCError("FORBIDDEN", {
         message:

@@ -8,7 +8,7 @@ import * as v from "valibot";
 import { audit } from "../../audit";
 import { clusterUc, organizationProcedure, requireAuth, resourceMiddleware } from "../..";
 import { assertWrittenReferencesAllowed, canReadEveryReference, scope } from "../../scopes";
-import { assertPublishable, restoreHiddenSpec, shownDraft } from "../../secrets";
+import { assertPublishable, shownDraft } from "../../secrets";
 import { referenceEnv } from "@clowder/workflows/references";
 import { unwrap } from "@clowder/uncloud";
 import { appCompose } from "@clowder/uncloud/build-spec";
@@ -599,7 +599,10 @@ export const resourceGitRouter = {
             const source = input.expectedSource;
             assertPushable(resource.type, source.path, resource.gitSource?.app);
             assertConnected(source.connectionId);
-            const spec = restoreHiddenSpec(access, resource, input.spec, resource.draftSpec);
+            assertPublishable(access, resource);
+
+            const { spec } = input;
+
             validateSpec(spec, resource.type === "manifests");
 
             if (source.revision !== input.expectedRevision)
@@ -645,11 +648,8 @@ export const resourceGitRouter = {
                         message: "The Git source changed. Reload the resource before pushing.",
                     });
 
-                // The edited config files go along with the spec, and so do comments it got back.
-                assertPublishable(access, {
-                    ...resource,
-                    draftSpec: spec === input.spec ? null : resource.draftSpec,
-                });
+                // Again on the locked row, whose config files go along with the spec.
+                assertPublishable(access, resource);
 
                 const request: Parameters<typeof pushGitFile>[1] = {
                     path: resource.gitSource.path,

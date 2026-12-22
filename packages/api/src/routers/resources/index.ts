@@ -46,11 +46,11 @@ import {
     type Access,
 } from "../../scopes";
 import {
+    assertSpecVisible,
     canReadSecrets,
     hideContainerValues,
     hideSpecValues,
-    restoreHiddenEnv,
-    restoreHiddenSpec,
+    patchHiddenEnv,
     shownEnv,
 } from "../../secrets";
 import { deployedImages, literalImages } from "../cluster/deployments";
@@ -244,14 +244,14 @@ export const resourcesRouter = {
         .handler(async ({ context: { access, db }, input }) =>
             db.transaction(async (tx) => {
                 const locked = await lockedComposeResource(tx, input);
-                const spec = restoreHiddenSpec(access, locked, input.spec, locked.draftSpec);
+                assertSpecVisible(access, locked);
 
                 // A Git source would put them back on the next sync, so its file stays as written.
                 // Manifests keep their env too; drafts are only checked on deploy.
                 const { compose, env } =
                     locked.gitSource || locked.type === "manifests"
-                        ? { compose: spec, env: resourceEnv(locked) }
-                        : moveComposeEnvironment(spec, resourceEnv(locked));
+                        ? { compose: input.spec, env: resourceEnv(locked) }
+                        : moveComposeEnvironment(input.spec, resourceEnv(locked));
 
                 if (!canReadEveryReference(access)) {
                     const [project] = await tx
@@ -302,7 +302,7 @@ export const resourcesRouter = {
 
             // Someone the values are hidden from sends back the ones they left alone as shown.
             if (!canReadSecrets(access, current)) {
-                env = restoreHiddenEnv(env, stored);
+                env = patchHiddenEnv(stored, env);
 
                 if ([undefined, shownEnv(stored, current)].includes(expectedEnv))
                     expectedEnv = stored;
@@ -727,11 +727,7 @@ export const resourcesRouter = {
                 }),
             );
 
-            const images = literalImages(resource);
-
-            return containers
-                .flat()
-                .map((item) => hideContainerValues(access, resource, images, item));
+            return containers.flat().map((item) => hideContainerValues(access, resource, item));
         }),
 
     // What `uc images` reports for the cluster, keyed by `imageKey`; images not pulled yet are missing.
@@ -905,8 +901,6 @@ export const resourcesRouter = {
                         names = [];
                     }
 
-                    const images = literalImages(resource);
-
                     // Uncloud knows services by their prefixed names; the canvas by Compose's.
                     const prefix =
                         snapshots.get(resource.id)?.prefix ?? resourceComposePrefix(resource);
@@ -915,7 +909,7 @@ export const resourcesRouter = {
                         resource.id,
                         names.flatMap((name) =>
                             (byName.get(name)?.containers ?? []).map((item) => ({
-                                ...hideContainerValues(access, resource, images, item),
+                                ...hideContainerValues(access, resource, item),
                                 service:
                                     prefix && name.startsWith(`${prefix}-`)
                                         ? name.slice(prefix.length + 1)

@@ -43,12 +43,13 @@ import {
     type Access,
 } from "./scopes";
 import {
+    assertSpecVisible,
     canReadSecrets,
+    HIDDEN_VALUE,
     hideEnvValues,
     hidesValues,
     hideSpecValues,
     hideValue,
-    restoreHiddenSpec,
     restoreHiddenValues,
     withVariables,
 } from "./secrets";
@@ -1307,16 +1308,9 @@ export const publicRouter = {
                 const shown = resource.draftSpec && hideSpecValues(resource.draftSpec);
 
                 const spec =
-                    input.spec === undefined || canReadSecrets(context.access, resource)
-                        ? input.spec
-                        : input.spec === shown
-                          ? (resource.draftSpec ?? undefined)
-                          : restoreHiddenSpec(
-                                context.access,
-                                resource,
-                                input.spec,
-                                resource.draftSpec,
-                            );
+                    !canReadSecrets(context.access, resource) && input.spec === shown
+                        ? (resource.draftSpec ?? undefined)
+                        : input.spec;
 
                 // Detaching keeps the spec saved, so a Compose `environment` moves into Variables.
                 const newSpec = spec === resource.draftSpec && newGit !== null ? undefined : spec;
@@ -1333,6 +1327,8 @@ export const publicRouter = {
                         message:
                             "This resource's spec comes from Git. Commit to its branch, or send git: null to detach it.",
                     });
+
+                if (newSpec !== undefined) assertSpecVisible(context.access, resource);
 
                 // Checked before any part saves. Like updateComposeSpec, only a Compose spec without Git
                 // moves its `environment` into the Variables that `variables` then replaces.
@@ -1542,7 +1538,10 @@ export const publicRouter = {
 
                 const { projectId: _projectId, environmentId: _environmentId, ...deployment } = row;
 
-                return deployment;
+                // It may quote a value.
+                return canReadSecrets(access, row)
+                    ? deployment
+                    : { ...deployment, error: deployment.error && HIDDEN_VALUE };
             }),
     },
 

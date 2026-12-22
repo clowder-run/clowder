@@ -3,7 +3,6 @@ import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
 import { clusterMonitoring, clusters, projects, resources } from "@clowder/db/schema/index";
 import { encryptMonitoringPassword } from "../../packages/uncloud/src/secrets";
-import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -403,13 +402,8 @@ it("queries real GreptimeDB through the private transport, showing percent CPU a
         return seen.flatMap(({ containers }) => containers.map(({ image }) => image));
     };
 
-    // Only images a resource names without Variables are named to someone who can't see values.
+    // Variables may have been filled into it.
     expect(await images()).toEqual([""]);
-    await db
-        .update(resources)
-        .set({ spec: "services:\n  web:\n    image: nginx:1.29\n" })
-        .where(eq(resources.id, resourceId));
-    expect(await images()).toEqual(["nginx:1.29"]);
 
     const result = assembleCluster(
         { id: clusterId, name: "Metrics" },
