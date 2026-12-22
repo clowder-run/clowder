@@ -60,9 +60,11 @@
     let {
         clusterId,
         machines,
+        canManage,
     }: {
         clusterId: string;
         machines: { id: string; name: string }[];
+        canManage: boolean;
     } = $props();
 
     const view = useQueryStates(
@@ -121,13 +123,16 @@
         class="flex-row items-center justify-between gap-3 px-2.5 py-3"
     >
         <FrameTitle>Builders</FrameTitle>
-        <Button
-            size="sm"
-            onclick={() => void view.set({ dialog: "add-builder" })}
-        >
-            <Plus class="size-4" aria-hidden="true" />
-            Add builder
-        </Button>
+        {#if canManage}
+            <Button
+                size="sm"
+                onclick={() =>
+                    void view.set({ dialog: "add-builder" })}
+            >
+                <Plus class="size-4" aria-hidden="true" />
+                Add builder
+            </Button>
+        {/if}
     </FrameHeader>
     {#if buildersQuery.isError || defaultMutation.isError}
         <Alert variant="error" class="mb-1">
@@ -271,61 +276,65 @@
                             {/if}
                         </TableCell>
                         <TableCell class="text-end">
-                            <Menu>
-                                <MenuTrigger
-                                    class={cn(
-                                        buttonVariants({
-                                            variant: "ghost",
-                                            size: "icon-sm",
-                                        }),
-                                        "text-muted-foreground hover:text-foreground",
-                                    )}
-                                    aria-label={`Actions for ${builder.name}`}
-                                >
-                                    <Ellipsis
-                                        class="size-4"
-                                        aria-hidden="true"
-                                    />
-                                </MenuTrigger>
-                                <MenuPopup align="end">
-                                    <MenuItem
-                                        onclick={() =>
-                                            void view.set({
-                                                dialog: "edit-builder",
-                                                builder: builder.id,
-                                            })}
+                            {#if canManage}
+                                <Menu>
+                                    <MenuTrigger
+                                        class={cn(
+                                            buttonVariants({
+                                                variant: "ghost",
+                                                size: "icon-sm",
+                                            }),
+                                            "text-muted-foreground hover:text-foreground",
+                                        )}
+                                        aria-label={`Actions for ${builder.name}`}
                                     >
-                                        Edit
-                                    </MenuItem>
-                                    {#if !builder.isDefault}
+                                        <Ellipsis
+                                            class="size-4"
+                                            aria-hidden="true"
+                                        />
+                                    </MenuTrigger>
+                                    <MenuPopup align="end">
                                         <MenuItem
-                                            disabled={defaultMutation.isPending}
                                             onclick={() =>
-                                                defaultMutation.mutate(
-                                                    {
-                                                        clusterId,
-                                                        builderId:
-                                                            builder.id,
-                                                    },
-                                                )}
+                                                void view.set({
+                                                    dialog: "edit-builder",
+                                                    builder:
+                                                        builder.id,
+                                                })}
                                         >
-                                            Make default
+                                            Edit
                                         </MenuItem>
-                                    {/if}
-                                    <MenuItem
-                                        variant="destructive"
-                                        onclick={() => {
-                                            removeMutation.reset();
-                                            void view.set({
-                                                dialog: "remove-builder",
-                                                builder: builder.id,
-                                            });
-                                        }}
-                                    >
-                                        Remove
-                                    </MenuItem>
-                                </MenuPopup>
-                            </Menu>
+                                        {#if !builder.isDefault}
+                                            <MenuItem
+                                                disabled={defaultMutation.isPending}
+                                                onclick={() =>
+                                                    defaultMutation.mutate(
+                                                        {
+                                                            clusterId,
+                                                            builderId:
+                                                                builder.id,
+                                                        },
+                                                    )}
+                                            >
+                                                Make default
+                                            </MenuItem>
+                                        {/if}
+                                        <MenuItem
+                                            variant="destructive"
+                                            onclick={() => {
+                                                removeMutation.reset();
+                                                void view.set({
+                                                    dialog: "remove-builder",
+                                                    builder:
+                                                        builder.id,
+                                                });
+                                            }}
+                                        >
+                                            Remove
+                                        </MenuItem>
+                                    </MenuPopup>
+                                </Menu>
+                            {/if}
                         </TableCell>
                     </TableRow>
                 {/each}
@@ -335,9 +344,9 @@
 </Frame>
 
 <!-- Mounted per opening, so each starts with the builder's saved values. -->
-{#if view.dialog.current === "add-builder"}
+{#if canManage && view.dialog.current === "add-builder"}
     <BuilderDialog {clusterId} {machines} onclose={close} />
-{:else if view.dialog.current === "edit-builder" && selected}
+{:else if canManage && view.dialog.current === "edit-builder" && selected}
     <BuilderDialog
         {clusterId}
         {machines}
@@ -349,6 +358,7 @@
 <ConfirmDialog
     bind:open={
         () =>
+            canManage &&
             view.dialog.current === "remove-builder" &&
             selected !== undefined,
         (open) => {

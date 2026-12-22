@@ -16,7 +16,7 @@ services:
         scale: 1
         environment:
             APP_URL: https://${APP_URL:-clowder.example.com}
-            DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env. If this install never set it, set it to password, which its database was created with}@clowder-db.internal:5432/${POSTGRES_DB:-clowder}}
+            DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-}@clowder-db.internal:5432/${POSTGRES_DB:-clowder}}
             REDIS_URL: ${REDIS_URL:-redis://:${CACHE_PASSWORD:-}@clowder-cache.internal:6379}
         # Waits for clowder, whose pre-deploy hook runs the migrations this worker's jobs need.
         depends_on:

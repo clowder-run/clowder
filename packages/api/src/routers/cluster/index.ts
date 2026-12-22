@@ -283,7 +283,7 @@ export const clusterRouter = {
                 }),
             ),
         )
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const limit = input?.limit ?? 25;
             const offset = input?.offset ?? 0;
             const q = input?.q;
@@ -434,6 +434,10 @@ export const clusterRouter = {
                     return {
                         ...item,
                         setup,
+                        canInitialize: hasScope(access.grants, {
+                            domain: "clusters",
+                            action: "write",
+                        }),
                         diagnostics: diagnosticsById.get(item.id) ?? null,
                     };
                 },

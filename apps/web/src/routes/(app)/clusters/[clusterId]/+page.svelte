@@ -736,13 +736,12 @@
                     : undefined}
             />
 
-            {#if cluster.canInitialize}
-                <!-- TODO: builders for Kubernetes clusters. -->
-                <ClusterBuildersCard
-                    clusterId={cluster.id}
-                    {machines}
-                />
-            {/if}
+            <!-- TODO: builders for Kubernetes clusters. -->
+            <ClusterBuildersCard
+                clusterId={cluster.id}
+                {machines}
+                canManage={cluster.canInitialize}
+            />
 
             <!-- Connections are paths between machines, so a single machine has none to show. -->
             {#if machines.length > 1}
@@ -846,7 +845,9 @@
     />
     <KubernetesMonitoringDialog
         bind:open={
-            () => dialog.current === "install-monitoring",
+            () =>
+                dialog.current === "install-monitoring" &&
+                cluster?.canInitialize === true,
             (open) => {
                 if (
                     !open &&

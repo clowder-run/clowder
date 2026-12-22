@@ -240,15 +240,18 @@ describe("cluster domain API", () => {
         const flags = async (context: Context) => [
             (await read(context)).canManage,
             (await call(clusterRouter.getCluster, { clusterId }, { context })).canInitialize,
+            (
+                await call(clusterRouter.listClusters, { includeDiagnostics: false }, { context })
+            ).items.find((cluster) => cluster.id === clusterId)?.canInitialize,
         ];
 
-        expect(await flags(owner)).toEqual([true, true]);
+        expect(await flags(owner)).toEqual([true, true, true]);
 
         await db.$client.query(
             `UPDATE member_grants SET permissions = '{"clusters": ["read"]}'
              WHERE member_id IN (SELECT id FROM member WHERE user_id = 'domain-member')`,
         );
 
-        expect(await flags(member)).toEqual([false, false]);
+        expect(await flags(member)).toEqual([false, false, false]);
     });
 });
