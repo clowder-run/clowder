@@ -6,9 +6,11 @@ import {
     assertNothingHidden,
     assertValuesStayHidden,
     hideEnvValues,
+    hideFilledValues,
     hideResourceValues,
     hideSpecChanges,
     hideSpecValues,
+    restoreHiddenValues,
 } from "../../packages/api/src/secrets";
 import { accessFor } from "../../packages/api/src/scopes";
 
@@ -46,7 +48,7 @@ describe("hiding values", () => {
 
     it("says which hidden values differ from what runs", () => {
         expect(hideEnvValues("A=2\nB=1\nNEW=1\n", "A=1\nB=1\n")).toBe(
-            "A=(hidden, changed)\nB=(hidden)\nNEW=(hidden)\n",
+            'A="(hidden, changed)"\nB=(hidden)\nNEW=(hidden)\n',
         );
 
         const spec = (value: string) => `services: { a: { environment: { A: ${value} } } }\n`;
@@ -91,6 +93,9 @@ describe("hiding values", () => {
         "kind: SecretList\nitems: [{ stringData: { a: hunter2 } }]",
         "kind: Secret\nstringData: { a: $hunter2, b: '${hunter2}' }",
         "kind: ConfigMap\ndata: { 'app.conf': 'password hunter2' }",
+        "x: &k Secret\nkind: *k\nstringData: { a: hunter2 }",
+        "stringData: { a: hunter2 }\nspec: { containers: [{ env: [{ name: A, value: hunter2 }] }] }",
+        "kind: Deployment\nservices: { a: { environment: { A: hunter2 } } }",
         "x: &v { value: hunter2 }\nkind: Pod\nspec: { containers: [{ env: [{ name: A, <<: *v }] }] }",
     ])("hides the value in %j", (spec) => {
         expect(hideSpecValues(spec)).not.toMatch(/hunter2|aHVudGVyMg|123456/u);
@@ -192,13 +197,21 @@ describe("hiding values", () => {
             draftSpec: "services: { a: { environment: { A: hunter2 } } }",
             settings: { env: "A=hunter2", engine: "postgresql" },
             draftConfigFiles: { "nginx.conf": "hunter2" },
+            updatedAt: new Date(0),
         };
 
         const hidden = hideResourceValues(reader(["read"]), [row]);
 
         expect(JSON.stringify(hidden)).not.toContain("hunter2");
         expect(hidden).toMatchObject([
-            { id: "r", settings: { engine: "postgresql", env: "A=(hidden)\n" } },
+            {
+                id: "r",
+                settings: {
+                    engine: "postgresql",
+                    // Tells a value changed since, though it looks the same.
+                    env: "A=(hidden)\n# Hidden values as of 1970-01-01T00:00:00.000Z\n",
+                },
+            },
         ]);
         expect(hideResourceValues(reader(["read", "secrets"]), row)).toBe(row);
         expect(hideResourceValues(reader(["read", "secrets"], ["s"]), row)).not.toBe(row);
@@ -208,8 +221,42 @@ describe("hiding values", () => {
         const text = hideEnvValues("A=hunter2");
 
         expect(() => assertNothingHidden(reader(["write"]), production, text)).toThrow("hidden");
+        expect(() =>
+            assertNothingHidden(
+                reader(["write"]),
+                production,
+                hideEnvValues("A=hunter2", "A=hunter1"),
+            ),
+        ).toThrow("hidden");
         expect(() => assertNothingHidden(reader(["write"]), production, "A=1")).not.toThrow();
         expect(() => assertNothingHidden(reader(["secrets"]), production, text)).not.toThrow();
+    });
+
+    it("keeps the stored value of a Variable sent back as it was shown", () => {
+        const reference = "{{ 1b4e28ba-2fa1-11d2-883f-0016d3cca427.USER }}";
+        const stored = `A=hunter2\nURL='postgres://${reference}:hunter2@db'\n`;
+        const writer = reader(["write"]);
+
+        const restore = (variables: Record<string, string>) =>
+            restoreHiddenValues(writer, production, variables, stored);
+
+        expect(hideEnvValues(stored)).toContain(`(hidden)${reference}`);
+        expect(restore({ A: "(hidden, changed)", URL: `(hidden)${reference}`, NEW: "1" })).toEqual({
+            A: "hunter2",
+            URL: `postgres://${reference}:hunter2@db`,
+            NEW: "1",
+        });
+        // A new name for it, or something around it.
+        expect(() => restore({ B: "(hidden)" })).toThrow("hidden");
+        expect(() => restore({ A: "x(hidden)" })).toThrow("hidden");
+    });
+
+    it("takes filled in values out of a line of text", () => {
+        const line = "Pulling nginx:1.2 for app-1.2.example.test (a+b) x1.2y";
+
+        expect(hideFilledValues(line, ["1.2", "a+b", ""])).toBe(
+            "Pulling nginx:(hidden) for app-(hidden).example.test ((hidden)) x1.2y",
+        );
     });
 
     it("refuses copying values to where the caller could read them", () => {

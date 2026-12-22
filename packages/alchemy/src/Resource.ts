@@ -68,7 +68,7 @@ export interface ResourceAttributes {
  * A resource as `/api/v1` returns it, with its Variables and built-ins revealed: they compare as
  * plain strings below, where every `Redacted` value would look alike.
  */
-const plain = (resource: Clowder.GetResourceResponse) => ({
+const plain = (resource: Clowder.GetResourceResponse & { valuesHidden?: boolean }) => ({
     ...resource,
     environmentId: environmentOf(resource),
     variables: revealed(resource.variables),
@@ -129,22 +129,23 @@ const saved = (resource: Omit<ResourceAttributes, "resourceId" | "deploymentId">
         resource.variables,
     ]);
 
-/** What the API gives for values a key without the Secrets permission can't read. */
-const HIDDEN_VALUE = "(hidden)";
+/** Fails when the key can't read the resource's values, since a change to one would go unnoticed. */
+const comparable = Effect.fn(function* (resource: { valuesHidden?: boolean }) {
+    if (resource.valuesHidden)
+        return yield* new ClowderApiError({
+            status: 403,
+            message:
+                "This API key can't read the values of variables, which Alchemy compares to find changes. Give it the Secrets permission on resources.",
+        });
+});
 
-/** The resource, failing when its values are hidden, since a change to one would go unnoticed. */
 const get = Effect.fn(function* (resourceId: string) {
     const resource = yield* Clowder.getResource({ resourceId }).pipe(
         Effect.map(plain),
         orUndefined,
     );
 
-    if (resource && JSON.stringify([resource.spec, resource.variables]).includes(HIDDEN_VALUE))
-        return yield* new ClowderApiError({
-            status: 403,
-            message:
-                "This API key can't read the values of variables, which Alchemy compares to find changes. Give it the Secrets permission on resources.",
-        });
+    if (resource) yield* comparable(resource);
 
     return resource;
 });
@@ -247,7 +248,8 @@ export const ResourceProvider = () =>
                     // Alchemy keeps no state for a create that fails, so a resource whose first
                     // deployment fails is removed rather than left behind for the retry to duplicate.
                     // shortcut: state lost between this POST and Alchemy saving it still duplicates the resource, since nothing marks it as ours; mark it once /api/v1 has labels.
-                    return yield* deploy(created.id).pipe(
+                    return yield* comparable(plain(created)).pipe(
+                        Effect.andThen(deploy(created.id)),
                         Effect.onError(() =>
                             Clowder.deleteResource({ resourceId: created.id }).pipe(Effect.ignore),
                         ),

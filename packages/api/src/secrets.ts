@@ -1,4 +1,9 @@
-import { formatEnvValue, parseEnvLines } from "@clowder/config/env-lines";
+import {
+    formatEnvValue,
+    parseEnvLines,
+    removeEnvVariable,
+    setEnvVariable,
+} from "@clowder/config/env-lines";
 import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import { ORPCError } from "@orpc/server";
 import * as v from "valibot";
@@ -26,8 +31,13 @@ function isReference(value: string) {
     return !value.replaceAll(VARIABLE_REFERENCE, "").trim();
 }
 
-export function hideValue(value: string) {
-    return isReference(value) ? value : HIDDEN_VALUE;
+/** `value` hidden, keeping the references in it: they say what it's made of, as the canvas draws. */
+export function hideValue(value: string, changed = false) {
+    if (isReference(value)) return value;
+
+    return (
+        (changed ? CHANGED_VALUE : HIDDEN_VALUE) + (value.match(VARIABLE_REFERENCE) ?? []).join("")
+    );
 }
 
 /**
@@ -39,10 +49,9 @@ export function hideEnvValues(env: string, live?: string) {
 
     return parseEnvLines(env)
         .map(({ key, value }) => {
-            const hidden = hideValue(value);
-            const changed = hidden !== value && (before.get(key) ?? value) !== value;
+            const hidden = hideValue(value, (before.get(key) ?? value) !== value);
 
-            return `${key}=${changed ? CHANGED_VALUE : hidden && formatEnvValue(hidden)}\n`;
+            return `${key}=${hidden && formatEnvValue(hidden)}\n`;
         })
         .join("");
 }
@@ -58,6 +67,8 @@ class Hiding {
         readonly document: YAML.Document,
         /** Compose fills `${NAME}` in; anywhere else that is the value itself. */
         readonly interpolates: boolean,
+        /** The document's own map, when nothing in it says its kind. */
+        readonly untyped: YAML.YAMLMap | null,
     ) {}
 
     resolve<T>(node: T) {
@@ -69,7 +80,7 @@ class Hiding {
             return;
 
         this.hidden = true;
-        node.value = prefix + HIDDEN_VALUE;
+        node.value = prefix + hideValue(value);
         // `!!int (hidden)` wouldn't be written back.
         node.tag = undefined;
     }
@@ -167,9 +178,12 @@ function hideManifestValues(hiding: Hiding) {
     // At any depth, for the items of a List.
     YAML.visit(hiding.document, {
         Map: (_, map) => {
-            const kind = map.get("kind");
+            const named = hiding.resolve(map.get("kind", true));
+            const kind = YAML.isScalar(named) ? named.value : undefined;
 
-            if (kind === "Secret" || kind === "ConfigMap") hiding.under(map, DATA);
+            // A draft that doesn't say what it is may be either.
+            if (kind === "Secret" || kind === "ConfigMap" || map === hiding.untyped)
+                hiding.under(map, DATA);
 
             if (kind === "SecretList" || kind === "ConfigMapList") {
                 const items = hiding.resolve(map.get("items", true));
@@ -205,11 +219,15 @@ export function hideSpecValues(spec: string) {
         const texts = documents.map((document) => {
             if (document.errors.length) throw document.errors[0]!;
 
-            const manifest = YAML.isMap(document.contents) && document.contents.has("kind");
-            const hiding = new Hiding(document, !manifest);
+            const root = YAML.isMap(document.contents) ? document.contents : null;
+            const compose = root?.has("services") && !root.has("kind");
+            const manifest = root?.has("kind") && !root.has("services");
+            const hiding = new Hiding(document, compose === true, root?.has("kind") ? null : root);
 
-            if (manifest) hideManifestValues(hiding);
-            else if (YAML.isMap(document.contents)) hideComposeValues(hiding);
+            // Unless it's clearly one of them, it's hidden as both.
+            if (!manifest) hideComposeValues(hiding);
+
+            if (!compose) hideManifestValues(hiding);
 
             hidden ||= hiding.hidden;
 
@@ -252,15 +270,42 @@ const containerSummary = v.object({
     ),
 });
 
-/** A running container as `access` may see it. */
+/** Whether Variables are filled into `spec`, so what was made from it may hold their values. */
+export function interpolates(spec: string | null | undefined) {
+    return spec?.includes("$") ?? false;
+}
+
+/** `text`, like a log line, without the values that were filled into what it's about. */
+export function hideFilledValues(text: string, values: readonly string[]) {
+    // The longest first, so none leaves part of another behind.
+    return values
+        .flatMap((value) => value.split("\n"))
+        .filter((value) => value.trim())
+        .toSorted((a, b) => b.length - a.length)
+        .reduce(
+            (line, value) =>
+                line.replaceAll(
+                    new RegExp(`(?<!\\w)${value.replaceAll(/[^\w\s]/gu, "\\$&")}(?!\\w)`, "g"),
+                    HIDDEN_VALUE,
+                ),
+            text,
+        );
+}
+
+/** A running container of what `spec` deployed, as `access` may see it. */
 export function hideContainerValues<
     Item extends { container: v.InferInput<typeof containerSummary> | Record<string, unknown> },
->(access: Access, place: Place, item: Item) {
+>(access: Access, place: Place, spec: string | null | undefined, item: Item) {
     if (canReadSecrets(access, place)) return item;
 
     const summary = v.safeParse(containerSummary, item.container);
 
-    return { ...item, container: summary.success ? summary.output : {} };
+    if (!summary.success) return { ...item, container: {} };
+
+    const { Config, ...container } = summary.output;
+
+    // The image's name has its Variables filled in; `Image` is its id.
+    return { ...item, container: interpolates(spec) ? container : { ...container, Config } };
 }
 
 const nullableText = v.nullable(v.string());
@@ -274,7 +319,34 @@ const resourceRow = v.looseObject({
     draftSpec: nullableText,
     settings: v.nullable(settingsRow),
     draftConfigFiles: v.nullable(v.record(v.string(), v.string())),
+    updatedAt: v.date(),
 });
+
+/**
+ * Marks a text with hidden values with when its resource last changed, so that what someone sends
+ * back as the version they started from tells whether a value they couldn't see changed since.
+ */
+function marked(text: string, original: string, updatedAt: Date) {
+    return text === original
+        ? text
+        : `${text.trimEnd()}\n# Hidden values as of ${updatedAt.toISOString()}\n`;
+}
+
+type Draft = {
+    draftSpec: string | null;
+    settings: v.InferOutput<typeof settingsRow> | null;
+    updatedAt: Date;
+};
+
+/** The draft as someone its values are hidden from was shown it. */
+export function shownDraft({ draftSpec, updatedAt }: Pick<Draft, "draftSpec" | "updatedAt">) {
+    return draftSpec && marked(hideSpecValues(draftSpec), draftSpec, updatedAt);
+}
+
+/** The Variables as someone their values are hidden from was shown them. */
+export function shownEnv(env: string, updatedAt: Date) {
+    return marked(hideEnvValues(env), env, updatedAt);
+}
 
 /** A resource's settings without the values of its Variables; see `hideEnvValues` for `live`. */
 export function hideSettings<Settings>(settings: Settings, live?: string | null): Settings {
@@ -284,13 +356,15 @@ export function hideSettings<Settings>(settings: Settings, live?: string | null)
 }
 
 function hideRow<Row extends v.InferOutput<typeof resourceRow>>(row: Row): Row {
-    const { draftConfigFiles } = row;
+    const { draftConfigFiles, settings } = row;
 
     return {
         ...row,
         spec: row.spec && hideSpecValues(row.spec),
-        draftSpec: row.draftSpec && hideSpecValues(row.draftSpec),
-        settings: hideSettings(row.settings),
+        draftSpec: shownDraft(row),
+        settings: settings?.env
+            ? { ...settings, env: shownEnv(settings.env, row.updatedAt) }
+            : settings,
         draftConfigFiles:
             draftConfigFiles &&
             Object.fromEntries(Object.keys(draftConfigFiles).map((file) => [file, HIDDEN_VALUE])),
@@ -308,13 +382,65 @@ export function hideResourceValues<TOutput>(access: Access, output: TOutput): TO
     return hideRow(output);
 }
 
-/** Refuses saving what hiding left, which would replace the real values. */
-export function assertNothingHidden(access: Access, place: Place, text: string) {
-    if (!text.includes(HIDDEN_VALUE) || canReadSecrets(access, place)) return;
+const holdsHidden = (text: string) => text.includes(HIDDEN_VALUE) || text.includes(CHANGED_VALUE);
 
-    throw new ORPCError("FORBIDDEN", {
+const wouldReplace = () =>
+    new ORPCError("FORBIDDEN", {
         message: "Some values here are hidden from you, so saving would replace them.",
     });
+
+/** Refuses saving what hiding left, which would replace the real values. */
+export function assertNothingHidden(access: Access, place: Place, text: string) {
+    if (holdsHidden(text) && !canReadSecrets(access, place)) throw wouldReplace();
+}
+
+/** `variables` with the stored value for each one sent back as it was shown, hidden. */
+export function restoreHiddenValues(
+    access: Access,
+    place: Place,
+    variables: Record<string, string>,
+    stored: string,
+) {
+    if (canReadSecrets(access, place)) return variables;
+
+    const real = new Map(parseEnvLines(stored).map(({ key, value }) => [key, value]));
+
+    return Object.fromEntries(
+        Object.entries(variables).map(([key, value]) => {
+            if (!holdsHidden(value)) return [key, value];
+
+            const kept = real.get(key);
+
+            if (kept === undefined || ![hideValue(kept), hideValue(kept, true)].includes(value))
+                throw wouldReplace();
+
+            return [key, kept];
+        }),
+    );
+}
+
+/**
+ * `env` holding exactly `variables`. Only changed lines are rewritten, so comments and quoting
+ * survive: a single-quoted value keeps its `$` literal when the same value is sent back.
+ */
+export function withVariables(env: string, variables: Record<string, string>) {
+    const current = new Map(parseEnvLines(env).map(({ key, value }) => [key, value]));
+
+    try {
+        let text = env;
+
+        for (const key of current.keys())
+            if (!Object.hasOwn(variables, key)) text = removeEnvVariable(text, key);
+
+        for (const [key, value] of Object.entries(variables))
+            if (current.get(key) !== value) text = setEnvVariable(text, key, value);
+
+        return text;
+    } catch (error) {
+        throw new ORPCError("BAD_REQUEST", {
+            message: error instanceof Error ? error.message : "Invalid variable value.",
+        });
+    }
 }
 
 /** Refuses committing a draft to Git with values its committer can't see, where they could. */

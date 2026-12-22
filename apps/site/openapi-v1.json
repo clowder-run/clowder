@@ -2314,6 +2314,9 @@
                                                 },
                                                 "x-sensitive": true
                                             },
+                                            "valuesHidden": {
+                                                "type": "boolean"
+                                            },
                                             "builtins": {
                                                 "type": "object",
                                                 "propertyNames": {
@@ -2417,6 +2420,7 @@
                                             "spec",
                                             "deployedSpec",
                                             "variables",
+                                            "valuesHidden",
                                             "builtins",
                                             "git",
                                             "latestDeployment",
@@ -2673,6 +2677,9 @@
                                             },
                                             "x-sensitive": true
                                         },
+                                        "valuesHidden": {
+                                            "type": "boolean"
+                                        },
                                         "builtins": {
                                             "type": "object",
                                             "propertyNames": {
@@ -2776,6 +2783,7 @@
                                         "spec",
                                         "deployedSpec",
                                         "variables",
+                                        "valuesHidden",
                                         "builtins",
                                         "git",
                                         "latestDeployment",
@@ -2997,6 +3005,9 @@
                                             },
                                             "x-sensitive": true
                                         },
+                                        "valuesHidden": {
+                                            "type": "boolean"
+                                        },
                                         "builtins": {
                                             "type": "object",
                                             "propertyNames": {
@@ -3100,6 +3111,7 @@
                                         "spec",
                                         "deployedSpec",
                                         "variables",
+                                        "valuesHidden",
                                         "builtins",
                                         "git",
                                         "latestDeployment",
@@ -3354,6 +3366,9 @@
                                             },
                                             "x-sensitive": true
                                         },
+                                        "valuesHidden": {
+                                            "type": "boolean"
+                                        },
                                         "builtins": {
                                             "type": "object",
                                             "propertyNames": {
@@ -3457,6 +3472,7 @@
                                         "spec",
                                         "deployedSpec",
                                         "variables",
+                                        "valuesHidden",
                                         "builtins",
                                         "git",
                                         "latestDeployment",

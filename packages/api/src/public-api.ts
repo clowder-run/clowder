@@ -1,6 +1,6 @@
 import { openapi } from "@orpc/openapi";
 import { call, ORPCError } from "@orpc/server";
-import { parseEnvLines, removeEnvVariable, setEnvVariable } from "@clowder/config/env-lines";
+import { parseEnvLines } from "@clowder/config/env-lines";
 import type { Database } from "@clowder/db";
 import {
     clusters,
@@ -48,6 +48,8 @@ import {
     hideEnvValues,
     hideSpecValues,
     hideValue,
+    restoreHiddenValues,
+    withVariables,
 } from "./secrets";
 import { bucketsRouter } from "./routers/buckets";
 import { environmentName, environmentsRouter } from "./routers/environments";
@@ -230,6 +232,11 @@ const resourceSchema = v.object({
     deployedSpec: v.nullable(v.string()),
     variables: v.pipe(v.record(v.string(), v.string()), sensitive),
     /**
+     * Whether the key lacks the Secrets permission, and `spec`, `deployedSpec` or `variables` show
+     * `(hidden)` for a value because of it. A Variable sent back that way keeps its value.
+     */
+    valuesHidden: v.boolean(),
+    /**
      * The variables Clowder adds, like `<SERVICE>_INTERNAL_HOST` and `CLOWDER_DOMAIN`, as the
      * deployed spec (else the saved one) sees them. Read-only; a Variable of the same name wins.
      * Compose resources only.
@@ -353,30 +360,6 @@ function variablesOf(resource: Resource) {
     return Object.fromEntries(
         parseEnvLines(resourceEnv(resource)).map(({ key, value }) => [key, value]),
     );
-}
-
-/**
- * `env` holding exactly `variables`. Only changed lines are rewritten, so comments and quoting
- * survive: a single-quoted value keeps its `$` literal when the same value is sent back.
- */
-function withVariables(env: string, variables: Record<string, string>) {
-    const current = new Map(parseEnvLines(env).map(({ key, value }) => [key, value]));
-
-    try {
-        let text = env;
-
-        for (const key of current.keys())
-            if (!Object.hasOwn(variables, key)) text = removeEnvVariable(text, key);
-
-        for (const [key, value] of Object.entries(variables))
-            if (current.get(key) !== value) text = setEnvVariable(text, key, value);
-
-        return text;
-    } catch (error) {
-        throw new ORPCError("BAD_REQUEST", {
-            message: error instanceof Error ? error.message : "Invalid variable value.",
-        });
-    }
 }
 
 /** What a resource's Git snapshot checks expect: its draft and source as they are now. */
@@ -528,14 +511,22 @@ function visibleValues(row: Resource, access: Access) {
     const variables = variablesOf(row);
 
     if (canReadSecrets(access, row))
-        return { spec: row.draftSpec, deployedSpec: row.spec, variables };
+        return { spec: row.draftSpec, deployedSpec: row.spec, variables, valuesHidden: false };
 
-    return {
+    const visible = {
         spec: row.draftSpec && hideSpecValues(row.draftSpec),
         deployedSpec: row.spec && hideSpecValues(row.spec),
         variables: Object.fromEntries(
             Object.entries(variables).map(([key, value]) => [key, hideValue(value)]),
         ),
+    };
+
+    return {
+        ...visible,
+        valuesHidden:
+            visible.spec !== row.draftSpec ||
+            visible.deployedSpec !== row.spec ||
+            Object.values(variables).some((value) => hideValue(value) !== value),
     };
 }
 
@@ -1332,18 +1323,25 @@ export const publicRouter = {
                 // moves its `environment` into the Variables that `variables` then replaces.
                 if (newSpec !== undefined) validateSpec(newSpec, manifests);
 
-                assertNothingHidden(
-                    context.access,
-                    resource,
-                    [newSpec, ...Object.values(input.variables ?? {})].join("\n"),
-                );
+                assertNothingHidden(context.access, resource, newSpec ?? "");
 
                 const baseEnv =
                     newSpec !== undefined && !manifests
                         ? moveComposeEnvironment(newSpec, resourceEnv(resource)).env
                         : resourceEnv(resource);
 
-                const env = input.variables && withVariables(baseEnv, input.variables);
+                const env =
+                    input.variables &&
+                    withVariables(
+                        baseEnv,
+                        restoreHiddenValues(
+                            context.access,
+                            resource,
+                            input.variables,
+                            resourceEnv(resource),
+                        ),
+                    );
+
                 const newEnv = env === baseEnv ? undefined : env;
 
                 // Their details and Variables have no editor yet; see composeResourceTypes.

@@ -9,6 +9,7 @@ import {
     type DeploymentStatus,
     environments,
     projects,
+    resourceDeploymentInputs,
     resources,
 } from "./schema";
 
@@ -305,9 +306,14 @@ export function listDeployments(db: Database, clusterId: string, limit = 20) {
             ...getTableColumns(deployments),
             projectId: resources.projectId,
             environmentId: resources.environmentId,
+            env: resourceDeploymentInputs.env,
         })
         .from(deployments)
         .leftJoin(resources, eq(deployments.resourceId, resources.id))
+        .leftJoin(
+            resourceDeploymentInputs,
+            eq(resourceDeploymentInputs.deploymentId, deployments.id),
+        )
         .where(eq(deployments.clusterId, clusterId))
         .orderBy(desc(deployments.createdAt))
         .limit(limit);

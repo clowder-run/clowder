@@ -282,7 +282,17 @@ export const resourceGraphRouter = {
 
             return {
                 ...graph,
-                resources: graph.resources.map((entry) => {
+                resources: graph.resources.map((drawn) => {
+                    const entry = readable
+                        ? drawn
+                        : {
+                              ...drawn,
+                              configs: drawn.configs.map((config) => ({
+                                  ...config,
+                                  content: config.content && HIDDEN_VALUE,
+                              })),
+                          };
+
                     const disk = disks.find((row) => row.resourceId === entry.id);
 
                     // A kept PersistentVolumeClaim's card is `<namespace>/<claim>`; the canvas

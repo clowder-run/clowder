@@ -37,10 +37,13 @@ import {
     uncloudMiddleware,
 } from "../..";
 import {
+    allowedEnvironmentColumns,
     assertEnvironmentAccess,
     assertWrittenReferencesAllowed,
     canReadEveryReference,
+    hasScope,
     scope,
+    type Access,
 } from "../../scopes";
 import {
     assertNothingHidden,
@@ -48,7 +51,12 @@ import {
     hideContainerValues,
     hideEnvValues,
     hideSpecValues,
+    restoreHiddenValues,
+    shownEnv,
+    withVariables,
 } from "../../secrets";
+import { parseEnvLines } from "@clowder/config/env-lines";
+import { deployedImages } from "../cluster/deployments";
 import { referenceEnv } from "@clowder/workflows/references";
 import { parseManifests, stopBlocker, type KubernetesObject } from "@clowder/kubernetes/manifests";
 import { runtimeContainers, setWorkloadsRunning } from "@clowder/kubernetes/runtime";
@@ -181,6 +189,38 @@ function serviceNamesFor(
     }
 }
 
+/**
+ * The images a project's resources name, by `imageKey`, for a caller who may not read every value in
+ * the organization: the cluster's list has the tags other resources' Variables were filled into.
+ */
+async function readableImages(db: Database, access: Access, projectId: string) {
+    if (hasScope(access.grants, { domain: "resources", action: "secrets", orgWideOnly: true }))
+        return null;
+
+    const rows = await db
+        .select()
+        .from(resources)
+        .where(
+            and(
+                eq(resources.projectId, projectId),
+                allowedEnvironmentColumns(access, resources.projectId, resources.environmentId),
+                inArray(resources.type, composeResourceTypes),
+            ),
+        );
+
+    const images = rows.flatMap((row) => {
+        const env = canReadSecrets(access, row)
+            ? resourceEnv(row)
+            : hideEnvValues(resourceEnv(row));
+
+        return [row.spec, row.draftSpec].flatMap((spec) =>
+            Object.values(deployedImages(spec, env)).map((image) => imageKey(image)),
+        );
+    });
+
+    return new Set(images);
+}
+
 export const resourcesRouter = {
     ...resourceGitRouter,
     ...resourceTransferRouter,
@@ -262,15 +302,21 @@ export const resourcesRouter = {
         )
         .use(resourceMiddleware)
         .handler(async ({ context: { access, db, organizationId, resource: current }, input }) => {
-            assertNothingHidden(access, current, input.env);
-
             const stored = resourceEnv(current);
+            let { env, expectedEnv } = input;
 
-            // Someone the values are hidden from started from what they were shown.
-            const expectedEnv =
-                !canReadSecrets(access, current) && input.expectedEnv === hideEnvValues(stored)
-                    ? stored
-                    : input.expectedEnv;
+            // Someone the values are hidden from sends back the ones they left alone as shown.
+            if (!canReadSecrets(access, current)) {
+                const sent = parseEnvLines(env).map(({ key, value }) => [key, value]);
+
+                env = withVariables(
+                    stored,
+                    restoreHiddenValues(access, current, Object.fromEntries(sent), stored),
+                );
+
+                if ([undefined, shownEnv(stored, current.updatedAt)].includes(expectedEnv))
+                    expectedEnv = stored;
+            }
 
             if (!canReadEveryReference(access)) {
                 const [project] = await db
@@ -283,8 +329,8 @@ export const resourcesRouter = {
                         db,
                         access,
                         project.clusterId,
-                        input.env,
-                        resourceEnv(current),
+                        env,
+                        stored,
                         current.id,
                     );
             }
@@ -300,7 +346,7 @@ export const resourcesRouter = {
             const [resource] = await db
                 .update(resources)
                 .set({
-                    settings: sql`coalesce(${resources.settings}, '{}'::jsonb) || jsonb_build_object('env', ${input.env}::text)`,
+                    settings: sql`coalesce(${resources.settings}, '{}'::jsonb) || jsonb_build_object('env', ${env}::text)`,
                 })
                 .where(
                     and(
@@ -312,7 +358,7 @@ export const resourcesRouter = {
                 )
                 .returning();
 
-            if (!resource && input.expectedEnv !== undefined) {
+            if (!resource && expectedEnv !== undefined) {
                 const [exists] = await db.select({ id: resources.id }).from(resources).where(scope);
 
                 if (exists)
@@ -691,7 +737,9 @@ export const resourcesRouter = {
                 }),
             );
 
-            return containers.flat().map((item) => hideContainerValues(access, resource, item));
+            return containers
+                .flat()
+                .map((item) => hideContainerValues(access, resource, resource.spec, item));
         }),
 
     // What `uc images` reports for the cluster, keyed by `imageKey`; images not pulled yet are missing.
@@ -704,7 +752,7 @@ export const resourcesRouter = {
             }),
         )
         .use(uncloudMiddleware)
-        .handler(async ({ context: { db, organizationId, uc }, input }) => {
+        .handler(async ({ context: { access, db, organizationId, uc }, input }) => {
             const project = await assertProjectVisible(db, organizationId, input.projectId);
 
             if (project.clusterId !== input.clusterId)
@@ -713,6 +761,8 @@ export const resourcesRouter = {
             const { items } = await unwrap(
                 uc.GET("/api/v1/images", { signal: AbortSignal.timeout(10_000) }),
             );
+
+            const named = await readableImages(db, access, input.projectId);
 
             const sizes: Record<string, number> = {};
 
@@ -726,7 +776,8 @@ export const resourcesRouter = {
                     const key = imageKey(reference);
 
                     // Machines report one image differently (a partial unpack is smaller), so keep the largest.
-                    if (key) sizes[key] = Math.max(sizes[key] ?? 0, Size);
+                    if (key && (!named || named.has(key)))
+                        sizes[key] = Math.max(sizes[key] ?? 0, Size);
                 }
             }
 
@@ -870,7 +921,7 @@ export const resourcesRouter = {
                         resource.id,
                         names.flatMap((name) =>
                             (byName.get(name)?.containers ?? []).map((item) => ({
-                                ...hideContainerValues(access, resource, item),
+                                ...hideContainerValues(access, resource, resource.spec, item),
                                 service:
                                     prefix && name.startsWith(`${prefix}-`)
                                         ? name.slice(prefix.length + 1)

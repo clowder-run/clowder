@@ -10,6 +10,7 @@ import { memberScopeCatalog, type MemberPermissions } from "@clowder/db/api-key-
 import {
     clusters,
     deployments,
+    deploymentLogs,
     environments,
     gitConnections,
     member,
@@ -214,6 +215,8 @@ describe("member grants", () => {
             "    x-ports: ['${PASSWORD}.example.test:80/https']",
             "    environment:",
             "      INLINE: hunter2",
+            "configs:",
+            "  app: { content: hunter2 }",
             "",
         ].join("\n");
 
@@ -224,7 +227,7 @@ describe("member grants", () => {
             container: {
                 Id: "c",
                 Name: "/api",
-                Config: { Image: "nginx", Env: ["PASSWORD=hunter2"], Cmd: ["hunter2"] },
+                Config: { Image: "nginx:hunter2", Env: ["PASSWORD=hunter2"], Cmd: ["hunter2"] },
                 State: { Status: "running" },
                 ServiceSpec: { Container: { Env: { PASSWORD: "hunter2" } } },
             },
@@ -237,6 +240,12 @@ describe("member grants", () => {
 
             if (request.url === "/api/v1/services")
                 response.end(JSON.stringify({ items: [service] }));
+            else if (request.url === "/api/v1/images")
+                response.end(
+                    JSON.stringify({
+                        items: [{ images: [{ RepoTags: ["nginx:hunter2"], Size: 1 }] }],
+                    }),
+                );
             else if (request.url?.startsWith("/api/v1/services/"))
                 response.end(JSON.stringify(service));
             else response.writeHead(404).end(JSON.stringify({ error: "Not found." }));
@@ -267,7 +276,17 @@ describe("member grants", () => {
             name: "DeployResource",
             status: "ready",
             spec,
+            error: "hunter2.example.test didn't answer",
+            metadata: {
+                source: "docker",
+                trigger: "manual",
+                images: { api: "nginx:hunter2" },
+                urls: ["https://hunter2.example.test"],
+            },
         });
+        await db
+            .insert(deploymentLogs)
+            .values({ deploymentId: deployment, text: "Pulling nginx:hunter2" });
         await db
             .insert(resourceDeploymentInputs)
             .values({ deploymentId: deployment, env, prefix: "", configFiles: {} });
@@ -343,27 +362,60 @@ describe("member grants", () => {
         for (const name of ["resources.getContainers", "resources.getProjectContainers"])
             expect(new Map(answers).get(name), name).toContain("running");
 
-        // What they were shown is what they started from, so replacing all of it works.
-        await expect(
+        const stored = async () => {
+            const [row] = await db.select().from(resources).where(eq(resources.id, hidden));
+
+            return row!.settings;
+        };
+
+        const shown = async () => {
+            const row = await call(
+                appRouter.resources.getResource,
+                { projectId: shop, resourceId: hidden },
+                { context },
+            );
+
+            // SAFETY: a Compose resource's settings hold its Variables.
+            return { env: (row.settings as { env: string }).env, draftSpec: row.draftSpec };
+        };
+
+        const save = (values: { env: string; expectedEnv?: string }, by = context) =>
             call(
                 appRouter.resources.updateVariables,
+                { projectId: shop, resourceId: hidden, ...values },
+                { context: by },
+            );
+
+        // Adding one keeps the ones they can't see.
+        const before = await shown();
+        await save({ env: `${before.env}NEW=1\n`, expectedEnv: before.env });
+        expect(await stored()).toMatchObject({ env: "PASSWORD=hunter2\nNEW=1\n" });
+
+        // Someone else's change to a hidden value is noticed, though it looks the same.
+        const opened = await shown();
+        await save({ env: "PASSWORD=rotated\nNEW=1\n" }, owner);
+        await expect(save({ env: "NEW=2\n", expectedEnv: opened.env })).rejects.toMatchObject({
+            code: "CONFLICT",
+        });
+        await expect(
+            call(
+                appRouter.resources.updateComposeSpec,
                 {
                     projectId: shop,
                     resourceId: hidden,
-                    env: "PASSWORD=new\n",
-                    expectedEnv: "PASSWORD=(hidden)\n",
+                    spec: "services: { api: { image: nginx } }\n",
+                    expectedSpec: opened.draftSpec,
+                    expectedSource: null,
                 },
                 { context },
             ),
-        ).resolves.toMatchObject({ id: hidden });
+        ).rejects.toMatchObject({ code: "CONFLICT" });
 
-        await expect(
-            call(
-                appRouter.resources.updateVariables,
-                { projectId: shop, resourceId: hidden, env: "PASSWORD=(hidden)\n" },
-                { context },
-            ),
-        ).rejects.toMatchObject(forbidden);
+        // Without the version they started from, what they left alone still keeps its value.
+        await save({ env: "PASSWORD=(hidden)\n" });
+        expect(await stored()).toMatchObject({ env: "PASSWORD=rotated\n" });
+        await expect(save({ env: "OTHER=(hidden)\n" })).rejects.toMatchObject(forbidden);
+        await save({ env: "PASSWORD=hunter2\n" }, owner);
 
         // Edits return the resource too.
         const edited = await call(
@@ -372,7 +424,10 @@ describe("member grants", () => {
             { context },
         );
 
-        expect(edited).toMatchObject({ name: "renamed", settings: { env: "PASSWORD=(hidden)\n" } });
+        expect(edited).toMatchObject({
+            name: "renamed",
+            settings: { env: expect.stringContaining("PASSWORD=(hidden)\n") },
+        });
         expect(JSON.stringify(edited)).not.toContain("hunter2");
 
         await db.delete(resources).where(eq(resources.id, hidden));
