@@ -79,8 +79,7 @@ dither-field[pattern="corner"] {
     mask-size: calc(76 * var(--square)) calc(32 * var(--square));
 }
 
-/* Smaller in the docs menu and on the pricing page, so the text stays clear. */
-section > dither-field[pattern="corner"],
+/* Smaller in the docs menu, so the text stays clear. */
 header dither-field[pattern="corner"] {
     --square: 6px;
 }
