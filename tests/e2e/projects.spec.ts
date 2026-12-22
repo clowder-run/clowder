@@ -167,6 +167,28 @@ test.describe("resources", () => {
         // The environment's name shows in full; the project's is the one to truncate.
         const name = page.getByRole("button", { name: "Switch environment" }).locator("span");
         expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+        // A long one stops at half the row and truncates.
+        const { id: environmentId } = await rpc(page, "environments/createEnvironment", {
+            projectId,
+            name: "a-very-long-environment-name-for-phones",
+        });
+
+        await page.goto(`/projects/${projectId}/canvas?env=${environmentId}`);
+        await expect(name).toHaveText("a-very-long-environment-name-for-phones");
+        expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+
+        const long = await box("Switch environment");
+        const switcher = await box("Switch project");
+
+        const row = await page
+            .getByRole("button", { name: "Switch environment" })
+            .locator("..")
+            .evaluate((el) => el.clientWidth);
+
+        expect(long.width).toBeLessThanOrEqual(row / 2 + 1);
+        expect(switcher.x + switcher.width).toBeLessThanOrEqual(long.x);
+        expect(long.x + long.width).toBeLessThanOrEqual((await box("Activity")).x);
     });
 
     test("invalid Compose is saved but cannot be deployed", async ({ page }) => {
