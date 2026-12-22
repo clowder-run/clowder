@@ -8,7 +8,7 @@ import * as v from "valibot";
 import { audit } from "../../audit";
 import { clusterUc, organizationProcedure, requireAuth, resourceMiddleware } from "../..";
 import { assertWrittenReferencesAllowed, canReadEveryReference, scope } from "../../scopes";
-import { assertPublishable, shownDraft } from "../../secrets";
+import { assertNothingHidden, assertPublishable, hideFileError, shownDraft } from "../../secrets";
 import { referenceEnv } from "@clowder/workflows/references";
 import { unwrap } from "@clowder/uncloud";
 import { appCompose } from "@clowder/uncloud/build-spec";
@@ -199,6 +199,7 @@ export function validateCompose(spec: string) {
     } catch (error) {
         throw new ORPCError("BAD_REQUEST", {
             message: error instanceof Error ? error.message : "Invalid Compose file.",
+            cause: error,
         });
     }
 }
@@ -359,7 +360,9 @@ export const resourceGitRouter = {
                 input,
                 resource.type === "manifests",
                 input.projectId,
-            );
+            ).catch((error) => {
+                throw hideFileError(access, resource, error);
+            });
 
             if (!canReadEveryReference(access) && resource.type === "manifests") {
                 const [project] = await db
@@ -418,7 +421,11 @@ export const resourceGitRouter = {
                 resource.gitSource?.watchPath,
             );
 
-            if (!app) validateSpec(file.content, resource.type === "manifests");
+            try {
+                if (!app) validateSpec(file.content, resource.type === "manifests");
+            } catch (error) {
+                throw hideFileError(access, resource, error);
+            }
 
             if (!canReadEveryReference(access) && !app && resource.type === "manifests") {
                 const [project] = await db
@@ -603,6 +610,7 @@ export const resourceGitRouter = {
 
             const { spec } = input;
 
+            assertNothingHidden(access, resource, spec);
             validateSpec(spec, resource.type === "manifests");
 
             if (source.revision !== input.expectedRevision)

@@ -252,7 +252,10 @@ export const resourceGraphRouter = {
                         ...row,
                         settings: readable
                             ? row.settings
-                            : hideSettings(row.settings, attemptedEnv),
+                            : hideSettings(row.settings, (env) =>
+                                  hideEnvValues(env, attemptedEnv ?? undefined),
+                              ),
+                        hideValues: !readable,
                         spec: shown(row.spec),
                         // System-managed resources roll out through InitializeCluster, never staged drafts.
                         draftSpec: shown(managed ? (row.spec ?? row.draftSpec) : row.draftSpec),
@@ -425,9 +428,12 @@ export const resourceGraphRouter = {
 
             if (!saved?.trim()) return [];
 
+            // An anchor may use a hidden value in a public domain too.
+            const visible = canReadSecrets(access, resource) ? saved : hideSpecValues(saved);
+
             const compose = (await isPreview(db, resource.environmentId))
-                ? previewCompose(saved)
-                : saved;
+                ? previewCompose(visible)
+                : visible;
 
             const [project] = await db
                 .select({

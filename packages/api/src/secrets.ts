@@ -1,17 +1,19 @@
 import {
     formatEnvValue,
+    parseAllAssignments,
     parseEnvLines,
-    removeEnvVariable,
     setEnvVariable,
+    type EnvVariable,
 } from "@clowder/config/env-lines";
 import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import { appSecret } from "@clowder/config/env";
+import { isObject, isString } from "@clowder/uncloud/guards";
 import { createHmac } from "node:crypto";
 import { ORPCError } from "@orpc/server";
 import * as v from "valibot";
 import YAML from "yaml";
 
-import { hasScopeIn, type Access, type ScopeMeta } from "./scopes";
+import { hasScope, hasScopeIn, type Access, type ScopeMeta } from "./scopes";
 
 /** What someone without `resources:secrets` sees for a value, next to its name. */
 export const HIDDEN_VALUE = "(hidden)";
@@ -26,6 +28,11 @@ type Place = { projectId: string; environmentId: string };
 
 export function canReadSecrets(access: Access, place: Place) {
     return hasScopeIn(access, readSecrets, place);
+}
+
+/** Whether `access` reads the values of every project there is. */
+export function readsEveryValue({ grants }: Access) {
+    return hasScope(grants, { ...readSecrets, orgWideOnly: true });
 }
 
 /** Whether a value only says where the real one is, like `{{ id.KEY }}`. */
@@ -97,7 +104,6 @@ class Hiding {
         if (!YAML.isNode(node) || YAML.isAlias(node) || this.#seen.has(node)) return;
 
         this.#seen.add(node);
-        this.lookForComments(node);
 
         if (YAML.isScalar(node)) this.#hide(node, String(node.value ?? ""), "", references);
         else if (YAML.isMap(node))
@@ -144,15 +150,6 @@ class Hiding {
 
         for (const [name, value] of this.entries(node))
             if (names.includes(name)) this.values(value, references);
-    }
-
-    /** A comment among the values may be an old one. */
-    lookForComments(root: YAML.Node) {
-        YAML.visit(root, {
-            Node: (_, { comment, commentBefore }) => {
-                if (comment || commentBefore) this.hidden = true;
-            },
-        });
     }
 
     dropComments() {
@@ -218,8 +215,6 @@ function hideManifestValues(hiding: Hiding) {
     hiding.collections((key, value) => {
         if (key !== "env" || !YAML.isSeq(value)) return;
 
-        hiding.lookForComments(value);
-
         for (const entry of value.items) {
             const variable = hiding.resolve(entry);
 
@@ -228,10 +223,17 @@ function hideManifestValues(hiding: Hiding) {
     });
 }
 
+/** Read from the tokens: the parsed document has no node for some comments. */
+function hasComments(spec: string) {
+    for (const token of new YAML.Lexer().lex(spec)) if (token.startsWith("#")) return true;
+
+    return false;
+}
+
 /**
- * A Compose file or manifests without the values of its environments, Secrets and configs. A file
- * with any loses its comments too, wherever they are. The rest stays readable, so a password
- * written into a `command` does too.
+ * A Compose file or manifests without the values of its environments, Secrets and configs, nor any
+ * comment, since a value may be commented out. The rest stays readable, so a password written into
+ * a `command` does too.
  */
 export function hideSpecValues(spec: string) {
     try {
@@ -253,8 +255,8 @@ export function hideSpecValues(spec: string) {
             return hiding;
         });
 
-        // Without a value to hide, the file stays as it was written.
-        if (!parts.some((hiding) => hiding.hidden)) return spec;
+        // With nothing to hide, the file stays as it was written.
+        if (!parts.some((hiding) => hiding.hidden) && !hasComments(spec)) return spec;
 
         for (const hiding of parts) hiding.dropComments();
 
@@ -303,11 +305,14 @@ export function hideHost(host: string) {
     return `hidden-${digest.slice(0, 12)}`;
 }
 
-/** A running container as `access` may see it, its image only as the id Docker gave it. */
+/**
+ * A running container as `access` may see it, its image only as the id Docker gave it. `place` is
+ * where whatever deployed it belongs, or null when that isn't known.
+ */
 export function hideContainerValues<
     Item extends { container: v.InferInput<typeof containerSummary> | Record<string, unknown> },
->(access: Access, place: Place, item: Item) {
-    if (canReadSecrets(access, place)) return item;
+>(access: Access, place: Place | null, item: Item) {
+    if (place ? canReadSecrets(access, place) : readsEveryValue(access)) return item;
 
     const summary = v.safeParse(containerSummary, item.container);
 
@@ -316,15 +321,14 @@ export function hideContainerValues<
 
 const nullableText = v.nullable(v.string());
 
-const settingsRow = v.looseObject({ env: v.optional(v.string()) });
-
+// Its JSON columns aren't checked here: a row with odd ones still has values to hide.
 const resourceRow = v.looseObject({
     projectId: v.string(),
     environmentId: v.string(),
     spec: nullableText,
     draftSpec: nullableText,
-    settings: v.nullable(settingsRow),
-    draftConfigFiles: v.nullable(v.record(v.string(), v.string())),
+    settings: v.unknown(),
+    draftConfigFiles: v.unknown(),
     draftRevision: v.number(),
     envRevision: v.number(),
 });
@@ -352,11 +356,15 @@ export function shownEnv(env: string, { envRevision }: Pick<Revisions, "envRevis
     return marked(hideEnvValues(env), env, envRevision);
 }
 
-/** A resource's settings without the values of its Variables; see `hideEnvValues` for `live`. */
-export function hideSettings<Settings>(settings: Settings, live?: string | null): Settings {
-    if (!v.is(settingsRow, settings) || !settings.env) return settings;
+/** A resource's settings with its Variables as `hide` shows them; anything malformed is hidden whole. */
+export function hideSettings<Settings>(settings: Settings, hide: (env: string) => string) {
+    if (!isObject(settings)) return null;
 
-    return { ...settings, env: hideEnvValues(settings.env, live ?? undefined) };
+    const { env } = settings;
+
+    if (env === undefined || env === null) return settings;
+
+    return { ...settings, env: isString(env) ? hide(env) : HIDDEN_VALUE };
 }
 
 function hideRow<Row extends v.InferOutput<typeof resourceRow>>(row: Row): Row {
@@ -366,10 +374,10 @@ function hideRow<Row extends v.InferOutput<typeof resourceRow>>(row: Row): Row {
         ...row,
         spec: row.spec && hideSpecValues(row.spec),
         draftSpec: shownDraft(row),
-        settings: settings?.env ? { ...settings, env: shownEnv(settings.env, row) } : settings,
-        draftConfigFiles:
-            draftConfigFiles &&
-            Object.fromEntries(Object.keys(draftConfigFiles).map((file) => [file, HIDDEN_VALUE])),
+        settings: hideSettings(settings, (env) => shownEnv(env, row)),
+        draftConfigFiles: isObject(draftConfigFiles)
+            ? Object.fromEntries(Object.keys(draftConfigFiles).map((file) => [file, HIDDEN_VALUE]))
+            : null,
     };
 }
 
@@ -405,36 +413,127 @@ export function assertSpecVisible(access: Access, resource: Place & { draftSpec:
 
     throw new ORPCError("FORBIDDEN", {
         message:
-            "This file has values that are hidden from you, so changing it takes the Secrets permission.",
+            "This file has values or comments that are hidden from you, so changing it takes the Secrets permission.",
     });
 }
 
 /**
- * `stored` with what someone who can't see its values changed in `sent`. The rest keeps its lines:
- * their order, quoting and comments, which they were never shown.
+ * What's wrong with a file its reader didn't send, only for someone who can read its values: one
+ * with a `cause` repeats a parser, which may quote the file.
+ */
+export function hideFileError<Failure>(access: Access, place: Place, error: Failure) {
+    if (!(error instanceof ORPCError) || error.code !== "BAD_REQUEST" || !error.cause) return error;
+
+    if (canReadSecrets(access, place)) return error;
+
+    return new ORPCError("BAD_REQUEST", {
+        message:
+            "The file or its Variables aren't valid. What's wrong may quote a value hidden from you, so seeing it takes the Secrets permission.",
+    });
+}
+
+const isLiteral = ({ quote }: EnvVariable) => quote === "'";
+
+/** Whether `sent` is `real` as it was shown, or as it is. */
+function isUnchanged(real: EnvVariable, sent: EnvVariable) {
+    if (sent.value === real.value && isLiteral(sent) === isLiteral(real)) return true;
+
+    // Never shown in single quotes, so those on a value that isn't hidden were added.
+    return isShownAs(real.value, sent.value) && (holdsHidden(sent.value) || !isLiteral(sent));
+}
+
+/** A Variable an edit keeps: `unchanged` with its stored lines, else with `lines`. */
+type EnvEntry = { key: string; value: string; lines: string[]; unchanged: boolean };
+
+/**
+ * `stored` with exactly `next`, in that order. Unchanged Variables keep their own lines, and all of
+ * them the comments above them.
+ */
+function patchEnv(stored: string, next: EnvEntry[]) {
+    const before = parseEnvLines(stored);
+    const known = new Map(before.map((entry) => [entry.key, entry]));
+    const entries = next.map((entry) => ({ ...entry, real: known.get(entry.key) }));
+
+    const starts = entries.flatMap(({ real }) => real?.start ?? []);
+    const inOrder = starts.every((start, index) => index === 0 || start > starts[index - 1]!);
+
+    const untouched = new Set(
+        entries.flatMap(({ key, unchanged }) => (unchanged && inOrder ? [key] : [])),
+    );
+
+    const sentKeys = new Set(entries.map(({ key }) => key));
+    const dropped = new Set<number>();
+
+    // An earlier assignment of the same key may be read by the lines after it, until either moves.
+    for (const { key, start, end } of parseAllAssignments(stored))
+        if (known.get(key)?.start === start ? !sentKeys.has(key) : !untouched.has(key))
+            for (let line = start; line <= end; line += 1) dropped.add(line);
+
+    const lines = stored ? stored.replace(/\n$/u, "").split("\n") : [];
+
+    const between = (from: number, to: number) =>
+        lines.slice(from, to).filter((_, index) => !dropped.has(from + index));
+
+    const above = new Map<string, string[]>();
+    let from = 0;
+
+    for (const { key, start, end } of before) {
+        if (!sentKeys.has(key)) continue;
+
+        above.set(key, between(from, start));
+        from = end + 1;
+    }
+
+    const rest = between(from, lines.length);
+    const lastStored = entries.findLastIndex(({ real }) => real);
+
+    const patched = entries.flatMap(({ key, lines: written, real, unchanged }, index) => [
+        ...(above.get(key) ?? []),
+        ...(real && unchanged ? lines.slice(real.start, real.end + 1) : written),
+        ...(index === lastStored ? rest : []),
+    ]);
+
+    const text = [...(lastStored === -1 ? rest : []), ...patched].join("\n");
+    const env = text === stored || !text ? text : `${text}\n`;
+    const read = parseEnvLines(env);
+
+    // A quote opened in one line and never closed can swallow the lines after it.
+    if (
+        read.length !== entries.length ||
+        entries.some(({ key, value, real, unchanged }, index) => {
+            const expected = real && unchanged ? real.value : value;
+
+            return read[index]?.key !== key || read[index].value !== expected;
+        })
+    )
+        throw new ORPCError("BAD_REQUEST", {
+            message:
+                "A value opens a quote it never closes, so this edit would change other variables. Close that quote first.",
+        });
+
+    return env;
+}
+
+/**
+ * `stored` with what someone who can't see its values changed in `sent`: its order, and the lines
+ * of new and changed Variables as written.
  */
 export function patchHiddenEnv(stored: string, sent: string) {
-    const before = new Map(parseEnvLines(stored).map(({ key, value }) => [key, value]));
-    const entries = parseEnvLines(sent);
-    const kept = new Set(entries.map(({ key }) => key));
+    const known = new Map(parseEnvLines(stored).map((entry) => [entry.key, entry]));
+    const lines = sent.replaceAll("\r", "").split("\n");
 
-    return edited(() => {
-        let text = stored;
+    return patchEnv(
+        stored,
+        parseEnvLines(sent).map((entry) => {
+            const { key, value, start, end } = entry;
+            const real = known.get(key);
+            const unchanged = real !== undefined && isUnchanged(real, entry);
 
-        for (const key of before.keys()) if (!kept.has(key)) text = removeEnvVariable(text, key);
+            if (!unchanged && holdsHidden(value)) throw wouldReplace();
 
-        for (const { key, value, quote } of entries) {
-            const real = before.get(key);
-
-            if (value === real || (real !== undefined && isShownAs(real, value))) continue;
-
-            if (holdsHidden(value)) throw wouldReplace();
-
-            text = setEnvVariable(text, key, value, key, quote === "'");
-        }
-
-        return text;
-    });
+            return { key, value, unchanged, lines: lines.slice(start, end + 1) };
+        }),
+    );
 }
 
 /** Runs an edit of a `.env`, whose helpers refuse one that would change other variables. */
@@ -479,19 +578,33 @@ export function restoreHiddenValues(
  * survive: a single-quoted value keeps its `$` literal when the same value is sent back.
  */
 export function withVariables(env: string, variables: Record<string, string>) {
-    const current = new Map(parseEnvLines(env).map(({ key, value }) => [key, value]));
+    const current = parseEnvLines(env);
+    const known = new Map(current.map((entry) => [entry.key, entry]));
 
-    return edited(() => {
-        let text = env;
+    const keys = [
+        ...[...known.keys()].filter((key) => Object.hasOwn(variables, key)),
+        ...Object.keys(variables).filter((key) => !known.has(key)),
+    ];
 
-        for (const key of current.keys())
-            if (!Object.hasOwn(variables, key)) text = removeEnvVariable(text, key);
+    return edited(() =>
+        patchEnv(
+            env,
+            keys.map((key) => {
+                const value = variables[key]!;
+                const real = known.get(key);
 
-        for (const [key, value] of Object.entries(variables))
-            if (current.get(key) !== value) text = setEnvVariable(text, key, value);
+                // Set on its own, next to the quote it had, which decides whether `$` is literal.
+                const line = setEnvVariable(real && isLiteral(real) ? `${key}=''` : "", key, value);
 
-        return text;
-    });
+                return {
+                    key,
+                    value,
+                    unchanged: real?.value === value,
+                    lines: [line.replace(/\n$/u, "")],
+                };
+            }),
+        ),
+    );
 }
 
 /** Refuses committing a draft to Git with values its committer can't see, where they could. */
@@ -507,7 +620,7 @@ export function assertPublishable(
 
     throw new ORPCError("FORBIDDEN", {
         message:
-            "This draft has values that are hidden from you, so you can't commit it. Deploy without committing instead.",
+            "This draft has values or comments that are hidden from you, so you can't commit it. Deploy without committing instead.",
     });
 }
 

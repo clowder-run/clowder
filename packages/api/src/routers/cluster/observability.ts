@@ -40,8 +40,8 @@ import {
     uncloudClient,
     uncloudOnly,
 } from "../..";
-import { hasScope, scope, type Access } from "../../scopes";
-import { canReadSecrets, hideHost } from "../../secrets";
+import { scope, type Access } from "../../scopes";
+import { canReadSecrets, hideHost, readsEveryValue } from "../../secrets";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { pinnedVolumeName } from "@clowder/uncloud/compose-volumes";
 import {
@@ -87,6 +87,7 @@ import {
     type MysqlMetricName,
     type PostgresMetricName,
     type VolumeMetricName,
+    databaseImageName,
     volumeMetricNames,
     volumeMetricQueries,
     type ObservabilityContainer,
@@ -775,10 +776,6 @@ async function kubernetesServices(
     }));
 }
 
-function readsEveryValue({ grants }: Access) {
-    return hasScope(grants, { domain: "resources", action: "secrets", orgWideOnly: true });
-}
-
 function hideMetricHosts(metric: MetricResponse): MetricResponse {
     return {
         ...metric,
@@ -788,7 +785,10 @@ function hideMetricHosts(metric: MetricResponse): MetricResponse {
     };
 }
 
-/** Leaves out images Variables may have been filled into, for someone those are hidden from. */
+/**
+ * Leaves out images Variables may have been filled into, for someone those are hidden from. Which
+ * database one runs stays, since that decides the metrics there are.
+ */
 async function hideServiceImages(db: Database, access: Access, services: ObservabilityService[]) {
     if (readsEveryValue(access)) return services;
 
@@ -812,7 +812,10 @@ async function hideServiceImages(db: Database, access: Access, services: Observa
 
         return {
             ...service,
-            containers: service.containers.map((container) => ({ ...container, image: "" })),
+            containers: service.containers.map((container) => ({
+                ...container,
+                image: databaseImageName(container.image),
+            })),
         };
     });
 }

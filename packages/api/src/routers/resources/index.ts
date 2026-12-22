@@ -24,7 +24,7 @@ import {
 } from "@clowder/uncloud/monitoring-compose";
 import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { scrapeIntervalOf } from "@clowder/uncloud/scrape-interval";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { audit } from "../../audit";
@@ -41,16 +41,17 @@ import {
     assertEnvironmentAccess,
     assertWrittenReferencesAllowed,
     canReadEveryReference,
-    hasScope,
     scope,
     type Access,
 } from "../../scopes";
 import {
+    assertNothingHidden,
     assertSpecVisible,
     canReadSecrets,
     hideContainerValues,
     hideSpecValues,
     patchHiddenEnv,
+    readsEveryValue,
     shownEnv,
 } from "../../secrets";
 import { deployedImages, literalImages } from "../cluster/deployments";
@@ -60,6 +61,7 @@ import { runtimeContainers, setWorkloadsRunning } from "@clowder/kubernetes/runt
 import { importedContainers } from "@clowder/kubernetes/workloads";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import { formatComposeFile, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
+import { snapshotServices } from "@clowder/uncloud/stale-services";
 import { composeResourceTypes } from "../../databases";
 import { imageKey } from "../../image-reference";
 import { registryImageSize } from "../../registry";
@@ -88,14 +90,14 @@ import { resourceConnectionRouter } from "./connection";
 const MAX_ENV_LENGTH = 256 * 1024;
 
 // The Uncloud services a resource runs: the last ready deploy's, or the draft's before one.
-async function resourceServiceNames(db: Database, resource: Resource) {
+async function resourceServices(db: Database, resource: Resource) {
     const monitoring = await isMonitoringResource(db, resource.id);
 
     const snapshot = monitoring
         ? undefined
         : (await deployedSnapshots(db, [resource.id])).get(resource.id);
 
-    return serviceNamesFor(resource, snapshot, monitoring);
+    return { names: serviceNamesFor(resource, snapshot, monitoring), snapshot };
 }
 
 type Resource = typeof resources.$inferSelect;
@@ -134,6 +136,63 @@ async function deployedSnapshots(db: Database, resourceIds: string[]) {
     return new Map<string, DeployedSnapshot>(
         rows.map(({ resourceId, ...row }) => [resourceId!, row]),
     );
+}
+
+/**
+ * Finds the resource whose values a service's containers hold, null unless it's certain: a draft
+ * only guesses at what runs, and without prefixes two resources may have deployed the same name.
+ */
+async function serviceOwner(
+    db: Database,
+    access: Access,
+    place: Pick<Resource, "projectId" | "environmentId">,
+    clusterId: string,
+    names: string[],
+) {
+    // Whose it is changes nothing for someone who sees every value, or none here.
+    if (readsEveryValue(access) || !canReadSecrets(access, place)) return () => null;
+
+    const rows = await db
+        .selectDistinctOn([deployments.resourceId, deployments.status], {
+            resourceId: deployments.resourceId,
+            spec: deployments.spec,
+            prefix: resourceDeploymentInputs.prefix,
+        })
+        .from(deployments)
+        .leftJoin(
+            resourceDeploymentInputs,
+            eq(resourceDeploymentInputs.deploymentId, deployments.id),
+        )
+        .where(
+            and(
+                eq(deployments.clusterId, clusterId),
+                isNotNull(deployments.resourceId),
+                eq(deployments.name, "DeployResource"),
+                // One that failed or was cancelled may have replaced the service before it stopped.
+                ne(deployments.status, "queued"),
+            ),
+        )
+        .orderBy(deployments.resourceId, deployments.status, desc(deployments.createdAt));
+
+    const owners = new Map<string, Set<string>>();
+
+    for (const { resourceId, ...snapshot } of rows) {
+        const { prefix } = snapshot;
+
+        // Most have a prefix of their own, which saves parsing them.
+        if (prefix && !names.some((name) => name.startsWith(`${prefix}-`))) continue;
+
+        for (const name of snapshotServices(snapshot))
+            owners.set(name, (owners.get(name) ?? new Set()).add(resourceId!));
+    }
+
+    return (resource: Resource, snapshot: DeployedSnapshot | undefined, name: string) => {
+        const known = Boolean(snapshot?.spec) && snapshot?.prefix !== null;
+
+        return known && owners.get(name)?.size === 1 && owners.get(name)?.has(resource.id)
+            ? resource
+            : null;
+    };
 }
 
 /** The manifests a Kubernetes resource's last ready deploy applied. Throws when they don't parse. */
@@ -191,8 +250,7 @@ function serviceNamesFor(
  * the organization: the cluster's list has the tags other resources' Variables were filled into.
  */
 async function readableImages(db: Database, access: Access, projectId: string) {
-    if (hasScope(access.grants, { domain: "resources", action: "secrets", orgWideOnly: true }))
-        return null;
+    if (readsEveryValue(access)) return null;
 
     const rows = await db
         .select()
@@ -210,7 +268,13 @@ async function readableImages(db: Database, access: Access, projectId: string) {
             ? [row.spec, row.draftSpec].flatMap((spec) =>
                   Object.values(deployedImages(spec, resourceEnv(row))),
               )
-            : [...literalImages(row)],
+            : // An anchor may use a hidden value as an image too.
+              [
+                  ...literalImages({
+                      spec: row.spec && hideSpecValues(row.spec),
+                      draftSpec: row.draftSpec && hideSpecValues(row.draftSpec),
+                  }),
+              ],
     );
 
     return new Set(images.map((image) => imageKey(image)));
@@ -245,6 +309,7 @@ export const resourcesRouter = {
             db.transaction(async (tx) => {
                 const locked = await lockedComposeResource(tx, input);
                 assertSpecVisible(access, locked);
+                assertNothingHidden(access, locked, input.spec);
 
                 // A Git source would put them back on the next sync, so its file stays as written.
                 // Manifests keep their env too; drafts are only checked on deploy.
@@ -679,7 +744,7 @@ export const resourcesRouter = {
         )
         .use(clusterMiddleware)
         .use(resourceReadMiddleware)
-        .handler(async ({ context: { access, db, resource, target } }) => {
+        .handler(async ({ context: { access, db, resource, target }, input }) => {
             if ("kubernetes" in target && resource.imported) {
                 const containers = await importedContainers(
                     target.kubernetes,
@@ -687,7 +752,9 @@ export const resourcesRouter = {
                     AbortSignal.timeout(15_000),
                 ).catch(unreachableCluster);
 
-                return containers.get(resource.id) ?? [];
+                return (containers.get(resource.id) ?? []).map((item) =>
+                    hideContainerValues(access, resource, item),
+                );
             }
 
             if ("kubernetes" in target) {
@@ -707,14 +774,17 @@ export const resourcesRouter = {
                     AbortSignal.timeout(15_000),
                 ).catch(unreachableCluster);
 
-                return containers.get(resource.id) ?? [];
+                return (containers.get(resource.id) ?? []).map((item) =>
+                    hideContainerValues(access, resource, item),
+                );
             }
 
             const { uc } = target;
-            const serviceNames = await resourceServiceNames(db, resource);
+            const { names, snapshot } = await resourceServices(db, resource);
+            const ownerOf = await serviceOwner(db, access, resource, input.clusterId, names);
 
             const containers = await Promise.all(
-                serviceNames.map(async (id) => {
+                names.map(async (id) => {
                     const result = await uc.GET("/api/v1/services/{id}", {
                         params: { path: { id } },
                     });
@@ -722,12 +792,15 @@ export const resourcesRouter = {
                     if (result.response.status === 404) return [];
 
                     const service = await unwrap(result);
+                    const owner = ownerOf(resource, snapshot, id);
 
-                    return service.containers;
+                    return service.containers.map((item) =>
+                        hideContainerValues(access, owner, item),
+                    );
                 }),
             );
 
-            return containers.flat().map((item) => hideContainerValues(access, resource, item));
+            return containers.flat();
         }),
 
     // What `uc images` reports for the cluster, keyed by `imageKey`; images not pulled yet are missing.
@@ -855,7 +928,17 @@ export const resourcesRouter = {
                     ),
                 ]).catch(unreachableCluster);
 
-                return Object.fromEntries([...containers, ...shown]);
+                const place = {
+                    projectId: input.projectId,
+                    environmentId: input.environmentId ?? input.projectId,
+                };
+
+                return Object.fromEntries(
+                    [...containers, ...shown].map(([id, items]) => [
+                        id,
+                        items.map((item) => hideContainerValues(access, place, item)),
+                    ]),
+                );
             }
 
             const { uc } = target;
@@ -887,35 +970,44 @@ export const resourcesRouter = {
             const monitoring = new Set(monitoringRows.map((row) => row.id));
             const byName = new Map(services.items.map((service) => [service.name, service]));
 
+            const named = list.map((resource) => {
+                const snapshot = snapshots.get(resource.id);
+
+                try {
+                    const names = serviceNamesFor(resource, snapshot, monitoring.has(resource.id));
+
+                    return { resource, snapshot, names };
+                } catch {
+                    return { resource, snapshot, names: [] };
+                }
+            });
+
+            const ownerOf = await serviceOwner(
+                db,
+                access,
+                list[0]!,
+                input.clusterId,
+                named.flatMap(({ names }) => names),
+            );
+
             return Object.fromEntries(
-                list.map((resource) => {
-                    let names: string[];
-
-                    try {
-                        names = serviceNamesFor(
-                            resource,
-                            snapshots.get(resource.id),
-                            monitoring.has(resource.id),
-                        );
-                    } catch {
-                        names = [];
-                    }
-
+                named.map(({ resource, snapshot, names }) => {
                     // Uncloud knows services by their prefixed names; the canvas by Compose's.
-                    const prefix =
-                        snapshots.get(resource.id)?.prefix ?? resourceComposePrefix(resource);
+                    const prefix = snapshot?.prefix ?? resourceComposePrefix(resource);
 
                     return [
                         resource.id,
-                        names.flatMap((name) =>
-                            (byName.get(name)?.containers ?? []).map((item) => ({
-                                ...hideContainerValues(access, resource, item),
+                        names.flatMap((name) => {
+                            const owner = ownerOf(resource, snapshot, name);
+
+                            return (byName.get(name)?.containers ?? []).map((item) => ({
+                                ...hideContainerValues(access, owner, item),
                                 service:
                                     prefix && name.startsWith(`${prefix}-`)
                                         ? name.slice(prefix.length + 1)
                                         : name,
-                            })),
-                        ),
+                            }));
+                        }),
                     ];
                 }),
             );
@@ -966,9 +1058,9 @@ export const resourcesRouter = {
             }
 
             const { uc } = target;
-            const serviceNames = await resourceServiceNames(db, resource);
+            const { names } = await resourceServices(db, resource);
 
-            if (serviceNames.length === 0) {
+            if (names.length === 0) {
                 throw new ORPCError("BAD_REQUEST", { message: "Resource has no services to run." });
             }
 
@@ -977,7 +1069,7 @@ export const resourcesRouter = {
                 : "/api/v1/services/{id}/stop";
 
             await Promise.all(
-                serviceNames.map((id) => unwrap(uc.POST(path, { params: { path: { id } } }))),
+                names.map((id) => unwrap(uc.POST(path, { params: { path: { id } } }))),
             );
         }),
     getFormattedCompose: organizationProcedure

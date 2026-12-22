@@ -621,7 +621,7 @@ export const deploymentsRouter = {
                         images:
                             visible.metadata?.images ??
                             deployedImages(
-                                item.spec,
+                                visible.spec,
                                 visible === item ? env : hideEnvValues(env ?? ""),
                             ),
                     };

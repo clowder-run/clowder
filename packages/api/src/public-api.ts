@@ -43,6 +43,7 @@ import {
     type Access,
 } from "./scopes";
 import {
+    assertNothingHidden,
     assertSpecVisible,
     canReadSecrets,
     HIDDEN_VALUE,
@@ -466,9 +467,12 @@ async function builtinVariables(
     const { projectName, clusterId, domain } = context;
     // The live spec and the inputs it shipped with come from one deployment row, so a deploy
     // finishing meanwhile can't pair one deploy's services with another's names.
-    const compose = live?.spec ?? row.spec ?? row.draftSpec;
+    const written = live?.spec ?? row.spec ?? row.draftSpec;
 
-    if (row.type === "manifests" || !compose?.trim()) return {};
+    if (row.type === "manifests" || !written?.trim()) return {};
+
+    // An anchor may use a hidden value in a public domain too.
+    const compose = canReadSecrets(access, row) ? written : hideSpecValues(written);
 
     const identity = {
         projectId: row.projectId,
@@ -1191,6 +1195,15 @@ export const publicRouter = {
                 const manifests = project.clusterKind === "kubernetes";
 
                 // Checked before creating, so a refused request leaves nothing behind.
+                assertNothingHidden(
+                    context.access,
+                    {
+                        projectId: project.id,
+                        environmentId: input.environmentId ?? project.id,
+                    },
+                    [input.spec, ...Object.values(input.variables ?? {})].join("\n"),
+                );
+
                 if (manifests && Object.keys(input.variables ?? {}).length)
                     throw new ORPCError("BAD_REQUEST", {
                         message: "Manifests resources have no Variables.",
@@ -1328,7 +1341,10 @@ export const publicRouter = {
                             "This resource's spec comes from Git. Commit to its branch, or send git: null to detach it.",
                     });
 
-                if (newSpec !== undefined) assertSpecVisible(context.access, resource);
+                if (newSpec !== undefined) {
+                    assertSpecVisible(context.access, resource);
+                    assertNothingHidden(context.access, resource, newSpec);
+                }
 
                 // Checked before any part saves. Like updateComposeSpec, only a Compose spec without Git
                 // moves its `environment` into the Variables that `variables` then replaces.

@@ -7,14 +7,17 @@ import {
     assertPublishable,
     assertSpecVisible,
     assertValuesStayHidden,
+    hideContainerValues,
     hideEnvValues,
     hideResourceValues,
     hideSpecChanges,
     hideSpecValues,
     patchHiddenEnv,
     restoreHiddenValues,
+    withVariables,
 } from "../../packages/api/src/secrets";
 import { accessFor } from "../../packages/api/src/scopes";
+import { podContainers } from "../../packages/kubernetes/src/runtime";
 
 const production = { projectId: "p", environmentId: "p" };
 
@@ -106,6 +109,11 @@ describe("hiding values", () => {
         "x: &k Secret\nkind: *k\nstringData: { a: hunter2 }",
         "stringData: { a: hunter2 }\nspec: { containers: [{ env: [{ name: A, value: hunter2 }] }] }",
         "kind: Deployment\nservices: { a: { environment: { A: hunter2 } } }",
+        "services:\n  a:\n    # environment:\n    #   A: hunter2\n    image: nginx\n",
+        "x: &e { A: '${A}' }\nservices:\n  a:\n    environment: *e # was hunter2\n",
+        "# hunter2\nservices: { a: { environment: { A: '${A}' } } }\n# hunter2\n",
+        "kind: ConfigMap # hunter2\n",
+        "# hunter2\n",
         "x: &v { value: hunter2 }\nkind: Pod\nspec: { containers: [{ env: [{ name: A, <<: *v }] }] }",
     ])("hides the value in %j", (spec) => {
         expect(hideSpecValues(spec)).not.toMatch(/hunter2|aHVudGVyMg|123456/u);
@@ -200,7 +208,7 @@ describe("hiding values", () => {
     });
 
     it("leaves a file without values as written, and shows nothing of one it can't read", () => {
-        const spec = "services:\n  api:   { image: nginx }   # why\n";
+        const spec = "services:\n  api:   { image: 'nginx#1' }\n";
 
         expect(hideSpecValues(spec)).toBe(spec);
         expect(hideSpecValues("services: [\n  A: hunter2")).toBe("(hidden)");
@@ -233,6 +241,54 @@ describe("hiding values", () => {
         ]);
         expect(hideResourceValues(reader(["read", "secrets"]), row)).toBe(row);
         expect(hideResourceValues(reader(["read", "secrets"], ["s"]), row)).not.toBe(row);
+
+        // Odd settings don't keep the rest from being hidden.
+        for (const odd of [
+            { settings: { env: null } },
+            { settings: { env: { A: "hunter2" } } },
+            { settings: ["hunter2"] },
+            { draftConfigFiles: ["hunter2"] },
+            { draftConfigFiles: { a: 1 } },
+        ])
+            expect(
+                JSON.stringify(hideResourceValues(reader(["read"]), { ...row, ...odd })),
+            ).not.toContain("hunter2");
+    });
+
+    it("hides why a pod failed, which may quote a value", () => {
+        const [failed] = podContainers(
+            {
+                metadata: { name: "web-1" },
+                spec: { containers: [{ name: "main", image: "nginx" }] },
+                status: {
+                    phase: "Pending",
+                    conditions: [],
+                    initContainerStatuses: [
+                        {
+                            name: "init",
+                            state: { terminated: { exitCode: 1, message: "bad URL hunter2" } },
+                        },
+                    ],
+                    containerStatuses: [
+                        { name: "main", state: { waiting: { reason: "PodInitializing" } } },
+                    ],
+                },
+            },
+            "web",
+        );
+
+        expect(failed?.container.State.Error).toContain("hunter2");
+
+        const hidden = hideContainerValues(reader(["read"]), production, failed!);
+
+        expect(JSON.stringify(hidden)).not.toContain("hunter2");
+        expect(hidden).toMatchObject({
+            service: "web",
+            container: { State: { Status: "created", Health: { Status: "unhealthy" } } },
+        });
+        expect(hideContainerValues(reader(["secrets"]), production, failed!)).toBe(failed);
+        // Nobody knows whose it is, so reading one project's values isn't enough.
+        expect(hideContainerValues(reader(["secrets"]), null, failed!)).toEqual(hidden);
     });
 
     it("refuses saving a placeholder over the value it hides", () => {
@@ -287,6 +343,52 @@ describe("hiding values", () => {
         expect(() => patchHiddenEnv(stored, "D=(hidden)\n")).toThrow("hidden");
     });
 
+    it.each([
+        ["B=$HOST\n", "B='$HOST'\n", "B='$HOST'\n"],
+        ["B='$HOST'\n", 'B="$HOST"\n', 'B="$HOST"\n'],
+        ["TARGET=''\n", "TARGET=${SOURCE}\n", "TARGET=${SOURCE}\n"],
+        ["TARGET='' # why\n", "TARGET=\n", "TARGET='' # why\n"],
+        ["A='$x'\n", "A='(hidden)'\n", "A='$x'\n"],
+        ["A=first\nB=${A}\n", "NEW=foo\nA=${NEW}\n", "NEW=foo\nA=${NEW}\n"],
+        ["# a\nA=1\n# b\nB=${A}\n", "B=(hidden)\nA=(hidden)\n", "# b\nB=${A}\n# a\nA=1\n"],
+        // The first A would win if it stayed above B.
+        ["A=1\nB=2\nA=3\n", "A=(hidden)\nB=(hidden)\n", "A=3\nB=2\n"],
+        ["A=1", "A=(hidden)", "A=1"],
+        ["A=1", "A=(hidden)\nB=2", "A=1\nB=2\n"],
+        ["", "B=2", "B=2\n"],
+        ["# why\nA=1\n", "", "# why\n"],
+        ["A='two\nlines'\nB=1\n", "A=(hidden)\n", "A='two\nlines'\n"],
+    ])("saves %j edited as %j", (stored, sent, saved) => {
+        expect(patchHiddenEnv(stored, sent)).toBe(saved);
+    });
+
+    it("refuses a quote that would swallow other variables", () => {
+        expect(() => patchHiddenEnv("A='open\nB=1\n", "A=(hidden)\nB='2'\n")).toThrow("quote");
+    });
+
+    it("patches thousands of Variables at once", () => {
+        const names = Array.from({ length: 4000 }, (_, index) => `KEY${index}`);
+        const stored = names.map((name) => `${name}=x\n`).join("");
+        const cleared = names.map((name) => `${name}=\n`).join("");
+        const started = performance.now();
+
+        expect(patchHiddenEnv(stored, cleared)).toBe(cleared);
+        expect(patchHiddenEnv(stored, "")).toBe("");
+        expect(withVariables(stored, Object.fromEntries(names.map((name) => [name, ""])))).toBe(
+            cleared,
+        );
+        expect(withVariables(stored, {})).toBe("");
+        expect(performance.now() - started).toBeLessThan(1000);
+    });
+
+    it("sets exactly the Variables given, in place", () => {
+        expect(withVariables("# why\nA='$x'\nB=1\nC=2\n", { NEW: "a b", C: "3", A: "$y" })).toBe(
+            "# why\nA='$y'\nC=3\nNEW=\"a b\"\n",
+        );
+        expect(withVariables("A='$x' # why\n", { A: "$x" })).toBe("A='$x' # why\n");
+        expect(() => withVariables("A='$x'\n", { A: "it's $y" })).toThrow("single-quoted");
+    });
+
     it("takes a file as a whole: hidden in part, it can't be replaced or committed", () => {
         const writer = reader(["write", "deploy"]);
         const environment = "services:\n  a:\n    environment:\n      T: ${T}";
@@ -296,9 +398,9 @@ describe("hiding values", () => {
             assertPublishable(writer, { ...production, draftSpec, draftConfigFiles: null });
         };
 
-        // Nothing is hidden, so neither is the comment.
-        expect(check(`# Why\n${environment}\n`)).not.toThrow();
-        expect(hideSpecValues(`# Why\n${environment}\n`)).toContain("# Why");
+        expect(check(`${environment}\n`)).not.toThrow();
+        // A comment may be an old value, so it's hidden and must not be lost.
+        expect(check(`# was hunter2\n${environment}\n`)).toThrow("hidden");
         expect(check(`${environment} # was hunter2\n`)).toThrow("hidden");
         expect(check(environment.replace("${T}", "hunter2"))).toThrow("hidden");
     });

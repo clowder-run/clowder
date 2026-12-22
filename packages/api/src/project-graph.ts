@@ -12,6 +12,7 @@ import { environmentNamespace, WORKLOAD_KINDS } from "@clowder/kubernetes/manife
 import { manifestVolumes } from "@clowder/kubernetes/documents";
 import { manifestServices } from "@clowder/kubernetes/services";
 import { importedWorkload } from "@clowder/kubernetes/workloads";
+import { hideSpecValues } from "./secrets";
 import type { Template } from "./templates";
 
 const volumeSchema = v.union([
@@ -123,6 +124,8 @@ export type GraphResourceInput = {
     /** A workload Clowder didn't deploy, shown from the snapshot in `spec`, in its own namespace. */
     imported?: boolean;
     settings: unknown;
+    /** Draws the specs without their values, which an anchor may use in an image or a hostname too. */
+    hideValues?: boolean;
     /** The `.env` and name prefix of the latest successful deploy; null if it never deployed. */
     deployed: { env: string; prefix: string } | null;
     /**
@@ -385,7 +388,8 @@ export function buildProjectGraph(
 
     const resources = rows.map((row) => {
         // The canvas shows staged edits, like Railway: the draft wins, and what changed is flagged.
-        const compose = row.draftSpec?.trim() ? row.draftSpec : row.spec?.trim() ? row.spec : null;
+        const saved = row.draftSpec?.trim() ? row.draftSpec : row.spec?.trim() ? row.spec : null;
+        const compose = saved && row.hideValues ? hideSpecValues(saved) : saved;
         const deployed = deployedServiceNames(row.spec, row.type, row.imported);
         const workload = row.imported ? importedWorkload(compose) : null;
         let services: GraphService[] = [];

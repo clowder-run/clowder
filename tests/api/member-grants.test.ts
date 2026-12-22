@@ -209,7 +209,9 @@ describe("member grants", () => {
         const env = "PASSWORD=hunter2\n";
 
         const spec = [
+            "x-secret: &secret hunter2",
             "services:",
+            "  aliased: { image: *secret, environment: { A: *secret } }",
             "  api:",
             "    image: nginx:${PASSWORD}",
             "    x-ports: ['${PASSWORD}.example.test:80/https']",
@@ -382,6 +384,75 @@ describe("member grants", () => {
         for (const name of ["resources.getContainers", "resources.getProjectContainers"])
             expect(new Map(answers).get(name), name).toContain("running");
 
+        // Someone who reads this environment's values sees its containers whole, though not through
+        // a draft elsewhere that names the same service.
+        const containers = async (environmentId: string, resourceId: string) => {
+            const target = { clusterId, projectId: shop, environmentId, resourceId };
+
+            return JSON.stringify([
+                await call(appRouter.resources.getContainers, target, { context }),
+                (await call(appRouter.resources.getProjectContainers, target, { context }))[
+                    resourceId
+                ],
+            ]);
+        };
+
+        const guess = randomUUID();
+        await db.insert(resources).values({
+            id: guess,
+            projectId: shop,
+            environmentId: staging,
+            name: "guess",
+            draftSpec: compose,
+            settings: { prefixNames: false },
+        });
+
+        await db.delete(memberGrants);
+        await grant({ resources: ["read", "secrets"] }, shop, staging);
+        const guessed = await containers(staging, guess);
+        expect(guessed).toContain("running");
+        expect(guessed).not.toContain("hunter2");
+
+        await db.delete(memberGrants);
+        await grant({ resources: ["read", "secrets"] }, shop, shop);
+        expect(await containers(shop, hidden)).toContain("hunter2");
+
+        // Once both deployed it, nobody can say whose it is.
+        const claim = randomUUID();
+        await db.insert(deployments).values({
+            id: claim,
+            jobId: randomUUID(),
+            clusterId,
+            resourceId: guess,
+            name: "DeployResource",
+            status: "failed",
+            spec: compose,
+        });
+        await db
+            .insert(resourceDeploymentInputs)
+            .values({ deploymentId: claim, env: "", prefix: "", configFiles: {} });
+
+        const api = v
+            .parse(
+                v.array(v.object({ service: v.string(), container: v.unknown() })),
+                (
+                    await call(
+                        appRouter.resources.getProjectContainers,
+                        { clusterId, projectId: shop },
+                        { context },
+                    )
+                )[hidden],
+            )
+            .filter(({ service: name }) => name === "api");
+
+        expect(api).toHaveLength(1);
+        expect(JSON.stringify(api)).not.toContain("hunter2");
+
+        await db.delete(deployments).where(eq(deployments.id, claim));
+        await db.delete(resources).where(eq(resources.id, guess));
+        await db.delete(memberGrants);
+        await grant({ ...rest, resources: actions.filter((action) => action !== "secrets") });
+
         const stored = async () => {
             const [row] = await db.select().from(resources).where(eq(resources.id, hidden));
 
@@ -467,6 +538,92 @@ describe("member grants", () => {
         sidecar.closeAllConnections();
         sidecar.close();
     }, 30_000);
+
+    it("doesn't quote a malformed draft to a member who can't see its values", async () => {
+        const id = randomUUID();
+        await db.insert(resources).values({
+            id,
+            projectId: shop,
+            environmentId: shop,
+            name: "malformed",
+            type: "manifests",
+            draftSpec: "kind: Secret\nstringData:\n  a: 'hunter2\n",
+        });
+        await grant({ resources: ["read", "deploy"] });
+
+        const deploy = (by: Context) =>
+            call(appRouter.resources.deploy, { projectId: shop, resourceId: id }, { context: by });
+
+        await expect(deploy(owner)).rejects.toThrow("hunter2");
+
+        const refused = await deploy(context).catch((error) => error);
+
+        expect(refused).toMatchObject({ code: "BAD_REQUEST" });
+        expect(refused.message).toContain("Secrets permission");
+        expect(JSON.stringify(refused)).not.toContain("hunter2");
+        await db.delete(resources).where(eq(resources.id, id));
+    });
+
+    it("refuses placeholders in a file, whatever is stored", async () => {
+        await grant({ projects: ["read"], resources: ["read", "write"] });
+        const spec = "services: { api: { image: nginx, environment: { A: (hidden) } } }\n";
+        const refused = { code: "FORBIDDEN", message: expect.stringContaining("hidden") };
+
+        const save = (by: Context) =>
+            call(
+                appRouter.resources.updateComposeSpec,
+                {
+                    projectId: shop,
+                    resourceId: shopStaging,
+                    spec,
+                    expectedSpec: compose,
+                    expectedSource: null,
+                },
+                { context: by },
+            );
+
+        await db
+            .update(resources)
+            .set({ draftSpec: compose, settings: { env: "A=1\n" } })
+            .where(eq(resources.id, shopStaging));
+
+        await expect(save(context)).rejects.toMatchObject(refused);
+        await expect(
+            call(
+                appRouter.resources.createResource,
+                { projectId: shop, name: "new", compose: spec },
+                { context },
+            ),
+        ).rejects.toMatchObject(refused);
+
+        const keyed: Context = {
+            db,
+            session: null,
+            apiKey: {
+                id: "key",
+                name: null,
+                organizationId,
+                permissions: { projects: ["read"], resources: ["read", "write"] },
+            },
+        };
+
+        await expect(
+            call(
+                publicRouter.resources.update,
+                { resourceId: shopStaging, spec },
+                { context: keyed },
+            ),
+        ).rejects.toMatchObject(refused);
+
+        for (const values of [{ spec }, { spec: compose, variables: { A: "(hidden)" } }])
+            await expect(
+                call(
+                    publicRouter.resources.create,
+                    { projectId: shop, name: "new", ...values },
+                    { context: keyed },
+                ),
+            ).rejects.toMatchObject(refused);
+    });
 
     it("refuses a procedure nobody tagged, even to an owner", async () => {
         const untagged = organizationProcedure.handler(() => "ran");
@@ -714,6 +871,19 @@ describe("member grants", () => {
                 { context },
             ),
         ).rejects.toMatchObject({ message: "You don't have access to a referenced resource." });
+
+        await expect(
+            call(
+                appRouter.resources.pushGitSource,
+                {
+                    ...edited,
+                    spec: "apiVersion: v1\nkind: Secret\nmetadata: { name: a }\nstringData: { a: (hidden) }\n",
+                    expectedRevision: source.revision,
+                    message: "Hide it",
+                },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("hidden") });
 
         // Its later commits would be saved without anyone to check.
         await expect(

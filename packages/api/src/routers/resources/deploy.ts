@@ -15,7 +15,7 @@ import * as v from "valibot";
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import { assertEnvironmentAccess, scope } from "../../scopes";
-import { assertPublishable } from "../../secrets";
+import { assertPublishable, hideFileError } from "../../secrets";
 import { composeConfigFiles } from "@clowder/uncloud/compose";
 import { editableResource } from "./access";
 import { assertPushable, unpushedGitSource } from "./git";
@@ -206,7 +206,9 @@ export const resourceDeployRouter = {
                     metadata,
                     // Edited files ship as edited; the push below commits them when committing.
                     { ...configFiles, ...stagedFiles },
-                );
+                ).catch((error) => {
+                    throw hideFileError(access, resource, error);
+                });
 
                 if (!unpushed?.connectionId || !committing) {
                     const remaining = Object.fromEntries(

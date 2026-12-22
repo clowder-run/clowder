@@ -19,7 +19,7 @@ import * as v from "valibot";
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import { assertEnvironmentAccess, scope } from "../../scopes";
-import { assertValuesStayHidden } from "../../secrets";
+import { assertValuesStayHidden, hideFileError } from "../../secrets";
 import { resourceEnv } from "@clowder/uncloud/compose";
 import { unpinVolumeNames } from "@clowder/uncloud/compose-move";
 import { renameObjects, retargetNamespace } from "@clowder/kubernetes/copy";
@@ -253,6 +253,7 @@ async function copiedSpec(
 
         throw new ORPCError("BAD_REQUEST", {
             message: `"${resource.name}" can't be copied into its own environment: ${error.message}`,
+            cause: error,
         });
     }
 }
@@ -489,7 +490,9 @@ export const resourceTransferRouter = {
                     { id: environmentId, projectId: to.id },
                     null,
                     new Map([[resource.id, id]]),
-                );
+                ).catch((error) => {
+                    throw hideFileError(access, resource, error);
+                });
             }),
         ),
 
@@ -639,7 +642,9 @@ export const resourceTransferRouter = {
                         environment,
                         copy!.id,
                         copies,
-                    );
+                    ).catch((error) => {
+                        throw hideFileError(access, member, error);
+                    });
                 }
 
                 return copy!;
