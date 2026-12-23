@@ -14,7 +14,7 @@
 
 <!-- <img width="2240" height="1337" alt="image" src="https://github.com/user-attachments/assets/23fdd9c0-b7e0-4926-b6af-1bc202e97e25" /> -->
 <!-- <img width="2258" height="1355" alt="image" src="https://github.com/user-attachments/assets/8c89768c-b6ec-4808-9339-f970b037556c" /> -->
-<img width="2261" height="1356" alt="image" src="https://github.com/user-attachments/assets/468b0703-8466-4fe0-ae20-13471b0c9045" />
+<img alt="A repository is deployed on the Clowder canvas, connected to PostgreSQL, scaled to three replicas and monitored, then the project grows" src=".github/demo.gif" />
 
 ## Features
 
