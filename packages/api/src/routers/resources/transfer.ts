@@ -168,7 +168,13 @@ async function crossClusterIssue(
         })
         .from(resources)
         .innerJoin(projects, eq(resources.projectId, projects.id))
-        .where(and(eq(projects.clusterId, clusterId), notInArray(resources.id, travelling)));
+        .where(
+            and(
+                eq(projects.clusterId, clusterId),
+                notInArray(resources.id, travelling),
+                sql`${projects.isInternal} is not true`,
+            ),
+        );
 
     const reader = others.find((other) => referencedIds(other).includes(resource.id));
 

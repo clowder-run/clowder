@@ -1393,18 +1393,6 @@ export const publicRouter = {
 
                 const inner = internalContext(context);
 
-                // First, since saving the spec or Git source reads them.
-                if (repairing)
-                    resource = await call(
-                        resourcesRouter.updateVariables,
-                        {
-                            projectId: resource.projectId,
-                            resourceId: resource.id,
-                            env: env ?? "",
-                        },
-                        { context: inner },
-                    );
-
                 if (newGit === null)
                     resource = await call(
                         resourcesRouter.detachGitSource,
@@ -1418,6 +1406,18 @@ export const publicRouter = {
                     resource = await call(
                         resourcesRouter.setGitSource,
                         { ...snapshot(context.access, resource), ...newGit },
+                        { context: inner },
+                    );
+
+                // Before the spec, whose save reads them, but after Git, which can fail.
+                if (repairing)
+                    resource = await call(
+                        resourcesRouter.updateVariables,
+                        {
+                            projectId: resource.projectId,
+                            resourceId: resource.id,
+                            env: env ?? "",
+                        },
                         { context: inner },
                     );
 

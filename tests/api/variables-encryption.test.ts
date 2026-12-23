@@ -274,6 +274,7 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
                 projectId,
                 environmentId: projectId,
                 name: "broken",
+                slug: `broken-${id}`,
                 spec,
                 draftSpec: spec,
             });
@@ -291,8 +292,8 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
                 [id, sealed],
             );
             await db.$client.query(
-                "INSERT INTO resource_deployment_inputs (deployment_id, prefix, encrypted_env) VALUES ($1, '', $2)",
-                [deploymentId, sealed],
+                "INSERT INTO resource_deployment_inputs (deployment_id, prefix, encrypted_env) VALUES ($1, $3, $2)",
+                [deploymentId, sealed, `broken-${id}`],
             );
         });
 
@@ -306,6 +307,8 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
             expect(graph.resources.map((resource) => resource.id)).toEqual(
                 expect.arrayContaining([id, resourceId]),
             );
+            // It deployed with the same unreadable Variables, so Apply must not pick it up.
+            expect(graph.resources.find((resource) => resource.id === id)?.changed).toBe(false);
             expect((await client.getResource({ projectId, resourceId: id })).settings).toEqual({
                 env: { unreadable: sealed },
             });
@@ -394,15 +397,35 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
                 }),
             ).rejects.toMatchObject(refused);
 
+            // Nobody can open an internal project to repair it, and it references nothing of theirs.
+            const internalId = randomUUID();
+
+            await db
+                .insert(projects)
+                .values({ id: internalId, clusterId, name: "Internal", isInternal: true });
+            await db
+                .update(resources)
+                .set({ projectId: internalId, environmentId: internalId })
+                .where(eq(resources.id, id));
+            await expect(
+                client.moveService({
+                    projectId,
+                    fromResourceId: other,
+                    service: "web",
+                    removeEmptySource: true,
+                }),
+            ).resolves.toMatchObject({ removedResourceId: other });
+            await db
+                .update(resources)
+                .set({ projectId, environmentId: projectId })
+                .where(eq(resources.id, id));
+
             // Its services are removed through the sidecar, which this test doesn't run.
             await db.update(resources).set({ spec: null }).where(eq(resources.id, id));
             await db.delete(deployments).where(eq(deployments.id, deploymentId));
             await expect(client.deleteResource({ projectId, resourceIds: [id] })).resolves.toEqual({
                 ids: [id],
             });
-            await expect(
-                client.deleteResource({ projectId, resourceIds: [other] }),
-            ).resolves.toEqual({ ids: [other] });
         });
 
         it("shows someone who can't see values only that they're unreadable", async () => {

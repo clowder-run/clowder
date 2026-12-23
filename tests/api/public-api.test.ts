@@ -234,6 +234,26 @@ describe("public API v1 (PostgreSQL)", () => {
             status: 200,
             body: { variables: {} },
         });
+        // The Git source can't be read, so nothing is replaced.
+        expect(
+            (
+                await request(owner, "PATCH", path, {
+                    git: {
+                        repositoryUrl: "https://git.invalid/app.git",
+                        branch: "main",
+                        path: "compose.yaml",
+                    },
+                    variables: { NEW: "2" },
+                })
+            ).status,
+        ).toBe(502);
+
+        const { rows: kept } = await db.$client.query<{ env: string }>(
+            "SELECT settings->>'env' AS env FROM resources WHERE id = $1",
+            [created.body.id],
+        );
+
+        expect(kept[0]?.env).toBe("enc:v1:AAAA.AAAA.AAAA.AAAA");
         // Without `variables` there is nothing to replace them with.
         expect((await request(owner, "PATCH", path, { spec })).status).toBe(409);
 

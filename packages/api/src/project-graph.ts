@@ -6,6 +6,7 @@ import * as v from "valibot";
 import YAML from "yaml";
 
 import {
+    hasUnreadableEnv,
     internalHostname,
     resourceComposePrefix,
     resourceEnv,
@@ -591,19 +592,22 @@ export function buildProjectGraph(
                 ([file, text]) => row.attempted?.configFiles?.[file] !== text,
             ) || removedOverride;
 
+        // Null like a deployed copy that can't be decrypted: two unreadable ones aren't a change.
+        const draftEnv = hasUnreadableEnv(row) ? null : resourceEnv(row);
+
         const changed =
             row.pendingDelete ||
             configChanged ||
             (row.attempted
                 ? row.draftSpec !== row.attempted.spec ||
-                  resourceEnvOrEmpty(row) !== row.attempted.env ||
+                  draftEnv !== row.attempted.env ||
                   (resourceComposePrefix(row) ?? "") !== row.attempted.prefix ||
                   (row.attempted.failed && removed.length > 0)
                 : draftOnly ||
                   Boolean(
                       row.spec?.trim() && row.draftSpec?.trim() && row.draftSpec !== row.spec,
                   ) ||
-                  (row.deployed !== null && row.deployed.env !== resourceEnvOrEmpty(row)) ||
+                  (row.deployed !== null && row.deployed.env !== draftEnv) ||
                   prefixChanged);
 
         return {

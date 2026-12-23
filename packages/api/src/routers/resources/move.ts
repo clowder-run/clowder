@@ -219,6 +219,7 @@ export const resourceMoveRouter = {
                 const onCluster = and(
                     eq(projects.clusterId, from.clusterId),
                     notInArray(resources.id, [from.resource.id, to.id]),
+                    sql`${projects.isInternal} is not true`,
                 );
 
                 // Encrypted Variables can't be searched in SQL.
