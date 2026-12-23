@@ -78,7 +78,10 @@ type State = {
         string,
         {
             storedBytes: number;
+            snapshots: string[];
+            pitrFrom?: string;
             runs: {
+                id: string;
                 status: string;
                 kind: string;
                 trigger: string;
@@ -129,7 +132,7 @@ const storage = (backup: string) => ({
     key: randomBytes(32).toString("hex"),
 });
 
-const schedule = { every: "day", weekday: 0, at: "03:00", timeZone: "Europe/Bucharest" };
+const schedule = { cron: "0 3 * * *", timeZone: "Europe/Bucharest" };
 
 const files = {
     id: randomUUID(),
@@ -137,7 +140,7 @@ const files = {
     storage: storage("files"),
     volume: volumes.files,
     schedule,
-    keepDays: 7,
+    keep: { days: 7 },
 };
 
 const database = {
@@ -146,7 +149,7 @@ const database = {
     storage: storage("database"),
     service: names.database,
     schedule,
-    keepDays: 7,
+    keep: { days: 7 },
     pitr: true,
 };
 
@@ -292,6 +295,10 @@ describe("the backup agent", () => {
                 owner: "70:70",
             },
         });
+        // The first backup is enough to restore to any later moment.
+        expect(
+            await until(async () => (await status()).backups[database.id]?.pitrFrom ?? false),
+        ).toBeTruthy();
 
         await sql(names.database, "insert into orders values (2)");
         await sleep(1100);
@@ -409,6 +416,102 @@ describe("the backup agent", () => {
         await apply({ backups: [{ ...nightly, pitr: true }], restores: [] });
         expect(await until(async () => (await slots()) === "1")).toBe(true);
     }, 180_000);
+
+    it("deletes only backups older than they are kept for", async () => {
+        const restic = (...args: string[]) =>
+            docker(
+                "run",
+                "--rm",
+                "--network",
+                names.network,
+                "--entrypoint",
+                "restic",
+                "-v",
+                `${volumes.files}:/data:ro`,
+                "-e",
+                "AWS_ACCESS_KEY_ID=backup-test-root",
+                "-e",
+                "AWS_SECRET_ACCESS_KEY=backup-test-secret",
+                "-e",
+                `RESTIC_PASSWORD=${files.storage.key}`,
+                names.image,
+                "-r",
+                `s3:http://${names.s3}:9000/backups/${files.storage.prefix}/restic`,
+                "--host",
+                "clowder",
+                ...args,
+            );
+
+        const years = async () => {
+            // SAFETY: what `restic snapshots --json` prints.
+            const found = JSON.parse(await restic("snapshots", "--json", "--no-lock")) as {
+                time: string;
+            }[];
+
+            return found.map(({ time }) => time.slice(0, 4)).toSorted();
+        };
+
+        const recent = await years();
+
+        for (const old of ["2019-01-01", "2020-01-01", "2020-06-01"])
+            await restic("backup", "/data", "--time", `${old} 00:00:00`);
+
+        // The newest of the last two years that have one, besides the week's.
+        const kept = { ...files, request: "expiry", keep: { days: 7, yearly: 2 } };
+
+        await apply({ backups: [kept, database], restores: [] });
+
+        const saved = await finishedRun(files.id, 1);
+
+        expect(await until(async () => !(await years()).includes("2019"))).toBe(true);
+        expect(await years()).toEqual(["2020", ...recent, recent[0]]);
+
+        const log = await docker("exec", names.agent, "clowder-backup", "logs", files.id, saved.id);
+
+        expect(log).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z Backing up/u);
+        expect(log).toMatch(/Saved snapshot \w{8}: \d+ new/u);
+        expect(log).not.toContain(files.storage.secretKey);
+
+        // A second full backup in the same place: the first one, its deltas and their log can go.
+        const next = { ...database, id: randomUUID(), keep: { days: 0 } };
+
+        await apply({ backups: [files, next], restores: [] });
+
+        const { snapshot } = await finishedRun(next.id, 1);
+
+        // Set once it cleaned up, from what WAL-G still lists.
+        const left = await until(async () => {
+            const state = (await status()).backups[next.id];
+
+            return state?.storedBytes ? state.snapshots : false;
+        });
+
+        expect(left).toEqual([snapshot]);
+    }, 180_000);
+
+    it("stops a backup when asked to, and doesn't start it over", async () => {
+        const endless = { ...files, id: randomUUID() };
+        const helper = `clowder-backup-${endless.id}`;
+
+        await apply({ backups: [database, endless], restores: [] });
+        await until(async () => (await docker("ps", "-aq", "--filter", `name=${helper}`)) !== "");
+        // Whatever it does next takes forever.
+        await docker("pause", names.s3);
+
+        const started = (await status()).backups[endless.id]!.runs[0]!;
+
+        await docker("exec", names.agent, "clowder-backup", "stop", endless.id, started.id);
+        await docker("unpause", names.s3);
+
+        expect(await finishedRun(endless.id, 1)).toMatchObject({ status: "stopped" });
+        expect(await docker("ps", "-aq", "--filter", `name=${helper}`)).toBe("");
+        await expect(
+            docker("exec", names.agent, "clowder-backup", "stop", endless.id, started.id),
+        ).rejects.toThrow("isn't running anymore");
+
+        await sleep(6_000);
+        expect((await status()).backups[endless.id]!.runs).toHaveLength(1);
+    }, 90_000);
 
     it("lets go of the database's log once its backup is turned off", async () => {
         expect(await slots()).toBe("1");

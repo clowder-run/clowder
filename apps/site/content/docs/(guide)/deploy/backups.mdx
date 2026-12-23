@@ -14,9 +14,21 @@ Nothing is backed up until you turn it on.
 2. Open a volume or a database on the canvas, then its **Backups** tab.
 3. Click **Set up backups**, pick a bucket, a schedule and how long to keep backups. **Add bucket** creates one, or uses one you have.
 
-The first backup starts right away. **Back up now** makes one whenever you need it.
+The first backup starts right away. **Back up now** makes one whenever you need it. While one runs, its volume on the canvas shows a spinner, and **Stop** ends it. **Logs** shows what a backup is doing or did; each machine keeps the logs of a volume's last 50.
+
+When a backup fails, the Backups tab and the cluster's page say why, and its volume on the canvas gets a warning.
 
 To set up many at once, click **Set up backups** on the cluster's page. Volumes added later aren't included; the page shows what isn't backed up.
+
+### Schedule
+
+Backups run every day or week at the time you pick, or on any cron schedule with **Custom**, such as `0 */6 * * *` for every six hours. Times are in the time zone you set it up from.
+
+### What is kept
+
+Every backup is kept for the number of days you set. Volumes can keep some for longer: with **Weekly** at 4 and **Monthly** at 12, the newest backup of each of the last 4 weeks and 12 months that have one stays too. **Latest** keeps the newest ones however old they are.
+
+Older backups are deleted after each successful one, so the last good backup is never deleted. A database's backups build on each other, so they're only kept by days, and up to a week longer when a newer one needs them.
 
 ## Restore
 
