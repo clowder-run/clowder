@@ -32,10 +32,16 @@ import { assertProjectVisible } from "./access";
 import { getBoundGitRepository } from "../connections";
 import { readComposeConfigFiles } from "../../resources/deployment";
 import { buildProjectGraph, savedSpec, volumeGraph } from "../../project-graph";
+import { digestKey, remember } from "../../remember";
 import { readBranchConfigFiles } from "./git";
 import { environmentIdInput } from "../../environments";
 import { isPreview } from "../../environment-kind";
 import { previewCompose } from "@clowder/uncloud/preview";
+
+const graphCache = new Map<string, ReturnType<typeof buildProjectGraph>>();
+
+// Reading a target's keys resolves its whole Compose file, and the picker lists every target.
+const referenceKeyCache = new Map<string, ReturnType<typeof referenceKeys>>();
 
 export const resourceGraphRouter = {
     // Services and same-project references for the project canvas; status comes from
@@ -245,52 +251,54 @@ export const resourceGraphRouter = {
             const filled = (env: string | null) =>
                 readable || env === null ? env : hideEnvValues(env);
 
-            const graph = buildProjectGraph(
-                rows.map(
-                    ({
-                        deployedEnv,
-                        deployedPrefix,
-                        attemptedSpec,
-                        attemptedEnv,
-                        attemptedPrefix,
-                        attemptedConfigFiles,
-                        attemptedMetadata,
-                        attemptedStatus,
-                        managed,
-                        gitSource: _gitSource,
-                        gitConnectionId: _gitConnectionId,
-                        ...row
-                    }) => ({
-                        ...row,
-                        settings: readable
-                            ? row.settings
-                            : hideSettings(row.settings, (env) =>
-                                  hideEnvValues(env, attemptedEnv ?? undefined),
-                              ),
-                        visibleSpec: readable ? undefined : hiddenSpec(row, managed),
-                        spec: shown(row.spec),
-                        // System-managed resources roll out through InitializeCluster, never staged drafts.
-                        draftSpec: shown(managed ? (row.spec ?? row.draftSpec) : row.draftSpec),
-                        branchConfigFiles: branchConfigs.get(row.id),
-                        deployed:
-                            deployedPrefix === null
-                                ? null
-                                : { env: filled(deployedEnv), prefix: deployedPrefix },
-                        attempted:
-                            attemptedSpec === null || attemptedPrefix === null
-                                ? null
-                                : {
-                                      spec: shown(attemptedSpec) ?? attemptedSpec,
-                                      env: filled(attemptedEnv),
-                                      prefix: attemptedPrefix,
-                                      configFiles: attemptedConfigFiles ?? {},
-                                      configOverrides: attemptedMetadata?.configOverrides ?? [],
-                                      failed: attemptedStatus === "failed",
-                                  },
-                    }),
-                ),
-                templates,
-                domain,
+            const drawnRows = rows.map(
+                ({
+                    deployedEnv,
+                    deployedPrefix,
+                    attemptedSpec,
+                    attemptedEnv,
+                    attemptedPrefix,
+                    attemptedConfigFiles,
+                    attemptedMetadata,
+                    attemptedStatus,
+                    managed,
+                    gitSource: _gitSource,
+                    gitConnectionId: _gitConnectionId,
+                    ...row
+                }) => ({
+                    ...row,
+                    settings: readable
+                        ? row.settings
+                        : hideSettings(row.settings, (env) =>
+                              hideEnvValues(env, attemptedEnv ?? undefined),
+                          ),
+                    visibleSpec: readable ? undefined : hiddenSpec(row, managed),
+                    spec: shown(row.spec),
+                    // System-managed resources roll out through InitializeCluster, never staged drafts.
+                    draftSpec: shown(managed ? (row.spec ?? row.draftSpec) : row.draftSpec),
+                    branchConfigFiles: branchConfigs.get(row.id),
+                    deployed:
+                        deployedPrefix === null
+                            ? null
+                            : { env: filled(deployedEnv), prefix: deployedPrefix },
+                    attempted:
+                        attemptedSpec === null || attemptedPrefix === null
+                            ? null
+                            : {
+                                  spec: shown(attemptedSpec) ?? attemptedSpec,
+                                  env: filled(attemptedEnv),
+                                  prefix: attemptedPrefix,
+                                  configFiles: attemptedConfigFiles ?? {},
+                                  configOverrides: attemptedMetadata?.configOverrides ?? [],
+                                  failed: attemptedStatus === "failed",
+                              },
+                }),
+            );
+
+            // Every open canvas asks again on each deployment event, mostly for the same rows. The rows
+            // say which values this caller may see, so callers who see less never share an entry.
+            const graph = remember(graphCache, digestKey({ rows: drawnRows, domain }), 100, () =>
+                buildProjectGraph(drawnRows, templates, domain),
             );
 
             return {
@@ -530,7 +538,9 @@ export const resourceGraphRouter = {
                               type: target.type,
                               projectId: target.projectId,
                               projectName: target.projectName,
-                              keys: referenceKeys(target),
+                              keys: remember(referenceKeyCache, digestKey(target), 1000, () =>
+                                  referenceKeys(target),
+                              ),
                           },
                       ],
             );

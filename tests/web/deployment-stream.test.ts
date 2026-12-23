@@ -312,3 +312,30 @@ it("pauses retries while hidden or offline, resumes on visibility/online, and cl
     await vi.advanceTimersByTimeAsync(5000);
     expect(connect).toHaveBeenCalledTimes(2);
 });
+
+it("backs off from a stream that answers but keeps ending, and starts over once one lasted", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(1);
+    let lasts = 0;
+
+    const connect = vi.fn(async () =>
+        (async function* () {
+            yield 1;
+
+            if (lasts) await new Promise((resolve) => setTimeout(resolve, lasts));
+        })(),
+    );
+
+    const stop = subscribeToStream(connect, vi.fn(), vi.fn());
+
+    // After 1, 2, 4, 8 and 8 seconds.
+    await vi.advanceTimersByTimeAsync(23_500);
+    expect(connect).toHaveBeenCalledTimes(6);
+
+    lasts = 10_000;
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(connect).toHaveBeenCalledTimes(7);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(connect).toHaveBeenCalledTimes(8);
+    stop();
+});

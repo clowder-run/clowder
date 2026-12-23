@@ -243,12 +243,19 @@ export function composeVolumes(compose: string): GraphVolume[] {
     }));
 }
 
+// The bundled templates never change, and parsing them all takes longer than most graphs.
+const templateImageCache = new WeakMap<GraphTemplate[], Map<string, string>>();
+
 /**
  * Image repository to template app id, for images a template runs under its own name
  * (`seafileltd/seafile-pro-mc` is Seafile, `postgres` is PostgreSQL). Helper images such as
  * Seafile's bundled MariaDB never borrow the Seafile logo.
  */
 function templateImages(templates: GraphTemplate[]) {
+    const known = templateImageCache.get(templates);
+
+    if (known) return known;
+
     const images = new Map<string, string>();
 
     for (const template of templates) {
@@ -275,6 +282,8 @@ function templateImages(templates: GraphTemplate[]) {
             }
         }
     }
+
+    templateImageCache.set(templates, images);
 
     return images;
 }

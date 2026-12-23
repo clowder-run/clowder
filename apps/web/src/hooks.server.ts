@@ -14,6 +14,7 @@ import { CLIENT_IP_HEADER } from "@clowder/auth";
 import { env } from "./env.server";
 import { getAuth, getDb, setAuthCookiePlugin } from "./services";
 import { startMonitoringWorker } from "@clowder/api/worker";
+import { stopWorker } from "@clowder/workflows/lifecycle";
 
 /** WebSocket calls (rpc-socket.ts) read sessions outside any request, with no response to set cookies on. */
 function currentRequestEvent(): RequestEvent | undefined {
@@ -37,6 +38,11 @@ setAuthCookiePlugin(
 if (!building && env.USE_INTERNAL_WORKER !== false) {
     startMonitoringWorker(getDb());
 }
+
+// adapter-node emits this once every request is done, but idle database connections would keep the
+// process alive until it's killed.
+if (!building)
+    process.once("sveltekit:shutdown", () => void stopWorker().finally(() => process.exit(0)));
 
 const { handle: evlogHandle, handleError } = createEvlogHooks({
     drain: dev ? createFsDrain() : undefined,

@@ -53,6 +53,12 @@ const sockets = crossws({
 
             if (rejected) throw rejected;
         },
+        open(peer) {
+            const send = peer.send.bind(peer);
+
+            // crossws passes `compress: undefined` to ws, which turns compression off.
+            peer.send = (data, options) => send(data, { compress: true, ...options });
+        },
         message(peer, message) {
             void handler.message(peer, message, {
                 context: async () => ({
