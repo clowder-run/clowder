@@ -1,0 +1,207 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+const (
+	statusRunning   = "running"
+	statusCompleted = "completed"
+	statusFailed    = "failed"
+)
+
+// State is what the agent did, kept on disk next to the plan and read by Clowder.
+type State struct {
+	Version  string                  `json:"version"`
+	Backups  map[string]BackupState  `json:"backups"`
+	Restores map[string]RestoreState `json:"restores"`
+}
+
+type BackupState struct {
+	// Request is the last on-demand request a run was started for.
+	Request string `json:"request,omitempty"`
+	Runs    []Run  `json:"runs"`
+	// StoredBytes is what the backup takes up in its bucket.
+	StoredBytes int64 `json:"storedBytes"`
+	// PITRFrom and PITRTo bound the times a Postgres backup can be restored to.
+	PITRFrom *time.Time `json:"pitrFrom,omitempty"`
+	PITRTo   *time.Time `json:"pitrTo,omitempty"`
+	// PITRError says why the log isn't being archived.
+	PITRError string `json:"pitrError,omitempty"`
+	// ChainStart is when the unbroken run of archived log began.
+	ChainStart *time.Time `json:"chainStart,omitempty"`
+	// NeedsBackup is set when that run broke, since only a new backup can start another.
+	NeedsBackup bool `json:"needsBackup,omitempty"`
+}
+
+type Run struct {
+	ID      string `json:"id"`
+	Trigger string `json:"trigger"`
+	// Kind is "full", "delta" or "snapshot".
+	Kind       string     `json:"kind"`
+	Status     string     `json:"status"`
+	StartedAt  time.Time  `json:"startedAt"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	// Snapshot names the backup in its bucket.
+	Snapshot   string  `json:"snapshot,omitempty"`
+	AddedBytes int64   `json:"addedBytes"`
+	Error      string  `json:"error,omitempty"`
+	Source     *Source `json:"source,omitempty"`
+	// Expired runs were removed from the bucket when they got too old.
+	Expired bool `json:"expired,omitempty"`
+	// Interrupted runs stopped with the agent, so they're retried right away.
+	Interrupted bool `json:"interrupted,omitempty"`
+}
+
+type RestoreState struct {
+	Status     string     `json:"status"`
+	StartedAt  time.Time  `json:"startedAt"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	Error      string     `json:"error,omitempty"`
+}
+
+type store struct {
+	dir   string
+	mutex sync.Mutex
+	state State
+}
+
+func openStore(dir string) (*store, error) {
+	s := &store{dir: dir}
+	if err := readJSON(filepath.Join(dir, "state.json"), &s.state); err != nil {
+		return nil, err
+	}
+	if s.state.Backups == nil {
+		s.state.Backups = map[string]BackupState{}
+	}
+	if s.state.Restores == nil {
+		s.state.Restores = map[string]RestoreState{}
+	}
+	s.state.Version = version
+
+	// Whatever was running stopped with the previous agent.
+	now := time.Now().UTC()
+	for id, backup := range s.state.Backups {
+		for i := range backup.Runs {
+			if run := &backup.Runs[i]; run.Status == statusRunning {
+				run.Status, run.FinishedAt, run.Interrupted = statusFailed, &now, true
+				run.Error = "The backup agent restarted during this backup."
+			}
+		}
+		s.state.Backups[id] = backup
+	}
+	for id, restore := range s.state.Restores {
+		if restore.Status == statusRunning {
+			restore.Status, restore.FinishedAt = statusFailed, &now
+			restore.Error = "The backup agent restarted during this restore."
+			s.state.Restores[id] = restore
+		}
+	}
+	return s, s.save()
+}
+
+func (s *store) backup(id string) BackupState {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	state := s.state.Backups[id]
+	state.Runs = append([]Run(nil), state.Runs...)
+	return state
+}
+
+func (s *store) updateBackup(id string, change func(*BackupState)) error {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	state := s.state.Backups[id]
+	change(&state)
+	s.state.Backups[id] = state
+	return s.save()
+}
+
+func (s *store) restore(id string) (RestoreState, bool) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	state, found := s.state.Restores[id]
+	return state, found
+}
+
+func (s *store) setRestore(id string, state RestoreState) error {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.state.Restores[id] = state
+	return s.save()
+}
+
+// forget drops what the plan no longer lists; Clowder has kept its own copy of the results.
+func (s *store) forget(plan Plan) error {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	backups := map[string]BackupState{}
+	for _, backup := range plan.Backups {
+		if state, found := s.state.Backups[backup.ID]; found {
+			backups[backup.ID] = state
+		}
+	}
+	restores := map[string]RestoreState{}
+	for _, restore := range plan.Restores {
+		if state, found := s.state.Restores[restore.ID]; found {
+			restores[restore.ID] = state
+		}
+	}
+	s.state.Backups, s.state.Restores = backups, restores
+	return s.save()
+}
+
+func (s *store) save() error {
+	return writeJSON(filepath.Join(s.dir, "state.json"), s.state)
+}
+
+// writeJSON replaces the file in one step and keeps it readable by root only: the plan has keys.
+func writeJSON(path string, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if _, err = file.Write(data); err == nil {
+		err = file.Sync()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}
+
+func readJSON(path string, value any) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, value)
+}
+
+// updateExisting is updateBackup for one that may have left the plan already.
+func (s *store) updateExisting(id string, change func(*BackupState)) error {
+	s.mutex.Lock()
+	_, found := s.state.Backups[id]
+	s.mutex.Unlock()
+	if !found {
+		return nil
+	}
+	return s.updateBackup(id, change)
+}

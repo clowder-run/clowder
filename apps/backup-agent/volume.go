@@ -1,0 +1,120 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// resticHost is fixed, so a volume that moved machines still builds on its earlier backups.
+const resticHost = "clowder"
+
+// resticIncomplete is the exit code of a backup that couldn't read some of the files.
+const resticIncomplete = 3
+
+func (a *agent) restic(ctx context.Context, id string, storage Storage, volumes []string, args ...string) (string, error) {
+	return a.docker.start(ctx, helper{
+		name:       "clowder-backup-" + id,
+		entrypoint: "restic",
+		volumes:    append([]string{cacheVolume + ":/cache"}, volumes...),
+		env:        storage.resticEnv(),
+	}, storage.resticArgs(args...)...)
+}
+
+func (a *agent) backupVolume(ctx context.Context, backup Backup, run *Run) error {
+	// Docker would create a missing volume, and back up nothing.
+	if _, err := a.docker.run(ctx, nil, "volume", "inspect", backup.Volume); err != nil {
+		return fmt.Errorf("the volume %s isn't on this machine", backup.Volume)
+	}
+
+	run.Kind = "snapshot"
+	restic := func(volumes []string, args ...string) (string, error) {
+		return a.restic(ctx, backup.ID, backup.Storage, volumes, args...)
+	}
+
+	if _, err := restic(nil, "cat", "config"); err != nil {
+		// Exit code 10 means there is no repository yet.
+		if exitCode(err) != 10 {
+			return err
+		}
+		if _, err := restic(nil, "init"); err != nil {
+			return err
+		}
+	}
+	// Only this agent uses the repository, one command at a time, so any lock is a leftover.
+	if _, err := restic(nil, "unlock", "--remove-all"); err != nil {
+		return err
+	}
+
+	output, err := restic([]string{backup.Volume + ":/data:ro"},
+		"backup", "/data", "--host", resticHost, "--json")
+	if err != nil && exitCode(err) != resticIncomplete {
+		return err
+	}
+	if err != nil {
+		run.Error = "Some files changed or couldn't be read, so they're missing from this backup."
+	}
+
+	summary, err := resticSummary(output)
+	if err != nil {
+		return err
+	}
+	run.Snapshot, run.AddedBytes = summary.Snapshot, summary.Added
+	return nil
+}
+
+type resticResult struct {
+	Type     string `json:"message_type"`
+	Snapshot string `json:"snapshot_id"`
+	Added    int64  `json:"data_added_packed"`
+}
+
+func resticSummary(output string) (resticResult, error) {
+	for line := range strings.Lines(output) {
+		var result resticResult
+		if json.Unmarshal([]byte(line), &result) == nil && result.Type == "summary" && result.Snapshot != "" {
+			return result, nil
+		}
+	}
+	return resticResult{}, fmt.Errorf("restic saved no snapshot")
+}
+
+// expireVolume removes snapshots older than the backup keeps, and says what is left.
+func (a *agent) expireVolume(ctx context.Context, backup Backup) (map[string]bool, int64, error) {
+	// Counts back from the latest snapshot, so the last one always stays.
+	if _, err := a.restic(ctx, backup.ID, backup.Storage, nil, "forget", "--host", resticHost,
+		"--keep-within", fmt.Sprintf("%dd", backup.KeepDays), "--prune"); err != nil {
+		return nil, 0, err
+	}
+
+	output, err := a.restic(ctx, backup.ID, backup.Storage, nil, "snapshots", "--json")
+	if err != nil {
+		return nil, 0, err
+	}
+	var snapshots []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(output), &snapshots); err != nil {
+		return nil, 0, err
+	}
+	kept := map[string]bool{}
+	for _, snapshot := range snapshots {
+		kept[snapshot.ID] = true
+	}
+
+	output, err = a.restic(ctx, backup.ID, backup.Storage, nil, "stats", "--mode", "raw-data", "--json")
+	if err != nil {
+		return nil, 0, err
+	}
+	var stats struct {
+		Size int64 `json:"total_size"`
+	}
+	return kept, stats.Size, json.Unmarshal([]byte(output), &stats)
+}
+
+func (a *agent) restoreVolume(ctx context.Context, restore Restore) error {
+	_, err := a.restic(ctx, restore.ID, restore.Storage, []string{restore.Volume + ":/data"},
+		"restore", restore.Snapshot+":/data", "--target", "/data")
+	return err
+}

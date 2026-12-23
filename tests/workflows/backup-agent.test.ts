@@ -1,0 +1,319 @@
+import { execFile } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
+import { gunzipSync } from "node:zlib";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+const run = promisify(execFile);
+
+// Unique per run: the agent works with the machine's own Docker daemon.
+const id = randomUUID().slice(0, 8);
+
+const names = {
+    image: "clowder-backup-agent:test",
+    network: `backup-test-${id}`,
+    s3: `backup-test-${id}-s3`,
+    agent: `backup-test-${id}-agent`,
+    database: `backup-test-${id}-db`,
+    restored: `backup-test-${id}-restored`,
+};
+
+const volumes = {
+    state: `backup-test-${id}-state`,
+    files: `backup-test-${id}-files`,
+    data: `backup-test-${id}-data`,
+    restoredFiles: `backup-test-${id}-restored-files`,
+    restoredData: `backup-test-${id}-restored-data`,
+};
+
+async function docker(...args: string[]) {
+    const { stdout } = await run("docker", args);
+
+    return stdout.trim();
+}
+
+const sql = (container: string, query: string) =>
+    docker("exec", container, "psql", "-U", "shop", "-d", "shop", "-Atqc", query);
+
+const databaseReady = (container: string) =>
+    until(() =>
+        docker("exec", container, "pg_isready", "-h", "127.0.0.1").then(
+            () => true,
+            () => false,
+        ),
+    );
+
+const inVolume = (volume: string, command: string) =>
+    docker("run", "--rm", "-v", `${volume}:/data`, "postgres:18-alpine", "sh", "-c", command);
+
+async function until<T>(check: () => Promise<T | false>): Promise<T> {
+    for (const deadline = Date.now() + 60_000; Date.now() < deadline; ) {
+        const result = await check();
+
+        if (result) return result;
+
+        await sleep(300);
+    }
+
+    throw new Error(`Timed out. The agent said:\n${await docker("logs", names.agent)}`);
+}
+
+function apply(plan: object) {
+    return new Promise<void>((done, fail) => {
+        const child = execFile(
+            "docker",
+            ["exec", "-i", names.agent, "clowder-backup", "apply"],
+            (error, _, stderr) => (error ? fail(new Error(stderr)) : done()),
+        );
+
+        child.stdin?.end(JSON.stringify(plan));
+    });
+}
+
+type State = {
+    backups: Record<
+        string,
+        {
+            storedBytes: number;
+            runs: {
+                status: string;
+                kind: string;
+                trigger: string;
+                snapshot?: string;
+                error?: string;
+                source?: object;
+            }[];
+        }
+    >;
+    restores: Record<string, { status: string; error?: string }>;
+};
+
+async function status(): Promise<State> {
+    const packed = await docker("exec", names.agent, "clowder-backup", "status");
+
+    return JSON.parse(gunzipSync(Buffer.from(packed, "base64")).toString());
+}
+
+/** The backup's latest run, once it finished and there are `count` of them. */
+const finishedRun = (backup: string, count: number) =>
+    until(async () => {
+        const runs = (await status()).backups[backup]?.runs ?? [];
+        const last = runs.at(-1);
+
+        return runs.length >= count && last && last.status !== "running" ? last : false;
+    });
+
+const finishedRestore = (restore: string) =>
+    until(async () => {
+        const state = (await status()).restores[restore];
+
+        return state && state.status !== "running" ? state : false;
+    });
+
+const storage = (backup: string) => ({
+    endpoint: `http://${names.s3}:9000`,
+    region: "us-east-1",
+    pathStyle: true,
+    bucket: "backups",
+    prefix: `clowder/${backup}`,
+    accessKey: "backup-test-root",
+    secretKey: "backup-test-secret",
+    key: randomBytes(32).toString("hex"),
+});
+
+const schedule = { every: "day", weekday: 0, at: "03:00", timeZone: "Europe/Bucharest" };
+
+const files = {
+    id: randomUUID(),
+    kind: "volume",
+    storage: storage("files"),
+    volume: volumes.files,
+    schedule,
+    keepDays: 7,
+};
+
+const database = {
+    id: randomUUID(),
+    kind: "postgres",
+    storage: storage("database"),
+    service: names.database,
+    schedule,
+    keepDays: 7,
+    pitr: true,
+};
+
+const slots = () => sql(names.database, "select count(*) from pg_replication_slots");
+
+describe("the backup agent", () => {
+    beforeAll(async () => {
+        await docker("network", "create", names.network);
+
+        await Promise.all([
+            docker("build", "-q", "-t", names.image, resolve("apps/backup-agent")),
+            docker(
+                ...["run", "-d", "--name", names.s3, "--network", names.network],
+                ...["-e", "RUSTFS_ACCESS_KEY=backup-test-root"],
+                ...["-e", "RUSTFS_SECRET_KEY=backup-test-secret", "rustfs/rustfs:1.0.1"],
+            ),
+            docker(
+                ...["run", "-d", "--name", names.database, "--network", names.network],
+                ...["--label", `uncloud.service.name=${names.database}`],
+                ...["-e", "POSTGRES_USER=shop", "-e", "POSTGRES_PASSWORD=secret"],
+                ...["-v", `${volumes.data}:/var/lib/postgresql`, "postgres:18-alpine"],
+            ),
+            inVolume(volumes.files, "echo one > /data/a.txt; chown 1000:1000 /data/a.txt"),
+        ]);
+
+        // restic refuses to create a bucket's repository before the server answers.
+        await until(() =>
+            docker(
+                ...["run", "--rm", "--network", names.network, "--entrypoint", "restic"],
+                ...["-e", "AWS_ACCESS_KEY_ID=backup-test-root"],
+                ...["-e", "AWS_SECRET_ACCESS_KEY=backup-test-secret", "-e", "RESTIC_PASSWORD=x"],
+                ...[names.image, "-r", `s3:http://${names.s3}:9000/backups/created`, "init"],
+            ).then(
+                () => true,
+                () => false,
+            ),
+        );
+        await databaseReady(names.database);
+        await docker(
+            ...["run", "-d", "--name", names.agent, "--network", names.network],
+            ...["-v", "/var/run/docker.sock:/var/run/docker.sock"],
+            ...["-v", `${volumes.state}:/state`, names.image],
+        );
+    }, 240_000);
+
+    afterAll(async () => {
+        await docker("rm", "-fv", names.agent).catch(() => {});
+
+        const helpers = await docker("ps", "-aq", "--filter", "label=clowder.run/backup").catch(
+            () => "",
+        );
+
+        await docker(
+            ...["rm", "-fv", names.s3, names.database, names.restored],
+            ...helpers.split("\n").filter(Boolean),
+        ).catch(() => {});
+        await docker("volume", "rm", "-f", ...Object.values(volumes)).catch(() => {});
+        await docker("network", "rm", names.network).catch(() => {});
+    });
+
+    it("backs up right away, then restores a volume and a database to a point in time", async () => {
+        await sql(names.database, "create table orders (id int); insert into orders values (1)");
+        await apply({ backups: [files, database], restores: [] });
+
+        const [first, full] = await Promise.all([
+            finishedRun(files.id, 1),
+            finishedRun(database.id, 1),
+        ]);
+
+        expect(first).toMatchObject({ status: "completed", kind: "snapshot", trigger: "schedule" });
+        expect(full.error).toBeUndefined();
+        expect(full).toMatchObject({
+            status: "completed",
+            kind: "full",
+            source: {
+                image: expect.stringMatching(/^postgres@sha256:/u),
+                mount: "/var/lib/postgresql",
+                data: "/var/lib/postgresql/18/docker",
+                owner: "70:70",
+            },
+        });
+
+        await sql(names.database, "insert into orders values (2)");
+        await sleep(1100);
+        const target = await sql(names.database, "select to_json(now())#>>'{}'");
+        await sleep(1100);
+        await sql(names.database, "drop table orders; create table later (id int)");
+        await inVolume(volumes.files, "echo two > /data/a.txt");
+
+        // A second backup, asked for by hand, only uploads what changed.
+        await apply({
+            backups: [
+                { ...files, request: "again" },
+                { ...database, request: "again" },
+            ],
+            restores: [],
+        });
+
+        const [, delta] = await Promise.all([
+            finishedRun(files.id, 2),
+            finishedRun(database.id, 2),
+        ]);
+
+        expect(delta).toMatchObject({ status: "completed", kind: "delta", trigger: "manual" });
+
+        await docker("volume", "create", volumes.restoredFiles);
+        await docker("volume", "create", volumes.restoredData);
+
+        const restores = {
+            files: {
+                id: randomUUID(),
+                kind: "volume",
+                storage: files.storage,
+                volume: volumes.restoredFiles,
+                snapshot: first.snapshot,
+            },
+            database: {
+                id: randomUUID(),
+                kind: "postgres",
+                storage: database.storage,
+                volume: volumes.restoredData,
+                target: new Date(target).toISOString(),
+                source: full.source,
+            },
+            // A restore must never write over data.
+            occupied: {
+                id: randomUUID(),
+                kind: "volume",
+                storage: files.storage,
+                volume: volumes.files,
+                snapshot: first.snapshot,
+            },
+        };
+
+        await apply({
+            backups: [
+                { ...files, request: "again" },
+                { ...database, request: "again" },
+            ],
+            restores: Object.values(restores),
+        });
+
+        expect(await finishedRestore(restores.files.id)).toMatchObject({ status: "completed" });
+        expect(await finishedRestore(restores.database.id)).toMatchObject({ status: "completed" });
+        expect(await finishedRestore(restores.occupied.id)).toMatchObject({
+            status: "failed",
+            error: expect.stringContaining("already has data"),
+        });
+
+        expect(
+            await inVolume(volumes.restoredFiles, "cat /data/a.txt; stat -c %u:%g /data/a.txt"),
+        ).toBe("one\n1000:1000");
+        expect(await inVolume(volumes.files, "cat /data/a.txt")).toBe("two");
+
+        await docker(
+            ...["run", "-d", "--name", names.restored, "-e", "POSTGRES_USER=shop"],
+            ...["-e", "POSTGRES_PASSWORD=secret"],
+            ...["-v", `${volumes.restoredData}:/var/lib/postgresql`, "postgres:18-alpine"],
+        );
+        await databaseReady(names.restored);
+
+        expect(await sql(names.restored, "select string_agg(id::text, ',') from orders")).toBe(
+            "1,2",
+        );
+        expect(await sql(names.restored, "select to_regclass('later') is null")).toBe("t");
+        expect((await status()).backups[database.id]?.storedBytes).toBeGreaterThan(1_000_000);
+    }, 240_000);
+
+    it("lets go of the database's log once its backup is turned off", async () => {
+        expect(await slots()).toBe("1");
+
+        await apply({ backups: [files], restores: [] });
+
+        expect(await until(async () => (await slots()) === "0")).toBe(true);
+    }, 90_000);
+});

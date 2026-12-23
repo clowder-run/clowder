@@ -1,0 +1,344 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+const (
+	tick = 5 * time.Second
+	// archiveEvery is how much of a Postgres database a disaster can lose at most.
+	archiveEvery = time.Minute
+	// jobTimeout ends a job that hangs, such as WAL-G with a wrong key, before the next day's.
+	jobTimeout = 23 * time.Hour
+	// maxJobs keeps backups from taking over a machine that also runs the apps.
+	maxJobs = 2
+)
+
+type position struct {
+	position string
+	at       time.Time
+}
+
+type agent struct {
+	dir    string
+	docker *docker
+	store  *store
+	slots  chan struct{}
+
+	mutex   sync.Mutex
+	busy    map[string]bool
+	pending map[string]position
+	nextWAL map[string]time.Time
+
+	receiverLocks sync.Map
+}
+
+func newAgent(ctx context.Context, dir string) (*agent, error) {
+	docker, err := newDocker(ctx)
+	if err != nil {
+		return nil, err
+	}
+	store, err := openStore(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &agent{
+		dir: dir, docker: docker, store: store, slots: make(chan struct{}, maxJobs),
+		busy: map[string]bool{}, pending: map[string]position{}, nextWAL: map[string]time.Time{},
+	}, nil
+}
+
+func (a *agent) log(format string, args ...any) { log.Printf(format, args...) }
+
+func planPath(dir string) string { return filepath.Join(dir, "plan.json") }
+
+// run follows the plan on disk until it's stopped.
+func (a *agent) run(ctx context.Context) error {
+	var plan Plan
+	var modified time.Time
+	for {
+		if info, err := os.Stat(planPath(a.dir)); err == nil && !info.ModTime().Equal(modified) {
+			var next Plan
+			if err := readJSON(planPath(a.dir), &next); err != nil {
+				a.log("Reading the plan failed: %v", err)
+			} else {
+				plan, modified = next, info.ModTime()
+				if err := a.store.forget(plan); err != nil {
+					a.log("Saving the state failed: %v", err)
+				}
+			}
+		}
+		if !modified.IsZero() {
+			a.follow(ctx, plan)
+		}
+		if err := sleep(ctx, tick); err != nil {
+			return nil
+		}
+	}
+}
+
+func (a *agent) follow(ctx context.Context, plan Plan) {
+	now := time.Now()
+	for _, restore := range plan.Restores {
+		if _, known := a.store.restore(restore.ID); !known {
+			a.job(ctx, restore.ID, true, func(ctx context.Context) { a.runRestore(ctx, restore) })
+		}
+	}
+
+	archived := map[string]bool{}
+	for _, backup := range plan.Backups {
+		if backup.Kind == kindPostgres && backup.PITR {
+			archived[backup.ID] = true
+			if a.walDue(backup.ID, now) {
+				a.job(ctx, "wal-"+backup.ID, false, func(ctx context.Context) { a.runArchive(ctx, backup) })
+			}
+		}
+
+		trigger, start, err := due(backup, a.store.backup(backup.ID), now)
+		if err != nil {
+			a.log("Backup %s: %v", backup.ID, err)
+		}
+		if start {
+			a.job(ctx, backup.ID, true, func(ctx context.Context) { a.runBackup(ctx, backup, trigger) })
+		}
+	}
+	a.job(ctx, "cleanup", false, func(ctx context.Context) { a.stopOldReceivers(ctx, plan, archived) })
+}
+
+// job runs work in the background, once at a time per key. Limited jobs also wait for a slot.
+func (a *agent) job(ctx context.Context, key string, limited bool, work func(context.Context)) {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+	if a.busy[key] {
+		return
+	}
+	if limited {
+		select {
+		case a.slots <- struct{}{}:
+		default:
+			// The next tick tries again.
+			return
+		}
+	}
+	a.busy[key] = true
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, jobTimeout)
+		defer func() {
+			cancel()
+			a.mutex.Lock()
+			defer a.mutex.Unlock()
+			delete(a.busy, key)
+			if limited {
+				<-a.slots
+			}
+		}()
+		work(ctx)
+	}()
+}
+
+func (a *agent) receiverLock(backupID string) *sync.Mutex {
+	lock, _ := a.receiverLocks.LoadOrStore(backupID, &sync.Mutex{})
+	return lock.(*sync.Mutex)
+}
+
+func (a *agent) walDue(id string, now time.Time) bool {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+	if now.Before(a.nextWAL[id]) {
+		return false
+	}
+	a.nextWAL[id] = now.Add(archiveEvery)
+	return true
+}
+
+func (a *agent) pendingPosition(id string) (position, bool) {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+	pending, found := a.pending[id]
+	return pending, found
+}
+
+func (a *agent) setPending(id, at string, when time.Time) {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+	a.pending[id] = position{position: at, at: when}
+}
+
+func (a *agent) runBackup(ctx context.Context, backup Backup, trigger string) {
+	run := Run{ID: rand.Text(), Trigger: trigger, Kind: "snapshot", Status: statusRunning, StartedAt: time.Now().UTC()}
+	state := a.store.backup(backup.ID)
+	if err := a.store.updateBackup(backup.ID, func(state *BackupState) {
+		state.Request = backup.Request
+		state.Runs = append(state.Runs, run)
+	}); err != nil {
+		a.log("Saving the state failed: %v", err)
+		return
+	}
+
+	var err error
+	if backup.Kind == kindPostgres {
+		err = a.backupPostgres(ctx, backup, state, &run)
+	} else {
+		err = a.backupVolume(ctx, backup, &run)
+	}
+	if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		// The agent is stopping. The next one marks the run as interrupted and retries it.
+		return
+	}
+
+	finished := time.Now().UTC()
+	run.Status, run.FinishedAt = statusCompleted, &finished
+	if err != nil {
+		run.Status, run.Error = statusFailed, err.Error()
+		a.log("Backup %s failed: %v", backup.ID, err)
+	}
+	if err := a.store.updateBackup(backup.ID, func(state *BackupState) {
+		for i := range state.Runs {
+			if state.Runs[i].ID == run.ID {
+				state.Runs[i] = run
+			}
+		}
+		if run.Status == statusCompleted {
+			state.NeedsBackup = false
+			state.PITRFrom = recoverableFrom(*state)
+		}
+	}); err != nil {
+		a.log("Saving the state failed: %v", err)
+	}
+	if err == nil {
+		a.expire(ctx, backup)
+	}
+}
+
+// expire removes backups that got too old. It only ever runs after a new one succeeded.
+func (a *agent) expire(ctx context.Context, backup Backup) {
+	remove := a.expireVolume
+	if backup.Kind == kindPostgres {
+		remove = a.expirePostgres
+	}
+	kept, stored, err := remove(ctx, backup)
+	if err != nil {
+		a.log("Removing old backups of %s failed: %v", backup.ID, err)
+		return
+	}
+	if err := a.store.updateBackup(backup.ID, func(state *BackupState) {
+		state.StoredBytes = stored
+		for i := range state.Runs {
+			run := &state.Runs[i]
+			run.Expired = run.Expired || (run.Snapshot != "" && !kept[run.Snapshot])
+		}
+		state.PITRFrom = recoverableFrom(*state)
+	}); err != nil {
+		a.log("Saving the state failed: %v", err)
+	}
+}
+
+func (a *agent) runArchive(ctx context.Context, backup Backup) {
+	message := ""
+	if err := a.archive(ctx, backup); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		message = err.Error()
+	}
+	if a.store.backup(backup.ID).PITRError == message {
+		return
+	}
+	if err := a.store.updateBackup(backup.ID, func(state *BackupState) { state.PITRError = message }); err != nil {
+		a.log("Saving the state failed: %v", err)
+	}
+}
+
+func (a *agent) runRestore(ctx context.Context, restore Restore) {
+	state := RestoreState{Status: statusRunning, StartedAt: time.Now().UTC()}
+	if err := a.store.setRestore(restore.ID, state); err != nil {
+		a.log("Saving the state failed: %v", err)
+		return
+	}
+
+	err := a.checkEmpty(ctx, restore.Volume)
+	if err == nil && restore.Kind == kindPostgres {
+		err = a.restorePostgres(ctx, restore)
+	} else if err == nil {
+		err = a.restoreVolume(ctx, restore)
+	}
+	if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return
+	}
+
+	finished := time.Now().UTC()
+	state.Status, state.FinishedAt = statusCompleted, &finished
+	if err != nil {
+		state.Status, state.Error = statusFailed, err.Error()
+		a.log("Restore %s failed: %v", restore.ID, err)
+	}
+	if err := a.store.setRestore(restore.ID, state); err != nil {
+		a.log("Saving the state failed: %v", err)
+	}
+}
+
+// checkEmpty makes sure a restore can never write over data.
+func (a *agent) checkEmpty(ctx context.Context, volume string) error {
+	if _, err := a.docker.run(ctx, nil, "volume", "inspect", volume); err != nil {
+		return fmt.Errorf("the volume %s isn't on this machine", volume)
+	}
+	output, err := a.docker.start(ctx, helper{
+		name: "clowder-backup-check-" + volume, entrypoint: "ls", volumes: []string{volume + ":/data:ro"},
+	}, "-A", "/data")
+	if err == nil && output != "" {
+		err = fmt.Errorf("the volume %s already has data", volume)
+	}
+	return err
+}
+
+// stopOldReceivers ends log streaming for databases whose point-in-time recovery was turned off.
+func (a *agent) stopOldReceivers(ctx context.Context, plan Plan, archived map[string]bool) {
+	ids, err := a.docker.containers(ctx, labelBackup, true)
+	if err != nil {
+		return
+	}
+	for _, id := range ids {
+		info, err := a.docker.inspect(ctx, id)
+		if err != nil {
+			continue
+		}
+		backupID := info.Config.Labels[labelBackup]
+		// A backup without point-in-time recovery streams the log only while it runs.
+		if archived[backupID] || a.isBusy(backupID) {
+			continue
+		}
+		if err := a.stopReceiver(ctx, backupID, info.Config.Labels[labelService]); err != nil {
+			a.log("Stopping the log of backup %s failed: %v", backupID, err)
+		}
+		if err := a.store.updateExisting(backupID, func(state *BackupState) {
+			state.ChainStart, state.PITRFrom, state.PITRTo, state.PITRError = nil, nil, nil, ""
+		}); err != nil {
+			a.log("Saving the state failed: %v", err)
+		}
+	}
+}
+
+func (a *agent) isBusy(key string) bool {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+	return a.busy[key]
+}
+
+func sleep(ctx context.Context, duration time.Duration) error {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
