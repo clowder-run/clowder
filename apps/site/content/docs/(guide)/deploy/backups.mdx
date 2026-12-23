@@ -34,7 +34,7 @@ Older backups are deleted after each successful one, so the last good backup is 
 
 Click **Restore** on a backup. It always goes into a new volume or database next to the original, so nothing is overwritten:
 
-- **A database** comes back as a new resource, without the original's hostnames and host ports. Only the database's own service is restored, not the others in its Compose file, with the Variables it uses. It runs the exact Postgres image it was backed up from, and can only read files mounted from the machine. Check it, then point your apps at it.
+- **A database** comes back as a new resource with the same Variables, without the original's hostnames and host ports. Only the database's own service is restored, not the others in its Compose file. It runs the exact Postgres image it was backed up from, and can only read files mounted from the machine. Check it, then point your apps at it.
 - **A volume** comes back as a volume card. Use it from a Compose file by its name:
 
     ```yaml title="compose.yaml"

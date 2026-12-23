@@ -788,6 +788,16 @@ export function loadsResourceEnv(service: YAMLMap) {
 }
 
 /**
+ * Whether a service gets every Variable as its environment: with `env_file: .env`, or as its
+ * resource's `only` one, unless `x-clowder.variables: false` leaves it the ones it references.
+ */
+export function takesResourceEnv(service: YAMLMap, only: boolean) {
+    return (
+        loadsResourceEnv(service) || (only && service.getIn(["x-clowder", "variables"]) !== false)
+    );
+}
+
+/**
  * Uncloud loads Compose from a temporary directory with no `.env` beside it, so
  * `env_file: .env` (the resource's Variables) becomes plain `environment` entries.
  * A resource's only service gets them without it, like a Railway service.
@@ -810,7 +820,7 @@ function inlineEnvFiles(doc: YAML.Document, variables: Record<string, string>) {
                 `Service ${String(key)} loads env_file ${unreadable.path}, which a deploy cannot read. Put those variables in the resource's Variables and use env_file: .env.`,
             );
 
-        const usesResourceEnv = services.items.length === 1 || loadsResourceEnv(service);
+        const usesResourceEnv = takesResourceEnv(service, services.items.length === 1);
 
         service.delete("env_file");
 

@@ -2,7 +2,6 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ORPCError } from "@orpc/server";
 import { backupAgentImage } from "@clowder/config/env";
-import { parseEnvLines, removeEnvVariable } from "@clowder/config/env-lines";
 import type { Database } from "@clowder/db";
 import {
     backupBuckets,
@@ -30,12 +29,7 @@ import {
     type BackupStatus,
     type BackupStorage,
 } from "@clowder/uncloud/backup-agent";
-import {
-    expandAliases,
-    interpolateCompose,
-    loadsResourceEnv,
-    resourceEnv,
-} from "@clowder/uncloud/compose";
+import { expandAliases, interpolateCompose, resourceEnv } from "@clowder/uncloud/compose";
 import { previewCompose } from "@clowder/uncloud/preview";
 import { queueBackupNotification } from "@clowder/workflows/notifications/send";
 import { queueBackupSync, queueResourceDeployment } from "@clowder/workflows/runtime";
@@ -1084,8 +1078,8 @@ function restoredDatabase(
 
     if (!isMap(database)) throw new Error(`its Compose file has no service "${name}".`);
 
-    // A resource's only service gets all of its Variables. This one didn't, among others.
-    const narrowed = services.items.length > 1 && !loadsResourceEnv(database);
+    // Being the only service would hand it every Variable, such as another one's PGDATA.
+    if (services.items.length > 1) database.setIn(["x-clowder", "variables"], false);
 
     // The others would run a second time, on the original's volumes and accounts.
     services.items = services.items.filter(({ value }) => value === database);
@@ -1120,28 +1114,7 @@ function restoredDatabase(
             if (isMap(value))
                 for (const key of ["external", "name", "driver", "driver_opts"]) value.delete(key);
 
-    const compose = doc.toString();
-
-    return {
-        ...original,
-        spec: compose,
-        settings: { ...settings, env: narrowed ? usedVariables(env, compose) : env },
-    };
-}
-
-/** The Variables a Compose file names, and the ones those are made of. */
-function usedVariables(env: string, compose: string) {
-    const unused = new Map(parseEnvLines(env).map(({ key, value }) => [key, value]));
-
-    for (let texts = [compose]; texts.length;) {
-        const words = new Set(texts.flatMap((text) => text.match(/\w+/gu) ?? []));
-        const found = [...unused].filter(([key]) => words.has(key));
-
-        for (const [key] of found) unused.delete(key);
-        texts = found.map(([, value]) => value);
-    }
-
-    return [...unused.keys()].reduce((text, key) => removeEnvVariable(text, key), env);
+    return { ...original, spec: doc.toString() };
 }
 
 /** `./conf:/etc/conf:z` as `./conf:/etc/conf:z,ro`, where `${VAR:-default}` is one piece. */

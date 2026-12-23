@@ -21,6 +21,7 @@ import * as s3 from "@clowder/s3";
 import { encryptS3BucketCredentials, resolveS3Connection } from "@clowder/s3";
 import * as uncloud from "@clowder/uncloud";
 import type { BackupPlan } from "@clowder/uncloud/backup-agent";
+import { interpolateCompose, resourceEnv } from "@clowder/uncloud/compose";
 import * as deployCompose from "@clowder/uncloud/deploy-compose";
 import * as notifications from "@clowder/workflows/notifications/send";
 import * as runtime from "@clowder/workflows/runtime";
@@ -1237,6 +1238,7 @@ volumes:
         image: postgres:latest
         depends_on: [app]
         environment: { POSTGRES_PASSWORD: "\${POSTGRES_PASSWORD}" }
+        healthcheck: { test: "ls $$PGDATA" }
         volumes:
             - live:/var/lib/postgresql
             - ./conf:/etc/conf:z
@@ -1313,14 +1315,21 @@ volumes:
                 .from(resources)
                 .where(eq(resources.name, "stack-restored"));
 
-            // The others' Variables never reached it, and would as the only service's.
-            expect(restored!.settings).toMatchObject({
-                env: "SECRET=hidden\nPOSTGRES_PASSWORD=${SECRET}",
+            // Its environment is what it was among the others, whatever the Variables have.
+            const deployedSpec = YAML.parse(
+                interpolateCompose(restored!.draftSpec!, resourceEnv(restored!)),
+            );
+
+            expect(deployedSpec.services.db.environment).toMatchObject({
+                POSTGRES_PASSWORD: "hidden",
             });
+            expect(deployedSpec.services.db.environment).not.toHaveProperty("PGDATA");
             expect(YAML.parse(restored!.draftSpec!)).toEqual({
                 services: {
                     db: {
                         environment: { POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}" },
+                        healthcheck: { test: "ls $$PGDATA" },
+                        "x-clowder": { variables: false },
                         image: "postgres@sha256:abc",
                         volumes: [
                             "live:/var/lib/postgresql",

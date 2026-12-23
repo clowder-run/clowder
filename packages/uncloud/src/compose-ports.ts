@@ -1,3 +1,4 @@
+import { takesResourceEnv } from "./compose";
 import { composeDatabaseService } from "./database-engines";
 import { setEnvVariable } from "@clowder/config/env-lines";
 import * as v from "valibot";
@@ -152,7 +153,12 @@ export function moveComposeEnvironment(compose: string, env: string) {
 
     const environment = isMap(service) ? service.get("environment", true) : null;
 
-    if (document.errors.length || !isMap(service) || !(isSeq(environment) || isMap(environment)))
+    if (
+        document.errors.length ||
+        !isMap(service) ||
+        !takesResourceEnv(service, true) ||
+        !(isSeq(environment) || isMap(environment))
+    )
         return { compose, env };
 
     let next = env;

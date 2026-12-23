@@ -4,6 +4,7 @@ import {
     composeConfigFiles,
     expandAliases,
     loadsResourceEnv,
+    takesResourceEnv,
     rewriteComposeHostname,
     serviceVariable,
 } from "./compose";
@@ -246,7 +247,7 @@ function interpolated(service: YAMLMap) {
 function variablesRead(service: YAMLMap, values: Record<string, string | undefined>, only = false) {
     const keys = interpolated(service);
 
-    return only || loadsResourceEnv(service) ? [...keys, ...Object.keys(values)] : keys;
+    return takesResourceEnv(service, only) ? [...keys, ...Object.keys(values)] : keys;
 }
 
 // --- Hostnames across resources ---
@@ -707,17 +708,20 @@ export function moveComposeService(options: {
     const [onlyTarget] = existingTargetServices;
     const [onlySource] = remainingResolved();
 
-    if (existingTargetServices.length === 1 && onlyTarget && !loadsResourceEnv(onlyTarget))
+    const dependsOnBeingOnly = (service: YAMLMap) =>
+        takesResourceEnv(service, true) && !loadsResourceEnv(service);
+
+    if (existingTargetServices.length === 1 && onlyTarget && dependsOnBeingOnly(onlyTarget))
         warnings.push(
             `"${serviceNames(targetServices)[0]}" is no longer the target's only service, so it only gets the Variables it references.`,
         );
 
-    if (existingTargetServices.length && remaining.length === 0 && !loadsResourceEnv(service))
+    if (existingTargetServices.length && remaining.length === 0 && dependsOnBeingOnly(service))
         warnings.push(
             `"${name}" is no longer its resource's only service, so it only gets the Variables it references.`,
         );
 
-    if (remaining.length === 1 && onlySource && !loadsResourceEnv(onlySource))
+    if (remaining.length === 1 && onlySource && dependsOnBeingOnly(onlySource))
         warnings.push(
             `"${remainingNames[0]}" is now the source's only service, so it gets all of its Variables.`,
         );
