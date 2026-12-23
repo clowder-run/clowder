@@ -27,7 +27,7 @@ import * as v from "valibot";
 import { audit } from "../audit";
 import { organizationProcedure, readyCluster, uncloudClient } from "..";
 import { backupPrefix, dockerVolume, keptUntil, packResource } from "../backups/sync";
-import { backupVolumes, deployedInputs } from "../backups/volumes";
+import { backupVolumes, deployedInputs, refuseShared } from "../backups/volumes";
 import { composeResourceTypes } from "../databases";
 import { isPreview } from "../environment-kind";
 import {
@@ -180,11 +180,15 @@ async function saveBackup(
 
     const deployed = (await deployedInputs(tx, [resource.id])).get(resource.id);
 
-    const volume = backupVolumes(
+    const found = backupVolumes(
         resource,
         await isPreview(tx, resource.environmentId),
         deployed,
-    ).find((item) => item.name === name);
+    ).filter((item) => item.name === name);
+
+    const volume = (await refuseShared(tx, clusterId, new Map([[resource.id, found]]))).get(
+        resource.id,
+    )?.[0];
 
     if (!volume)
         throw new ORPCError("BAD_REQUEST", {
@@ -243,7 +247,12 @@ async function saveBackup(
     if (same)
         await tx
             .update(backups)
-            .set({ ...next, enabled: true })
+            .set({
+                ...next,
+                enabled: true,
+                // It can't have been missed while it was off.
+                ...(!same.enabled && { nextAt: new Date() }),
+            })
             .where(eq(backups.id, same.id));
     else
         await tx.insert(backups).values({
@@ -390,16 +399,18 @@ export const backupsRouter = {
         .handler(async ({ context: { access, db, organizationId }, input }) => {
             const { resource, clusterId } = await volumeOwner(db, organizationId, access, input);
 
-            const volumes = backupVolumes(
+            const found = backupVolumes(
                 resource,
                 await isPreview(db, resource.environmentId),
                 (await deployedInputs(db, [resource.id])).get(resource.id),
+            ).filter(({ name, kind }) =>
+                input.volume === undefined ? kind === "postgres" : name === input.volume,
             );
 
             const volume =
-                volumes.find(({ name, kind }) =>
-                    input.volume === undefined ? kind === "postgres" : name === input.volume,
-                ) ?? null;
+                (await refuseShared(db, clusterId, new Map([[resource.id, found]]))).get(
+                    resource.id,
+                )?.[0] ?? null;
 
             const buckets = await clusterBuckets(db, clusterId);
 
@@ -849,9 +860,20 @@ export const backupsRouter = {
 
             const lastBackup = new Map(lastRuns.map((run) => [run.backupId, run]));
 
-            const volumes = owners.flatMap(({ resource, project, environment, preview }) =>
+            const found = await refuseShared(
+                db,
+                input.clusterId,
+                new Map(
+                    owners.map(({ resource, preview }) => [
+                        resource.id,
+                        backupVolumes(resource, preview, deployed.get(resource.id)),
+                    ]),
+                ),
+            );
+
+            const volumes = owners.flatMap(({ resource, project, environment }) =>
                 readable(resource)
-                    ? backupVolumes(resource, preview, deployed.get(resource.id)).map((volume) => {
+                    ? (found.get(resource.id) ?? []).map((volume) => {
                           const backup =
                               saved.find(
                                   (item) =>

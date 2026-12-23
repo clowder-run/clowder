@@ -43,6 +43,17 @@ type BackupState struct {
 	ChainStart *time.Time `json:"chainStart,omitempty"`
 	// NeedsBackup is set when that run broke, since only a new backup can start another.
 	NeedsBackup bool `json:"needsBackup,omitempty"`
+	// Schedule is the one followed since ScheduledAt. Nothing before that can have been missed.
+	Schedule    Schedule  `json:"schedule"`
+	ScheduledAt time.Time `json:"scheduledAt,omitzero"`
+	// System identifies the database a Postgres backup is of, and Replaced is set when there's another
+	// in its place: the logs of two would overwrite each other. Clowder starts over then.
+	System   string `json:"system,omitempty"`
+	Replaced bool   `json:"replaced,omitempty"`
+	// Released is set once a backup that left the plan has nothing running anymore.
+	Released bool `json:"released,omitempty"`
+	// Partial marks a status that leaves out older runs. Clowder asks for that backup alone then.
+	Partial bool `json:"partial,omitempty"`
 }
 
 type Run struct {
@@ -92,6 +103,8 @@ type store struct {
 	dir   string
 	mutex sync.Mutex
 	state State
+	// plan is the one followed now, which may be newer than what a job started with.
+	plan Plan
 }
 
 func openStore(dir string) (*store, error) {
@@ -163,25 +176,47 @@ func (s *store) setRestore(id string, state RestoreState) error {
 	return s.save()
 }
 
-// forget drops what the plan no longer lists and nothing works on; Clowder has kept its own copy
-// of the results.
-func (s *store) forget(plan Plan, busy func(string) bool) error {
+// adopt notes the schedules of a new plan, and since when they apply.
+func (s *store) adopt(plan Plan, now time.Time) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	listed := map[string]bool{}
+	s.plan = plan
 	for _, backup := range plan.Backups {
-		listed[backup.ID] = true
+		if state := s.state.Backups[backup.ID]; state.Schedule != backup.Schedule || state.Released {
+			state.Schedule, state.ScheduledAt, state.Released = backup.Schedule, now, false
+			s.state.Backups[backup.ID] = state
+		}
 	}
-	for _, restore := range plan.Restores {
-		listed[restore.ID] = true
+	return s.save()
+}
+
+// letGo releases the backups that are leaving, and drops what the plan doesn't list at all, unless
+// something still works on them.
+func (s *store) letGo(busy func(string) bool) error {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	plan := s.plan
+	changed := false
+	for _, id := range plan.Leaving {
+		if state := s.state.Backups[id]; !plan.lists(id) && !state.Released && !busy(id) {
+			state.Released, changed = true, true
+			s.state.Backups[id] = state
+		}
 	}
 	before := len(s.state.Backups) + len(s.state.Restores)
-	maps.DeleteFunc(s.state.Backups, func(id string, _ BackupState) bool { return !listed[id] && !busy(id) })
-	maps.DeleteFunc(s.state.Restores, func(id string, _ RestoreState) bool { return !listed[id] && !busy(id) })
-	if len(s.state.Backups)+len(s.state.Restores) == before {
-		return nil
+	maps.DeleteFunc(s.state.Backups, func(id string, _ BackupState) bool {
+		return !plan.lists(id) && !slices.Contains(plan.Leaving, id) && !busy(id)
+	})
+	maps.DeleteFunc(s.state.Restores, func(id string, _ RestoreState) bool {
+		return !slices.ContainsFunc(plan.Restores, func(restore Restore) bool { return restore.ID == id }) && !busy(id)
+	})
+	if len(s.state.Backups)+len(s.state.Restores) != before {
+		return errors.Join(s.save(), s.forgetLogs())
 	}
-	return errors.Join(s.save(), s.forgetLogs())
+	if changed {
+		return s.save()
+	}
+	return nil
 }
 
 // forgetLogs removes the logs of backups that left the plan.

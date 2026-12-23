@@ -34,7 +34,7 @@ Older backups are deleted after each successful one, so the last good backup is 
 
 Click **Restore** on a backup. It always goes into a new volume or database next to the original, so nothing is overwritten:
 
-- **A database** comes back as a new resource with the same Variables, without the original's hostnames and host ports. Check it, then point your apps at it.
+- **A database** comes back as a new resource with the same Variables, without the original's hostnames and host ports. Only the database's own service is restored, not the others in its Compose file. It runs the exact Postgres image it was backed up from, and can only read files mounted from the machine. Check it, then point your apps at it.
 - **A volume** comes back as a volume card. Use it from a Compose file by its name:
 
     ```yaml title="compose.yaml"
@@ -76,5 +76,7 @@ Open **Recovery key** in the **⋯** menu of the Backups tab and save the file s
 - **Other databases aren't supported yet**: MariaDB, MySQL, MongoDB, Redis, Dragonfly and ClickHouse. Clowder refuses them rather than copy files that may not open again. Use the [engine's own tools](/docs/deploy/databases#other-databases).
 - **A database restores as a whole**, into the same major version.
 - **A volume that is on several machines** can't be backed up yet, like one of a global service.
+- **A volume that is on another machine now, or a database created anew,** starts over with a full backup. The earlier ones can still be restored until they're too old.
+- **Wipe a machine you removed while it was off** before you start it again. Its agent never heard that it left, and would go on backing up to your bucket.
 - **Turning backups off** keeps the ones you have. Deleting a resource, or moving its backups to another bucket, keeps what it has for as long as your longest rule or as long as the oldest one was kept already, whichever is longer. Restore a deleted resource's from the cluster's page.
 - **Kubernetes** clusters aren't supported yet.

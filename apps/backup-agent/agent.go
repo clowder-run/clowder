@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -23,6 +24,8 @@ const (
 	jobTimeout = 23 * time.Hour
 	// maxJobs keeps backups from taking over a machine that also runs the apps.
 	maxJobs = 2
+	// archiving starts the key of the job that sends a database's log.
+	archiving = "wal-"
 )
 
 type position struct {
@@ -79,6 +82,9 @@ func (a *agent) run(ctx context.Context) error {
 			} else {
 				plan, modified = next, info.ModTime()
 				a.stopRemoved(plan)
+				if err := a.store.adopt(plan, time.Now().UTC()); err != nil {
+					a.log("Saving the state failed: %v", err)
+				}
 			}
 		}
 		if !modified.IsZero() {
@@ -103,7 +109,7 @@ func (a *agent) follow(ctx context.Context, plan Plan) {
 		if backup.Kind == kindPostgres && backup.PITR {
 			archived[backup.ID] = true
 			if a.walDue(backup.ID, now) {
-				a.job(ctx, "wal-"+backup.ID, false, func(ctx context.Context) { a.runArchive(ctx, backup) })
+				a.job(ctx, archiving+backup.ID, false, func(ctx context.Context) { a.runArchive(ctx, backup) })
 			}
 		}
 
@@ -115,15 +121,32 @@ func (a *agent) follow(ctx context.Context, plan Plan) {
 			a.job(ctx, backup.ID, true, func(ctx context.Context) { a.runBackup(ctx, backup, trigger) })
 		}
 	}
+	// Taken before looking for receivers, since one of these may be about to start one. Nothing new
+	// starts for a backup that left the plan.
+	working := a.working()
 	a.job(ctx, "cleanup", false, func(ctx context.Context) {
-		// A backup is only forgotten once nothing of it writes to its bucket anymore: Clowder
+		streaming, err := a.stopOldReceivers(ctx, archived, working)
+		if err != nil {
+			a.log("Looking for old log streams failed: %v", err)
+			return
+		}
+		// A backup is only let go of once nothing of it writes to its bucket anymore: Clowder
 		// deletes what's in there after that.
-		if a.stopOldReceivers(ctx, archived) {
-			if err := a.store.forget(plan, a.isBusy); err != nil {
-				a.log("Saving the state failed: %v", err)
-			}
+		if err := a.store.letGo(func(id string) bool { return working[id] || streaming[id] || a.isBusy(id) }); err != nil {
+			a.log("Saving the state failed: %v", err)
 		}
 	})
+}
+
+// working lists the backups and restores something runs for.
+func (a *agent) working() map[string]bool {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+	ids := map[string]bool{}
+	for key := range a.busy {
+		ids[strings.TrimPrefix(key, archiving)] = true
+	}
+	return ids
 }
 
 // stopRemoved ends the runs of backups that left the plan.
@@ -131,7 +154,7 @@ func (a *agent) stopRemoved(plan Plan) {
 	a.mutex.Lock()
 	defer a.mutex.Unlock()
 	for id, cancel := range a.cancels {
-		if !slices.ContainsFunc(plan.Backups, func(backup Backup) bool { return backup.ID == id }) {
+		if !plan.lists(id) {
 			cancel(errStopped)
 		}
 	}
@@ -393,28 +416,29 @@ func (a *agent) checkEmpty(ctx context.Context, volume string) error {
 }
 
 // stopOldReceivers ends log streaming for databases whose point-in-time recovery was turned off,
-// and says whether none are left.
-func (a *agent) stopOldReceivers(ctx context.Context, archived map[string]bool) bool {
+// and says which still stream.
+func (a *agent) stopOldReceivers(ctx context.Context, archived, working map[string]bool) (map[string]bool, error) {
 	ids, err := a.docker.containers(ctx, labelBackup, true)
 	if err != nil {
-		return false
+		return nil, err
 	}
-	done := true
+	streaming := map[string]bool{}
 	for _, id := range ids {
 		info, err := a.docker.inspect(ctx, id)
 		if err != nil {
-			done = false
-			continue
+			return nil, err
 		}
 		backupID := info.Config.Labels[labelBackup]
 		// A backup without point-in-time recovery streams the log only while it runs.
-		if archived[backupID] || a.isBusy(backupID) {
+		if archived[backupID] || working[backupID] || a.isBusy(backupID) {
 			continue
 		}
 		if err := a.stopReceiver(ctx, backupID, info.Config.Labels[labelService]); err != nil {
-			// The next tick tries again.
+			// The next tick tries again. Until then its slot stays, but a stopped one sends nothing.
 			a.log("Stopping the log of backup %s failed: %v", backupID, err)
-			done = false
+			if left, err := a.docker.inspect(ctx, id); err != nil || left.State.Running {
+				streaming[backupID] = true
+			}
 			continue
 		}
 		if err := a.store.updateExisting(backupID, func(state *BackupState) {
@@ -423,13 +447,12 @@ func (a *agent) stopOldReceivers(ctx context.Context, archived map[string]bool) 
 			a.log("Saving the state failed: %v", err)
 		}
 	}
-	return done
+	return streaming, nil
 }
 
-func (a *agent) isBusy(key string) bool {
-	a.mutex.Lock()
-	defer a.mutex.Unlock()
-	return a.busy[key]
+// isBusy says whether something runs for a backup or restore.
+func (a *agent) isBusy(id string) bool {
+	return a.working()[id]
 }
 
 func sleep(ctx context.Context, duration time.Duration) error {

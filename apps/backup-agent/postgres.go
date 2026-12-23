@@ -28,7 +28,8 @@ type database struct {
 	password  string
 }
 
-func (a *agent) database(ctx context.Context, service string) (*database, error) {
+// database finds a service's server. With a volume, its data has to be in that one.
+func (a *agent) database(ctx context.Context, service, volume string) (*database, error) {
 	ids, err := a.docker.containers(ctx, labelUncloudService+"="+service, false)
 	if err != nil {
 		return nil, err
@@ -60,14 +61,18 @@ func (a *agent) database(ctx context.Context, service string) (*database, error)
 		return nil, err
 	}
 	db.source = Source{Image: a.imageReference(ctx, info), Data: data, Owner: strings.TrimSpace(owner)}
+	holder := ""
 	for _, mount := range info.Mounts {
 		if (data == mount.Destination || strings.HasPrefix(data, mount.Destination+"/")) &&
 			len(mount.Destination) > len(db.source.Mount) {
-			db.source.Mount = mount.Destination
+			db.source.Mount, holder = mount.Destination, mount.Name
 		}
 	}
 	if db.source.Mount == "" {
 		return nil, fmt.Errorf("the data of %s isn't in a volume", service)
+	}
+	if volume != "" && holder != volume {
+		return nil, fmt.Errorf("%s doesn't keep its data in the volume %s anymore", service, volume)
 	}
 	return db, nil
 }
@@ -123,7 +128,7 @@ func (a *agent) ensureReceiver(ctx context.Context, backup Backup, db *database)
 	name := receiverName(backup.ID)
 	env := backup.Storage.walgEnv()
 	env["WALG_SLOTNAME"] = slotName(backup.ID)
-	h := helper{name: name, entrypoint: "wal-g", env: env, detach: true}
+	h := helper{name: name, entrypoint: "wal-g", env: env, create: true}
 	h.beside(db)
 
 	settings, err := json.Marshal([]any{h.network, h.env, a.docker.image})
@@ -138,8 +143,13 @@ func (a *agent) ensureReceiver(ctx context.Context, backup Backup, db *database)
 	}
 
 	current, inspectErr := a.docker.inspect(ctx, name)
-	if inspectErr == nil && current.State.Running && current.Config.Labels[labelConfig] == h.labels[labelConfig] {
+	if inspectErr == nil && current.State.Running && current.Config.Labels[labelConfig] == h.labels[labelConfig] &&
+		a.store.backup(backup.ID).ChainStart != nil {
 		return nil
+	}
+
+	if err := a.checkSystem(ctx, backup, db); err != nil {
+		return err
 	}
 
 	status, err := a.query(ctx, db, fmt.Sprintf(
@@ -153,6 +163,11 @@ func (a *agent) ensureReceiver(ctx context.Context, backup Backup, db *database)
 			return err
 		}
 		status = ""
+	}
+	// Before there's a slot too, so that one is always found and dropped when it's no longer needed.
+	h.volumesFrom = ""
+	if _, err := a.docker.start(ctx, h, "wal-receive"); err != nil {
+		return err
 	}
 	// Before there's a slot, or Postgres could keep its log until the disk is full.
 	limit, err := a.query(ctx, db, "show max_slot_wal_keep_size")
@@ -191,9 +206,31 @@ func (a *agent) ensureReceiver(ctx context.Context, backup Backup, db *database)
 		}
 	}
 
-	h.volumesFrom = ""
-	_, err = a.docker.start(ctx, h, "wal-receive")
+	_, err = a.docker.run(ctx, nil, "start", name)
 	return err
+}
+
+// checkSystem makes sure the database is still the one the bucket has: a new one under the same name
+// starts its log from the beginning, over the old one's.
+func (a *agent) checkSystem(ctx context.Context, backup Backup, db *database) error {
+	system, err := a.query(ctx, db, "select system_identifier from pg_control_system()")
+	if err != nil {
+		return err
+	}
+	known := a.store.backup(backup.ID).System
+	if known == system {
+		return nil
+	}
+	if err := a.store.updateBackup(backup.ID, func(state *BackupState) {
+		if known == "" {
+			state.System = system
+		} else {
+			state.Replaced = true
+		}
+	}); err != nil || known == "" {
+		return err
+	}
+	return fmt.Errorf("%s has a new database, so its backups start over", backup.Service)
 }
 
 func (a *agent) dropSlot(ctx context.Context, backupID string, db *database) error {
@@ -222,7 +259,7 @@ func (a *agent) stopReceiver(ctx context.Context, backupID, service string) erro
 		a.docker.remove(name)
 		return nil
 	}
-	db, err := a.database(ctx, service)
+	db, err := a.database(ctx, service, "")
 	if err != nil {
 		return err
 	}
@@ -284,7 +321,7 @@ func (a *agent) waitArchived(ctx context.Context, backup Backup, db *database) e
 
 // archive keeps the log of a point-in-time backup flowing and records how far it got.
 func (a *agent) archive(ctx context.Context, backup Backup) error {
-	db, err := a.database(ctx, backup.Service)
+	db, err := a.database(ctx, backup.Service, backup.Volume)
 	if err != nil {
 		return err
 	}
@@ -353,7 +390,7 @@ func (a *agent) walgBackups(ctx context.Context, id string, storage Storage) ([]
 }
 
 func (a *agent) backupPostgres(ctx context.Context, backup Backup, state BackupState, run *Run) error {
-	db, err := a.database(ctx, backup.Service)
+	db, err := a.database(ctx, backup.Service, backup.Volume)
 	if err != nil {
 		return err
 	}

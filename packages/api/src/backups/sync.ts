@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ORPCError } from "@orpc/server";
 import { backupAgentImage } from "@clowder/config/env";
@@ -8,11 +8,14 @@ import {
     backupRestores,
     backupRuns,
     backups,
+    deployments,
+    resourceDeploymentInputs,
     resources,
     s3Buckets,
     s3Connections,
     volumes,
 } from "@clowder/db/schema/index";
+import { liveDeploymentFirst } from "@clowder/db/deployments";
 import { addVolumeCard } from "@clowder/db/volumes";
 import { deleteS3Prefix, s3BucketTarget } from "@clowder/s3";
 import { hasSidecar, ucClient, unwrap, type UcClient } from "@clowder/uncloud";
@@ -20,12 +23,13 @@ import {
     applyBackupPlan,
     backupAgents,
     backupStatus,
+    completeBackupAgent,
     deployBackupAgent,
     type BackupPlan,
     type BackupStatus,
     type BackupStorage,
 } from "@clowder/uncloud/backup-agent";
-import { expandAliases } from "@clowder/uncloud/compose";
+import { expandAliases, interpolateCompose, resourceEnv } from "@clowder/uncloud/compose";
 import { previewCompose } from "@clowder/uncloud/preview";
 import { queueBackupNotification } from "@clowder/workflows/notifications/send";
 import { queueBackupSync, queueResourceDeployment } from "@clowder/workflows/runtime";
@@ -44,11 +48,17 @@ import {
     sql,
 } from "drizzle-orm";
 import * as v from "valibot";
-import YAML from "yaml";
+import YAML, { isMap, isScalar, isSeq } from "yaml";
 
 import { isPreview } from "../environment-kind";
 import { insertResourceDeployment } from "../resources/deployment";
-import { backupVolumes, type Deployed, deployedInputs } from "./volumes";
+import {
+    type BackupVolume,
+    backupVolumes,
+    type Deployed,
+    deployedInputs,
+    refuseShared,
+} from "./volumes";
 
 type Backup = typeof backups.$inferSelect;
 
@@ -259,21 +269,16 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
         certificate: cluster.sidecarCertificate,
     });
 
-    // Turned off, but the agent that ran them may not know yet.
-    const leaving = await db
-        .select({ id: backups.id, machineId: backups.machineId })
+    // What an agent may still work on, turned off or not.
+    const held = await db
+        .select()
         .from(backups)
-        .where(
-            and(
-                eq(backups.clusterId, clusterId),
-                eq(backups.enabled, false),
-                isNotNull(backups.machineId),
-            ),
-        );
+        .where(and(eq(backups.clusterId, clusterId), isNotNull(backups.machineId)))
+        .orderBy(asc(backups.id));
 
     const { machines, agents, failure } = await runningAgents(
         uc,
-        active.length > 0 || restores.length > 0 || leaving.length > 0,
+        active.length > 0 || restores.length > 0 || held.length > 0,
         await isBusy(db, clusterId),
         signal,
     );
@@ -287,18 +292,34 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
         machines.map(({ id }) => [id, { backups: [], restores: [] }]),
     );
 
+    const lastMachines = await lastMachine(
+        db,
+        active.map(({ backup }) => backup.id),
+    );
+
+    // Whether an agent is still letting go of a backup, which is over in a moment.
+    let letting = false;
+
     for (const { backup, bucket, connection } of active) {
         // Copying a server's files would look like a backup and not be one.
         if (changed.has(backup.id)) continue;
 
         const machineIds = new Set(homes.get(backup.dockerVolume)?.map((item) => item.machineId));
-        // A machine can leave its volumes out of one listing. Its agent would start over without it.
-        const home = [...machineIds][0] ?? backup.machineId;
+        const owner = backup.machineId ?? lastMachines.get(backup.id);
+        // A machine can leave its volumes out of one listing. Its agent would start over without
+        // it, and fails the next backup if the volume is really gone.
+        const home = [...machineIds][0] ?? owner;
 
-        if (!machineIds.size)
+        if (!home || (!machineIds.size && !plans.has(home))) {
             problems.set(backup.id, "The volume isn't on any machine that answers.");
+            continue;
+        }
 
-        if (!home) continue;
+        if (machineIds.size === 1 && owner && home !== owner) {
+            await startOver(db, backup);
+            letting = true;
+            continue;
+        }
 
         if (machineIds.size > 1)
             problems.set(
@@ -319,6 +340,13 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
             });
     }
 
+    for (const { id, machineId } of held) {
+        const plan = plans.get(machineId!);
+
+        if (plan && !plan.backups.some((backup) => backup.id === id))
+            (plan.leaving ??= []).push(id);
+    }
+
     for (const { restore, backup, bucket, connection, run } of restores) {
         const machine = machines.find(({ name }) => name === restore.machine);
 
@@ -335,7 +363,18 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
             continue;
         }
 
-        const from = restore.target ? await runBefore(db, backup.id, restore.target) : run;
+        let from = run;
+
+        // Picked once: what it deploys at the end has to match the files it started from.
+        if (!from && restore.target) {
+            from = await runBefore(db, backup.id, restore.target);
+
+            if (from)
+                await db
+                    .update(backupRestores)
+                    .set({ runId: from.id })
+                    .where(eq(backupRestores.id, restore.id));
+        }
 
         plans.get(machine.id)?.restores.push({
             id: restore.id,
@@ -349,8 +388,6 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
     }
 
     const requested = new Set<string>();
-    // Whether an agent is still letting go of a backup, which is over in a moment.
-    let letting = false;
 
     for (const [machineId, plan] of plans) {
         const agent = agents.get(machineId);
@@ -366,37 +403,27 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
             continue;
         }
 
-        let status: BackupStatus;
-
-        let changed: boolean;
-        const planned = plan.backups.map(({ id }) => id);
-
-        try {
-            status = await backupStatus(uc, agent.id, bounded(signal, 60_000));
-
-            if (planned.length)
-                await db.update(backups).set({ machineId }).where(inArray(backups.id, planned));
-
-            changed = await applyBackupPlan(
-                uc,
-                agent.id,
-                plan,
-                status.plan,
-                bounded(signal, 60_000),
-            );
-        } catch (error) {
+        const silent = (error: Error) => {
             // The other machines' backups go on.
             signal.throwIfAborted();
             console.error(`The backup agent on machine ${machineId} failed:`, error);
 
             for (const { id } of plan.backups)
-                problems.set(
-                    id,
-                    `The backup agent doesn't answer: ${error instanceof Error ? error.message : "unknown error"}`,
-                );
-            continue;
-        }
+                problems.set(id, `The backup agent doesn't answer: ${error.message}`);
 
+            return null;
+        };
+
+        const planned = plan.backups.map(({ id }) => id);
+        const leaving = plan.leaving ?? [];
+
+        const status = await wholeStatus(uc, agent.id, [...planned, ...leaving], signal).catch(
+            silent,
+        );
+
+        if (!status) continue;
+
+        // What it did comes first: an outdated agent may not take the plan.
         for (const { id, request } of plan.backups) {
             const state = status.backups[id];
 
@@ -404,26 +431,59 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
 
             const backup = active.find((row) => row.backup.id === id)?.backup;
 
-            if (state)
-                await saveBackup(
-                    db,
-                    id,
-                    machineId,
-                    backup?.kind === "postgres" ? backup.resource : null,
-                    state,
-                    status.next[id],
-                );
+            if (state && backup) {
+                await saveRuns(db, backup, machineId, state);
+                await db
+                    .update(backups)
+                    .set({
+                        storedBytes: state.storedBytes,
+                        nextAt: status.next[id] ?? backup.nextAt,
+                        pitrFrom: state.pitrFrom ?? null,
+                        pitrTo: state.pitrTo ?? null,
+                    })
+                    .where(eq(backups.id, id));
+            }
 
             if (state?.pitrError) problems.set(id, state.pitrError);
+
+            if (state?.replaced && backup) {
+                await startOver(db, backup);
+                letting = true;
+            }
         }
 
-        // It forgets a backup once nothing of it runs anymore.
-        const released = leaving.flatMap(({ id, machineId: last }) =>
-            last === machineId && !changed && !status.backups[id] ? [id] : [],
-        );
+        // How they ended. The times they can be restored to stay as they were.
+        for (const id of leaving) {
+            const backup = held.find((row) => row.id === id);
+            const state = status.backups[id];
 
-        if (leaving.some(({ id, machineId: last }) => last === machineId && !released.includes(id)))
-            letting = true;
+            if (backup && state) await saveRuns(db, backup, machineId, state);
+        }
+
+        for (const { id } of plan.restores) {
+            const state = status.restores[id];
+            const row = restores.find(({ restore }) => restore.id === id);
+
+            if (row && state && state.status !== "running")
+                await finishRestore(db, uc, row, state, signal);
+        }
+
+        if (planned.length)
+            await db.update(backups).set({ machineId }).where(inArray(backups.id, planned));
+
+        const changed = await applyBackupPlan(
+            uc,
+            agent.id,
+            plan,
+            status.plan,
+            bounded(signal, 60_000),
+        ).catch(silent);
+
+        if (changed === null) continue;
+
+        const released = changed ? [] : leaving.filter((id) => status.backups[id]?.released);
+
+        if (released.length < leaving.length) letting = true;
 
         if (released.length)
             await db.update(backups).set({ machineId: null }).where(inArray(backups.id, released));
@@ -433,14 +493,6 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
             [...planned, ...released],
             Object.values(status.backups).flatMap(({ runs }) => runs?.map(({ id }) => id) ?? []),
         );
-
-        for (const { id } of plan.restores) {
-            const state = status.restores[id];
-            const row = restores.find(({ restore }) => restore.id === id);
-
-            if (row && state && state.status !== "running")
-                await finishRestore(db, uc, row, state, signal);
-        }
     }
 
     for (const { backup } of active) await saveProblem(db, backup.id, problems.get(backup.id));
@@ -448,12 +500,72 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
     await releaseRemovedMachines(
         db,
         uc,
-        leaving.filter(({ machineId }) => !plans.has(machineId!)),
+        held.filter(({ machineId }) => !plans.has(machineId!)),
         signal,
     );
     await deleteExpired(db, clusterId, signal);
 
     return letting || requested.size > 0 || (await isBusy(db, clusterId));
+}
+
+/** What an agent did, with all the runs of the backups in `ids` even when not everything fits. */
+async function wholeStatus(uc: UcClient, agent: string, ids: string[], signal: AbortSignal) {
+    const status = await backupStatus(uc, agent, bounded(signal, 60_000));
+
+    for (const id of ids)
+        if (status.backups[id]?.partial)
+            Object.assign(
+                status.backups,
+                (await backupStatus(uc, agent, bounded(signal, 60_000), id)).backups,
+            );
+
+    return status;
+}
+
+/** The machine that made each backup's latest run. */
+async function lastMachine(db: Database, backupIds: string[]) {
+    const rows = await db
+        .selectDistinctOn([backupRuns.backupId], {
+            backupId: backupRuns.backupId,
+            machineId: backupRuns.machineId,
+        })
+        .from(backupRuns)
+        .where(and(inArray(backupRuns.backupId, backupIds), isNotNull(backupRuns.machineId)))
+        .orderBy(backupRuns.backupId, desc(backupRuns.startedAt));
+
+    return new Map(rows.map(({ backupId, machineId }) => [backupId, machineId]));
+}
+
+/**
+ * Starts a backup afresh somewhere else in its bucket, for data that isn't the same anymore: another
+ * database would overwrite the old one's log, and a volume on another machine is a different one,
+ * whose old agent may still be writing while it can't be reached.
+ */
+async function startOver(db: Database, { id }: Backup) {
+    await db.transaction(async (tx) => {
+        const [old] = await tx
+            .update(backups)
+            .set({ enabled: false, problem: null, expiresAt: keptUntil })
+            .where(and(eq(backups.id, id), eq(backups.enabled, true)))
+            .returning();
+
+        if (!old) return;
+
+        await tx.insert(backups).values({
+            ...old,
+            id: randomUUID(),
+            key: randomBytes(32).toString("hex"),
+            enabled: true,
+            machineId: null,
+            request: null,
+            storedBytes: 0,
+            nextAt: null,
+            pitrFrom: null,
+            pitrTo: null,
+            expiresAt: null,
+            createdAt: new Date(),
+        });
+    });
 }
 
 /** Ends runs an agent doesn't know about anymore, such as one of a backup turned off meanwhile. */
@@ -524,7 +636,7 @@ async function runningAgents(uc: UcClient, needed: boolean, busy: boolean, signa
     const agents = await backupAgents(uc, bounded(signal, 30_000));
     const image = backupAgentImage();
 
-    const missing = machines.some(({ id }) => !agents.has(id));
+    const missing = machines.some(({ id }) => !agents.get(id)?.running);
     // Replacing an agent stops what it's doing, so a new version waits for that.
     const outdated = !busy && [...agents.values()].some((agent) => agent.image !== image);
 
@@ -533,7 +645,14 @@ async function runningAgents(uc: UcClient, needed: boolean, busy: boolean, signa
     let failure: string | undefined;
 
     try {
-        await deployBackupAgent(uc, image, bounded(signal, DEPLOY_TIMEOUT_MS));
+        // A deploy would also replace the outdated ones that are at work.
+        if (busy && agents.size)
+            await completeBackupAgent(
+                uc,
+                [...agents.values()].flatMap((agent) => (agent.running ? [] : [agent.id])),
+                bounded(signal, DEPLOY_TIMEOUT_MS),
+            );
+        else await deployBackupAgent(uc, image, bounded(signal, DEPLOY_TIMEOUT_MS));
     } catch (error) {
         // Machines whose agent runs go on with it.
         signal.throwIfAborted();
@@ -580,14 +699,24 @@ async function refreshResources(db: Database, clusterId: string) {
         rows.map(({ resource }) => resource.id),
     );
 
+    const parsed = new Map<string, BackupVolume[]>();
+
+    for (const { resource } of rows)
+        if (!parsed.has(resource.id))
+            parsed.set(
+                resource.id,
+                backupVolumes(
+                    resource,
+                    await isPreview(db, resource.environmentId),
+                    deployed.get(resource.id),
+                ),
+            );
+
+    const volumesOf = await refuseShared(db, clusterId, parsed);
+
     for (const { backup, resource } of rows) {
         const inputs = deployed.get(resource.id);
-
-        const found = backupVolumes(
-            resource,
-            await isPreview(db, resource.environmentId),
-            inputs,
-        ).find(({ name }) => name === backup.volume);
+        const found = volumesOf.get(resource.id)?.find(({ name }) => name === backup.volume);
 
         if (found?.unsupported) problems.set(backup.id, found.unsupported);
         else if (found && found.kind !== backup.kind)
@@ -632,14 +761,74 @@ async function runBefore(db: Database, backupId: string, target: Date) {
     return run ?? null;
 }
 
-async function saveBackup(
+/**
+ * The resource each run of a database was made of. Clowder may only hear of one after a later
+ * deploy, and a newer Postgres can't open its files.
+ */
+async function resourcesOf(db: Database, backup: Backup, runs: Run[]) {
+    const history =
+        backup.resourceId && runs.length
+            ? await db
+                  .select({ id: deployments.id, finishedAt: deployments.finishedAt })
+                  .from(deployments)
+                  .where(
+                      and(
+                          eq(deployments.resourceId, backup.resourceId),
+                          eq(deployments.name, "DeployResource"),
+                          eq(deployments.status, "ready"),
+                          isNotNull(deployments.finishedAt),
+                      ),
+                  )
+                  .orderBy(...liveDeploymentFirst)
+            : [];
+
+    const earlier = new Map(
+        runs.flatMap((run) => {
+            const then =
+                history.find(({ finishedAt }) => finishedAt! <= run.startedAt) ?? history.at(-1);
+
+            return then && then !== history[0] ? [[run.id, then.id]] : [];
+        }),
+    );
+
+    const rows = earlier.size
+        ? await db
+              .select({
+                  id: deployments.id,
+                  spec: deployments.spec,
+                  env: resourceDeploymentInputs.env,
+              })
+              .from(deployments)
+              .innerJoin(
+                  resourceDeploymentInputs,
+                  eq(resourceDeploymentInputs.deploymentId, deployments.id),
+              )
+              .where(inArray(deployments.id, [...new Set(earlier.values())]))
+        : [];
+
+    const latest = v.parse(backupResource, JSON.parse(backup.resource));
+
+    const packed = new Map(
+        rows.map(({ id, spec, env }) => [
+            id,
+            JSON.stringify({
+                ...latest,
+                spec: spec ?? latest.spec,
+                settings: { ...latest.settings, env },
+            }),
+        ]),
+    );
+
+    return (run: Run) => packed.get(earlier.get(run.id) ?? "") ?? backup.resource;
+}
+
+async function saveRuns(
     db: Database,
-    backupId: string,
+    backup: Backup,
     machineId: string,
-    resource: string | null,
-    { runs, snapshots, storedBytes, pitrFrom, pitrTo }: BackupStatus["backups"][string],
-    nextAt?: Date,
+    { runs, snapshots }: BackupStatus["backups"][string],
 ) {
+    const backupId = backup.id;
     // The agent starts an interrupted one over, so it's neither a backup nor a failure.
     const interrupted = (runs ?? []).flatMap((run) => (run.interrupted ? [run.id] : []));
 
@@ -657,10 +846,17 @@ async function saveBackup(
 
     if (interrupted.length) await db.delete(backupRuns).where(inArray(backupRuns.id, interrupted));
 
-    if (kept.length)
+    const resourceOf = backup.kind === "postgres" ? await resourcesOf(db, backup, kept) : null;
+
+    for (let next = kept.splice(0, 1000); next.length; next = kept.splice(0, 1000))
         await db
             .insert(backupRuns)
-            .values(kept.map((run) => ({ ...runColumns(backupId, machineId, run), resource })))
+            .values(
+                next.map((run) => ({
+                    ...runColumns(backupId, machineId, run),
+                    resource: resourceOf?.(run) ?? null,
+                })),
+            )
             .onConflictDoUpdate({
                 target: backupRuns.id,
                 set: {
@@ -671,9 +867,25 @@ async function saveBackup(
                     addedBytes: sql`excluded.added_bytes`,
                     error: sql`excluded.error`,
                     source: sql`excluded.source`,
+                    expired: sql`excluded.expired`,
                 },
                 setWhere: eq(backupRuns.status, "running"),
             });
+
+    const expired = (runs ?? []).flatMap((run) => (run.expired ? [run.id] : []));
+
+    // Without the list of what's left in the bucket, because it doesn't fit.
+    if (!snapshots?.length && expired.length)
+        await db
+            .update(backupRuns)
+            .set({ expired: true })
+            .where(
+                and(
+                    eq(backupRuns.backupId, backupId),
+                    eq(backupRuns.expired, false),
+                    sql`${backupRuns.id} = any(${sql.param(expired)}::text[])`,
+                ),
+            );
 
     if (snapshots?.length)
         await db
@@ -686,16 +898,6 @@ async function saveBackup(
                     sql`${backupRuns.expired} = (${backupRuns.snapshot} = any(${sql.param(snapshots)}::text[]))`,
                 ),
             );
-
-    await db
-        .update(backups)
-        .set({
-            storedBytes,
-            nextAt: nextAt ?? null,
-            pitrFrom: pitrFrom ?? null,
-            pitrTo: pitrTo ?? null,
-        })
-        .where(eq(backups.id, backupId));
 }
 
 function runColumns(backupId: string, machineId: string, run: Run): typeof backupRuns.$inferInsert {
@@ -711,6 +913,7 @@ function runColumns(backupId: string, machineId: string, run: Run): typeof backu
         addedBytes: run.addedBytes,
         error: run.error ?? null,
         source: run.source ?? null,
+        expired: run.expired,
         machineId,
     };
 }
@@ -796,19 +999,77 @@ type Restoring = {
     run?: typeof backupRuns.$inferSelect | null;
 };
 
-/** What a restored database deploys: without what the original holds, its data in its own volume. */
-function restoredCompose(spec: string, volume: string) {
+/**
+ * What a restored database deploys: its own service alone, on the Postgres its files are from, and
+ * nothing it could change of the original's.
+ */
+function restoredCompose(
+    { spec, settings }: v.InferOutput<typeof backupResource>,
+    volume: string,
+    image: string | undefined,
+) {
     const compose = previewCompose(spec);
     const doc = YAML.parseDocument(compose);
 
     if (doc.errors.length || !expandAliases(doc)) return compose;
 
-    // Previews share external volumes. This would be a second server on the original's files.
-    const pins = ["external", "name"].filter((key) => doc.hasIn(["volumes", volume, key]));
+    const env = resourceEnv({ settings });
 
-    for (const key of pins) doc.deleteIn(["volumes", volume, key]);
+    const name = backupVolumes({ slug: "", settings, spec }, false, { env, prefix: "" }).find(
+        (item) => item.name === volume,
+    )?.service;
 
-    return pins.length ? doc.toString() : compose;
+    const services = doc.get("services", true);
+    const database = name && isMap(services) ? services.get(name, true) : undefined;
+
+    if (isMap(services) && isMap(database)) {
+        // The others would run a second time, on the original's volumes and accounts.
+        services.items = services.items.filter(({ value }) => value === database);
+
+        for (const key of ["depends_on", "links"]) database.delete(key);
+
+        // A tag like `latest` may be a newer version by now.
+        if (image && !database.has("build")) database.set("image", image);
+
+        const mounts = database.get("volumes", true);
+
+        const resolved = YAML.parseDocument(
+            interpolateCompose(compose, env, undefined, "clowder-domain.invalid"),
+        );
+
+        // Files of the machine are the original's too, such as its configuration.
+        if (isSeq(mounts))
+            for (const [index, mount] of mounts.items.entries())
+                if (isMap(mount) && mount.get("type") === "bind") mount.set("read_only", true);
+                else if (
+                    isScalar(mount) &&
+                    /^[/.~]/u.test(String(resolved.getIn(["services", name, "volumes", index])))
+                )
+                    mount.value = readOnly(String(mount.value));
+    }
+
+    const declared = doc.get("volumes", true);
+
+    // Previews share external volumes, and a driver's options may name a place too. This would be
+    // a second server on the original's files.
+    if (isMap(declared))
+        for (const { value } of declared.items)
+            if (isMap(value))
+                for (const key of ["external", "name", "driver", "driver_opts"]) value.delete(key);
+
+    return doc.toString();
+}
+
+/** `./conf:/etc/conf:z` as `./conf:/etc/conf:z,ro`, where `${VAR:-default}` is one piece. */
+function readOnly(mount: string) {
+    const [source, target, options = ""] =
+        mount.match(/(?:\$\{(?:[^{}]|\{[^{}]*\})*\}|[^:])+/gu) ?? [];
+
+    if (!target) return mount;
+
+    const kept = options.split(",").filter((option) => option && !["rw", "ro"].includes(option));
+
+    return `${source}:${target}:${[...kept, "ro"].join(",")}`;
 }
 
 /** Turns the filled volume into a volume card or, with a Postgres in it, a deployed database. */
@@ -872,8 +1133,7 @@ async function finishRestore(
     }
 
     // As it was when the backup was made: a newer Postgres may not open its files.
-    const from = restore.target ? await runBefore(db, backup.id, restore.target) : run;
-    const original = v.parse(backupResource, JSON.parse(from?.resource ?? backup.resource));
+    const original = v.parse(backupResource, JSON.parse(run?.resource ?? backup.resource));
 
     const resource = await db.transaction(async (tx) => {
         const [created] = await tx
@@ -884,7 +1144,7 @@ async function finishRestore(
                 slug: restore.slug,
                 icon: original.icon,
                 type: original.type,
-                draftSpec: restoredCompose(original.spec, backup.volume),
+                draftSpec: restoredCompose(original, backup.volume, run?.source?.image),
                 // Its volume was restored under the prefixed name.
                 settings: { ...original.settings, prefixNames: true },
                 projectId,

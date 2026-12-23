@@ -3,8 +3,10 @@ import { liveDeploymentFirst } from "@clowder/db/deployments";
 import {
     type BackupKind,
     deployments,
+    environments,
+    projects,
     resourceDeploymentInputs,
-    type resources,
+    resources,
 } from "@clowder/db/schema/index";
 import {
     interpolateCompose,
@@ -15,9 +17,11 @@ import {
 import { volumeMounts } from "@clowder/uncloud/compose-volumes";
 import { parseDatabaseEngine } from "@clowder/uncloud/database-engines";
 import { previewCompose } from "@clowder/uncloud/preview";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 import YAML from "yaml";
+
+import { composeResourceTypes } from "../databases";
 
 type Resource = Pick<typeof resources.$inferSelect, "slug" | "settings" | "spec">;
 
@@ -102,18 +106,27 @@ const OTHER_SERVERS =
 
 /** Whether a Postgres service keeps its data at `target`, rather than dumps or scripts. */
 function holdsPostgres(target: string, environment: Environment, command: string) {
-    const option = /(?:^|\s)-D\s*(\S+)|data[_-]directory=(\S+)/u.exec(command);
+    // The container gets its options without the quotes, and the last of each counts.
+    const options = command.replaceAll(/["']/gu, "");
+    const last = (option: RegExp) => [...options.matchAll(option)].at(-1)?.[1];
+    // It wins over -D, which then only says where the configuration is.
+    const data = last(/data[_-]directory\s*=\s*(\S+)/gu);
+    const directory = last(/(?:^|\s)-D\s*(\S+)/gu);
 
     const pgdata =
-        option?.[1] ??
-        option?.[2] ??
+        data ??
+        directory ??
         (Array.isArray(environment)
             ? environment.find((entry) => entry.startsWith("PGDATA="))?.slice("PGDATA=".length)
             : environment?.PGDATA);
 
-    return pgdata
-        ? `${pgdata}/`.startsWith(`${target}/`)
-        : /^\/(?:var\/lib\/postgresql|home\/postgres|bitnami)(?:\/|$)/u.test(target);
+    if (pgdata && `${pgdata}/`.startsWith(`${target}/`)) return true;
+
+    // The configuration in -D may point back at the usual place.
+    return (
+        (!pgdata || (!data && directory !== undefined)) &&
+        /^\/(?:var\/lib\/postgresql|home\/postgres|bitnami)(?:\/|$)/u.test(target)
+    );
 }
 
 /**
@@ -171,10 +184,82 @@ export function backupVolumes(
 
         return {
             name,
-            dockerVolume: declared?.name ?? (declared?.external ? name : prefixName(name, prefix)),
+            // A deploy prefixes an external volume without a name too.
+            dockerVolume: declared?.name ?? prefixName(name, prefix),
             kind,
             service,
             unsupported,
         };
     });
+}
+
+/**
+ * Marks volumes whose files another resource's database server keeps, since copying those isn't a
+ * backup either. Resources share a volume by its name on the machine.
+ */
+export async function refuseShared(
+    db: Pick<Database, "select" | "selectDistinctOn">,
+    clusterId: string,
+    found: Map<string, BackupVolume[]>,
+) {
+    const copied = [...found.values()]
+        .flat()
+        .filter(({ kind, unsupported }) => kind === "volume" && !unsupported);
+
+    if (!copied.length) return found;
+
+    const names = copied.map(({ dockerVolume }) => dockerVolume);
+
+    const rows = await db
+        .select({
+            resource: resources,
+            preview: sql<boolean>`${environments.pullRequest} is not null`,
+        })
+        .from(resources)
+        .innerJoin(projects, eq(projects.id, resources.projectId))
+        .innerJoin(environments, eq(environments.id, resources.environmentId))
+        .where(
+            and(
+                eq(projects.clusterId, clusterId),
+                inArray(resources.type, composeResourceTypes),
+                // Only these can name another resource's volume; parsing every file is slow.
+                sql`(position('external' in ${resources.spec}) > 0 or exists (
+                    select 1 from unnest(${sql.param(names)}::text[]) as name
+                    where position(name in ${resources.spec}) > 0
+                ))`,
+            ),
+        );
+
+    const deployed = await deployedInputs(
+        db,
+        rows.map(({ resource }) => resource.id),
+    );
+
+    const servers = Map.groupBy(
+        rows.flatMap(({ resource, preview }) =>
+            backupVolumes(resource, preview, deployed.get(resource.id)).flatMap((volume) =>
+                volume.kind === "postgres" || volume.unsupported
+                    ? [{ resourceId: resource.id, dockerVolume: volume.dockerVolume }]
+                    : [],
+            ),
+        ),
+        ({ dockerVolume }) => dockerVolume,
+    );
+
+    return new Map(
+        [...found].map(([resourceId, volumes]) => [
+            resourceId,
+            volumes.map((volume) =>
+                volume.kind === "volume" &&
+                !volume.unsupported &&
+                servers.get(volume.dockerVolume)?.some((server) => server.resourceId !== resourceId)
+                    ? {
+                          ...volume,
+                          unsupported:
+                              "Another resource's database keeps its data in this volume. Back it up from there.",
+                      }
+                    : volume,
+            ),
+        ]),
+    );
 }

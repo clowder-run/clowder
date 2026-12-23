@@ -4,7 +4,7 @@ import type { BackupKeep, BackupKind, BackupSource } from "@clowder/db/schema/in
 import * as v from "valibot";
 import { parseDocument } from "yaml";
 import template from "../../../internal/backups/compose.yaml?raw";
-import { deployCompose } from "./deploy-compose";
+import { deployCompose, followDeployment } from "./deploy-compose";
 import { UcApiError, unwrap, type UcClient } from "./index";
 
 export const BACKUP_AGENT_SERVICE = "clowder-backup-agent";
@@ -43,6 +43,8 @@ export type BackupPlan = {
         target?: string;
         source?: BackupSource;
     }[];
+    /** Backups the machine has to let go of, until it says it did. */
+    leaving?: string[];
 };
 
 const time = v.pipe(
@@ -82,6 +84,8 @@ const statusSchema = v.object({
                             }),
                         ),
                         interrupted: v.optional(v.boolean(), false),
+                        /** Got too old and left the bucket. */
+                        expired: v.optional(v.boolean(), false),
                     }),
                 ),
             ),
@@ -92,6 +96,12 @@ const statusSchema = v.object({
             pitrFrom: v.optional(time),
             pitrTo: v.optional(time),
             pitrError: v.optional(v.string()),
+            /** Another database took this one's place. */
+            replaced: v.optional(v.boolean(), false),
+            /** Nothing runs or writes to its bucket anymore, since it left the plan. */
+            released: v.optional(v.boolean(), false),
+            /** Only has the latest runs, since not all of them fit. */
+            partial: v.optional(v.boolean(), false),
         }),
     ),
     restores: v.record(
@@ -126,12 +136,17 @@ export async function backupAgents(uc: UcClient, signal: AbortSignal) {
         throw error;
     });
 
-    return new Map(
-        (service?.containers ?? []).map((entry) => {
-            const { Id, Config, State } = v.parse(container, entry.container);
+    const found = (service?.containers ?? []).map((entry) => {
+        const { Id, Config, State } = v.parse(container, entry.container);
 
-            return [entry.machineId, { id: Id, image: Config.Image, running: State.Running }];
-        }),
+        return { machineId: entry.machineId, id: Id, image: Config.Image, running: State.Running };
+    });
+
+    // The last one of a machine counts, and a failed update leaves a stopped one beside the running.
+    return new Map(
+        found
+            .toSorted((a, b) => Number(a.running) - Number(b.running))
+            .map(({ machineId, ...agent }) => [machineId, agent]),
     );
 }
 
@@ -141,6 +156,24 @@ export async function deployBackupAgent(uc: UcClient, image: string, signal: Abo
 
     compose.setIn(["services", BACKUP_AGENT_SERVICE, "image"], image);
     await deployCompose(uc, compose.toString(), signal, async () => {});
+}
+
+/** Starts the `stopped` agents and those missing on a machine, and leaves the ones at work alone. */
+export async function completeBackupAgent(uc: UcClient, stopped: string[], signal: AbortSignal) {
+    for (const agent of stopped)
+        await unwrap(
+            uc.POST("/api/v1/services/{id}/containers/{container}/actions", {
+                params: { path: { id: BACKUP_AGENT_SERVICE, container: agent } },
+                body: { action: "start" },
+                signal,
+            }),
+        );
+
+    await followDeployment(
+        uc.stream.spreadService(BACKUP_AGENT_SERVICE, { signal }),
+        signal,
+        async () => {},
+    );
 }
 
 async function run(
@@ -164,12 +197,15 @@ async function run(
     return stdout;
 }
 
+/** What the agent did, or with a backup only that one, of which more runs fit. */
 export async function backupStatus(
     uc: UcClient,
     agent: string,
     signal: AbortSignal,
+    backupId?: string,
 ): Promise<BackupStatus> {
-    const packed = await run(uc, agent, ["status"], undefined, signal);
+    const command = backupId ? ["status", backupId] : ["status"];
+    const packed = await run(uc, agent, command, undefined, signal);
 
     return v.parse(
         statusSchema,

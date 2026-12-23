@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// resticHost is fixed, so a volume that moved machines still builds on its earlier backups.
+// resticHost is fixed, so the retention rules see all of a backup's snapshots as one series.
 const resticHost = "clowder"
 
 // resticIncomplete is the exit code of a backup that couldn't read some of the files.

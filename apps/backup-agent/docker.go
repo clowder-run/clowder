@@ -35,6 +35,8 @@ type helper struct {
 	labels      map[string]string
 	env         map[string]string
 	detach      bool
+	// create only makes the container, for `docker start` to run later.
+	create bool
 	// logged puts what it prints in the log of the run it's part of.
 	logged bool
 }
@@ -146,12 +148,13 @@ func lastLines(text string, count int) string {
 }
 
 func (d *docker) start(ctx context.Context, h helper, args ...string) (string, error) {
-	command := []string{"run", "--name", h.name, "--entrypoint", h.entrypoint}
-	if h.detach {
-		command = append(command, "--detach")
-	} else {
-		command = append(command, "--rm")
+	command := []string{"run", "--rm"}
+	if h.create {
+		command = []string{"create"}
+	} else if h.detach {
+		command = []string{"run", "--detach"}
 	}
+	command = append(command, "--name", h.name, "--entrypoint", h.entrypoint)
 	if h.network == "" {
 		h.network = "container:" + d.self
 	}

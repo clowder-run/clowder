@@ -19,6 +19,9 @@ const (
 type Plan struct {
 	Backups  []Backup  `json:"backups"`
 	Restores []Restore `json:"restores"`
+	// Leaving are backups this machine no longer makes. Their state stays until Clowder has read how
+	// they ended, and says once nothing writes to their bucket anymore.
+	Leaving []string `json:"leaving,omitempty"`
 }
 
 // Storage is where one backup lives: a prefix of its own in a bucket, encrypted with its own key.
@@ -38,7 +41,7 @@ type Backup struct {
 	ID      string  `json:"id"`
 	Kind    string  `json:"kind"`
 	Storage Storage `json:"storage"`
-	// Volume is the Docker volume of a volume backup.
+	// Volume is the Docker volume to back up, or the one a Postgres backup's data is in.
 	Volume string `json:"volume,omitempty"`
 	// Service is the Uncloud service of a Postgres backup.
 	Service  string   `json:"service,omitempty"`
@@ -121,6 +124,11 @@ func waits(state BackupState, now time.Time) bool {
 
 // settles says whether the schedule is satisfied: one someone stopped isn't started over.
 func (r Run) settles() bool { return r.Status == statusCompleted || r.Status == statusStopped }
+
+// lists says whether the plan still has a backup.
+func (p Plan) lists(id string) bool {
+	return slices.ContainsFunc(p.Backups, func(backup Backup) bool { return backup.ID == id })
+}
 
 // nextBackup is when the schedule wants the first backup after the last one, which is in the past
 // when that is overdue. Zero before the first.

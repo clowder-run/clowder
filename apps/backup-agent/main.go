@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -51,7 +52,9 @@ func command(ctx context.Context, args []string) error {
 	case len(args) == 1 && args[0] == "apply":
 		return apply(os.Stdin, dir)
 	case len(args) == 1 && args[0] == "status":
-		return status(os.Stdout, dir)
+		return status(os.Stdout, dir, "")
+	case len(args) == 2 && args[0] == "status":
+		return status(os.Stdout, dir, args[1])
 	case len(args) == 3 && args[0] == "logs":
 		return printLog(os.Stdout, dir, args[1], args[2])
 	case len(args) == 3 && args[0] == "stop":
@@ -59,7 +62,7 @@ func command(ctx context.Context, args []string) error {
 	case len(args) == 2 && args[0] == "serve-wal":
 		return serveWAL(ctx, args[1])
 	default:
-		return errors.New("usage: clowder-backup run | apply | status | logs <backup> <run> | stop <backup> <run> | serve-wal <directory>")
+		return errors.New("usage: clowder-backup run | apply | status [backup] | logs <backup> <run> | stop <backup> <run> | serve-wal <directory>")
 	}
 }
 
@@ -81,12 +84,16 @@ func apply(input io.Reader, dir string) error {
 // maxStatus is how much of a command's output the sidecar passes on, with some room.
 const maxStatus = 1000 << 10
 
-// status prints the state and the plan's hash, gzipped in base64. Of more than fits, Clowder only
-// gets each backup's latest runs, and has the ones before those.
-func status(output io.Writer, dir string) error {
+// status prints the state and the plan's hash, gzipped in base64: of everything, or of one backup.
+// Of more than fits, Clowder only gets each backup's latest runs.
+func status(output io.Writer, dir, only string) error {
 	var state State
 	if err := readJSON(filepath.Join(dir, "state.json"), &state); err != nil {
 		return err
+	}
+	if only != "" {
+		maps.DeleteFunc(state.Backups, func(id string, _ BackupState) bool { return id != only })
+		state.Restores = map[string]RestoreState{}
 	}
 	plan, err := os.ReadFile(planPath(dir))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -103,7 +110,7 @@ func status(output io.Writer, dir string) error {
 	// Without a list of snapshots, Clowder leaves the ones it knows as they are.
 	for limit := maxListed; len(packed) > maxStatus && limit > 0; limit /= 2 {
 		for id, backup := range state.Backups {
-			backup.Snapshots = nil
+			backup.Snapshots, backup.Partial = nil, true
 			backup.Runs = backup.Runs[max(0, len(backup.Runs)-limit):]
 			state.Backups[id] = backup
 		}
@@ -151,9 +158,13 @@ func nextBackups(dir string, state State) (map[string]time.Time, error) {
 	}
 	for _, backup := range plan.Backups {
 		if at := nextBackup(backup, state.Backups[backup.ID]); !at.IsZero() {
-			// A new schedule can't have been missed before it was set.
-			if at.Before(info.ModTime()) {
-				at = info.ModTime()
+			// A new schedule can't have been missed before it was set. The agent may not know it yet.
+			since := state.Backups[backup.ID].ScheduledAt
+			if state.Backups[backup.ID].Schedule != backup.Schedule {
+				since = info.ModTime()
+			}
+			if at.Before(since) {
+				at = since
 			}
 			next[backup.ID] = at.UTC()
 		}

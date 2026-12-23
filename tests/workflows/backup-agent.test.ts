@@ -61,7 +61,7 @@ async function until<T>(check: () => Promise<T | false>): Promise<T> {
     throw new Error(`Timed out. The agent said:\n${await docker("logs", names.agent)}`);
 }
 
-function apply(plan: { backups: Planned[]; restores: Planned[] }) {
+function apply(plan: { backups: Planned[]; restores: Planned[]; leaving?: string[] }) {
     return new Promise<void>((done, fail) => {
         const child = execFile(
             "docker",
@@ -80,6 +80,8 @@ type State = {
             storedBytes: number;
             snapshots: string[];
             pitrFrom?: string;
+            released?: boolean;
+            replaced?: boolean;
             runs: {
                 id: string;
                 status: string;
@@ -148,6 +150,7 @@ const database = {
     kind: "postgres",
     storage: storage("database"),
     service: names.database,
+    volume: volumes.data,
     schedule,
     keep: { days: 7 },
     pitr: true,
@@ -157,6 +160,26 @@ const database = {
 const ids = [files.id, database.id];
 
 const slots = () => sql(names.database, "select count(*) from pg_replication_slots");
+
+/** Runs the database that is backed up. */
+const startDatabase = () =>
+    docker(
+        "run",
+        "-d",
+        "--name",
+        names.database,
+        "--network",
+        names.network,
+        "--label",
+        `uncloud.service.name=${names.database}`,
+        "-e",
+        "POSTGRES_USER=shop",
+        "-e",
+        "POSTGRES_PASSWORD=secret",
+        "-v",
+        `${volumes.data}:/var/lib/postgresql`,
+        "postgres:18-alpine",
+    );
 
 /** Starts Postgres on a restored volume, like the resource Clowder creates. */
 async function startRestored(volume: string) {
@@ -195,23 +218,7 @@ describe("the backup agent", () => {
                 "RUSTFS_SECRET_KEY=backup-test-secret",
                 "rustfs/rustfs:1.0.1",
             ),
-            docker(
-                "run",
-                "-d",
-                "--name",
-                names.database,
-                "--network",
-                names.network,
-                "--label",
-                `uncloud.service.name=${names.database}`,
-                "-e",
-                "POSTGRES_USER=shop",
-                "-e",
-                "POSTGRES_PASSWORD=secret",
-                "-v",
-                `${volumes.data}:/var/lib/postgresql`,
-                "postgres:18-alpine",
-            ),
+            startDatabase(),
             inVolume(volumes.files, "echo one > /data/a.txt; chown 1000:1000 /data/a.txt"),
         ]);
 
@@ -518,11 +525,68 @@ describe("the backup agent", () => {
         expect((await status()).backups[endless.id]!.runs).toHaveLength(1);
     }, 90_000);
 
-    it("lets go of the database's log once its backup is turned off", async () => {
+    it("goes on after losing its state, but never backs up another volume's database", async () => {
+        const runs = (await status()).backups[database.id]!.runs.length;
+
+        expect(runs).toBeGreaterThan(0);
+        await docker("exec", names.agent, "rm", "/state/state.json");
+        await docker("restart", "-t", "1", names.agent);
+
+        // The log was still streaming, with nothing left to say since when.
+        expect(await finishedRun(database.id, 1)).toMatchObject({ status: "completed" });
+
+        const elsewhere = { ...database, id: randomUUID(), volume: volumes.files, pitr: false };
+
+        ids.push(elsewhere.id);
+        await apply({ backups: [database, elsewhere], restores: [] });
+        expect(await finishedRun(elsewhere.id, 1)).toMatchObject({
+            status: "failed",
+            error: expect.stringContaining("doesn't keep its data in the volume"),
+        });
+    }, 120_000);
+
+    it("lets go of a stopped database's backup, and of its log once it's back", async () => {
         expect(await slots()).toBe("1");
+        await docker("stop", names.database);
+        await apply({ backups: [], restores: [], leaving: [database.id, files.id] });
 
-        await apply({ backups: [files], restores: [] });
+        const released = await until(async () => {
+            const { backups } = await status();
 
+            return backups[database.id]?.released && backups[files.id]?.released ? backups : false;
+        });
+
+        // How they ended is there until Clowder has read it.
+        expect(released[database.id]!.runs.length).toBeGreaterThan(0);
+
+        await docker("start", names.database);
+        await databaseReady(names.database);
         expect(await until(async () => (await slots()) === "0")).toBe(true);
-    }, 90_000);
+
+        await apply({ backups: [], restores: [] });
+        expect(await until(async () => Object.keys((await status()).backups).length === 0)).toBe(
+            true,
+        );
+    }, 120_000);
+
+    it("never writes a new database's log over the old one's", async () => {
+        const first = { ...database, id: randomUUID(), storage: storage("first") };
+
+        ids.push(first.id);
+        await apply({ backups: [first], restores: [] });
+        expect(await finishedRun(first.id, 1)).toMatchObject({ status: "completed" });
+
+        await docker("rm", "-fv", names.database);
+        await docker("volume", "rm", volumes.data);
+        await startDatabase();
+        await databaseReady(names.database);
+        await apply({ backups: [{ ...first, request: "again" }], restores: [] });
+
+        expect(await finishedRun(first.id, 2)).toMatchObject({
+            status: "failed",
+            error: expect.stringContaining("has a new database"),
+        });
+        expect((await status()).backups[first.id]?.replaced).toBe(true);
+        expect(await slots()).toBe("0");
+    }, 120_000);
 });

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"compress/gzip"
 	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -246,7 +249,7 @@ func TestStatusFits(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output strings.Builder
-	if err := status(&output, dir); err != nil {
+	if err := status(&output, dir, ""); err != nil {
 		t.Fatal(err)
 	}
 	if output.Len() > maxStatus || output.Len() == 0 {
@@ -268,5 +271,106 @@ func TestInterruptedManualBackupRunsAgain(t *testing.T) {
 	backup := Backup{Request: "asked", Schedule: Schedule{Cron: "0 3 * * *", TimeZone: "UTC"}}
 	if trigger, start, _ := due(backup, store.backup("a"), time.Now()); !start || trigger != "manual" {
 		t.Errorf("got %q, %v", trigger, start)
+	}
+}
+
+func TestLetGo(t *testing.T) {
+	store, err := openStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	daily := Schedule{Cron: "0 3 * * *", TimeZone: "UTC"}
+	set := at("2026-12-01T00:00:00Z")
+	if err := store.adopt(Plan{Backups: []Backup{{ID: "a", Schedule: daily}}}, set); err != nil {
+		t.Fatal(err)
+	}
+	// The same schedule in another plan was followed all along.
+	if err := store.adopt(Plan{Backups: []Backup{{ID: "a", Schedule: daily, Request: "now"}}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if since := store.backup("a").ScheduledAt; !since.Equal(set) {
+		t.Errorf("scheduled since %v", since)
+	}
+
+	if err := store.adopt(Plan{Leaving: []string{"a", "never-ran"}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.letGo(func(id string) bool { return id == "a" }); err != nil {
+		t.Fatal(err)
+	}
+	if store.backup("a").Released || !store.backup("never-ran").Released {
+		t.Error("a busy backup was let go of, or an idle one wasn't")
+	}
+	if err := store.letGo(func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if !store.backup("a").Released {
+		t.Error("it's idle now")
+	}
+	// Turned on again.
+	if err := store.adopt(Plan{Backups: []Backup{{ID: "a", Schedule: daily}}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if state := store.backup("a"); state.Released || state.ScheduledAt.Equal(set) {
+		t.Errorf("got %+v", state)
+	}
+	if err := store.letGo(func(string) bool { return false }); err != nil || len(store.state.Backups) != 1 {
+		t.Errorf("one in the plan stays: %v", err)
+	}
+	if err := store.adopt(Plan{}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.letGo(func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if left := len(store.state.Backups); left != 0 {
+		t.Errorf("%d left", left)
+	}
+}
+
+func TestStatusOfOneBackup(t *testing.T) {
+	dir := t.TempDir()
+	set := time.Now().Add(-48 * time.Hour).UTC()
+	daily := Schedule{Cron: "0 3 * * *", TimeZone: "UTC"}
+	run := Run{Status: statusCompleted, StartedAt: set}
+	if err := writeJSON(filepath.Join(dir, "state.json"), State{Backups: map[string]BackupState{
+		"a": {Runs: []Run{run}, Schedule: daily, ScheduledAt: set}, "b": {Runs: []Run{run}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(planPath(dir), Plan{Backups: []Backup{{ID: "a", Schedule: daily}, {ID: "b", Schedule: daily}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	type answer struct {
+		Next map[string]time.Time
+		State
+	}
+	read := func(only string) (got answer) {
+		var output strings.Builder
+		if err := status(&output, dir, only); err != nil {
+			t.Fatal(err)
+		}
+		packed, err := gzip.NewReader(base64.NewDecoder(base64.StdEncoding, strings.NewReader(output.String())))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.NewDecoder(packed).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	one := read("a")
+	if got := one.Backups; len(got) != 1 || len(got["a"].Runs) != 1 {
+		t.Errorf("got %+v", got)
+	}
+	// Clowder refuses a null.
+	if one.Restores == nil {
+		t.Error("restores is null")
+	}
+	// Overdue since a schedule from before this plan, but not since one the agent hasn't seen yet.
+	if next := read("").Next; time.Since(next["a"]) < 20*time.Hour || time.Since(next["b"]) > time.Minute {
+		t.Errorf("got %v", next)
 	}
 }

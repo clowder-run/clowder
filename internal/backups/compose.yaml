@@ -10,6 +10,9 @@ services:
         restart: unless-stopped
         deploy:
             mode: global
+            # Two agents on a machine would run the same backups, and write to the same state.
+            update_config:
+                order: stop-first
         volumes:
             # Starts a container beside the volume or database it backs up.
             - /var/run/docker.sock:/var/run/docker.sock
