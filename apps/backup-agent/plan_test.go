@@ -1,8 +1,10 @@
 package main
 
 import (
+	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -207,5 +209,64 @@ func TestPrintLog(t *testing.T) {
 	}
 	if err := printLog(&output, dir, "backup", "other"); err == nil {
 		t.Error("a log that isn't there must fail")
+	}
+}
+
+func TestSegmentAfter(t *testing.T) {
+	listing := "obj 9 2026 wal_005/000000010000000000000004.zst\nobj 9 2026 wal_005/000000010000000000000006.zst\n" +
+		"obj 9 2026 wal_005/000000020000000000000009.zst\n"
+	for missing, want := range map[string]string{
+		"000000010000000000000005": "000000010000000000000006",
+		"000000010000000000000007": "",
+		"00000002.history":         "",
+	} {
+		if got := segmentAfter(listing, missing); got != want {
+			t.Errorf("after %s: got %q, want %q", missing, got, want)
+		}
+	}
+}
+
+func TestCompleteSince(t *testing.T) {
+	state := BackupState{Runs: []Run{
+		{Status: statusCompleted, StartedAt: at("2026-12-10T03:00:00Z")},
+		{Status: statusCompleted, StartedAt: at("2026-12-23T03:00:00Z"), Error: "files are missing"},
+	}}
+	if !completeSince(state, at("2026-12-01T00:00:00Z")) || completeSince(state, at("2026-12-20T00:00:00Z")) {
+		t.Error("only a complete backup inside the days that are kept counts")
+	}
+}
+
+func TestStatusFits(t *testing.T) {
+	dir := t.TempDir()
+	runs := make([]Run, 20_000)
+	for i := range runs {
+		runs[i] = Run{ID: rand.Text(), Status: statusCompleted, Snapshot: rand.Text() + rand.Text(), StartedAt: time.Now()}
+	}
+	if err := writeJSON(filepath.Join(dir, "state.json"), State{Backups: map[string]BackupState{"a": {Runs: runs}}}); err != nil {
+		t.Fatal(err)
+	}
+	var output strings.Builder
+	if err := status(&output, dir); err != nil {
+		t.Fatal(err)
+	}
+	if output.Len() > maxStatus || output.Len() == 0 {
+		t.Errorf("got %d bytes", output.Len())
+	}
+}
+
+func TestInterruptedManualBackupRunsAgain(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeJSON(filepath.Join(dir, "state.json"), State{Backups: map[string]BackupState{
+		"a": {Request: "asked", Runs: []Run{{Status: statusRunning, Trigger: "manual"}}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := openStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := Backup{Request: "asked", Schedule: Schedule{Cron: "0 3 * * *", TimeZone: "UTC"}}
+	if trigger, start, _ := due(backup, store.backup("a"), time.Now()); !start || trigger != "manual" {
+		t.Errorf("got %q, %v", trigger, start)
 	}
 }

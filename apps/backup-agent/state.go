@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -67,6 +68,9 @@ type Run struct {
 // while their backup exists, so a schedule that fails every few minutes doesn't pile up.
 const maxRuns = 50
 
+// maxListed is how many runs of each backup Clowder gets at once when all of them don't fit.
+const maxListed = 1000
+
 func trimRuns(runs []Run) []Run {
 	old := max(0, len(runs)-maxRuns)
 	kept := slices.DeleteFunc(slices.Clone(runs[:old]), func(run Run) bool {
@@ -80,6 +84,8 @@ type RestoreState struct {
 	StartedAt  time.Time  `json:"startedAt"`
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 	Error      string     `json:"error,omitempty"`
+	// Occupied is set when the volume already had data, which isn't the restore's to clean up.
+	Occupied bool `json:"occupied,omitempty"`
 }
 
 type store struct {
@@ -108,6 +114,10 @@ func openStore(dir string) (*store, error) {
 			if run := &backup.Runs[i]; run.Status == statusRunning {
 				run.Status, run.FinishedAt, run.Interrupted = statusFailed, &now, true
 				run.Error = "The backup agent restarted during this backup."
+				// One asked for by hand is still wanted.
+				if run.Trigger == "manual" {
+					backup.Request = ""
+				}
 			}
 		}
 		s.state.Backups[id] = backup
@@ -153,23 +163,24 @@ func (s *store) setRestore(id string, state RestoreState) error {
 	return s.save()
 }
 
-// forget drops what the plan no longer lists; Clowder has kept its own copy of the results.
-func (s *store) forget(plan Plan) error {
+// forget drops what the plan no longer lists and nothing works on; Clowder has kept its own copy
+// of the results.
+func (s *store) forget(plan Plan, busy func(string) bool) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	backups := map[string]BackupState{}
+	listed := map[string]bool{}
 	for _, backup := range plan.Backups {
-		if state, found := s.state.Backups[backup.ID]; found {
-			backups[backup.ID] = state
-		}
+		listed[backup.ID] = true
 	}
-	restores := map[string]RestoreState{}
 	for _, restore := range plan.Restores {
-		if state, found := s.state.Restores[restore.ID]; found {
-			restores[restore.ID] = state
-		}
+		listed[restore.ID] = true
 	}
-	s.state.Backups, s.state.Restores = backups, restores
+	before := len(s.state.Backups) + len(s.state.Restores)
+	maps.DeleteFunc(s.state.Backups, func(id string, _ BackupState) bool { return !listed[id] && !busy(id) })
+	maps.DeleteFunc(s.state.Restores, func(id string, _ RestoreState) bool { return !listed[id] && !busy(id) })
+	if len(s.state.Backups)+len(s.state.Restores) == before {
+		return nil
+	}
 	return errors.Join(s.save(), s.forgetLogs())
 }
 

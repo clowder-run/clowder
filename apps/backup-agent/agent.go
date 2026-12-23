@@ -38,6 +38,8 @@ type agent struct {
 
 	mutex sync.Mutex
 	busy  map[string]bool
+	// cancels stops the run of each backup that has one.
+	cancels map[string]context.CancelCauseFunc
 	// pending is what was sent last and isn't known to have reached the bucket.
 	pending map[string]position
 	// sent is when each database's log was last sent.
@@ -57,7 +59,7 @@ func newAgent(ctx context.Context, dir string) (*agent, error) {
 	}
 	return &agent{
 		dir: dir, docker: docker, store: store, slots: make(chan struct{}, maxJobs),
-		busy: map[string]bool{}, pending: map[string]position{}, sent: map[string]time.Time{},
+		busy: map[string]bool{}, cancels: map[string]context.CancelCauseFunc{}, pending: map[string]position{}, sent: map[string]time.Time{},
 	}, nil
 }
 
@@ -76,9 +78,7 @@ func (a *agent) run(ctx context.Context) error {
 				a.log("Reading the plan failed: %v", err)
 			} else {
 				plan, modified = next, info.ModTime()
-				if err := a.store.forget(plan); err != nil {
-					a.log("Saving the state failed: %v", err)
-				}
+				a.stopRemoved(plan)
 			}
 		}
 		if !modified.IsZero() {
@@ -115,7 +115,26 @@ func (a *agent) follow(ctx context.Context, plan Plan) {
 			a.job(ctx, backup.ID, true, func(ctx context.Context) { a.runBackup(ctx, backup, trigger) })
 		}
 	}
-	a.job(ctx, "cleanup", false, func(ctx context.Context) { a.stopOldReceivers(ctx, plan, archived) })
+	a.job(ctx, "cleanup", false, func(ctx context.Context) {
+		// A backup is only forgotten once nothing of it writes to its bucket anymore: Clowder
+		// deletes what's in there after that.
+		if a.stopOldReceivers(ctx, archived) {
+			if err := a.store.forget(plan, a.isBusy); err != nil {
+				a.log("Saving the state failed: %v", err)
+			}
+		}
+	})
+}
+
+// stopRemoved ends the runs of backups that left the plan.
+func (a *agent) stopRemoved(plan Plan) {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+	for id, cancel := range a.cancels {
+		if !slices.ContainsFunc(plan.Backups, func(backup Backup) bool { return backup.ID == id }) {
+			cancel(errStopped)
+		}
+	}
 }
 
 // job runs work in the background, once at a time per key. Limited jobs also wait for a slot.
@@ -203,6 +222,14 @@ func (a *agent) runBackup(ctx context.Context, backup Backup, trigger string) {
 	outer := withLog(ctx, log)
 	ctx, cancel := context.WithCancelCause(outer)
 	defer cancel(nil)
+	a.mutex.Lock()
+	a.cancels[backup.ID] = cancel
+	a.mutex.Unlock()
+	defer func() {
+		a.mutex.Lock()
+		defer a.mutex.Unlock()
+		delete(a.cancels, backup.ID)
+	}()
 	go a.watchStop(ctx, cancel, backup.ID, run.ID)
 	log.printf("Backing up %s", cmp.Or(backup.Service, backup.Volume))
 
@@ -239,19 +266,39 @@ func (a *agent) runBackup(ctx context.Context, backup Backup, trigger string) {
 				state.Runs[i] = run
 			}
 		}
-		if run.Status == statusCompleted {
+		if run.settles() {
 			state.NeedsBackup = false
-			state.Snapshots = append(state.Snapshots, run.Snapshot)
+		}
+		if run.Status == statusCompleted {
+			// Empty until expire has listed the bucket: this one alone would say the others are gone.
+			if len(state.Snapshots) > 0 {
+				state.Snapshots = append(state.Snapshots, run.Snapshot)
+			}
 			state.PITRFrom = recoverableFrom(*state)
 		}
 	}); err != nil {
 		a.log("Saving the state failed: %v", err)
 	}
-	if err == nil {
-		log.printf("Removing backups that got too old")
-		a.expire(outer, backup)
-		log.printf("Done")
+	if err != nil {
+		return
 	}
+	if run.Error != "" {
+		log.printf("ERROR: %s", run.Error)
+		if !completeSince(a.store.backup(backup.ID), time.Now().AddDate(0, 0, -backup.Keep.Days)) {
+			log.printf("Keeping old backups, since no recent one is complete")
+			return
+		}
+	}
+	log.printf("Removing backups that got too old")
+	a.expire(outer, backup)
+	log.printf("Done")
+}
+
+// completeSince says whether a backup without missing files is recent enough to be kept.
+func completeSince(state BackupState, since time.Time) bool {
+	return slices.ContainsFunc(state.Runs, func(run Run) bool {
+		return run.Status == statusCompleted && run.Error == "" && !run.Expired && run.StartedAt.After(since)
+	})
 }
 
 // expire removes backups that got too old. It only ever runs after a new one succeeded.
@@ -321,12 +368,15 @@ func (a *agent) runRestore(ctx context.Context, restore Restore) {
 	state.Status, state.FinishedAt = statusCompleted, &finished
 	if err != nil {
 		state.Status, state.Error = statusFailed, err.Error()
+		state.Occupied = errors.Is(err, errOccupied)
 		a.log("Restore %s failed: %v", restore.ID, err)
 	}
 	if err := a.store.setRestore(restore.ID, state); err != nil {
 		a.log("Saving the state failed: %v", err)
 	}
 }
+
+var errOccupied = errors.New("already has data")
 
 // checkEmpty makes sure a restore can never write over data.
 func (a *agent) checkEmpty(ctx context.Context, volume string) error {
@@ -337,20 +387,23 @@ func (a *agent) checkEmpty(ctx context.Context, volume string) error {
 		name: "clowder-backup-check-" + volume, entrypoint: "ls", volumes: []string{volume + ":/data:ro"},
 	}, "-A", "/data")
 	if err == nil && output != "" {
-		err = fmt.Errorf("the volume %s already has data", volume)
+		err = fmt.Errorf("the volume %s %w", volume, errOccupied)
 	}
 	return err
 }
 
-// stopOldReceivers ends log streaming for databases whose point-in-time recovery was turned off.
-func (a *agent) stopOldReceivers(ctx context.Context, plan Plan, archived map[string]bool) {
+// stopOldReceivers ends log streaming for databases whose point-in-time recovery was turned off,
+// and says whether none are left.
+func (a *agent) stopOldReceivers(ctx context.Context, archived map[string]bool) bool {
 	ids, err := a.docker.containers(ctx, labelBackup, true)
 	if err != nil {
-		return
+		return false
 	}
+	done := true
 	for _, id := range ids {
 		info, err := a.docker.inspect(ctx, id)
 		if err != nil {
+			done = false
 			continue
 		}
 		backupID := info.Config.Labels[labelBackup]
@@ -359,7 +412,10 @@ func (a *agent) stopOldReceivers(ctx context.Context, plan Plan, archived map[st
 			continue
 		}
 		if err := a.stopReceiver(ctx, backupID, info.Config.Labels[labelService]); err != nil {
+			// The next tick tries again.
 			a.log("Stopping the log of backup %s failed: %v", backupID, err)
+			done = false
+			continue
 		}
 		if err := a.store.updateExisting(backupID, func(state *BackupState) {
 			state.ChainStart, state.PITRFrom, state.PITRTo, state.PITRError = nil, nil, nil, ""
@@ -367,6 +423,7 @@ func (a *agent) stopOldReceivers(ctx context.Context, plan Plan, archived map[st
 			a.log("Saving the state failed: %v", err)
 		}
 	}
+	return done
 }
 
 func (a *agent) isBusy(key string) bool {

@@ -44,8 +44,9 @@ func (a *agent) backupVolume(ctx context.Context, backup Backup, run *Run) error
 			return err
 		}
 	}
-	// Only this agent uses the repository, one command at a time, so any lock is a leftover.
-	if _, err := restic(nil, "unlock", "--remove-all"); err != nil {
+	// Clears what a killed command left, once it's half an hour old. A restore's lock stays, and
+	// keeps its files from being pruned meanwhile.
+	if _, err := restic(nil, "unlock"); err != nil {
 		return err
 	}
 

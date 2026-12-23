@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -39,7 +40,8 @@ func (a *agent) restorePostgres(ctx context.Context, restore Restore) error {
 	}
 
 	snapshot := restore.Snapshot
-	if restore.Target != nil {
+	// Clowder names the backup along with the Postgres it knows it came from.
+	if snapshot == "" && restore.Target != nil {
 		backups, err := a.walgBackups(ctx, restore.ID, restore.Storage)
 		if err != nil {
 			return err
@@ -126,15 +128,15 @@ func (a *agent) recover(ctx context.Context, server, walServer, volume string, s
 		if _, err := a.docker.run(ctx, nil, "exec", server, "pg_isready", "--quiet"); err == nil {
 			break
 		}
+		if helper, err := a.docker.inspect(ctx, walServer); err != nil || !helper.State.Running {
+			return fmt.Errorf("fetching the write-ahead log failed: %s", a.docker.logs(ctx, walServer, 3))
+		}
 		info, err := a.docker.inspect(ctx, server)
 		if err != nil {
 			return err
 		}
 		if !info.State.Running {
 			return errors.New(a.docker.logs(ctx, server, 6))
-		}
-		if helper, err := a.docker.inspect(ctx, walServer); err != nil || !helper.State.Running {
-			return fmt.Errorf("fetching the write-ahead log failed: %s", a.docker.logs(ctx, walServer, 3))
 		}
 	}
 
@@ -167,8 +169,10 @@ func handOver(part, path string) error {
 	return os.Rename(part, path)
 }
 
-// serveWAL fetches the log files a recovering Postgres asks for, until it's stopped.
+// serveWAL fetches the log files a recovering Postgres asks for, until it's stopped. A file that
+// was missing once stays missing: log that arrives while it recovers is from after its target.
 func serveWAL(ctx context.Context, dir string) error {
+	missing := map[string]bool{}
 	for {
 		wanted, err := filepath.Glob(filepath.Join(dir, "want.*"))
 		if err != nil {
@@ -176,7 +180,7 @@ func serveWAL(ctx context.Context, dir string) error {
 		}
 		for _, request := range wanted {
 			name := strings.TrimPrefix(filepath.Base(request), "want.")
-			if err := fetchWAL(ctx, dir, name); err != nil {
+			if err := fetchWAL(ctx, dir, name, missing); err != nil {
 				_ = os.WriteFile(filepath.Join(dir, "failed"), nil, 0o600)
 				return err
 			}
@@ -190,7 +194,10 @@ func serveWAL(ctx context.Context, dir string) error {
 	}
 }
 
-func fetchWAL(ctx context.Context, dir, name string) error {
+func fetchWAL(ctx context.Context, dir, name string, missing map[string]bool) error {
+	if missing[name] {
+		return os.WriteFile(filepath.Join(dir, "none."+name), nil, 0o600)
+	}
 	part := filepath.Join(dir, "part")
 	var output []byte
 	var err error
@@ -199,6 +206,14 @@ func fetchWAL(ctx context.Context, dir, name string) error {
 			return handOver(part, filepath.Join(dir, "have."+name))
 		}
 		if exitCode(err) == walMissing {
+			listing, err := exec.CommandContext(ctx, "wal-g", "st", "ls", "-r").Output()
+			if err != nil {
+				return fmt.Errorf("list the bucket: %w", err)
+			}
+			if next := segmentAfter(string(listing), name); next != "" {
+				return fmt.Errorf("the write-ahead log has a gap: %s is missing before %s", name, next)
+			}
+			missing[name] = true
 			return os.WriteFile(filepath.Join(dir, "none."+name), nil, 0o600)
 		}
 		_ = os.Remove(part)
@@ -207,4 +222,21 @@ func fetchWAL(ctx context.Context, dir, name string) error {
 		}
 	}
 	return fmt.Errorf("could not fetch %s: %s", name, lastLines(string(output), 2))
+}
+
+var segment = regexp.MustCompile(`wal_005/([0-9A-F]{24})\b`)
+
+// segmentAfter finds a piece of log in a bucket's listing that is newer than the missing one, on
+// the same timeline. Postgres can't tell that from the end of the log, and would stop early.
+func segmentAfter(listing, missing string) string {
+	// Others are timeline histories, which most databases have none of.
+	if len(missing) != 24 {
+		return ""
+	}
+	for _, match := range segment.FindAllStringSubmatch(listing, -1) {
+		if match[1] > missing && match[1][:8] == missing[:8] {
+			return match[1]
+		}
+	}
+	return ""
 }

@@ -154,30 +154,39 @@ func (a *agent) ensureReceiver(ctx context.Context, backup Backup, db *database)
 		}
 		status = ""
 	}
+	// Before there's a slot, or Postgres could keep its log until the disk is full.
+	limit, err := a.query(ctx, db, "show max_slot_wal_keep_size")
+	if err != nil {
+		return err
+	}
+	// The limit is for the whole server, so it's left alone when another replica could lose its slot.
+	others, err := a.query(ctx, db, fmt.Sprintf(
+		"select count(*) from pg_replication_slots where slot_name <> '%s'", slotName(backup.ID)))
+	if err != nil {
+		return err
+	}
+	if limit == "-1" && others == "0" {
+		if _, err := a.query(ctx, db, "alter system set max_slot_wal_keep_size = '"+maxKeptWAL+"'"); err != nil {
+			return err
+		}
+		if _, err := a.query(ctx, db, "select pg_reload_conf()"); err != nil {
+			return err
+		}
+	}
 	if status == "" {
 		if _, err := a.query(ctx, db, fmt.Sprintf(
 			"select pg_create_physical_replication_slot('%s', true)", slotName(backup.ID))); err != nil {
 			return err
 		}
+	}
+	// A slot from before the agent lost its state may have a gap in its log too.
+	if status == "" || a.store.backup(backup.ID).ChainStart == nil {
 		now := time.Now().UTC()
 		if err := a.store.updateBackup(backup.ID, func(state *BackupState) {
-			// Log is missing between the last chain and this one, so no backup reaches past the gap.
-			state.NeedsBackup = state.ChainStart != nil
+			// No backup reaches past the gap, so the log is only of use from the next one on.
+			state.NeedsBackup = true
 			state.ChainStart, state.PITRFrom, state.PITRTo = &now, nil, nil
 		}); err != nil {
-			return err
-		}
-	}
-
-	limit, err := a.query(ctx, db, "show max_slot_wal_keep_size")
-	if err != nil {
-		return err
-	}
-	if limit == "-1" {
-		if _, err := a.query(ctx, db, "alter system set max_slot_wal_keep_size = '"+maxKeptWAL+"'"); err != nil {
-			return err
-		}
-		if _, err := a.query(ctx, db, "select pg_reload_conf()"); err != nil {
 			return err
 		}
 	}
@@ -199,7 +208,20 @@ func (a *agent) stopReceiver(ctx context.Context, backupID, service string) erro
 	lock.Lock()
 	defer lock.Unlock()
 
-	a.docker.remove(receiverName(backupID))
+	// Its container stays until the slot is gone, so the agent finds what it still has to drop.
+	name := receiverName(backupID)
+	if _, err := a.docker.run(ctx, nil, "stop", "-t", "1", name); err != nil {
+		return err
+	}
+	found, err := a.docker.containers(ctx, labelUncloudService+"="+service, true)
+	if err != nil {
+		return err
+	}
+	if len(found) == 0 {
+		// The database was deleted, and its slot with it.
+		a.docker.remove(name)
+		return nil
+	}
 	db, err := a.database(ctx, service)
 	if err != nil {
 		return err
@@ -211,8 +233,12 @@ func (a *agent) stopReceiver(ctx context.Context, backupID, service string) erro
 		}
 		left, err := a.query(ctx, db, fmt.Sprintf(
 			"select count(*) from pg_replication_slots where slot_name = '%s'", slotName(backupID)))
-		if err != nil || left == "0" {
+		if err != nil {
 			return err
+		}
+		if left == "0" {
+			a.docker.remove(name)
+			return nil
 		}
 		if err := sleep(ctx, time.Second); err != nil {
 			return err
@@ -368,6 +394,9 @@ func (a *agent) backupPostgres(ctx context.Context, backup Backup, state BackupS
 	}
 	if err := a.waitArchived(ctx, backup, db); err != nil {
 		return err
+	}
+	if start := a.store.backup(backup.ID).ChainStart; start == nil || start.After(run.StartedAt) {
+		return errors.New("Postgres dropped part of its write-ahead log before it reached the bucket, so this backup can't be restored")
 	}
 
 	backups, err := a.walgBackups(ctx, backup.ID, storage)

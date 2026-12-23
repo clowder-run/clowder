@@ -153,6 +153,9 @@ const database = {
     pitr: true,
 };
 
+/** What the agent names its helpers after. */
+const ids = [files.id, database.id];
+
 const slots = () => sql(names.database, "select count(*) from pg_replication_slots");
 
 /** Starts Postgres on a restored volume, like the resource Clowder creates. */
@@ -257,9 +260,7 @@ describe("the backup agent", () => {
 
         // Its log streams and unfinished jobs outlive it.
         const helpers = await Promise.all(
-            ["clowder.run/backup", "clowder.run/backup-job"].map((label) =>
-                docker("ps", "-aq", "--filter", `label=${label}`).catch(() => ""),
-            ),
+            ids.map((helper) => docker("ps", "-aq", "--filter", `name=${helper}`).catch(() => "")),
         );
 
         await docker(
@@ -475,6 +476,8 @@ describe("the backup agent", () => {
         // A second full backup in the same place: the first one, its deltas and their log can go.
         const next = { ...database, id: randomUUID(), keep: { days: 0 } };
 
+        ids.push(next.id);
+
         await apply({ backups: [files, next], restores: [] });
 
         const { snapshot } = await finishedRun(next.id, 1);
@@ -491,6 +494,8 @@ describe("the backup agent", () => {
 
     it("stops a backup when asked to, and doesn't start it over", async () => {
         const endless = { ...files, id: randomUUID() };
+
+        ids.push(endless.id);
         const helper = `clowder-backup-${endless.id}`;
 
         await apply({ backups: [database, endless], restores: [] });

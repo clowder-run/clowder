@@ -78,8 +78,11 @@ func apply(input io.Reader, dir string) error {
 	return writeFile(planPath(dir), data)
 }
 
-// status prints the state and the plan's hash, gzipped in base64: years of daily backups would
-// outgrow what the sidecar returns from a command.
+// maxStatus is how much of a command's output the sidecar passes on, with some room.
+const maxStatus = 1000 << 10
+
+// status prints the state and the plan's hash, gzipped in base64. Of more than fits, Clowder only
+// gets each backup's latest runs, and has the ones before those.
 func status(output io.Writer, dir string) error {
 	var state State
 	if err := readJSON(filepath.Join(dir, "state.json"), &state); err != nil {
@@ -93,6 +96,26 @@ func status(output io.Writer, dir string) error {
 	if err != nil {
 		return err
 	}
+	packed, err := pack(plan, next, state)
+	if err != nil {
+		return err
+	}
+	// Without a list of snapshots, Clowder leaves the ones it knows as they are.
+	for limit := maxListed; len(packed) > maxStatus && limit > 0; limit /= 2 {
+		for id, backup := range state.Backups {
+			backup.Snapshots = nil
+			backup.Runs = backup.Runs[max(0, len(backup.Runs)-limit):]
+			state.Backups[id] = backup
+		}
+		if packed, err = pack(plan, next, state); err != nil {
+			return err
+		}
+	}
+	_, err = io.WriteString(output, packed)
+	return err
+}
+
+func pack(plan []byte, next map[string]time.Time, state State) (string, error) {
 	data, err := json.Marshal(struct {
 		Plan string `json:"plan"`
 		// Next is when the schedule wants each backup to run again.
@@ -100,19 +123,17 @@ func status(output io.Writer, dir string) error {
 		State
 	}{fmt.Sprintf("%x", sha256.Sum256(plan)), next, state})
 	if err != nil {
-		return err
+		return "", err
 	}
-
 	var packed bytes.Buffer
 	writer := gzip.NewWriter(&packed)
 	if _, err := writer.Write(data); err != nil {
-		return err
+		return "", err
 	}
 	if err := writer.Close(); err != nil {
-		return err
+		return "", err
 	}
-	_, err = io.WriteString(output, base64.StdEncoding.EncodeToString(packed.Bytes()))
-	return err
+	return base64.StdEncoding.EncodeToString(packed.Bytes()), nil
 }
 
 func nextBackups(dir string, state State) (map[string]time.Time, error) {
