@@ -571,14 +571,16 @@ export function formatComposeFile(compose: string, prefix?: string): FormattedCo
  * Raw SQL reads settings encrypted: they go through `decryptResourceSettings` first.
  */
 export function resourceEnv(resource: { settings: unknown }): string {
-    if (!isObject(resource.settings)) return "";
+    if (hasUnreadableEnv(resource)) throw new UnreadableVariablesError();
 
-    const { env } = resource.settings;
-
-    if (isObject(env) && isString(env.unreadable)) throw new UnreadableVariablesError();
-
-    return isString(env) ? env : "";
+    return isObject(resource.settings) && isString(resource.settings.env)
+        ? resource.settings.env
+        : "";
 }
+
+/** Whether a resource's Variables are stored but can't be decrypted. */
+export const hasUnreadableEnv = ({ settings }: { settings: unknown }) =>
+    isObject(settings) && isObject(settings.env) && isString(settings.env.unreadable);
 
 /** For what only shows or searches Variables, where unreadable ones may count as empty. */
 export function resourceEnvOrEmpty(resource: { settings: unknown }) {

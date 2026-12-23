@@ -135,8 +135,11 @@ export type GraphResourceInput = {
      * image or a hostname too.
      */
     visibleSpec?: string | null;
-    /** The `.env` and name prefix of the latest successful deploy; null if it never deployed. */
-    deployed: { env: string; prefix: string } | null;
+    /**
+     * The `.env` and name prefix of the latest successful deploy; null if it never deployed. An
+     * `env` that can't be decrypted is null, which differs from any draft.
+     */
+    deployed: { env: string | null; prefix: string } | null;
     /**
      * The Compose, `.env` and prefix of the latest deploy that was not cancelled, even if it is
      * still running or failed: those changes were already shipped. Null if there is none.
@@ -145,7 +148,7 @@ export type GraphResourceInput = {
      */
     attempted: {
         spec: string;
-        env: string;
+        env: string | null;
         prefix: string;
         /** The Git config files it shipped, edited ones included. */
         configFiles?: Record<string, string>;
@@ -325,13 +328,8 @@ function resolveCompose(compose: string, row: GraphResourceInput) {
 /** Hostnames each service publishes via `x-ports` or `x-caddy`; `.env` fills in `${VAR}` hostnames. */
 function serviceDomains(compose: string, row: GraphResourceInput, clusterDomain?: string) {
     const domains = new Map<string, string[]>();
-    let env = "";
-
-    try {
-        env = resourceEnv(row);
-    } catch {
-        // Without the `.env`, variable hostnames simply stay unresolved.
-    }
+    // Without the `.env`, variable hostnames simply stay unresolved.
+    const env = resourceEnvOrEmpty(row);
 
     let resolved: string | undefined;
 

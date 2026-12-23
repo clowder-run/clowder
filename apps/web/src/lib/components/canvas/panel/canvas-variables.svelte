@@ -111,12 +111,26 @@
     );
 
     // Encrypted with another APP_SECRET, or damaged: the server still has them, but can't read them.
+    const unreadableSchema = v.object({
+        env: v.object({ unreadable: v.string() }),
+    });
+
     const unreadable = $derived(
-        v.is(
-            v.object({ env: v.object({ unreadable: v.string() }) }),
-            resourceQuery.data?.settings,
-        ),
+        v.is(unreadableSchema, resourceQuery.data?.settings),
     );
+
+    // Set while asking whether to replace unreadable Variables; answers the save waiting on it.
+    let answerReplace = $state<(replace: boolean) => void>();
+
+    async function confirmReplace() {
+        const replace = await new Promise<boolean>((resolve) => {
+            answerReplace = resolve;
+        });
+
+        answerReplace = undefined;
+
+        return replace;
+    }
 
     const variables = $derived(parseEnvLines(env));
 
@@ -306,7 +320,7 @@
         }
 
         const envSaved =
-            nextEnv.trimEnd() === rawEnv.trimEnd() ||
+            (!unreadable && nextEnv.trimEnd() === rawEnv.trimEnd()) ||
             (await save(() => nextEnv, rawEnv));
 
         if (envSaved && (await saveCompose(() => spec, rawCompose)))
@@ -331,6 +345,12 @@
                     staleTime: 0,
                 }),
             );
+
+            if (
+                v.is(unreadableSchema, current.settings) &&
+                !(await confirmReplace())
+            )
+                return false;
 
             const updated = await client.resources.updateVariables({
                 ...input,
@@ -674,8 +694,7 @@
         <Alert variant="error">
             <AlertDescription>
                 These Variables can't be decrypted. Restore the
-                APP_SECRET they were saved with; saving here replaces
-                them all.
+                APP_SECRET they were saved with, or replace them.
             </AlertDescription>
         </Alert>
     {/if}
@@ -1022,7 +1041,8 @@
             {#if !readOnly}
                 <Button
                     loading={saving}
-                    disabled={saving || rawText === rawInitial}
+                    disabled={saving ||
+                        (rawText === rawInitial && !unreadable)}
                     onclick={saveRaw}
                 >
                     Update Variables
@@ -1031,6 +1051,19 @@
         </DialogFooter>
     </DialogContent>
 </Dialog>
+
+<ConfirmDialog
+    bind:open={
+        () => answerReplace !== undefined,
+        (open) => {
+            if (!open) answerReplace?.(false);
+        }
+    }
+    title="Replace all Variables?"
+    description="The saved ones can't be decrypted and are lost for good, even if you restore the APP_SECRET they were saved with."
+    confirmLabel="Replace"
+    onconfirm={() => answerReplace?.(true)}
+/>
 
 <style>
     .raw-env > :global(div),

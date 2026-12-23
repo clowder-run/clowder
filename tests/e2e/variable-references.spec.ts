@@ -315,6 +315,56 @@ test.describe("canvas Variables panel", () => {
         await expect(page.getByLabel("Variable name")).toBeVisible();
     });
 
+    test("replacing Variables that can't be decrypted asks first", async ({ page }) => {
+        const damaged = "enc:v1:AAAA.AAAA.AAAA.AAAA";
+
+        await sql(
+            "UPDATE resources SET settings = jsonb_build_object('env', $2::text) WHERE id = $1",
+            [ids.api, damaged],
+        );
+
+        const stored = async () => {
+            const [row] = await sql<{ env: string }>(
+                "SELECT settings->>'env' AS env FROM resources WHERE id = $1",
+                [ids.api],
+            );
+
+            return row?.env;
+        };
+
+        await openPanel(page);
+        await expect(page.getByText("These Variables can't be decrypted")).toBeVisible();
+        await page.getByLabel("Variable name").fill("PORT");
+        await valueField(page).click();
+        await page.keyboard.type("1");
+        await page.keyboard.press("Enter");
+
+        const dialog = page.getByRole("alertdialog", { name: "Replace all Variables?" });
+
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+        await expect(dialog).toHaveCount(0);
+        expect(await stored()).toBe(damaged);
+
+        await valueField(page).click();
+        await page.keyboard.press("Enter");
+        await dialog.getByRole("button", { name: "Replace" }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect.poll(stored).not.toBe(damaged);
+        expect(await savedEnv()).toBe("PORT=1");
+        await expect(page.getByText("These Variables can't be decrypted")).toHaveCount(0);
+
+        // The Raw Editor can replace them with nothing.
+        await sql(
+            "UPDATE resources SET settings = jsonb_build_object('env', $2::text) WHERE id = $1",
+            [ids.api, damaged],
+        );
+        await openVariables(page);
+        await page.getByRole("button", { name: "Update Variables" }).click();
+        await dialog.getByRole("button", { name: "Replace" }).click();
+        await expect.poll(stored).not.toBe(damaged);
+        expect(await savedEnv()).toBe("");
+    });
+
     test("pasted newlines are dropped", async ({ page }) => {
         await openPanel(page);
         await valueField(page).click();

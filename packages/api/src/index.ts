@@ -107,7 +107,7 @@ export const organizationProcedure = organizationBase
 
         const result = await Promise.resolve(next()).catch((error) => {
             if (!(error instanceof UnreadableVariablesError)) throw error;
-            throw new ORPCError("PRECONDITION_FAILED", { message: error.message, cause: error });
+            throw new ORPCError("CONFLICT", { message: error.message, cause: error });
         });
 
         // Most edits return the resource they changed, whole.

@@ -24,6 +24,8 @@ import {
     vi,
 } from "vite-plus/test";
 import type { Context } from "../../packages/api/src/context";
+import { accessFor } from "../../packages/api/src/scopes";
+import { hideResourceValues } from "../../packages/api/src/secrets";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
 import { dropTestDatabase } from "../database";
 import { insertUserWithOrganization } from "../users";
@@ -326,7 +328,7 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
                     expectedSource: null,
                 }),
             ).rejects.toMatchObject({
-                code: "PRECONDITION_FAILED",
+                code: "CONFLICT",
                 message: expect.stringContaining("can't be decrypted"),
             });
             await expect(
@@ -355,9 +357,16 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
             });
 
             expect(saved.settings).toEqual({ env: "PASS=new\n" });
+
+            // Cleared ones still differ from a deployed copy nobody can read, so Apply offers them.
+            await client.updateVariables({ projectId, resourceId: id, env: "" });
+
+            const graph = await client.getProjectGraph({ projectId });
+
+            expect(graph.resources.find((resource) => resource.id === id)?.changed).toBe(true);
         });
 
-        it("lets it and other resources be deleted", async () => {
+        it("refuses to delete or move what it might use, until it is gone", async () => {
             const other = randomUUID();
 
             await db.insert(resources).values({
@@ -368,15 +377,44 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
                 draftSpec: spec,
             });
 
+            const refused = {
+                code: "CONFLICT",
+                message: expect.stringContaining("\"broken\"'s Variables can't be decrypted"),
+            };
+
             await expect(
                 client.deleteResource({ projectId, resourceIds: [other] }),
-            ).resolves.toEqual({ ids: [other] });
+            ).rejects.toMatchObject(refused);
+            await expect(
+                client.moveService({
+                    projectId,
+                    fromResourceId: other,
+                    service: "web",
+                    removeEmptySource: true,
+                }),
+            ).rejects.toMatchObject(refused);
 
             // Its services are removed through the sidecar, which this test doesn't run.
             await db.update(resources).set({ spec: null }).where(eq(resources.id, id));
             await db.delete(deployments).where(eq(deployments.id, deploymentId));
             await expect(client.deleteResource({ projectId, resourceIds: [id] })).resolves.toEqual({
                 ids: [id],
+            });
+            await expect(
+                client.deleteResource({ projectId, resourceIds: [other] }),
+            ).resolves.toEqual({ ids: [other] });
+        });
+
+        it("shows someone who can't see values only that they're unreadable", async () => {
+            const row = await client.getResource({ projectId, resourceId: id });
+
+            const access = accessFor(
+                [{ permissions: { resources: ["read"] }, targets: { scope: "all" } }],
+                null,
+            );
+
+            expect(hideResourceValues(access, row).settings).toEqual({
+                env: { unreadable: "(hidden)" },
             });
         });
     });

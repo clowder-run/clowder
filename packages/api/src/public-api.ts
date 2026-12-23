@@ -20,6 +20,7 @@ import {
     resourceComposePrefix,
     resourceEnv,
     resourceEnvOrEmpty,
+    hasUnreadableEnv,
 } from "@clowder/uncloud/compose";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import {
@@ -1358,21 +1359,25 @@ export const publicRouter = {
 
                 const keepsGit = newGit === undefined && resource.gitSource;
 
+                // `variables` replaces ones that can't be decrypted; any other edit of them fails.
+                const repairing =
+                    !manifests && input.variables !== undefined && hasUnreadableEnv(resource);
+
+                const storedEnv =
+                    repairing || newSpec === undefined
+                        ? resourceEnvOrEmpty(resource)
+                        : resourceEnv(resource);
+
                 const baseEnv =
                     savedSpec !== undefined && !manifests && !keepsGit
-                        ? moveComposeEnvironment(savedSpec, resourceEnv(resource)).env
-                        : resourceEnvOrEmpty(resource);
+                        ? moveComposeEnvironment(savedSpec, storedEnv).env
+                        : storedEnv;
 
                 const env =
                     input.variables &&
                     withVariables(
                         baseEnv,
-                        restoreHiddenValues(
-                            context.access,
-                            resource,
-                            input.variables,
-                            resourceEnvOrEmpty(resource),
-                        ),
+                        restoreHiddenValues(context.access, resource, input.variables, storedEnv),
                     );
 
                 const newEnv = env === baseEnv ? undefined : env;
@@ -1387,6 +1392,18 @@ export const publicRouter = {
                     });
 
                 const inner = internalContext(context);
+
+                // First, since saving the spec or Git source reads them.
+                if (repairing)
+                    resource = await call(
+                        resourcesRouter.updateVariables,
+                        {
+                            projectId: resource.projectId,
+                            resourceId: resource.id,
+                            env: env ?? "",
+                        },
+                        { context: inner },
+                    );
 
                 if (newGit === null)
                     resource = await call(
@@ -1412,7 +1429,12 @@ export const publicRouter = {
                     );
 
                 // Someone else changed them since they were read above.
-                if (newEnv !== undefined && !readable && resourceEnvOrEmpty(resource) !== baseEnv)
+                if (
+                    newEnv !== undefined &&
+                    !readable &&
+                    !repairing &&
+                    resourceEnv(resource) !== baseEnv
+                )
                     throw new ORPCError("CONFLICT", {
                         message: "The resource's Variables changed. Send the request again.",
                     });
@@ -1425,9 +1447,8 @@ export const publicRouter = {
                             resourceId: resource.id,
                             env: newEnv,
                             // Hidden values were restored from these, so they must still be stored.
-                            expectedEnv: canReadSecrets(context.access, resource)
-                                ? undefined
-                                : shownEnv(baseEnv, resource),
+                            expectedEnv:
+                                readable || repairing ? undefined : shownEnv(baseEnv, resource),
                         },
                         { context: inner },
                     );
