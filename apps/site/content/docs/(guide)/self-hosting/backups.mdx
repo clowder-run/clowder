@@ -1,5 +1,5 @@
 ---
-title: Backups
+title: Back up Clowder
 icon: ClockCounterClockwise
 description: What to back up to restore Clowder, and how
 ---
@@ -50,4 +50,6 @@ Run the dump on a schedule, such as a cron job, and copy it off the server.
 
 ## Your apps' data
 
-The backup above covers Clowder's own state, not the data your apps keep. That lives in [volumes](/docs/deploy/volumes) on the cluster's machines and in your [buckets](/docs/deploy/buckets). Back up databases with their own tools; see [Databases](/docs/deploy/databases#backups).
+The backup above covers Clowder's own state, not the data your apps keep. That lives in [volumes](/docs/deploy/volumes) on the cluster's machines and in your [buckets](/docs/deploy/buckets). Set up [backups](/docs/deploy/backups) for them.
+
+Those backups are encrypted with keys kept in Clowder's database. Save their [recovery keys](/docs/deploy/backups#restore-without-clowder) too.

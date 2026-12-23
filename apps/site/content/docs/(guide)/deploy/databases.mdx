@@ -69,12 +69,16 @@ The engine is one of `postgresql` (or `postgres`), `mariadb`, `mongodb`, `redis`
 
 ## Backups
 
-Clowder doesn't back up databases yet. Run the engine's own dump tool on a schedule and keep the dumps off the machine.
+Clowder backs up PostgreSQL to S3, with point-in-time recovery. See [Backups](/docs/deploy/backups).
 
-For PostgreSQL, with [`uc`](/docs/self-hosting/leaving-clowder#take-over-with-uc) connected to the cluster, a daily cron job on any computer can dump it. Use the database's service name, the value of its `POSTGRES_SERVICE_NAME` built-in, like `shop-k3f9x2-postgres`:
+### Other databases
+
+Clowder doesn't back up other engines yet. Run the engine's own dump tool on a schedule and keep the dumps off the machine.
+
+For MariaDB, with [`uc`](/docs/self-hosting/leaving-clowder#take-over-with-uc) connected to the cluster, a daily cron job on any computer can dump it. Use the database's service name, the value of its `MARIADB_SERVICE_NAME` built-in, like `shop-k3f9x2-mariadb`:
 
 ```bash title="crontab"
-0 3 * * * uc exec -T shop-k3f9x2-postgres pg_dump -U postgres -Fc app > /backups/app-$(date +\%F).dump
+0 3 * * * uc exec -T shop-k3f9x2-mariadb sh -c 'mariadb-dump -u root -p"$MARIADB_ROOT_PASSWORD" --single-transaction --all-databases' > /backups/shop-$(date +\%F).sql
 ```
 
-Restore with `pg_restore` the same way. Copy the dumps somewhere safe, such as a [bucket](/docs/deploy/buckets).
+Copy the dumps somewhere safe, such as a [bucket](/docs/deploy/buckets).

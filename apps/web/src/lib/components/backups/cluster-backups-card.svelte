@@ -370,7 +370,7 @@
                                 {/if}
                                 <span class="min-w-0">
                                     <a
-                                        class="block truncate font-medium hover:underline"
+                                        class="block truncate leading-5 font-medium hover:underline"
                                         href={resourceHref(
                                             item.projectId,
                                             item.resourceId,

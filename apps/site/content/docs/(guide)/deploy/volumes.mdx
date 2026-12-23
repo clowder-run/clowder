@@ -32,7 +32,7 @@ On Uncloud, a volume is stored on the machine that created it, and a service tha
 - Replicas of a service with a volume all run on the same machine and share the volume.
 - A `deploy.mode: global` service gets its own, separate volume on every machine.
 
-Back up the data yourself, for example with a [database's](/docs/deploy/databases) own dump tool or by copying `/var/lib/docker/volumes` on the machine.
+So set up [backups](/docs/deploy/backups): if the machine is lost, so is the volume.
 
 ## Bind mounts
 

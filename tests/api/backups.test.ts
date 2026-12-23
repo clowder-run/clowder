@@ -193,6 +193,26 @@ describe("which volumes can be backed up", () => {
         ]);
         expect(backupVolumes({ ...resource, spec: null }, false)).toEqual([]);
     });
+
+    it.each([
+        ["pgvector/pgvector:pg18", "/var/lib/postgresql", "", "postgres"],
+        ["postgres:18", "/dumps", "", "volume"],
+        ["postgres:18", "/custom", "environment: [PGDATA=/custom/data]", "postgres"],
+        ["postgres:18", "/custom", "environment: { PGDATA: /custom }", "postgres"],
+        ["postgres:18", "/var/lib/postgresql", "environment: { PGDATA: /custom }", "volume"],
+    ])("tells what %s keeps at %s", (image, target, environment, kind) => {
+        const spec = `services:
+    db:
+        image: ${image}
+        ${environment}
+        volumes: ["data:${target}"]
+volumes: { data: }
+`;
+
+        expect(backupVolumes({ slug: "a", settings: null, spec }, false)).toMatchObject([
+            { name: "data", kind, unsupported: null },
+        ]);
+    });
 });
 
 describe("whether a backup is up to date", () => {

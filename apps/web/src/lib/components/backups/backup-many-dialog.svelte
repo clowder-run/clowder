@@ -195,7 +195,7 @@
                                 {/if}
                                 <span class="min-w-0 flex-1">
                                     <span
-                                        class="block truncate font-medium"
+                                        class="block truncate leading-5 font-medium"
                                     >
                                         {volume.resource} / {volume.volume}
                                     </span>

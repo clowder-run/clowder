@@ -11,8 +11,6 @@ import { previewCompose } from "@clowder/uncloud/preview";
 import * as v from "valibot";
 import YAML from "yaml";
 
-import { databaseServerEngine } from "../observability";
-
 type Resource = Pick<typeof resources.$inferSelect, "slug" | "settings" | "spec">;
 
 export type BackupVolume = {
@@ -26,12 +24,20 @@ export type BackupVolume = {
     unsupported: string | null;
 };
 
+const environmentSchema = v.fallback(
+    v.optional(v.union([v.array(v.string()), v.object({ PGDATA: v.optional(v.string()) })])),
+    undefined,
+);
+
+type Environment = v.InferOutput<typeof environmentSchema>;
+
 const composeSchema = v.object({
     services: v.record(
         v.string(),
         v.nullable(
             v.object({
                 image: v.optional(v.string(), ""),
+                environment: environmentSchema,
                 "x-clowder": v.nullish(v.object({ engine: v.optional(v.string(), "") })),
             }),
         ),
@@ -44,9 +50,22 @@ const composeSchema = v.object({
     ),
 });
 
+const POSTGRES = /postgres|postgis|timescale|pgvector|paradedb/u;
+
 // Copying the files of a running server gives a backup that may not open again.
 const OTHER_SERVERS =
-    /(?:^|\/)(?:mongo|redis|valkey|dragonfly|clickhouse(?:-server)?|elasticsearch|opensearch|influxdb|cassandra|cockroach|etcd)(?:[:@]|$)/u;
+    /mysql|mariadb|percona|mongo|redis|valkey|dragonfly|clickhouse|elasticsearch|opensearch|influxdb|cassandra|cockroach|etcd/u;
+
+/** Whether a Postgres service keeps its data at `target`, rather than dumps or scripts. */
+function holdsPostgres(target: string, environment: Environment) {
+    const pgdata = Array.isArray(environment)
+        ? environment.find((entry) => entry.startsWith("PGDATA="))?.slice("PGDATA=".length)
+        : environment?.PGDATA;
+
+    return pgdata
+        ? `${pgdata}/`.startsWith(`${target}/`)
+        : /^\/(?:var\/lib\/postgresql|home\/postgres|bitnami)(?:\/|$)/u.test(target);
+}
 
 /**
  * The named volumes a resource's deployed Compose uses, and how each is backed up: a volume of
@@ -83,16 +102,16 @@ export function backupVolumes(resource: Resource, preview: boolean): BackupVolum
         let unsupported: string | null = null;
 
         for (const mount of mounts) {
-            const { image = "", "x-clowder": options } = services[mount.service] ?? {};
-            const engine = parseDatabaseEngine(options?.engine ?? "");
+            const owner = services[mount.service];
+            const image = owner?.image ?? "";
+            const engine = parseDatabaseEngine(owner?.["x-clowder"]?.engine ?? "");
 
-            if (
-                engine === "postgresql" ||
-                (!engine && databaseServerEngine(image) === "postgres")
-            ) {
+            if (engine === "postgresql" || (!engine && POSTGRES.test(image))) {
+                if (!holdsPostgres(mount.target, owner?.environment)) continue;
+
                 kind = "postgres";
                 service = prefixName(mount.service, prefix);
-            } else if (engine || databaseServerEngine(image) || OTHER_SERVERS.test(image))
+            } else if (engine || OTHER_SERVERS.test(image))
                 unsupported = "Backups don't support this database yet.";
         }
 

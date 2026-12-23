@@ -1,4 +1,5 @@
 import type { Database } from "@clowder/db";
+import { BACKUP_AGENT_SERVICE } from "./backup-agent";
 import {
     finishAddingMachine,
     markPendingMachineJoining,
@@ -372,7 +373,10 @@ async function spreadServices(
 
     const missing = items.flatMap((service) =>
         service.mode === "global" &&
-        ![SIDECAR_SERVICE, CADDY_SERVICE, ALLOY_SERVICE].includes(service.name) &&
+        // Its own sync puts the backup agent there within a minute.
+        ![SIDECAR_SERVICE, CADDY_SERVICE, ALLOY_SERVICE, BACKUP_AGENT_SERVICE].includes(
+            service.name,
+        ) &&
         !service.containers.some(({ machineId }) => machineId === machine.id)
             ? [service.name]
             : [],
