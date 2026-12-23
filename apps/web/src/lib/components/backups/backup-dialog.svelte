@@ -30,6 +30,7 @@
         postgres,
         buckets,
         saved,
+        enabled,
         onclose,
     }: {
         name: string;
@@ -41,8 +42,9 @@
         };
         postgres: boolean;
         buckets: BackupBucket[];
-        /** The settings to change; without them, backups are turned on. */
-        saved?: BackupSettings | null;
+        /** What it starts from: how it's backed up, or was before it was turned off. */
+        saved: BackupSettings | null;
+        enabled: boolean;
         onclose: () => void;
     } = $props();
 
@@ -119,7 +121,7 @@
                 disabled={!settings.bucketId}
                 loading={saveState.isPending}
             >
-                {saved ? "Save" : "Turn on backups"}
+                {enabled ? "Save" : "Turn on backups"}
             </Button>
         </DialogFooter>
     </DialogContent>

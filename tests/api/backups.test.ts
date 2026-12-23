@@ -11,11 +11,13 @@ import {
     clusters,
     deployments,
     projects,
+    resourceDeploymentInputs,
     resources,
     s3Buckets,
     s3Connections,
     volumes,
 } from "@clowder/db/schema/index";
+import * as s3 from "@clowder/s3";
 import { encryptS3BucketCredentials, resolveS3Connection } from "@clowder/s3";
 import * as uncloud from "@clowder/uncloud";
 import type { BackupPlan } from "@clowder/uncloud/backup-agent";
@@ -184,6 +186,8 @@ vi.spyOn(runtime, "queueBackupSync").mockResolvedValue();
 
 vi.spyOn(runtime, "queueBucketReconcile").mockResolvedValue();
 
+const deletedPrefix = vi.spyOn(s3, "deleteS3Prefix").mockResolvedValue();
+
 const deployed = vi.spyOn(runtime, "queueResourceDeployment").mockResolvedValue();
 
 const notified = vi.spyOn(notifications, "queueBackupNotification").mockResolvedValue();
@@ -217,6 +221,8 @@ describe("which volumes can be backed up", () => {
         ["postgres:18", "/custom", "environment: [PGDATA=/custom/data]", "postgres"],
         ["postgres:18", "/custom", "environment: { PGDATA: /custom }", "postgres"],
         ["postgres:18", "/var/lib/postgresql", "environment: { PGDATA: /custom }", "volume"],
+        ["postgres:18", "/custom", "command: postgres -c data_directory=/custom/18", "postgres"],
+        ["postgres:18", "/custom", "command: [postgres, -D, /custom]", "postgres"],
     ])("tells what %s keeps at %s", (image, target, environment, kind) => {
         const spec = `services:
     db:
@@ -419,6 +425,7 @@ describe("backups (PostgreSQL)", () => {
         cluster.restores = {};
         cluster.next = {};
         cluster.commands = [];
+        deletedPrefix.mockClear();
         notified.mockClear();
         deployed.mockClear();
     });
@@ -647,12 +654,247 @@ describe("backups (PostgreSQL)", () => {
         ).toEqual([]);
     });
 
+    it("only deletes a bucket's files once the agent has let go of the backup", async () => {
+        const { id } = await save(files, "uploads");
+
+        await syncBackups(db, signal);
+        cluster.backups = {
+            [id]: {
+                runs: [
+                    {
+                        id: "LONG",
+                        trigger: "schedule",
+                        kind: "snapshot",
+                        status: "running",
+                        startedAt: new Date().toISOString(),
+                        addedBytes: 0,
+                    },
+                ],
+                storedBytes: 0,
+            },
+        };
+        await syncBackups(db, signal);
+        await call(backupsRouter.turnOff, { backupId: id }, { context });
+        await call(backupsRouter.remove, { backupId: id }, { context });
+        await expect(
+            call(backupsRouter.removeBucket, { clusterId, bucketId }, { context }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+
+        // The first pass tells the agent, and the second still finds it at work.
+        await syncBackups(db, signal);
+        await syncBackups(db, signal);
+        expect(plan("m2").backups).toEqual([]);
+        expect(deletedPrefix).not.toHaveBeenCalled();
+        expect(await stored(id)).toMatchObject({ machineId: "m2" });
+
+        cluster.backups = {};
+        await syncBackups(db, signal);
+        expect(deletedPrefix).toHaveBeenCalledExactlyOnceWith(
+            expect.anything(),
+            "backups",
+            `clowder-backups/${clusterId}/${id}/`,
+            expect.anything(),
+        );
+        expect(await db.$count(backups)).toBe(0);
+    });
+
+    it("ends a run its agent forgot, and keeps the plan when a volume isn't listed", async () => {
+        const { id } = await save(files, "uploads");
+
+        await syncBackups(db, signal);
+        await db.insert(backupRuns).values({
+            id: "LOST",
+            backupId: id,
+            trigger: "schedule",
+            kind: "snapshot",
+            status: "running",
+            startedAt: new Date(),
+            machineId: "m2",
+        });
+        cluster.volumes.delete("files-abc123-uploads");
+        await syncBackups(db, signal);
+
+        expect(plan("m2").backups).toMatchObject([{ id }]);
+        expect(await stored(id)).toMatchObject({ problem: expect.stringContaining("volume") });
+        expect(await db.select().from(backupRuns)).toMatchObject([{ status: "stopped" }]);
+    });
+
+    it("keeps saying the log isn't archived, and tells once", async () => {
+        const { id } = await save(shop, "data");
+
+        cluster.backups = { [id]: { runs: [], storedBytes: 0, pitrError: "no space for the log" } };
+        await syncBackups(db, signal);
+        await syncBackups(db, signal);
+
+        expect(await stored(id)).toMatchObject({ problem: "no space for the log" });
+        expect(notified).toHaveBeenCalledOnce();
+    });
+
+    it("catches up on many runs, and stores each once", async () => {
+        const { id } = await save(files, "uploads", { cron: "* * * * *" });
+        const started = Date.now() - 1000 * 60_000;
+
+        cluster.backups = {
+            [id]: {
+                runs: Array.from({ length: 1000 }, (_, index) => ({
+                    id: `run-${index}`,
+                    trigger: "schedule",
+                    kind: "snapshot",
+                    status: "completed",
+                    startedAt: new Date(started + index * 60_000).toISOString(),
+                    finishedAt: new Date(started + index * 60_000 + 1000).toISOString(),
+                    snapshot: `snapshot-${index}`,
+                    addedBytes: 1,
+                })),
+                storedBytes: 0,
+            },
+        };
+        await syncBackups(db, signal);
+        await syncBackups(db, signal);
+        expect(await db.$count(backupRuns)).toBe(1000);
+    });
+
+    it("restores a database into its own volume, as it was set up back then", async () => {
+        const external = `services:
+    db:
+        image: postgres:17-alpine
+        volumes: ["live:/var/lib/postgresql/data"]
+volumes:
+    live: { external: true, name: shared-data }
+`;
+
+        const id = randomUUID();
+
+        await db.insert(resources).values({
+            id,
+            name: "legacy",
+            slug: "legacy-abc123",
+            spec: external,
+            projectId,
+            environmentId: projectId,
+        });
+
+        try {
+            const backup = await save(id, "live");
+            const at = new Date();
+
+            cluster.volumes.set("shared-data", "m1");
+            cluster.backups = {
+                [backup.id]: {
+                    runs: [
+                        {
+                            id: "OLD",
+                            trigger: "schedule",
+                            kind: "full",
+                            status: "completed",
+                            startedAt: at.toISOString(),
+                            finishedAt: at.toISOString(),
+                            snapshot: "base_1",
+                            addedBytes: 1,
+                        },
+                    ],
+                    snapshots: ["base_1"],
+                    storedBytes: 1,
+                },
+            };
+            await syncBackups(db, signal);
+            // Upgraded since: the backup's files still need the old version.
+            await db
+                .update(resources)
+                .set({ spec: external.replace("17", "18") })
+                .where(eq(resources.id, id));
+
+            const input = { backupId: backup.id, runId: "OLD", name: "legacy-restored" };
+
+            // Restoring a database deploys it.
+            await expect(
+                call(backupsRouter.restore, input, {
+                    context: {
+                        db,
+                        session: null,
+                        apiKey: {
+                            id: "key",
+                            name: "CI",
+                            organizationId: context.session!.session.activeOrganizationId!,
+                            permissions: { volumes: ["write"], resources: ["write"] },
+                        },
+                    },
+                }),
+            ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+            const restore = await call(backupsRouter.restore, input, { context });
+
+            cluster.restores = { [restore.id]: { status: "completed" } };
+            await syncBackups(db, signal);
+
+            const [restored] = await db
+                .select()
+                .from(resources)
+                .where(eq(resources.name, "legacy-restored"));
+
+            expect(restored!.draftSpec).toContain("postgres:17-alpine");
+            expect(restored!.draftSpec).not.toMatch(/external|shared-data/u);
+            expect(cluster.volumes.has(`${restored!.slug}-live`)).toBe(true);
+        } finally {
+            await db.delete(resources).where(eq(resources.id, id));
+        }
+    });
+
+    it("follows the deployed volume, and stops copying one a database took over", async () => {
+        const { id } = await save(files, "uploads");
+        const deploymentId = randomUUID();
+
+        await db.insert(deployments).values({
+            id: deploymentId,
+            clusterId,
+            resourceId: files,
+            name: "DeployResource",
+            status: "ready",
+            jobId: `deploy:${deploymentId}`,
+        });
+        await db.insert(resourceDeploymentInputs).values({ deploymentId, prefix: "files-abc123" });
+
+        const edited = (settings: { env?: string } | null, spec = filesSpec) =>
+            db.update(resources).set({ settings, spec }).where(eq(resources.id, files));
+
+        try {
+            // Saved, but not deployed.
+            await edited({ env: "FILES=elsewhere" });
+            await syncBackups(db, signal);
+            expect(await stored(id)).toMatchObject({
+                dockerVolume: "files-abc123-uploads",
+                problem: null,
+            });
+            expect(plan("m2").backups).toHaveLength(1);
+
+            await edited(null, filesSpec.replace("image: nginx", "image: mariadb"));
+            await syncBackups(db, signal);
+            expect(await stored(id)).toMatchObject({
+                problem: expect.stringContaining("database"),
+            });
+            expect(plan("m2").backups).toEqual([]);
+        } finally {
+            await edited(null);
+            await db.delete(deployments).where(eq(deployments.id, deploymentId));
+        }
+    });
+
     it("takes any cron schedule that comes round, and nothing else", async () => {
         for (const cron of ["*/30 * * * *", "0 9-17/2,22 * * 1-5", "0 0 29 2 *", "0 0 * * 7"])
             await expect(save(files, "uploads", { cron })).resolves.toBeDefined();
 
         for (const cron of ["", "0 3 * *", "60 3 * * *", "0 3 * * 8", "0 0 31 2 *", "*/0 * * * *"])
             await expect(save(files, "uploads", { cron })).rejects.toMatchObject({
+                code: "BAD_REQUEST",
+            });
+
+        // The agent is strict about zone names, so they're stored as it knows them.
+        const { id } = await save(files, "uploads", { timeZone: "europe/berlin" });
+
+        expect(await stored(id)).toMatchObject({ timeZone: "Europe/Berlin" });
+
+        for (const timeZone of ["+02:00", "Nowhere"])
+            await expect(save(files, "uploads", { timeZone })).rejects.toMatchObject({
                 code: "BAD_REQUEST",
             });
     });

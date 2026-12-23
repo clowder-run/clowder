@@ -1,4 +1,11 @@
-import type { BackupKind, resources } from "@clowder/db/schema/index";
+import type { Database } from "@clowder/db";
+import { liveDeploymentFirst } from "@clowder/db/deployments";
+import {
+    type BackupKind,
+    deployments,
+    resourceDeploymentInputs,
+    type resources,
+} from "@clowder/db/schema/index";
 import {
     interpolateCompose,
     prefixName,
@@ -8,10 +15,38 @@ import {
 import { volumeMounts } from "@clowder/uncloud/compose-volumes";
 import { parseDatabaseEngine } from "@clowder/uncloud/database-engines";
 import { previewCompose } from "@clowder/uncloud/preview";
+import { and, eq, inArray } from "drizzle-orm";
 import * as v from "valibot";
 import YAML from "yaml";
 
 type Resource = Pick<typeof resources.$inferSelect, "slug" | "settings" | "spec">;
+
+/** What a resource's running deployment was made with, whatever was edited since. */
+export type Deployed = { env: string | null; prefix: string };
+
+export async function deployedInputs(db: Pick<Database, "selectDistinctOn">, ids: string[]) {
+    const rows = await db
+        .selectDistinctOn([deployments.resourceId], {
+            resourceId: deployments.resourceId,
+            env: resourceDeploymentInputs.env,
+            prefix: resourceDeploymentInputs.prefix,
+        })
+        .from(deployments)
+        .innerJoin(
+            resourceDeploymentInputs,
+            eq(resourceDeploymentInputs.deploymentId, deployments.id),
+        )
+        .where(
+            and(
+                eq(deployments.name, "DeployResource"),
+                eq(deployments.status, "ready"),
+                inArray(deployments.resourceId, ids),
+            ),
+        )
+        .orderBy(deployments.resourceId, ...liveDeploymentFirst);
+
+    return new Map<string | null, Deployed>(rows.map((row) => [row.resourceId, row]));
+}
 
 export type BackupVolume = {
     /** Its name in the Compose file, and on the machine. */
@@ -29,6 +64,14 @@ const environmentSchema = v.fallback(
     undefined,
 );
 
+const commandSchema = v.fallback(
+    v.pipe(
+        v.nullish(v.union([v.string(), v.array(v.string())]), ""),
+        v.transform((command) => [command].flat().join(" ")),
+    ),
+    "",
+);
+
 type Environment = v.InferOutput<typeof environmentSchema>;
 
 const composeSchema = v.object({
@@ -38,6 +81,7 @@ const composeSchema = v.object({
             v.object({
                 image: v.optional(v.string(), ""),
                 environment: environmentSchema,
+                command: commandSchema,
                 "x-clowder": v.nullish(v.object({ engine: v.optional(v.string(), "") })),
             }),
         ),
@@ -57,10 +101,15 @@ const OTHER_SERVERS =
     /mysql|mariadb|percona|mongo|redis|valkey|dragonfly|clickhouse|elasticsearch|opensearch|influxdb|cassandra|cockroach|etcd/u;
 
 /** Whether a Postgres service keeps its data at `target`, rather than dumps or scripts. */
-function holdsPostgres(target: string, environment: Environment) {
-    const pgdata = Array.isArray(environment)
-        ? environment.find((entry) => entry.startsWith("PGDATA="))?.slice("PGDATA=".length)
-        : environment?.PGDATA;
+function holdsPostgres(target: string, environment: Environment, command: string) {
+    const option = /(?:^|\s)-D\s*(\S+)|data[_-]directory=(\S+)/u.exec(command);
+
+    const pgdata =
+        option?.[1] ??
+        option?.[2] ??
+        (Array.isArray(environment)
+            ? environment.find((entry) => entry.startsWith("PGDATA="))?.slice("PGDATA=".length)
+            : environment?.PGDATA);
 
     return pgdata
         ? `${pgdata}/`.startsWith(`${target}/`)
@@ -71,17 +120,21 @@ function holdsPostgres(target: string, environment: Environment) {
  * The named volumes a resource's deployed Compose uses, and how each is backed up: a volume of
  * a database server through that server, any other by its files.
  */
-export function backupVolumes(resource: Resource, preview: boolean): BackupVolume[] {
+export function backupVolumes(
+    resource: Resource,
+    preview: boolean,
+    deployed?: Deployed,
+): BackupVolume[] {
     if (!resource.spec?.trim()) return [];
 
-    const prefix = resourceComposePrefix(resource);
+    const prefix = deployed ? deployed.prefix || undefined : resourceComposePrefix(resource);
     let compose: string;
 
     try {
         // Resolved like a deploy, so `${DB_VOLUME:-db}:/data` is `db`. The domain never names one.
         compose = interpolateCompose(
             preview ? previewCompose(resource.spec) : resource.spec,
-            resourceEnv(resource),
+            deployed?.env ?? resourceEnv(resource),
             prefix,
             "clowder-domain.invalid",
         );
@@ -107,7 +160,8 @@ export function backupVolumes(resource: Resource, preview: boolean): BackupVolum
             const engine = parseDatabaseEngine(owner?.["x-clowder"]?.engine ?? "");
 
             if (engine === "postgresql" || (!engine && POSTGRES.test(image))) {
-                if (!holdsPostgres(mount.target, owner?.environment)) continue;
+                if (!holdsPostgres(mount.target, owner?.environment, owner?.command ?? ""))
+                    continue;
 
                 kind = "postgres";
                 service = prefixName(mount.service, prefix);

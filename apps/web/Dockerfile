@@ -68,6 +68,9 @@ ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3001 \
     BODY_SIZE_LIMIT=8M
+# Picks the backup agent of the same release.
+ARG APP_VERSION
+ENV APP_VERSION=$APP_VERSION
 
 COPY --from=build --chown=node:node /app/runtime ./
 COPY --from=build --chown=node:node /app/apps/web/build ./build

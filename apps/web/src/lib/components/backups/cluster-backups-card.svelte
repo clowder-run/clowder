@@ -57,6 +57,7 @@
     import AddBucketDialog from "./add-bucket-dialog.svelte";
     import BackupManyDialog from "./backup-many-dialog.svelte";
     import { scheduleLabel } from "./backup-settings";
+    import RecoveryKeyDialog from "./recovery-key-dialog.svelte";
     import RestoreDialog from "./restore-dialog.svelte";
 
     let {
@@ -466,6 +467,16 @@
                                         Restore
                                     </Button>
                                 {/if}
+                                <Button
+                                    size="xs"
+                                    variant="outline"
+                                    onclick={() =>
+                                        void view.set({
+                                            dialog: `recovery-key-${item.id}`,
+                                        })}
+                                >
+                                    Recovery key
+                                </Button>
                             </span>
                         </TableCell>
                     </TableRow>
@@ -480,6 +491,13 @@
                                 },
                             ]}
                             runId={null}
+                            onclose={close}
+                        />
+                    {/if}
+                    {#if view.dialog.current === `recovery-key-${item.id}`}
+                        <RecoveryKeyDialog
+                            name={item.volume}
+                            backupId={item.id}
                             onclose={close}
                         />
                     {/if}

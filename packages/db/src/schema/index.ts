@@ -921,6 +921,9 @@ export const backups = t.pgTable(
         keepDays: t.integer("keep_days").notNull(),
         keep: t.jsonb("keep").$type<BackupKeep>().notNull().default({}),
         pitr: t.boolean("pitr").notNull().default(false),
+        // Whose agent may still work on it: set before its plan lists it, and null again once that
+        // agent has let go of it. Nothing in the bucket is deleted before.
+        machineId: t.text("machine_id"),
         // A new value asks the agent for a backup right now.
         request: t.uuid("request"),
         storedBytes: t.bigint("stored_bytes", { mode: "number" }).notNull().default(0),
@@ -970,6 +973,8 @@ export const backupRuns = t.pgTable(
         addedBytes: t.bigint("added_bytes", { mode: "number" }).notNull().default(0),
         error: t.text("error"),
         source: t.jsonb("source").$type<BackupSource>(),
+        // JSON of the resource a Postgres backup was made of, for a restore: see `backups.resource`.
+        resource: encryptedText("resource", "backup-resource", "clowder"),
         // Whose agent made it, and has its log.
         machineId: t.text("machine_id"),
         // Got too old and was removed from the bucket.

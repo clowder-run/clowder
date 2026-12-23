@@ -43,6 +43,9 @@
 
         const { bucket, endpoint, key, prefix, region } = recovery;
 
+        // The agent addresses the bucket the same way.
+        const restic = `restic -o s3.bucket-lookup=${recovery.forcePathStyle ? "path" : "dns"}`;
+
         const keys = [
             "export AWS_ACCESS_KEY_ID=your-access-key",
             "export AWS_SECRET_ACCESS_KEY=your-secret-key",
@@ -54,8 +57,8 @@
                   `export AWS_DEFAULT_REGION=${region}`,
                   `export RESTIC_REPOSITORY=s3:${endpoint}/${bucket}/${prefix}/restic`,
                   `export RESTIC_PASSWORD=${key}`,
-                  "restic snapshots",
-                  "restic restore latest:/data --target ./restored",
+                  `${restic} snapshots`,
+                  `${restic} restore latest:/data --target ./restored`,
               ].join("\n")
             : [
                   ...keys,
@@ -67,6 +70,13 @@
                   "export WALG_LIBSODIUM_KEY_TRANSFORM=hex",
                   "wal-g backup-list",
                   "wal-g backup-fetch ./restored LATEST",
+                  "",
+                  "# Then replay the log with the same major version of Postgres, as the user",
+                  "# that owns ./restored, with wal-g installed and the variables above set.",
+                  "# For an earlier time, also add: -c recovery_target_time='2026-01-31 12:00:00+00'",
+                  "chmod 700 ./restored",
+                  "touch ./restored/recovery.signal",
+                  `postgres -D ./restored -c restore_command='wal-g wal-fetch "%f" "%p"' -c recovery_target_action=promote`,
               ].join("\n");
     });
 </script>

@@ -48,7 +48,7 @@ Click **Restore** on a backup. It always goes into a new volume or database next
 
 With **Point-in-time recovery** on, Postgres's log is sent to the bucket every minute, and **Restore** also takes a time, down to the second. Use it to go back to just before a bad migration.
 
-It needs Postgres 13 or newer. Clowder turns it on without a restart: it adds a replication slot and, if you have no limit, sets `max_slot_wal_keep_size` to 10 GB so an unreachable bucket can't fill the disk. If that limit is ever hit, a new backup starts by itself, and times before it can't be picked anymore.
+It needs Postgres 13 or newer. Clowder turns it on without a restart: it adds a replication slot and, if you have no limit, sets `max_slot_wal_keep_size` to 10 GB so an unreachable bucket can't fill the disk. A server that already has other replication slots keeps its own setting, since the limit would apply to them too. If that limit is ever hit, a new backup starts by itself, and times before it can't be picked anymore.
 
 ## Buckets
 
@@ -58,6 +58,7 @@ A cluster can have several backup buckets, on any of your S3 connections. New ba
 - Each machine only gets the keys of the buckets its own backups use. A Generic S3 connection has one set of keys for all its buckets, so use keys limited to one bucket.
 - A bucket on the same cluster is lost along with it. Use one somewhere else.
 - The bucket's server needs a certificate from a public authority.
+- In a bucket with versioning, deleted backups leave their old versions behind. Add a lifecycle rule that removes noncurrent versions.
 
 ## When Clowder is down
 
@@ -75,5 +76,5 @@ Open **Recovery key** in the **⋯** menu of the Backups tab and save the file s
 - **Other databases aren't supported yet**: MariaDB, MySQL, MongoDB, Redis, Dragonfly and ClickHouse. Clowder refuses them rather than copy files that may not open again. Use the [engine's own tools](/docs/deploy/databases#other-databases).
 - **A database restores as a whole**, into the same major version.
 - **A volume that is on several machines** can't be backed up yet, like one of a global service.
-- **Turning backups off** keeps the ones you have. Deleting a resource keeps its backups for as long as they'd have been kept; restore them from the cluster's page.
+- **Turning backups off** keeps the ones you have. Deleting a resource, or moving its backups to another bucket, keeps what it has for as long as your longest rule or as long as the oldest one was kept already, whichever is longer. Restore a deleted resource's from the cluster's page.
 - **Kubernetes** clusters aren't supported yet.

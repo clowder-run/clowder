@@ -100,6 +100,7 @@ const statusSchema = v.object({
             status: runStatus,
             finishedAt: v.optional(time),
             error: v.optional(v.string()),
+            occupied: v.optional(v.boolean()),
         }),
     ),
 });
@@ -176,7 +177,10 @@ export async function backupStatus(
     );
 }
 
-/** Hands the agent its plan, unless `current`, the hash it reported, says it follows it already. */
+/**
+ * Hands the agent its plan and returns true, unless `current`, the hash it reported, says it
+ * follows it already.
+ */
 export async function applyBackupPlan(
     uc: UcClient,
     agent: string,
@@ -186,9 +190,11 @@ export async function applyBackupPlan(
 ) {
     const text = JSON.stringify(plan);
 
-    if (createHash("sha256").update(text).digest("hex") === current) return;
+    if (createHash("sha256").update(text).digest("hex") === current) return false;
 
     await run(uc, agent, ["apply"], text, signal);
+
+    return true;
 }
 
 /** The end of what a run printed, one line starting with its time after another. */

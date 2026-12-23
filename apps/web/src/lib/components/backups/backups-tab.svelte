@@ -70,6 +70,8 @@
     // When "Back up now" was pressed. The agent takes a few seconds to pick it up.
     let askedAt = $state(0);
 
+    let allRuns = $state(false);
+
     // Ticks while something runs.
     const now = new SvelteDate();
 
@@ -126,6 +128,10 @@
     const running = $derived(
         query.data?.runs.some(({ status }) => status === "running") ??
             false,
+    );
+
+    const keyOf = $derived(
+        backups.find(({ id }) => id === view.run.current),
     );
 
     const loggedRun = $derived(
@@ -243,6 +249,23 @@
     const kinds = { full: "Full", delta: "Changes", snapshot: null };
 </script>
 
+<!-- One per bucket it was ever backed up to: what's in each has a key of its own. -->
+{#snippet recoveryKeys()}
+    {#each backups as backup (backup.id)}
+        <MenuItem
+            onclick={() =>
+                void view.set({
+                    dialog: "recovery-key",
+                    run: backup.id,
+                })}
+        >
+            {backups.length === 1
+                ? "Recovery key"
+                : `Recovery key for ${backup.bucket}`}
+        </MenuItem>
+    {/each}
+{/snippet}
+
 {#if query.isPending}
     <Skeleton loading label="Loading backups">
         <div class="space-y-4">
@@ -288,6 +311,20 @@
                     >
                         Set up backups
                     </Button>
+                    {#if backups.length}
+                        <Menu>
+                            <MenuTrigger
+                                class={buttonVariants({
+                                    variant: "outline",
+                                })}
+                            >
+                                Recovery key
+                            </MenuTrigger>
+                            <MenuPopup>
+                                {@render recoveryKeys()}
+                            </MenuPopup>
+                        </Menu>
+                    {/if}
                     {#if current && !current.expiresAt}
                         <Button
                             variant="destructive-outline"
@@ -326,14 +363,7 @@
                             />
                         </MenuTrigger>
                         <MenuPopup align="end">
-                            <MenuItem
-                                onclick={() =>
-                                    void view.set({
-                                        dialog: "recovery-key",
-                                    })}
-                            >
-                                Recovery key
-                            </MenuItem>
+                            {@render recoveryKeys()}
                             <MenuItem
                                 variant="destructive"
                                 onclick={() => {
@@ -454,7 +484,7 @@
             <section class="space-y-4">
                 <h3 class="text-xl text-muted-foreground">Backups</h3>
                 <ul class="divide-y rounded-xl border bg-background">
-                    {#each query.data.runs as run (run.id)}
+                    {#each allRuns ? query.data.runs : query.data.runs.slice(0, 50) as run (run.id)}
                         <li
                             class="flex flex-wrap items-center gap-3 p-3"
                         >
@@ -573,6 +603,14 @@
                         </li>
                     {/each}
                 </ul>
+                {#if !allRuns && query.data.runs.length > 50}
+                    <Button
+                        variant="ghost"
+                        onclick={() => (allRuns = true)}
+                    >
+                        Show all {query.data.runs.length}
+                    </Button>
+                {/if}
             </section>
         {/if}
     </div>
@@ -584,7 +622,8 @@
             target={{ projectId, resourceId, volume: volume.name }}
             postgres={volume.kind === "postgres"}
             buckets={query.data.buckets}
-            saved={current?.enabled ? current : null}
+            saved={current && !current.expiresAt ? current : null}
+            enabled={current?.enabled ?? false}
             onclose={close}
         />
     {:else if view.dialog.current === "restore" && restoreFrom}
@@ -599,10 +638,10 @@
         />
     {:else if view.dialog.current === "backup-logs" && loggedRun}
         <BackupLogDialog run={loggedRun} onclose={close} />
-    {:else if view.dialog.current === "recovery-key" && current}
+    {:else if view.dialog.current === "recovery-key" && keyOf}
         <RecoveryKeyDialog
             {name}
-            backupId={current.id}
+            backupId={keyOf.id}
             onclose={close}
         />
     {/if}

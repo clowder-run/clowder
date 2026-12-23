@@ -21,16 +21,17 @@ import { unwrap } from "@clowder/uncloud";
 import { backupAgents, backupLog, stopBackup } from "@clowder/uncloud/backup-agent";
 import { prefixName } from "@clowder/uncloud/compose";
 import { queueBackupSync, queueBucketReconcile } from "@clowder/workflows/runtime";
-import { and, asc, count, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { audit } from "../audit";
 import { organizationProcedure, readyCluster, uncloudClient } from "..";
 import { backupPrefix, dockerVolume, keptUntil, packResource } from "../backups/sync";
-import { backupVolumes } from "../backups/volumes";
+import { backupVolumes, deployedInputs } from "../backups/volumes";
 import { composeResourceTypes } from "../databases";
 import { isPreview } from "../environment-kind";
 import {
+    accessFor,
     assertEnvironmentAccess,
     canAccessEnvironment,
     hasScopeIn,
@@ -60,13 +61,19 @@ const settingsInput = {
     timeZone: v.pipe(
         v.string(),
         v.maxLength(64),
-        v.check((zone) => {
+        // The agent only knows zones by their exact names, and no offsets.
+        v.regex(/^\p{L}/u, "Unknown time zone."),
+        v.rawTransform(({ dataset, addIssue, NEVER }) => {
             try {
-                return Boolean(new Intl.DateTimeFormat("en", { timeZone: zone }));
+                return new Intl.DateTimeFormat("en", {
+                    timeZone: dataset.value,
+                }).resolvedOptions().timeZone;
             } catch {
-                return false;
+                addIssue({ message: "Unknown time zone." });
+
+                return NEVER;
             }
-        }, "Unknown time zone."),
+        }),
     ),
     keepDays: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(3650)),
     // What a volume keeps past `keepDays`; a database's log needs every backup it builds on.
@@ -86,7 +93,7 @@ const settingsInput = {
 
 type Settings = v.InferOutput<v.ObjectSchema<typeof settingsInput, undefined>>;
 
-type Transaction = Pick<Database, "select" | "insert" | "update">;
+type Transaction = Pick<Database, "select" | "selectDistinctOn" | "insert" | "update">;
 
 const backupColumns = {
     id: backups.id,
@@ -171,9 +178,13 @@ async function saveBackup(
             message: "Backups aren't available on Kubernetes clusters yet.",
         });
 
-    const volume = backupVolumes(resource, await isPreview(tx, resource.environmentId)).find(
-        (item) => item.name === name,
-    );
+    const deployed = (await deployedInputs(tx, [resource.id])).get(resource.id);
+
+    const volume = backupVolumes(
+        resource,
+        await isPreview(tx, resource.environmentId),
+        deployed,
+    ).find((item) => item.name === name);
 
     if (!volume)
         throw new ORPCError("BAD_REQUEST", {
@@ -208,7 +219,7 @@ async function saveBackup(
         service: volume.service,
         projectId: resource.projectId,
         environmentId: resource.environmentId,
-        resource: packResource(resource),
+        resource: packResource(resource, deployed),
     };
 
     // What the volume already has there goes on, turned off or not.
@@ -257,17 +268,26 @@ async function loadBackup(
     backupId: string,
 ) {
     const [row] = await db
-        .select({ backup: backups, bucket: s3Buckets, connection: s3Connections })
+        .select({
+            backup: backups,
+            bucket: s3Buckets,
+            connection: s3Connections,
+            moved: { projectId: resources.projectId, environmentId: resources.environmentId },
+        })
         .from(backups)
+        .leftJoin(resources, eq(resources.id, backups.resourceId))
         .innerJoin(clusters, eq(clusters.id, backups.clusterId))
         .innerJoin(s3Buckets, eq(s3Buckets.resourceId, backups.bucketId))
         .innerJoin(s3Connections, eq(s3Connections.id, s3Buckets.connectionId))
         .where(and(eq(backups.id, backupId), eq(clusters.organizationId, organizationId)));
 
-    if (!row || !canReach(access, row.backup))
+    // Where its resource is now, which the last sync may not have seen.
+    const backup = row && { ...row.backup, ...row.moved };
+
+    if (!backup || !canReach(access, backup))
         throw new ORPCError("NOT_FOUND", { message: "Backup not found." });
 
-    return row;
+    return { ...row, backup };
 }
 
 /** One whose project is gone is only for those who reach every project. */
@@ -369,7 +389,12 @@ export const backupsRouter = {
         .input(v.object({ ...volumeInput, volume: v.optional(volumeInput.volume) }))
         .handler(async ({ context: { access, db, organizationId }, input }) => {
             const { resource, clusterId } = await volumeOwner(db, organizationId, access, input);
-            const volumes = backupVolumes(resource, await isPreview(db, resource.environmentId));
+
+            const volumes = backupVolumes(
+                resource,
+                await isPreview(db, resource.environmentId),
+                (await deployedInputs(db, [resource.id])).get(resource.id),
+            );
 
             const volume =
                 volumes.find(({ name, kind }) =>
@@ -389,7 +414,7 @@ export const backupsRouter = {
 
             const ids = rows.map((backup) => backup.id);
 
-            const [runs, restores] = await Promise.all([
+            const runs = (completed: boolean, limit: number) =>
                 db
                     .select({
                         id: backupRuns.id,
@@ -403,9 +428,21 @@ export const backupsRouter = {
                         error: backupRuns.error,
                     })
                     .from(backupRuns)
-                    .where(and(inArray(backupRuns.backupId, ids), eq(backupRuns.expired, false)))
+                    .where(
+                        and(
+                            inArray(backupRuns.backupId, ids),
+                            eq(backupRuns.expired, false),
+                            (completed ? eq : ne)(backupRuns.status, "completed"),
+                        ),
+                    )
                     .orderBy(desc(backupRuns.startedAt))
-                    .limit(400),
+                    .limit(limit);
+
+            // Apart, so failures never push out what can be restored.
+            // shortcut: 2,000 is 83 days of hourly backups; page through them if anyone keeps more.
+            const [made, others, restores] = await Promise.all([
+                runs(true, 2000),
+                runs(false, 50),
                 db
                     .select({
                         id: backupRestores.id,
@@ -421,7 +458,16 @@ export const backupsRouter = {
                     .limit(5),
             ]);
 
-            return { clusterId, volume, buckets, backups: rows, runs, restores };
+            return {
+                clusterId,
+                volume,
+                buckets,
+                backups: rows,
+                runs: [...made, ...others].toSorted(
+                    (a, b) => b.startedAt.getTime() - a.startedAt.getTime(),
+                ),
+                restores,
+            };
         }),
 
     // Which of an environment's volumes are being backed up or fail to, for the canvas.
@@ -440,10 +486,11 @@ export const backupsRouter = {
                 })
                 .from(backups)
                 .innerJoin(clusters, eq(clusters.id, backups.clusterId))
+                .innerJoin(resources, eq(resources.id, backups.resourceId))
                 .where(
                     and(
-                        eq(backups.projectId, input.projectId),
-                        eq(backups.environmentId, input.environmentId),
+                        eq(resources.projectId, input.projectId),
+                        eq(resources.environmentId, input.environmentId),
                         eq(backups.enabled, true),
                         eq(clusters.organizationId, organizationId),
                     ),
@@ -625,6 +672,15 @@ export const backupsRouter = {
                     message: "You can't create resources in this environment.",
                 });
 
+            // A database starts right away.
+            if (
+                backup.kind === "postgres" &&
+                !hasScopeIn(access, { domain: "resources", action: "deploy" }, place)
+            )
+                throw new ORPCError("FORBIDDEN", {
+                    message: "You can't deploy resources in this environment.",
+                });
+
             if (input.target) {
                 const { pitrFrom, pitrTo } = backup;
 
@@ -786,11 +842,16 @@ export const backupsRouter = {
                     .orderBy(backupRuns.backupId, desc(backupRuns.startedAt)),
             ]);
 
+            const deployed = await deployedInputs(
+                db,
+                owners.map(({ resource }) => resource.id),
+            );
+
             const lastBackup = new Map(lastRuns.map((run) => [run.backupId, run]));
 
             const volumes = owners.flatMap(({ resource, project, environment, preview }) =>
                 readable(resource)
-                    ? backupVolumes(resource, preview).map((volume) => {
+                    ? backupVolumes(resource, preview, deployed.get(resource.id)).map((volume) => {
                           const backup =
                               saved.find(
                                   (item) =>
@@ -832,7 +893,8 @@ export const backupsRouter = {
                 volumes,
                 // Backups of deleted resources, restorable until they expire.
                 former: saved.flatMap((item) =>
-                    !item.resourceId && canReach(access, item)
+                    !item.resourceId &&
+                    canReach(accessFor(access.grants, { domain: "volumes", action: "read" }), item)
                         ? [
                               {
                                   ...item,
@@ -995,6 +1057,23 @@ export const backupsRouter = {
                             or(eq(backups.enabled, true), sql`${backupRestores.id} is not null`),
                         ),
                     );
+
+                const [leaving] = await tx
+                    .select({ total: count() })
+                    .from(backups)
+                    .where(
+                        and(
+                            eq(backups.bucketId, bucket.resourceId),
+                            eq(backups.enabled, false),
+                            isNotNull(backups.machineId),
+                        ),
+                    );
+
+                if (!used?.total && leaving?.total)
+                    throw new ORPCError("CONFLICT", {
+                        message:
+                            "A machine may still be working on a backup in this bucket. Try again in a minute, or bring the machine back if it's offline.",
+                    });
 
                 if (used?.total)
                     throw new ORPCError("CONFLICT", {

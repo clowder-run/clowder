@@ -45,5 +45,8 @@ COPY --from=moby/buildkit:v0.35.2 /usr/bin/buildctl /usr/local/bin/buildctl
 COPY --from=build /app/apps/worker/dist/worker.mjs /app/worker.mjs
 
 ENV NODE_ENV=production
+# Picks the backup agent of the same release.
+ARG APP_VERSION
+ENV APP_VERSION=$APP_VERSION
 USER nobody
 CMD ["node", "/app/worker.mjs"]

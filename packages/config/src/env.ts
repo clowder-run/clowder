@@ -28,7 +28,13 @@ export function databaseUrl() {
     return url;
 }
 
-/** The backup agent Clowder runs on clusters; its release image unless one is set, as in development. */
+/**
+ * The backup agent Clowder runs on clusters: the one released with it, unless one is set, as in
+ * development. Canaries share package.json's version, so their images set APP_VERSION.
+ */
 export function backupAgentImage() {
-    return process.env.BACKUP_AGENT_IMAGE || `ghcr.io/clowder-run/backup-agent:${clowder.version}`;
+    return (
+        process.env.BACKUP_AGENT_IMAGE ||
+        `ghcr.io/clowder-run/backup-agent:${process.env.APP_VERSION || clowder.version}`
+    );
 }

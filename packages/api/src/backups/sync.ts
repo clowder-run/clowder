@@ -25,16 +25,30 @@ import {
     type BackupStatus,
     type BackupStorage,
 } from "@clowder/uncloud/backup-agent";
+import { expandAliases } from "@clowder/uncloud/compose";
 import { previewCompose } from "@clowder/uncloud/preview";
-import { removeVolume } from "@clowder/uncloud/sandbox";
 import { queueBackupNotification } from "@clowder/workflows/notifications/send";
 import { queueBackupSync, queueResourceDeployment } from "@clowder/workflows/runtime";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, notInArray, sql } from "drizzle-orm";
+import {
+    and,
+    asc,
+    desc,
+    eq,
+    inArray,
+    isNotNull,
+    isNull,
+    lt,
+    lte,
+    ne,
+    notInArray,
+    sql,
+} from "drizzle-orm";
 import * as v from "valibot";
+import YAML from "yaml";
 
 import { isPreview } from "../environment-kind";
 import { insertResourceDeployment } from "../resources/deployment";
-import { backupVolumes } from "./volumes";
+import { backupVolumes, type Deployed, deployedInputs } from "./volumes";
 
 type Backup = typeof backups.$inferSelect;
 
@@ -54,6 +68,9 @@ const FOLLOW_EVERY_MS = 3_000;
 
 const DEPLOY_TIMEOUT_MS = 5 * 60_000;
 
+// The agent gives up on a job after 23 hours.
+const RESTORE_LIMIT_MS = 24 * 60 * 60_000;
+
 // How long after its time a backup counts as overdue: it may wait for others on its machine.
 const GRACE_MS = 2 * 60 * 60_000;
 
@@ -67,21 +84,37 @@ const backupResource = v.object({
     spec: v.string(),
 });
 
-export function packResource({
-    icon,
-    type,
-    settings,
-    spec,
-}: Pick<typeof resources.$inferSelect, "icon" | "type" | "settings" | "spec">) {
-    return JSON.stringify({ icon, type: type ?? "compose", settings, spec: spec ?? "" });
+export function packResource(
+    {
+        icon,
+        type,
+        settings,
+        spec,
+    }: Pick<typeof resources.$inferSelect, "icon" | "type" | "settings" | "spec">,
+    deployed?: Deployed,
+) {
+    return JSON.stringify({
+        icon,
+        type: type ?? "compose",
+        settings: { ...settings, env: deployed?.env ?? settings?.env },
+        spec: spec ?? "",
+    });
 }
 
 /** Where a backup lives in its bucket. A prefix of its own, so buckets may hold other things too. */
 export const backupPrefix = ({ clusterId, id }: Pick<Backup, "clusterId" | "id">) =>
     `clowder-backups/${clusterId}/${id}`;
 
-/** Until when what a backup has now would have been kept, by its longest rule. */
+/**
+ * Until when to keep what a backup has once it stops: by its longest rule, or as long as the oldest
+ * one has been kept already, since a rule for the latest 12 of a weekly backup spans 12 weeks.
+ */
 export const keptUntil = sql`now() + make_interval(days => greatest(
+    (
+        select extract(day from now() - min(${backupRuns.startedAt}))::int from ${backupRuns}
+        where ${backupRuns.backupId} = ${backups.id} and ${backupRuns.status} = 'completed'
+            and not ${backupRuns.expired}
+    ),
     ${backups.keepDays},
     (${backups.keep} ->> 'daily')::int,
     (${backups.keep} ->> 'weekly')::int * 7,
@@ -184,7 +217,7 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
     if (!cluster || cluster.provisioning || !hasSidecar(cluster)) return false;
 
     await retireBackups(db, clusterId);
-    await refreshResources(db, clusterId);
+    const changed = await refreshResources(db, clusterId);
 
     const enabled = await db
         .select({ backup: backups, bucket: s3Buckets, connection: s3Connections })
@@ -226,9 +259,21 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
         certificate: cluster.sidecarCertificate,
     });
 
+    // Turned off, but the agent that ran them may not know yet.
+    const leaving = await db
+        .select({ id: backups.id, machineId: backups.machineId })
+        .from(backups)
+        .where(
+            and(
+                eq(backups.clusterId, clusterId),
+                eq(backups.enabled, false),
+                isNotNull(backups.machineId),
+            ),
+        );
+
     const { machines, agents, failure } = await runningAgents(
         uc,
-        active.length > 0 || restores.length > 0,
+        active.length > 0 || restores.length > 0 || leaving.length > 0,
         await isBusy(db, clusterId),
         signal,
     );
@@ -236,18 +281,26 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
     const { items } = await unwrap(uc.GET("/api/v1/volumes", { signal: bounded(signal, 30_000) }));
 
     const homes = Map.groupBy(items, ({ volume }) => v.parse(dockerVolume, volume).Name);
-    const problems = new Map<string, string>();
+    const problems = new Map<string, string>(changed);
 
     const plans = new Map<string, BackupPlan>(
         machines.map(({ id }) => [id, { backups: [], restores: [] }]),
     );
 
     for (const { backup, bucket, connection } of active) {
-        const machineIds = new Set(homes.get(backup.dockerVolume)?.map((item) => item.machineId));
-        const [home] = machineIds;
+        // Copying a server's files would look like a backup and not be one.
+        if (changed.has(backup.id)) continue;
 
-        if (!home) problems.set(backup.id, "The volume isn't on any machine that answers.");
-        else if (machineIds.size > 1)
+        const machineIds = new Set(homes.get(backup.dockerVolume)?.map((item) => item.machineId));
+        // A machine can leave its volumes out of one listing. Its agent would start over without it.
+        const home = [...machineIds][0] ?? backup.machineId;
+
+        if (!machineIds.size)
+            problems.set(backup.id, "The volume isn't on any machine that answers.");
+
+        if (!home) continue;
+
+        if (machineIds.size > 1)
             problems.set(
                 backup.id,
                 "The volume is on several machines, which backups don't support yet.",
@@ -269,20 +322,35 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
     for (const { restore, backup, bucket, connection, run } of restores) {
         const machine = machines.find(({ name }) => name === restore.machine);
 
-        if (!machine) continue;
+        if (!(machine && agents.get(machine.id)?.running)) {
+            // Longer than any restore may take.
+            if (Date.now() - restore.createdAt.getTime() > RESTORE_LIMIT_MS)
+                await finishRestore(
+                    db,
+                    uc,
+                    { restore, backup },
+                    { status: "failed", error: `The machine ${restore.machine} didn't answer.` },
+                    signal,
+                );
+            continue;
+        }
+
+        const from = restore.target ? await runBefore(db, backup.id, restore.target) : run;
 
         plans.get(machine.id)?.restores.push({
             id: restore.id,
             kind: backup.kind,
             storage: storage(backup, bucket, connection),
             volume: restore.dockerVolume,
-            snapshot: restore.target ? undefined : (run?.snapshot ?? undefined),
+            snapshot: from?.snapshot ?? undefined,
             target: restore.target?.toISOString(),
-            source: run?.source ?? (await sourceBefore(db, backup.id, restore.target)) ?? undefined,
+            source: from?.source ?? undefined,
         });
     }
 
     const requested = new Set<string>();
+    // Whether an agent is still letting go of a backup, which is over in a moment.
+    let letting = false;
 
     for (const [machineId, plan] of plans) {
         const agent = agents.get(machineId);
@@ -300,9 +368,22 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
 
         let status: BackupStatus;
 
+        let changed: boolean;
+        const planned = plan.backups.map(({ id }) => id);
+
         try {
             status = await backupStatus(uc, agent.id, bounded(signal, 60_000));
-            await applyBackupPlan(uc, agent.id, plan, status.plan, bounded(signal, 60_000));
+
+            if (planned.length)
+                await db.update(backups).set({ machineId }).where(inArray(backups.id, planned));
+
+            changed = await applyBackupPlan(
+                uc,
+                agent.id,
+                plan,
+                status.plan,
+                bounded(signal, 60_000),
+            );
         } catch (error) {
             // The other machines' backups go on.
             signal.throwIfAborted();
@@ -321,8 +402,37 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
 
             if (request && state?.request !== request) requested.add(id);
 
-            if (state) await saveBackup(db, id, machineId, state, status.next[id]);
+            const backup = active.find((row) => row.backup.id === id)?.backup;
+
+            if (state)
+                await saveBackup(
+                    db,
+                    id,
+                    machineId,
+                    backup?.kind === "postgres" ? backup.resource : null,
+                    state,
+                    status.next[id],
+                );
+
+            if (state?.pitrError) problems.set(id, state.pitrError);
         }
+
+        // It forgets a backup once nothing of it runs anymore.
+        const released = leaving.flatMap(({ id, machineId: last }) =>
+            last === machineId && !changed && !status.backups[id] ? [id] : [],
+        );
+
+        if (leaving.some(({ id, machineId: last }) => last === machineId && !released.includes(id)))
+            letting = true;
+
+        if (released.length)
+            await db.update(backups).set({ machineId: null }).where(inArray(backups.id, released));
+
+        await stopForgotten(
+            db,
+            [...planned, ...released],
+            Object.values(status.backups).flatMap(({ runs }) => runs?.map(({ id }) => id) ?? []),
+        );
 
         for (const { id } of plan.restores) {
             const state = status.restores[id];
@@ -335,9 +445,50 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
 
     for (const { backup } of active) await saveProblem(db, backup.id, problems.get(backup.id));
 
+    await releaseRemovedMachines(
+        db,
+        uc,
+        leaving.filter(({ machineId }) => !plans.has(machineId!)),
+        signal,
+    );
     await deleteExpired(db, clusterId, signal);
 
-    return requested.size > 0 || (await isBusy(db, clusterId));
+    return letting || requested.size > 0 || (await isBusy(db, clusterId));
+}
+
+/** Ends runs an agent doesn't know about anymore, such as one of a backup turned off meanwhile. */
+async function stopForgotten(db: Database, backupIds: string[], known: string[]) {
+    if (!backupIds.length) return;
+
+    await db
+        .update(backupRuns)
+        .set({ status: "stopped", finishedAt: new Date() })
+        .where(
+            and(
+                inArray(backupRuns.backupId, backupIds),
+                eq(backupRuns.status, "running"),
+                notInArray(backupRuns.id, known),
+            ),
+        );
+}
+
+/** A machine that left the cluster, unlike one that is only down, never works on them again. */
+async function releaseRemovedMachines(
+    db: Database,
+    uc: UcClient,
+    leaving: { id: string; machineId: string | null }[],
+    signal: AbortSignal,
+) {
+    if (!leaving.length) return;
+
+    const { items } = await unwrap(uc.GET("/api/v1/machines", { signal: bounded(signal, 30_000) }));
+    const members = new Set(items.map(({ id }) => id));
+    const gone = leaving.flatMap(({ id, machineId }) => (members.has(machineId!) ? [] : [id]));
+
+    if (!gone.length) return;
+
+    await db.update(backups).set({ machineId: null }).where(inArray(backups.id, gone));
+    await stopForgotten(db, gone, []);
 }
 
 const bounded = (signal: AbortSignal, ms: number) =>
@@ -411,7 +562,10 @@ async function retireBackups(db: Database, clusterId: string) {
         );
 }
 
-/** Follows each resource's moves and deploys, so a backup finds its service and restores its latest settings. */
+/**
+ * Follows each resource's moves and deploys, so a backup finds its service and restores its latest
+ * settings. Returns why some can't go on as they were set up.
+ */
 async function refreshResources(db: Database, clusterId: string) {
     const rows = await db
         .select({ backup: backups, resource: resources })
@@ -419,10 +573,28 @@ async function refreshResources(db: Database, clusterId: string) {
         .innerJoin(resources, eq(resources.id, backups.resourceId))
         .where(and(eq(backups.clusterId, clusterId), eq(backups.enabled, true)));
 
+    const problems = new Map<string, string>();
+
+    const deployed = await deployedInputs(
+        db,
+        rows.map(({ resource }) => resource.id),
+    );
+
     for (const { backup, resource } of rows) {
-        const found = backupVolumes(resource, await isPreview(db, resource.environmentId)).find(
-            ({ name }) => name === backup.volume,
-        );
+        const inputs = deployed.get(resource.id);
+
+        const found = backupVolumes(
+            resource,
+            await isPreview(db, resource.environmentId),
+            inputs,
+        ).find(({ name }) => name === backup.volume);
+
+        if (found?.unsupported) problems.set(backup.id, found.unsupported);
+        else if (found && found.kind !== backup.kind)
+            problems.set(
+                backup.id,
+                "The volume is used for something else now. Set up its backups again.",
+            );
 
         const next = {
             projectId: resource.projectId,
@@ -430,52 +602,65 @@ async function refreshResources(db: Database, clusterId: string) {
             // A volume dropped from the Compose file is still on the machine.
             dockerVolume: found?.dockerVolume ?? backup.dockerVolume,
             service: found?.service ?? backup.service,
-            resource: resource.spec ? packResource(resource) : backup.resource,
+            resource: resource.spec ? packResource(resource, inputs) : backup.resource,
         };
 
         // SAFETY: Object.keys returns exactly the keys of this literal.
         if ((Object.keys(next) as (keyof typeof next)[]).some((key) => next[key] !== backup[key]))
             await db.update(backups).set(next).where(eq(backups.id, backup.id));
     }
+
+    return problems;
 }
 
-/** The Postgres of the last backup before `target`, for a restore to a time rather than a backup. */
-async function sourceBefore(db: Database, backupId: string, target: Date | null) {
-    if (!target) return null;
-
+/** The backup to start from for a restore to a time. */
+async function runBefore(db: Database, backupId: string, target: Date) {
     const [run] = await db
-        .select({ source: backupRuns.source })
+        .select()
         .from(backupRuns)
         .where(
             and(
                 eq(backupRuns.backupId, backupId),
                 eq(backupRuns.status, "completed"),
-                lt(backupRuns.finishedAt, target),
+                eq(backupRuns.expired, false),
+                lte(backupRuns.finishedAt, target),
             ),
         )
         .orderBy(desc(backupRuns.finishedAt))
         .limit(1);
 
-    return run?.source ?? null;
+    return run ?? null;
 }
 
 async function saveBackup(
     db: Database,
     backupId: string,
     machineId: string,
-    { runs, snapshots, storedBytes, pitrFrom, pitrTo, pitrError }: BackupStatus["backups"][string],
+    resource: string | null,
+    { runs, snapshots, storedBytes, pitrFrom, pitrTo }: BackupStatus["backups"][string],
     nextAt?: Date,
 ) {
     // The agent starts an interrupted one over, so it's neither a backup nor a failure.
     const interrupted = (runs ?? []).flatMap((run) => (run.interrupted ? [run.id] : []));
-    const kept = (runs ?? []).filter((run) => !run.interrupted);
+
+    // Finished ones never change, and a year of hourly ones wouldn't fit in one statement.
+    const stored = new Set(
+        (
+            await db
+                .select({ id: backupRuns.id })
+                .from(backupRuns)
+                .where(and(eq(backupRuns.backupId, backupId), ne(backupRuns.status, "running")))
+        ).map(({ id }) => id),
+    );
+
+    const kept = (runs ?? []).filter((run) => !run.interrupted && !stored.has(run.id));
 
     if (interrupted.length) await db.delete(backupRuns).where(inArray(backupRuns.id, interrupted));
 
     if (kept.length)
         await db
             .insert(backupRuns)
-            .values(kept.map((run) => runColumns(backupId, machineId, run)))
+            .values(kept.map((run) => ({ ...runColumns(backupId, machineId, run), resource })))
             .onConflictDoUpdate({
                 target: backupRuns.id,
                 set: {
@@ -487,20 +672,18 @@ async function saveBackup(
                     error: sql`excluded.error`,
                     source: sql`excluded.source`,
                 },
-                // Most were stored before, and a finished one never changes.
                 setWhere: eq(backupRuns.status, "running"),
             });
 
     if (snapshots?.length)
         await db
             .update(backupRuns)
-            .set({ expired: true })
+            .set({ expired: sql`not ${backupRuns.expired}` })
             .where(
                 and(
                     eq(backupRuns.backupId, backupId),
-                    eq(backupRuns.expired, false),
                     eq(backupRuns.status, "completed"),
-                    notInArray(backupRuns.snapshot, snapshots),
+                    sql`${backupRuns.expired} = (${backupRuns.snapshot} = any(${sql.param(snapshots)}::text[]))`,
                 ),
             );
 
@@ -513,8 +696,6 @@ async function saveBackup(
             pitrTo: pitrTo ?? null,
         })
         .where(eq(backups.id, backupId));
-
-    if (pitrError) await saveProblem(db, backupId, pitrError);
 }
 
 function runColumns(backupId: string, machineId: string, run: Run): typeof backupRuns.$inferInsert {
@@ -612,13 +793,29 @@ async function saveProblem(db: Database, backupId: string, found?: string) {
 type Restoring = {
     restore: typeof backupRestores.$inferSelect;
     backup: Backup;
+    run?: typeof backupRuns.$inferSelect | null;
 };
+
+/** What a restored database deploys: without what the original holds, its data in its own volume. */
+function restoredCompose(spec: string, volume: string) {
+    const compose = previewCompose(spec);
+    const doc = YAML.parseDocument(compose);
+
+    if (doc.errors.length || !expandAliases(doc)) return compose;
+
+    // Previews share external volumes. This would be a second server on the original's files.
+    const pins = ["external", "name"].filter((key) => doc.hasIn(["volumes", volume, key]));
+
+    for (const key of pins) doc.deleteIn(["volumes", volume, key]);
+
+    return pins.length ? doc.toString() : compose;
+}
 
 /** Turns the filled volume into a volume card or, with a Postgres in it, a deployed database. */
 async function finishRestore(
     db: Database,
     uc: UcClient,
-    { restore, backup }: Restoring,
+    { restore, backup, run }: Restoring,
     state: BackupStatus["restores"][string],
     signal: AbortSignal,
 ) {
@@ -626,7 +823,13 @@ async function finishRestore(
 
     if (state.status === "failed") {
         // Nothing uses it, and half a restore helps nobody.
-        await removeVolume(uc, restore.dockerVolume, bounded(signal, 30_000)).catch(() => {});
+        if (!state.occupied)
+            await unwrap(
+                uc.DELETE("/api/v1/machines/{machine}/volumes/{volume}", {
+                    params: { path: { machine: restore.machine, volume: restore.dockerVolume } },
+                    signal: bounded(signal, 30_000),
+                }),
+            ).catch(() => {});
         await db
             .update(backupRestores)
             .set({ status: "failed", error: state.error ?? "The restore failed.", finishedAt })
@@ -668,7 +871,9 @@ async function finishRestore(
         return;
     }
 
-    const original = v.parse(backupResource, JSON.parse(backup.resource));
+    // As it was when the backup was made: a newer Postgres may not open its files.
+    const from = restore.target ? await runBefore(db, backup.id, restore.target) : run;
+    const original = v.parse(backupResource, JSON.parse(from?.resource ?? backup.resource));
 
     const resource = await db.transaction(async (tx) => {
         const [created] = await tx
@@ -679,8 +884,7 @@ async function finishRestore(
                 slug: restore.slug,
                 icon: original.icon,
                 type: original.type,
-                // Without what the original already holds: hostnames, host ports and pinned volumes.
-                draftSpec: previewCompose(original.spec),
+                draftSpec: restoredCompose(original.spec, backup.volume),
                 // Its volume was restored under the prefixed name.
                 settings: { ...original.settings, prefixNames: true },
                 projectId,
@@ -733,6 +937,12 @@ async function deleteExpired(db: Database, clusterId: string, signal: AbortSigna
                 eq(backups.enabled, false),
                 isNotNull(backups.expiresAt),
                 lt(backups.expiresAt, new Date()),
+                isNull(backups.machineId),
+                sql`not exists (
+                    select 1 from ${backupRestores}
+                    where ${backupRestores.backupId} = ${backups.id}
+                        and ${backupRestores.status} = 'running'
+                )`,
             ),
         );
 
