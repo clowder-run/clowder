@@ -210,12 +210,11 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
         signal,
     );
 
-    const { items } = await unwrap(
-        uc.GET("/api/v1/volumes", { signal: bounded(signal, 30_000) }),
-    );
+    const { items } = await unwrap(uc.GET("/api/v1/volumes", { signal: bounded(signal, 30_000) }));
 
     const homes = Map.groupBy(items, ({ volume }) => v.parse(dockerVolume, volume).Name);
     const problems = new Map<string, string>();
+
     const plans = new Map<string, BackupPlan>(
         machines.map(({ id }) => [id, { backups: [], restores: [] }]),
     );
@@ -261,7 +260,7 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
             volume: restore.dockerVolume,
             snapshot: restore.target ? undefined : (run?.snapshot ?? undefined),
             target: restore.target?.toISOString(),
-            source: (run?.source ?? (await sourceBefore(db, backup.id, restore.target))) ?? undefined,
+            source: run?.source ?? (await sourceBefore(db, backup.id, restore.target)) ?? undefined,
         });
     }
 

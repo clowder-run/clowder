@@ -127,10 +127,7 @@ export async function backupAgents(uc: UcClient, signal: AbortSignal) {
         (service?.containers ?? []).map((entry) => {
             const { Id, Config, State } = v.parse(container, entry.container);
 
-            return [
-                entry.machineId,
-                { id: Id, image: Config.Image, running: State.Running },
-            ];
+            return [entry.machineId, { id: Id, image: Config.Image, running: State.Running }];
         }),
     );
 }

@@ -43,7 +43,9 @@ export function startMonitoringWorker(db: Database) {
     setTimeout(() => encryptStoredVariables(db), 10 * 60_000).unref();
 
     startWorker(
-        Layer.launch(monitoringWorkerLive({ watchGitSources, checkout: checkoutSource, syncBackups })),
+        Layer.launch(
+            monitoringWorkerLive({ watchGitSources, checkout: checkoutSource, syncBackups }),
+        ),
         pollInitializationOutbox(db).pipe(Effect.provide(JobStoreLive)),
     );
 }

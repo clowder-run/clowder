@@ -97,7 +97,7 @@ type commandError struct {
 
 func (e *commandError) Error() string {
 	if e.message == "" {
-		return e.err.Error()
+		return "it stopped without saying why: " + e.err.Error()
 	}
 	return e.message
 }
@@ -111,13 +111,23 @@ func exitCode(err error) int {
 	return -1
 }
 
-// lastLines is the end of a tool's output, where it says what went wrong.
+// logPrefix is what WAL-G starts its lines with, and Postgres too.
+var logPrefix = regexp.MustCompile(`^(?:(DEBUG|INFO|WARNING|ERROR|FATAL): )?\d{4}[/-]\d\d[/-]\d\d \d\d:\d\d:\d\d\.\d+ (?:UTC \[\d+\] )?`)
+
+// lastLines is the end of a tool's output, where it says what went wrong, without the progress
+// it logged on the way there.
 func lastLines(text string, count int) string {
 	var lines []string
 	for line := range strings.Lines(text) {
-		if line = strings.TrimSpace(line); line != "" {
-			lines = append(lines, line)
+		match := logPrefix.FindStringSubmatch(line)
+		if match != nil {
+			line = line[len(match[0]):]
 		}
+		line = strings.TrimSpace(line)
+		if line == "" || (match != nil && match[1] != "" && match[1] != "ERROR" && match[1] != "FATAL") {
+			continue
+		}
+		lines = append(lines, line)
 	}
 	return strings.Join(lines[max(0, len(lines)-count):], "\n")
 }

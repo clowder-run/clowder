@@ -30,7 +30,5 @@ export function databaseUrl() {
 
 /** The backup agent Clowder runs on clusters; its release image unless one is set, as in development. */
 export function backupAgentImage() {
-    return (
-        process.env.BACKUP_AGENT_IMAGE || `ghcr.io/clowder-run/backup-agent:${clowder.version}`
-    );
+    return process.env.BACKUP_AGENT_IMAGE || `ghcr.io/clowder-run/backup-agent:${clowder.version}`;
 }

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -99,5 +102,30 @@ func TestStoredBytes(t *testing.T) {
 		"obj  4395532 2026-12-23 04:37:52.7 +0000 UTC basebackups_005/b.tar.zst\n"
 	if got := storedBytes(listing); got != 4396031 {
 		t.Errorf("got %d", got)
+	}
+}
+
+func TestReachable(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	storage := Storage{Endpoint: server.URL}
+	if err := storage.reachable(t.Context()); err != nil {
+		t.Errorf("any answer means it's there: %v", err)
+	}
+	server.Close()
+	if err := storage.reachable(t.Context()); err == nil || !strings.Contains(err.Error(), "couldn't reach the bucket") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestLastLines(t *testing.T) {
+	output := "INFO: 2026/12/23 05:02:00.983248 Started backup\n" +
+		"WARNING: 2026/12/23 05:02:00.983600 archive_mode is not enabled.\n" +
+		"ERROR: 2026/12/23 05:02:01.000000 no such bucket\n\n"
+	if got := lastLines(output, 3); got != "no such bucket" {
+		t.Errorf("got %q", got)
+	}
+	server := "2026-12-23 04:42:21.872 UTC [736] FATAL:  recovery ended before configured recovery target was reached\n"
+	if got := lastLines(server, 3); got != "FATAL:  "+endedBeforeTarget {
+		t.Errorf("got %q", got)
 	}
 }

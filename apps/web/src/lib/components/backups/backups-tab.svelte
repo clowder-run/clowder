@@ -1,0 +1,567 @@
+<!-- The Backups tab of a volume's panel, and of a database's, for the volume its data is in. -->
+<script lang="ts">
+    import { orpc, queryClient } from "$lib/api/orpc";
+    import { resourceHref } from "$lib/api/hrefs";
+    import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
+    import {
+        Alert,
+        AlertDescription,
+    } from "$lib/components/ui/alert";
+    import { Badge } from "$lib/components/ui/badge";
+    import {
+        Button,
+        buttonVariants,
+    } from "$lib/components/ui/button";
+    import {
+        Empty,
+        EmptyDescription,
+        EmptyHeader,
+    } from "$lib/components/ui/empty";
+    import {
+        Menu,
+        MenuItem,
+        MenuPopup,
+        MenuTrigger,
+    } from "$lib/components/ui/menu";
+    import { Skeleton } from "$lib/components/ui/skeleton";
+    import { Spinner } from "$lib/components/ui/spinner";
+    import {
+        ago,
+        formatDurationMs,
+        formatImageSize,
+        logDateTime,
+    } from "$lib/format";
+    import { cn } from "$lib/utils";
+    import {
+        createMutation,
+        createQuery,
+    } from "@tanstack/svelte-query";
+    import { parseAsString, useQueryStates } from "nuqs-svelte";
+    import Check from "phosphor-svelte/lib/CheckIcon";
+    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
+    import Warning from "phosphor-svelte/lib/WarningIcon";
+    import BackupDialog from "./backup-dialog.svelte";
+    import { keepLabel, scheduleLabel } from "./backup-settings";
+    import RecoveryKeyDialog from "./recovery-key-dialog.svelte";
+    import RestoreDialog from "./restore-dialog.svelte";
+
+    let {
+        projectId,
+        resourceId,
+        volume: volumeName,
+        name,
+    }: {
+        projectId: string;
+        resourceId: string;
+        /** Left out, it's the volume a database keeps its data in. */
+        volume?: string;
+        name: string;
+    } = $props();
+
+    const view = useQueryStates(
+        { dialog: parseAsString, run: parseAsString },
+        { shallow: true, scroll: false },
+    );
+
+    // When "Back up now" was pressed. The agent takes a few seconds to pick it up.
+    let askedAt = $state(0);
+
+    const query = createQuery(() => ({
+        ...orpc.backups.get.queryOptions({
+            input: { projectId, resourceId, volume: volumeName },
+        }),
+        // Follows a backup or restore until it settles. The agents work on their own otherwise.
+        refetchInterval: ({ state: { data } }) => {
+            const waiting =
+                data?.backups[0]?.enabled &&
+                !data.backups[0].problem &&
+                !data.runs.length;
+
+            const asked =
+                Date.now() - askedAt < 60_000 &&
+                !data?.runs.some(
+                    ({ startedAt, trigger }) =>
+                        trigger === "manual" &&
+                        startedAt.getTime() > askedAt - 5_000,
+                );
+
+            return waiting ||
+                asked ||
+                data?.runs.some(
+                    ({ status }) => status === "running",
+                ) ||
+                data?.restores.some(
+                    ({ status }) => status === "running",
+                )
+                ? 2_000
+                : 30_000;
+        },
+    }));
+
+    const volume = $derived(query.data?.volume ?? null);
+
+    const backups = $derived(query.data?.backups ?? []);
+
+    /** The one that runs, or the last one that did. */
+    const current = $derived(backups[0]);
+
+    const running = $derived(
+        query.data?.runs.some(({ status }) => status === "running") ??
+            false,
+    );
+
+    const restorable = $derived(
+        (query.data?.runs ?? []).filter(
+            ({ status }) => status === "completed",
+        ),
+    );
+
+    const pickedRun = $derived(
+        restorable.find(({ id }) => id === view.run.current),
+    );
+
+    const restoreFrom = $derived(
+        pickedRun
+            ? backups.find(({ id }) => id === pickedRun.backupId)
+            : current,
+    );
+
+    // A finished restore put a new card on the canvas.
+    const finished = $derived(
+        query.data?.restores.filter(
+            ({ status }) => status === "completed",
+        ).length,
+    );
+
+    let seen: number | undefined;
+
+    $effect(() => {
+        if (seen !== undefined && finished !== seen)
+            void queryClient.invalidateQueries({
+                queryKey: orpc.resources.key(),
+            });
+
+        seen = finished;
+    });
+
+    const refresh = () =>
+        queryClient.invalidateQueries({
+            queryKey: orpc.backups.key(),
+        });
+
+    function close() {
+        void view.set({ dialog: null, run: null });
+    }
+
+    const runState = createMutation(() =>
+        orpc.backups.run.mutationOptions({
+            onSuccess: async () => {
+                askedAt = Date.now();
+                await refresh();
+            },
+        }),
+    );
+
+    const offState = createMutation(() =>
+        orpc.backups.turnOff.mutationOptions({
+            onSuccess: async () => {
+                close();
+                await refresh();
+            },
+        }),
+    );
+
+    const removeState = createMutation(() =>
+        orpc.backups.remove.mutationOptions({
+            onSuccess: async () => {
+                close();
+                await refresh();
+            },
+        }),
+    );
+
+    const facts = $derived(
+        current
+            ? [
+                  ["Runs", scheduleLabel(current)],
+                  ["Keep for", keepLabel(current.keepDays)],
+                  ["Bucket", current.bucket],
+                  ...(current.kind === "postgres"
+                      ? [
+                            [
+                                "Point-in-time recovery",
+                                !current.pitr
+                                    ? "Off"
+                                    : current.pitrTo
+                                      ? `Up to ${ago(current.pitrTo, Date.now())}`
+                                      : "Starting",
+                            ],
+                        ]
+                      : []),
+                  ["Stored", formatImageSize(current.storedBytes)],
+              ]
+            : [],
+    );
+
+    const kinds = { full: "Full", delta: "Changes", snapshot: null };
+</script>
+
+{#if query.isPending}
+    <Skeleton loading label="Loading backups">
+        <div class="space-y-4">
+            <p class="h-8 text-xl">Schedule</p>
+            <p class="h-10 text-sm">Every day at 03:00, 30 days</p>
+            <p class="h-48 text-sm">Backups</p>
+        </div>
+    </Skeleton>
+{:else if query.error}
+    <Alert variant="error">
+        <AlertDescription>{query.error.message}</AlertDescription>
+    </Alert>
+{:else if !volume || volume.unsupported}
+    <p class="py-12 text-center text-sm text-muted-foreground">
+        {volume?.unsupported ??
+            "Deploy this first, then set up its backups."}
+    </p>
+{:else}
+    <div class="space-y-10">
+        {#each [current?.problem, runState.error?.message].filter(Boolean) as message (message)}
+            <Alert variant="error" role="alert">
+                <AlertDescription
+                    class="whitespace-pre-line break-words"
+                >
+                    {message}
+                </AlertDescription>
+            </Alert>
+        {/each}
+
+        {#if !current?.enabled}
+            <Empty class="rounded-xl border border-dashed py-10">
+                <EmptyHeader>
+                    <EmptyDescription>
+                        {current
+                            ? "Backups are off. The ones below stay until you delete them."
+                            : `${name} isn't backed up.`}
+                    </EmptyDescription>
+                </EmptyHeader>
+                <div class="flex flex-wrap justify-center gap-2">
+                    <Button
+                        onclick={() =>
+                            void view.set({ dialog: "backup" })}
+                    >
+                        Set up backups
+                    </Button>
+                    {#if current && !current.expiresAt}
+                        <Button
+                            variant="destructive-outline"
+                            onclick={() => {
+                                removeState.reset();
+                                void view.set({
+                                    dialog: "delete-backups",
+                                });
+                            }}
+                        >
+                            Delete backups
+                        </Button>
+                    {/if}
+                </div>
+            </Empty>
+        {:else}
+            <section class="space-y-5">
+                <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="flex-1 text-xl text-muted-foreground">
+                        Schedule
+                    </h3>
+                    <Menu>
+                        <MenuTrigger
+                            class={cn(
+                                buttonVariants({
+                                    variant: "ghost",
+                                    size: "icon",
+                                }),
+                                "text-muted-foreground",
+                            )}
+                            aria-label="Backup actions"
+                        >
+                            <Ellipsis
+                                class="size-4"
+                                aria-hidden="true"
+                            />
+                        </MenuTrigger>
+                        <MenuPopup align="end">
+                            <MenuItem
+                                onclick={() =>
+                                    void view.set({
+                                        dialog: "recovery-key",
+                                    })}
+                            >
+                                Recovery key
+                            </MenuItem>
+                            <MenuItem
+                                variant="destructive"
+                                onclick={() => {
+                                    offState.reset();
+                                    void view.set({
+                                        dialog: "turn-off-backups",
+                                    });
+                                }}
+                            >
+                                Turn off backups
+                            </MenuItem>
+                        </MenuPopup>
+                    </Menu>
+                    <Button
+                        variant="outline"
+                        onclick={() =>
+                            void view.set({ dialog: "backup" })}
+                    >
+                        Edit
+                    </Button>
+                    {#if restorable.length || current.pitrTo}
+                        <Button
+                            variant="outline"
+                            onclick={() =>
+                                void view.set({
+                                    dialog: "restore",
+                                    run: null,
+                                })}
+                        >
+                            Restore
+                        </Button>
+                    {/if}
+                    <Button
+                        loading={runState.isPending}
+                        disabled={running}
+                        onclick={() =>
+                            runState.mutate({ backupId: current.id })}
+                    >
+                        Back up now
+                    </Button>
+                </div>
+                <dl
+                    class="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-x-6 gap-y-4"
+                >
+                    {#each facts as [label, value] (label)}
+                        <div class="min-w-0">
+                            <dt class="text-xs text-muted-foreground">
+                                {label}
+                            </dt>
+                            <dd
+                                class="mt-0.5 truncate text-sm font-medium"
+                                title={value}
+                            >
+                                {value}
+                            </dd>
+                        </div>
+                    {/each}
+                </dl>
+            </section>
+        {/if}
+
+        {#if query.data.restores.length}
+            <section class="space-y-4">
+                <h3 class="text-xl text-muted-foreground">
+                    Restores
+                </h3>
+                <ul class="divide-y rounded-xl border bg-background">
+                    {#each query.data.restores as restore (restore.id)}
+                        <li class="flex items-center gap-3 p-3">
+                            <div class="min-w-0 flex-1">
+                                <p
+                                    class="truncate text-sm font-medium"
+                                >
+                                    {restore.name}
+                                </p>
+                                <p
+                                    class="text-xs leading-5 break-words whitespace-pre-line text-muted-foreground"
+                                >
+                                    {restore.error ??
+                                        logDateTime(
+                                            restore.createdAt.getTime(),
+                                        )}
+                                </p>
+                            </div>
+                            {#if restore.status === "running"}
+                                <Badge variant="info">
+                                    <Spinner class="size-3" />
+                                    Restoring
+                                </Badge>
+                            {:else if restore.status === "failed"}
+                                <Badge variant="error">Failed</Badge>
+                            {:else}
+                                <Badge variant="success">
+                                    Restored
+                                </Badge>
+                                {#if restore.resourceId}
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        href={resourceHref(
+                                            projectId,
+                                            restore.resourceId,
+                                            current?.environmentId ??
+                                                undefined,
+                                        )}
+                                    >
+                                        Open
+                                    </Button>
+                                {/if}
+                            {/if}
+                        </li>
+                    {/each}
+                </ul>
+            </section>
+        {/if}
+
+        {#if query.data.runs.length || current?.enabled}
+            <section class="space-y-4">
+                <h3 class="text-xl text-muted-foreground">Backups</h3>
+                <ul class="divide-y rounded-xl border bg-background">
+                    {#each query.data.runs as run (run.id)}
+                        <li
+                            class="flex flex-wrap items-center gap-3 p-3"
+                        >
+                            <span
+                                class="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
+                            >
+                                {#if run.status === "running"}
+                                    <Spinner class="size-4" />
+                                {:else if run.status === "failed"}
+                                    <Warning
+                                        class="size-4"
+                                        aria-hidden="true"
+                                    />
+                                {:else}
+                                    <Check
+                                        class="size-4"
+                                        aria-hidden="true"
+                                    />
+                                {/if}
+                            </span>
+                            <div class="min-w-40 flex-1">
+                                <p class="text-sm font-medium">
+                                    {logDateTime(
+                                        run.startedAt.getTime(),
+                                    )}
+                                </p>
+                                <p
+                                    class="text-xs leading-5 break-words whitespace-pre-line text-muted-foreground"
+                                >
+                                    {#if run.status === "running"}
+                                        Backing up
+                                    {:else if run.error}
+                                        {run.error}
+                                    {:else if run.finishedAt}
+                                        {formatImageSize(
+                                            run.addedBytes,
+                                        )} added in {formatDurationMs(
+                                            run.finishedAt.getTime() -
+                                                run.startedAt.getTime(),
+                                        )}
+                                    {/if}
+                                </p>
+                            </div>
+                            {#if run.trigger === "manual"}
+                                <Badge variant="secondary">
+                                    Manual
+                                </Badge>
+                            {/if}
+                            {#if run.status !== "running" && kinds[run.kind]}
+                                <Badge variant="secondary">
+                                    {kinds[run.kind]}
+                                </Badge>
+                            {/if}
+                            {#if run.status === "failed"}
+                                <Badge variant="error">Failed</Badge>
+                            {:else if run.status === "completed"}
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onclick={() =>
+                                        void view.set({
+                                            dialog: "restore",
+                                            run: run.id,
+                                        })}
+                                >
+                                    Restore
+                                </Button>
+                            {/if}
+                        </li>
+                    {:else}
+                        <li
+                            class="flex items-center gap-3 p-3 text-sm text-muted-foreground"
+                        >
+                            {#if !current?.problem}
+                                <Spinner class="size-4" />
+                                Starting the first backup
+                            {:else}
+                                No backups yet
+                            {/if}
+                        </li>
+                    {/each}
+                </ul>
+            </section>
+        {/if}
+    </div>
+
+    {#if view.dialog.current === "backup"}
+        <BackupDialog
+            {name}
+            clusterId={query.data.clusterId}
+            target={{ projectId, resourceId, volume: volume.name }}
+            postgres={volume.kind === "postgres"}
+            buckets={query.data.buckets}
+            saved={current?.enabled ? current : null}
+            onclose={close}
+        />
+    {:else if view.dialog.current === "restore" && restoreFrom}
+        <RestoreDialog
+            {name}
+            backup={restoreFrom}
+            runs={restorable.filter(
+                ({ backupId }) => backupId === restoreFrom.id,
+            )}
+            runId={pickedRun?.id ?? null}
+            onclose={close}
+        />
+    {:else if view.dialog.current === "recovery-key" && current}
+        <RecoveryKeyDialog
+            {name}
+            backupId={current.id}
+            onclose={close}
+        />
+    {/if}
+
+    <ConfirmDialog
+        bind:open={
+            () => view.dialog.current === "turn-off-backups",
+            (open) => {
+                if (!open) close();
+            }
+        }
+        title={`Turn off backups of ${name}?`}
+        description="No new backups are made. The ones it has stay in the bucket and can still be restored."
+        confirmLabel="Turn off backups"
+        pending={offState.isPending}
+        error={offState.error?.message ?? ""}
+        onconfirm={() => {
+            if (current) offState.mutate({ backupId: current.id });
+        }}
+    />
+    <ConfirmDialog
+        bind:open={
+            () => view.dialog.current === "delete-backups",
+            (open) => {
+                if (!open) close();
+            }
+        }
+        title={`Delete the backups of ${name}?`}
+        description="Every backup of it is deleted from the bucket. This can't be undone."
+        confirmLabel="Delete backups"
+        pending={removeState.isPending}
+        error={removeState.error?.message ?? ""}
+        onconfirm={() => {
+            if (current) removeState.mutate({ backupId: current.id });
+        }}
+    />
+{/if}

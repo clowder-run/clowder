@@ -86,7 +86,10 @@ export function backupVolumes(resource: Resource, preview: boolean): BackupVolum
             const { image = "", "x-clowder": options } = services[mount.service] ?? {};
             const engine = parseDatabaseEngine(options?.engine ?? "");
 
-            if (engine === "postgresql" || (!engine && databaseServerEngine(image) === "postgres")) {
+            if (
+                engine === "postgresql" ||
+                (!engine && databaseServerEngine(image) === "postgres")
+            ) {
                 kind = "postgres";
                 service = prefixName(mount.service, prefix);
             } else if (engine || databaseServerEngine(image) || OTHER_SERVERS.test(image))

@@ -15,6 +15,7 @@
     import { prefersReducedMotion } from "svelte/motion";
     import { fly } from "svelte/transition";
     import VolumeDialog from "../controls/volume-dialog.svelte";
+    import BackupsTab from "$lib/components/backups/backups-tab.svelte";
     import CanvasVolumeMetrics from "./canvas-volume-metrics.svelte";
     import type {
         CanvasResource,
@@ -47,9 +48,13 @@
         onremove: () => void;
     } = $props();
 
-    const tabs = ["metrics", "settings"] as const;
+    const tabs = ["metrics", "backups", "settings"] as const;
 
-    const labels = { metrics: "Metrics", settings: "Settings" };
+    const labels = {
+        metrics: "Metrics",
+        backups: "Backups",
+        settings: "Settings",
+    };
 
     // Matches project-canvas, so Back steps through tabs.
     const tab = useQueryState(
@@ -231,7 +236,7 @@
         </Button>
     </header>
 
-    <!-- Railway's volume tabs: Metrics, then Settings. -->
+    <!-- Railway's volume tabs: Metrics, Backups, then Settings. -->
     <div
         class="flex shrink-0 gap-8 border-b border-border px-5 sm:px-12"
         role="tablist"
@@ -265,6 +270,13 @@
                 resourceId={resource.id}
                 volume={volume.name}
                 mountedBy={volume.services}
+            />
+        {:else if active === "backups"}
+            <BackupsTab
+                projectId={resource.projectId}
+                resourceId={resource.id}
+                volume={volume.name}
+                name={volume.name}
             />
         {:else}
             <div class="space-y-10">

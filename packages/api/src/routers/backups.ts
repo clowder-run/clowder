@@ -130,7 +130,11 @@ async function saveBackup(
     tx: Transaction,
     organizationId: string,
     access: Access,
-    { projectId, resourceId, volume: name }: { projectId: string; resourceId: string; volume: string },
+    {
+        projectId,
+        resourceId,
+        volume: name,
+    }: { projectId: string; resourceId: string; volume: string },
     { bucketId, ...settings }: Settings,
 ) {
     const { resource, clusterId, kind } = await volumeOwner(tx, organizationId, access, {
@@ -184,7 +188,8 @@ async function saveBackup(
 
     // What the volume already has there goes on, turned off or not.
     const same = earlier.find(
-        (backup) => backup.bucketId === bucketId && backup.kind === volume.kind && !backup.expiresAt,
+        (backup) =>
+            backup.bucketId === bucketId && backup.kind === volume.kind && !backup.expiresAt,
     );
 
     if (current && current.id !== same?.id)
@@ -651,6 +656,7 @@ export const backupsRouter = {
                     .orderBy(...latestFirst),
                 db
                     .selectDistinctOn([backupRuns.backupId], {
+                        id: backupRuns.id,
                         backupId: backupRuns.backupId,
                         startedAt: backupRuns.startedAt,
                     })
@@ -666,7 +672,7 @@ export const backupsRouter = {
                     .orderBy(backupRuns.backupId, desc(backupRuns.startedAt)),
             ]);
 
-            const lastBackup = new Map(lastRuns.map((run) => [run.backupId, run.startedAt]));
+            const lastBackup = new Map(lastRuns.map((run) => [run.backupId, run]));
 
             const volumes = owners.flatMap(({ resource, project, environment, preview }) =>
                 readable(resource)
@@ -690,7 +696,8 @@ export const backupsRouter = {
                               kind: volume.kind,
                               unsupported: volume.unsupported,
                               backup,
-                              lastBackupAt: backup && (lastBackup.get(backup.id) ?? null),
+                              lastBackupAt:
+                                  backup && (lastBackup.get(backup.id)?.startedAt ?? null),
                           };
                       })
                     : [],
@@ -711,7 +718,13 @@ export const backupsRouter = {
                 // Backups of deleted resources, restorable until they expire.
                 former: saved.flatMap((item) =>
                     !item.resourceId && canReach(access, item)
-                        ? [{ ...item, lastBackupAt: lastBackup.get(item.id) ?? null }]
+                        ? [
+                              {
+                                  ...item,
+                                  lastBackupAt: lastBackup.get(item.id)?.startedAt ?? null,
+                                  lastRunId: lastBackup.get(item.id)?.id ?? null,
+                              },
+                          ]
                         : [],
                 ),
             };

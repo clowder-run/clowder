@@ -35,10 +35,12 @@ type agent struct {
 	store  *store
 	slots  chan struct{}
 
-	mutex   sync.Mutex
-	busy    map[string]bool
+	mutex sync.Mutex
+	busy  map[string]bool
+	// pending is what was sent last and isn't known to have reached the bucket.
 	pending map[string]position
-	nextWAL map[string]time.Time
+	// sent is when each database's log was last sent.
+	sent map[string]time.Time
 
 	receiverLocks sync.Map
 }
@@ -54,7 +56,7 @@ func newAgent(ctx context.Context, dir string) (*agent, error) {
 	}
 	return &agent{
 		dir: dir, docker: docker, store: store, slots: make(chan struct{}, maxJobs),
-		busy: map[string]bool{}, pending: map[string]position{}, nextWAL: map[string]time.Time{},
+		busy: map[string]bool{}, pending: map[string]position{}, sent: map[string]time.Time{},
 	}, nil
 }
 
@@ -151,14 +153,13 @@ func (a *agent) receiverLock(backupID string) *sync.Mutex {
 	return lock.(*sync.Mutex)
 }
 
+// walDue says whether a database's log needs a look: right after some was sent, until it has
+// arrived, and then every minute.
 func (a *agent) walDue(id string, now time.Time) bool {
 	a.mutex.Lock()
 	defer a.mutex.Unlock()
-	if now.Before(a.nextWAL[id]) {
-		return false
-	}
-	a.nextWAL[id] = now.Add(archiveEvery)
-	return true
+	_, waiting := a.pending[id]
+	return waiting || now.Sub(a.sent[id]) >= archiveEvery
 }
 
 func (a *agent) pendingPosition(id string) (position, bool) {
@@ -171,7 +172,13 @@ func (a *agent) pendingPosition(id string) (position, bool) {
 func (a *agent) setPending(id, at string, when time.Time) {
 	a.mutex.Lock()
 	defer a.mutex.Unlock()
-	a.pending[id] = position{position: at, at: when}
+	a.pending[id], a.sent[id] = position{position: at, at: when}, when
+}
+
+func (a *agent) clearPending(id string) {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+	delete(a.pending, id)
 }
 
 func (a *agent) runBackup(ctx context.Context, backup Backup, trigger string) {
@@ -185,8 +192,10 @@ func (a *agent) runBackup(ctx context.Context, backup Backup, trigger string) {
 		return
 	}
 
-	var err error
-	if backup.Kind == kindPostgres {
+	err := backup.Storage.reachable(ctx)
+	if err != nil {
+		// Reported below.
+	} else if backup.Kind == kindPostgres {
 		err = a.backupPostgres(ctx, backup, state, &run)
 	} else {
 		err = a.backupVolume(ctx, backup, &run)
@@ -268,7 +277,10 @@ func (a *agent) runRestore(ctx context.Context, restore Restore) {
 		return
 	}
 
-	err := a.checkEmpty(ctx, restore.Volume)
+	err := restore.Storage.reachable(ctx)
+	if err == nil {
+		err = a.checkEmpty(ctx, restore.Volume)
+	}
 	if err == nil && restore.Kind == kindPostgres {
 		err = a.restorePostgres(ctx, restore)
 	} else if err == nil {

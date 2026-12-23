@@ -549,7 +549,10 @@ export async function deleteS3Prefix(
             if (!objects.length) return;
 
             const { Errors } = await client.send(
-                new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: objects, Quiet: true } }),
+                new DeleteObjectsCommand({
+                    Bucket: bucket,
+                    Delete: { Objects: objects, Quiet: true },
+                }),
                 { abortSignal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) },
             );
 

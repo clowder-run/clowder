@@ -49,7 +49,7 @@ const inVolume = (volume: string, command: string) =>
     docker("run", "--rm", "-v", `${volume}:/data`, "postgres:18-alpine", "sh", "-c", command);
 
 async function until<T>(check: () => Promise<T | false>): Promise<T> {
-    for (const deadline = Date.now() + 60_000; Date.now() < deadline; ) {
+    for (const deadline = Date.now() + 60_000; Date.now() < deadline;) {
         const result = await check();
 
         if (result) return result;
@@ -60,7 +60,7 @@ async function until<T>(check: () => Promise<T | false>): Promise<T> {
     throw new Error(`Timed out. The agent said:\n${await docker("logs", names.agent)}`);
 }
 
-function apply(plan: object) {
+function apply(plan: { backups: Planned[]; restores: Planned[] }) {
     return new Promise<void>((done, fail) => {
         const child = execFile(
             "docker",
@@ -83,7 +83,7 @@ type State = {
                 trigger: string;
                 snapshot?: string;
                 error?: string;
-                source?: object;
+                source?: Nested;
             }[];
         }
     >;
@@ -95,6 +95,11 @@ async function status(): Promise<State> {
 
     return JSON.parse(gunzipSync(Buffer.from(packed, "base64")).toString());
 }
+
+/** Parts of `BackupPlan`; the agent is what checks them. */
+type Planned = Record<string, string | number | boolean | undefined | Nested>;
+
+type Nested = Record<string, string | number | boolean>;
 
 /** The backup's latest run, once it finished and there are `count` of them. */
 const finishedRun = (backup: string, count: number) =>
@@ -153,15 +158,34 @@ describe("the backup agent", () => {
         await Promise.all([
             docker("build", "-q", "-t", names.image, resolve("apps/backup-agent")),
             docker(
-                ...["run", "-d", "--name", names.s3, "--network", names.network],
-                ...["-e", "RUSTFS_ACCESS_KEY=backup-test-root"],
-                ...["-e", "RUSTFS_SECRET_KEY=backup-test-secret", "rustfs/rustfs:1.0.1"],
+                "run",
+                "-d",
+                "--name",
+                names.s3,
+                "--network",
+                names.network,
+                "-e",
+                "RUSTFS_ACCESS_KEY=backup-test-root",
+                "-e",
+                "RUSTFS_SECRET_KEY=backup-test-secret",
+                "rustfs/rustfs:1.0.1",
             ),
             docker(
-                ...["run", "-d", "--name", names.database, "--network", names.network],
-                ...["--label", `uncloud.service.name=${names.database}`],
-                ...["-e", "POSTGRES_USER=shop", "-e", "POSTGRES_PASSWORD=secret"],
-                ...["-v", `${volumes.data}:/var/lib/postgresql`, "postgres:18-alpine"],
+                "run",
+                "-d",
+                "--name",
+                names.database,
+                "--network",
+                names.network,
+                "--label",
+                `uncloud.service.name=${names.database}`,
+                "-e",
+                "POSTGRES_USER=shop",
+                "-e",
+                "POSTGRES_PASSWORD=secret",
+                "-v",
+                `${volumes.data}:/var/lib/postgresql`,
+                "postgres:18-alpine",
             ),
             inVolume(volumes.files, "echo one > /data/a.txt; chown 1000:1000 /data/a.txt"),
         ]);
@@ -169,10 +193,22 @@ describe("the backup agent", () => {
         // restic refuses to create a bucket's repository before the server answers.
         await until(() =>
             docker(
-                ...["run", "--rm", "--network", names.network, "--entrypoint", "restic"],
-                ...["-e", "AWS_ACCESS_KEY_ID=backup-test-root"],
-                ...["-e", "AWS_SECRET_ACCESS_KEY=backup-test-secret", "-e", "RESTIC_PASSWORD=x"],
-                ...[names.image, "-r", `s3:http://${names.s3}:9000/backups/created`, "init"],
+                "run",
+                "--rm",
+                "--network",
+                names.network,
+                "--entrypoint",
+                "restic",
+                "-e",
+                "AWS_ACCESS_KEY_ID=backup-test-root",
+                "-e",
+                "AWS_SECRET_ACCESS_KEY=backup-test-secret",
+                "-e",
+                "RESTIC_PASSWORD=x",
+                names.image,
+                "-r",
+                `s3:http://${names.s3}:9000/backups/created`,
+                "init",
             ).then(
                 () => true,
                 () => false,
@@ -180,9 +216,17 @@ describe("the backup agent", () => {
         );
         await databaseReady(names.database);
         await docker(
-            ...["run", "-d", "--name", names.agent, "--network", names.network],
-            ...["-v", "/var/run/docker.sock:/var/run/docker.sock"],
-            ...["-v", `${volumes.state}:/state`, names.image],
+            "run",
+            "-d",
+            "--name",
+            names.agent,
+            "--network",
+            names.network,
+            "-v",
+            "/var/run/docker.sock:/var/run/docker.sock",
+            "-v",
+            `${volumes.state}:/state`,
+            names.image,
         );
     }, 240_000);
 
@@ -194,7 +238,11 @@ describe("the backup agent", () => {
         );
 
         await docker(
-            ...["rm", "-fv", names.s3, names.database, names.restored],
+            "rm",
+            "-fv",
+            names.s3,
+            names.database,
+            names.restored,
             ...helpers.split("\n").filter(Boolean),
         ).catch(() => {});
         await docker("volume", "rm", "-f", ...Object.values(volumes)).catch(() => {});
@@ -296,9 +344,17 @@ describe("the backup agent", () => {
         expect(await inVolume(volumes.files, "cat /data/a.txt")).toBe("two");
 
         await docker(
-            ...["run", "-d", "--name", names.restored, "-e", "POSTGRES_USER=shop"],
-            ...["-e", "POSTGRES_PASSWORD=secret"],
-            ...["-v", `${volumes.restoredData}:/var/lib/postgresql`, "postgres:18-alpine"],
+            "run",
+            "-d",
+            "--name",
+            names.restored,
+            "-e",
+            "POSTGRES_USER=shop",
+            "-e",
+            "POSTGRES_PASSWORD=secret",
+            "-v",
+            `${volumes.restoredData}:/var/lib/postgresql`,
+            "postgres:18-alpine",
         );
         await databaseReady(names.restored);
 

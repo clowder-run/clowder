@@ -79,6 +79,7 @@
         "metrics",
         "logs",
         "terminal",
+        "backups",
         "settings",
     ] as const;
 
@@ -93,6 +94,7 @@
         metrics: "Metrics",
         logs: "Logs",
         terminal: "Terminal",
+        backups: "Backups",
         settings: "Settings",
     };
 
@@ -187,7 +189,8 @@
                             (name !== "tables" ||
                                 databaseAccess.query) &&
                             ((name !== "tables" &&
-                                name !== "config") ||
+                                name !== "config" &&
+                                name !== "backups") ||
                                 isPostgres),
                     ),
     );
@@ -313,6 +316,10 @@
         () => import("./canvas-settings.svelte"),
     );
 
+    const backupsTab = new Lazy(
+        () => import("$lib/components/backups/backups-tab.svelte"),
+    );
+
     const terminalTab = new Lazy(
         () => import("./canvas-terminal.svelte"),
     );
@@ -367,6 +374,8 @@
                 return resourceLogs;
             case "terminal":
                 return terminalTab;
+            case "backups":
+                return backupsTab;
             default:
                 return settingsTab;
         }
@@ -656,6 +665,14 @@
                         />
                     {/if}
                 {/key}
+            {:else if active === "backups"}
+                {#if backupsTab.current}
+                    <backupsTab.current
+                        projectId={resource.projectId}
+                        resourceId={resource.id}
+                        name={resource.name}
+                    />
+                {/if}
             {:else if settingsTab.current}
                 <settingsTab.current {resource} {services} />
             {/if}

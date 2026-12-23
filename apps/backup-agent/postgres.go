@@ -283,6 +283,8 @@ func (a *agent) archive(ctx context.Context, backup Backup) error {
 		}); err != nil {
 			return err
 		}
+		a.clearPending(backup.ID)
+		return nil
 	}
 
 	at := time.Now().UTC()

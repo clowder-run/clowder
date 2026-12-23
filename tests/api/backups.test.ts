@@ -64,16 +64,16 @@ volumes:
     cache:
 `;
 
-type AgentState = Record<string, object>;
+type AgentState = Record<string, Partial<Record<string, unknown>>>;
 
 /** The sidecar as the sync sees it: two machines, what volumes they have, and an agent on each. */
-const cluster = {
-    volumes: new Map<string, string>(),
-    deployed: 0,
-    plans: new Map<string, string>(),
-    backups: {} as AgentState,
-    restores: {} as AgentState,
-};
+const cluster: {
+    volumes: Map<string, string>;
+    deployed: number;
+    plans: Map<string, string>;
+    backups: AgentState;
+    restores: AgentState;
+} = { volumes: new Map(), deployed: 0, plans: new Map(), backups: {}, restores: {} };
 
 const machines = [
     { id: "m1", name: "one", state: "Up" },
@@ -213,7 +213,11 @@ describe("whether a backup is up to date", () => {
             [run("completed", "2026-12-23T03:00:00Z"), run("failed", "2026-12-23T04:00:00Z", "no")],
             "no",
         ],
-        ["running", [run("completed", "2026-12-23T03:00:00Z"), run("running", "2026-12-23T11:59:00Z")], null],
+        [
+            "running",
+            [run("completed", "2026-12-23T03:00:00Z"), run("running", "2026-12-23T11:59:00Z")],
+            null,
+        ],
         ["never made", [], "The last backup is overdue."],
     ])("is %s", (_, runs, problem) => {
         expect(backupProblem({ createdAt, every: "day" }, runs, now)).toBe(problem);
@@ -401,14 +405,13 @@ describe("backups (PostgreSQL)", () => {
         expect(rows[0]!.key).toMatch(/^enc:v1:/u);
         expect(rows[0]!.resource).toMatch(/^enc:v1:/u);
 
-        const seen = await call(
-            backupsRouter.get,
-            { projectId, resourceId: shop },
-            { context },
-        );
+        const seen = await call(backupsRouter.get, { projectId, resourceId: shop }, { context });
 
         expect(JSON.stringify(seen)).not.toContain((await stored(id)).key);
-        expect(seen).toMatchObject({ volume: { name: "data", kind: "postgres" }, backups: [{ id }] });
+        expect(seen).toMatchObject({
+            volume: { name: "data", kind: "postgres" },
+            backups: [{ id }],
+        });
     });
 
     it("moves to another bucket by starting over there, and picks up where it left off", async () => {
@@ -520,9 +523,9 @@ describe("backups (PostgreSQL)", () => {
         // Told once, not on every pass.
         expect(notified.mock.calls.filter(([, backupId]) => backupId === id)).toHaveLength(1);
         // The bucket no longer has it.
-        expect(
-            await db.select().from(backupRuns).where(eq(backupRuns.id, "run-1")),
-        ).toMatchObject([{ expired: true }]);
+        expect(await db.select().from(backupRuns).where(eq(backupRuns.id, "run-1"))).toMatchObject([
+            { expired: true },
+        ]);
     });
 
     it("restores a database to a time as a new resource, and a volume as a card", async () => {
@@ -557,7 +560,12 @@ describe("backups (PostgreSQL)", () => {
 
         const target = new Date(Date.now() - 1_800_000).toISOString();
 
-        const restore = (input: object) =>
+        const restore = (input: {
+            backupId?: string;
+            runId?: string;
+            target?: string;
+            name?: string;
+        }) =>
             call(
                 backupsRouter.restore,
                 { backupId: id, name: "postgres-restored", ...input },
@@ -605,9 +613,10 @@ describe("backups (PostgreSQL)", () => {
         expect(await db.select().from(volumes)).toMatchObject([
             { machine: "two", resourceId: expect.any(String) },
         ]);
-        expect(
-            await db.select({ status: backupRestores.status }).from(backupRestores),
-        ).toEqual([{ status: "completed" }, { status: "completed" }]);
+        expect(await db.select({ status: backupRestores.status }).from(backupRestores)).toEqual([
+            { status: "completed" },
+            { status: "completed" },
+        ]);
 
         // Finished ones leave the plan, so they never run again.
         await syncBackups(db, signal);

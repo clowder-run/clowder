@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 )
@@ -134,6 +136,22 @@ func recentlyFailed(state BackupState, now time.Time) bool {
 	}
 	last := state.Runs[len(state.Runs)-1]
 	return last.Status == statusFailed && !last.Interrupted && now.Before(last.FinishedAt.Add(retryAfter))
+}
+
+// reachable fails fast when the bucket's server doesn't answer: WAL-G would retry for hours.
+func (s Storage) reachable(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodHead, s.Endpoint, nil)
+	if err != nil {
+		return err
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return fmt.Errorf("couldn't reach the bucket: %w", err)
+	}
+	// Any answer will do. Whether the keys work shows in the backup itself.
+	return response.Body.Close()
 }
 
 func (s Storage) resticEnv() map[string]string {
