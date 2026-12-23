@@ -25,6 +25,7 @@ import {
 } from "@clowder/uncloud/monitoring-compose";
 import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { scrapeIntervalOf } from "@clowder/uncloud/scrape-interval";
+import { storedMetricsOf, storedMetricsPattern } from "@clowder/uncloud/stored-metrics";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
@@ -687,6 +688,7 @@ export const resourcesRouter = {
                 ["CLUSTER_ID", monitoring.clusterId],
                 ["RETENTION_DAYS", String(monitoring.configuration?.retentionDays ?? "")],
                 ["SCRAPE_INTERVAL", `${scrapeIntervalOf(monitoring.configuration)}s`],
+                ["STORED_METRICS", storedMetricsPattern[storedMetricsOf(monitoring.configuration)]],
             ]
                 .map(([key, value]) => `${key}=${value}`)
                 .join("\n");

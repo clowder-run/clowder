@@ -23,6 +23,7 @@
     import RemoveMachineDialog from "$lib/components/clusters/remove-machine-dialog.svelte";
     import RetentionDialog from "$lib/components/clusters/retention-dialog.svelte";
     import ScrapeIntervalDialog from "$lib/components/clusters/scrape-interval-dialog.svelte";
+    import StoredMetricsDialog from "$lib/components/clusters/stored-metrics-dialog.svelte";
     import MonitoringConnectionDialog from "$lib/components/clusters/monitoring-connection-dialog.svelte";
     import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
     import { useHeaderActions } from "$lib/components/sidebar/header-actions";
@@ -331,6 +332,7 @@
             | "monitoring"
             | "retention"
             | "scrape-interval"
+            | "stored-metrics"
             | "domain"
             | "remove-domain"
             | "add-machine"
@@ -914,6 +916,20 @@
         }
         {clusterId}
         current={cluster.scrapeIntervalSeconds}
+    />
+{/if}
+{#if cluster?.canInitialize && cluster.storedMetrics !== null}
+    <StoredMetricsDialog
+        bind:open={
+            () => dialog.current === "stored-metrics",
+            (open) => {
+                if (!open && dialog.current === "stored-metrics") {
+                    void dialog.set(null);
+                }
+            }
+        }
+        {clusterId}
+        current={cluster.storedMetrics}
     />
 {/if}
 {#if cluster?.canInitialize}

@@ -59,7 +59,7 @@ services:
             start_period: 20s
 
     clowder-monitoring-alloy:
-        image: grafana/alloy:v1.19.2
+        image: grafana/alloy:v1.23.0
         restart: unless-stopped
         deploy:
             mode: global
@@ -79,6 +79,7 @@ services:
             SIDECAR_TOKEN: "${SIDECAR_TOKEN:?rendered by InitializeCluster}"
             RETENTION_DAYS: "${RETENTION_DAYS:-14}"
             SCRAPE_INTERVAL: "${SCRAPE_INTERVAL:-30s}"
+            STORED_METRICS: "${STORED_METRICS:-.*}"
             # Collect garbage at 1.5x the live heap instead of 2x: less memory for a little CPU.
             GOGC: "50"
             # The systemd and logind collectors talk to the host's D-Bus through the rootfs mount.
@@ -225,7 +226,7 @@ configs:
               scrape_interval = sys.env("SCRAPE_INTERVAL")
 
               forward_to = [
-                prometheus.remote_write.greptime.receiver,
+                prometheus.relabel.stored.receiver,
               ]
             }
 
@@ -237,6 +238,9 @@ configs:
             prometheus.exporter.cadvisor "docker" {
               docker_host = "unix:///var/run/docker.sock"
               docker_only = true
+
+              // How often containers are read, every second by default. Scrapes are 15s apart at least.
+              housekeeping_interval = "15s"
 
               // Docker's overlayfs snapshotter requires containerd for container metadata.
               // Reach its socket through the existing host mount, like /rootfs/proc.
@@ -265,6 +269,21 @@ configs:
             prometheus.scrape "containers" {
               targets         = prometheus.exporter.cadvisor.docker.targets
               scrape_interval = sys.env("SCRAPE_INTERVAL")
+
+              forward_to = [
+                prometheus.relabel.stored.receiver,
+              ]
+            }
+
+
+            // Every metric by default, or only what Clowder charts (packages/uncloud/src/stored-metrics.ts).
+            // Exporters users add are always stored whole.
+            prometheus.relabel "stored" {
+              rule {
+                source_labels = ["__name__"]
+                regex         = sys.env("STORED_METRICS")
+                action        = "keep"
+              }
 
               forward_to = [
                 prometheus.remote_write.greptime.receiver,
@@ -560,6 +579,7 @@ configs:
                 stage.json {
                   expressions = {
                     http_host  = "request.host",
+                    uri         = "request.uri",
                     client_ip  = "request.client_ip",
                     proto       = "request.proto",
                     user_agent  = "request.headers.\"User-Agent\"[0]",
@@ -578,6 +598,13 @@ configs:
                 stage.drop {
                   source     = "status,tls"
                   expression = "308;no"
+                }
+
+                // Uncloud's catch-all site answers these for any Host header, so anyone could add a
+                // series per made-up host.
+                stage.drop {
+                  source     = "uri"
+                  expression = "^/\\.uncloud-verify"
                 }
 
                 // Drop the port and case so the host matches the service's ingress hostname.

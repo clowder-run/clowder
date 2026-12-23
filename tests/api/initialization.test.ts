@@ -927,6 +927,20 @@ describe("cluster initialization API (PostgreSQL)", () => {
             .where(eq(clusterMonitoring.clusterId, clusterId));
 
         expect(monitoring?.templateVersion).toBe(MONITORING_VERSION - 1);
+
+        await call(
+            clusterRouter.updateStoredMetrics,
+            { clusterId, storedMetrics: "charted" },
+            { context },
+        );
+
+        const [chosen] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
+
+        expect(chosen?.initializationConfiguration).toEqual({
+            ...configuration,
+            scrapeIntervalSeconds: 15,
+            storedMetrics: "charted",
+        });
         expect(await listOutdatedMonitoring(db, MONITORING_VERSION)).toContainEqual({ clusterId });
     });
 
