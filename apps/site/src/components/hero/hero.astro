@@ -96,4 +96,23 @@ const chapters = [
     .progress {
         transform: scaleX(var(--progress, 0));
     }
+
+    /* Let visitors select the real DOM text inside the recorded dashboard, overriding SvelteFlow's
+       and Bits UI's user-select: none and misleading interactive cursors. */
+    .picture :global(.hero-dashboard),
+    .picture :global(.hero-dashboard *) {
+        user-select: text;
+        -webkit-user-select: text;
+        cursor: auto;
+    }
+
+    /* SvelteFlow disables touch-action on its pane for canvas panning; restore normal page scrolling. */
+    .picture :global(.svelte-flow__pane) {
+        touch-action: auto;
+    }
+
+    /* Recorded scroll areas are driven by the story's scrollTop, not the visitor's wheel. */
+    .picture :global([data-slot="scroll-area-viewport"]) {
+        overflow: hidden;
+    }
 </style>

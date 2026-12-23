@@ -32,12 +32,15 @@ class HeroPlayer extends HTMLElement {
 
     #observer: IntersectionObserver | null = null;
 
+    #abort: AbortController | null = null;
+
     async connectedCallback() {
+        const frame = this.querySelector<HTMLElement>(".frame");
         const opening = this.querySelector<HTMLElement>(".hero-dashboard");
         const tabs = [...this.querySelectorAll<HTMLButtonElement>("[data-chapter]")];
         const toggle = this.querySelector<HTMLButtonElement>("[data-toggle-play]");
 
-        if (!opening) return;
+        if (!frame || !opening) return;
 
         const response = await fetch(recordingUrl);
 
@@ -139,6 +142,21 @@ class HeroPlayer extends HTMLElement {
 
         let visible = true;
 
+        let dragging = false;
+
+        let selected = false;
+
+        const hasSelection = () => {
+            const selection = document.getSelection();
+
+            if (!selection || selection.isCollapsed) return false;
+
+            return (
+                (selection.anchorNode !== null && frame.contains(selection.anchorNode)) ||
+                (selection.focusNode !== null && frame.contains(selection.focusNode))
+            );
+        };
+
         function showProgress() {
             const current = chapters.findLastIndex(([, start]) => start <= time);
             const start = chapters[current]?.[1] ?? 0;
@@ -173,7 +191,9 @@ class HeroPlayer extends HTMLElement {
                 toggle.setAttribute("aria-label", paused ? "Play demo" : "Pause demo");
             }
 
-            if (visible && !paused) {
+            const running = visible && !paused && !dragging && !selected;
+
+            if (running) {
                 if (!this.#frame) {
                     last = performance.now();
                     this.#frame = requestAnimationFrame(play);
@@ -186,13 +206,14 @@ class HeroPlayer extends HTMLElement {
             // Spinners and transitions run on their own clock, so they stop and go on with the story.
             // Finished ones are left alone: playing those again would restart them.
             for (const animation of root.getAnimations({ subtree: true }))
-                if (animation.playState === "running" && (paused || !visible)) animation.pause();
-                else if (animation.playState === "paused" && !paused && visible) animation.play();
+                if (animation.playState === "running" && !running) animation.pause();
+                else if (animation.playState === "paused" && running) animation.play();
         };
 
         for (const [index, tab] of tabs.entries())
             tab.onclick = () => {
                 seek(chapters[index]?.[1] ?? 0);
+                selected = hasSelection();
                 showProgress();
                 syncPlayback();
             };
@@ -203,6 +224,48 @@ class HeroPlayer extends HTMLElement {
                 showProgress();
                 syncPlayback();
             };
+
+        // Hold playback while the visitor is dragging or holding a text selection inside the preview
+        // so the DOM doesn't mutate out from under their cursor.
+        this.#abort?.abort();
+        this.#abort = new AbortController();
+        const { signal } = this.#abort;
+
+        frame.addEventListener(
+            "pointerdown",
+            (event) => {
+                if (event.button !== 0) return;
+
+                dragging = true;
+                syncPlayback();
+            },
+            { signal },
+        );
+
+        const release = () => {
+            if (!dragging) return;
+
+            dragging = false;
+            selected = hasSelection();
+            syncPlayback();
+        };
+
+        window.addEventListener("pointerup", release, { signal });
+        window.addEventListener("pointercancel", release, { signal });
+        window.addEventListener("blur", release, { signal });
+
+        document.addEventListener(
+            "selectionchange",
+            () => {
+                const nextSelected = hasSelection();
+
+                if (nextSelected === selected) return;
+
+                selected = nextSelected;
+                syncPlayback();
+            },
+            { signal },
+        );
 
         // The page already shows the first frame, so the story takes over its elements.
         elements = [root];
@@ -224,6 +287,8 @@ class HeroPlayer extends HTMLElement {
         this.#frame = 0;
         this.#observer?.disconnect();
         this.#observer = null;
+        this.#abort?.abort();
+        this.#abort = null;
     }
 }
 
