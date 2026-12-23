@@ -164,6 +164,12 @@
         parseAsString.withOptions(pageOptions),
     );
 
+    // The backup whose logs are stacked, like a deployment's.
+    const backup = useQueryState(
+        "backup",
+        parseAsString.withOptions(pageOptions),
+    );
+
     // Shared with the palette and the panel through the URL.
     const add = useQueryState(
         "add",
@@ -235,6 +241,7 @@
         if (nodeId === selected.current) return;
 
         void deployment.set(null);
+        void backup.set(null);
         void tab.set(null);
         void file.set(null);
         void panelState.set(null);
@@ -1179,8 +1186,9 @@
         )
             return;
 
-        // An open deployment steps back to the panel first.
+        // Stacked logs step back to the panel first.
         if (deployment.current) void deployment.set(null);
+        else if (backup.current) void backup.set(null);
         else select(null);
     }}
 />

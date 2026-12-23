@@ -37,14 +37,17 @@
         createMutation,
         createQuery,
     } from "@tanstack/svelte-query";
-    import { parseAsString, useQueryStates } from "nuqs-svelte";
+    import {
+        parseAsString,
+        useQueryState,
+        useQueryStates,
+    } from "nuqs-svelte";
     import Check from "phosphor-svelte/lib/CheckIcon";
     import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
     import Stop from "phosphor-svelte/lib/StopIcon";
     import { SvelteDate } from "svelte/reactivity";
     import Warning from "phosphor-svelte/lib/WarningIcon";
     import BackupDialog from "./backup-dialog.svelte";
-    import BackupLogDialog from "./backup-log-dialog.svelte";
     import { keepLabel, scheduleLabel } from "./backup-settings";
     import RecoveryKeyDialog from "./recovery-key-dialog.svelte";
     import RestoreDialog from "./restore-dialog.svelte";
@@ -65,6 +68,16 @@
     const view = useQueryStates(
         { dialog: parseAsString, run: parseAsString },
         { shallow: true, scroll: false },
+    );
+
+    // The backup whose logs are stacked on top of the panel.
+    const logs = useQueryState(
+        "backup",
+        parseAsString.withOptions({
+            shallow: true,
+            scroll: false,
+            history: "push",
+        }),
     );
 
     // When "Back up now" was pressed. The agent takes a few seconds to pick it up.
@@ -132,10 +145,6 @@
 
     const keyOf = $derived(
         backups.find(({ id }) => id === view.run.current),
-    );
-
-    const loggedRun = $derived(
-        query.data?.runs.find(({ id }) => id === view.run.current),
     );
 
     const restorable = $derived(
@@ -568,11 +577,7 @@
                             <Button
                                 size="sm"
                                 variant="outline"
-                                onclick={() =>
-                                    void view.set({
-                                        dialog: "backup-logs",
-                                        run: run.id,
-                                    })}
+                                onclick={() => void logs.set(run.id)}
                             >
                                 Logs
                             </Button>
@@ -636,8 +641,6 @@
             runId={pickedRun?.id ?? null}
             onclose={close}
         />
-    {:else if view.dialog.current === "backup-logs" && loggedRun}
-        <BackupLogDialog run={loggedRun} onclose={close} />
     {:else if view.dialog.current === "recovery-key" && keyOf}
         <RecoveryKeyDialog
             {name}
