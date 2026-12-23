@@ -828,6 +828,182 @@ export const volumes = t.pgTable(
     (table) => [t.unique("volumes_cluster_name_uidx").on(table.clusterId, table.name)],
 );
 
+/** A bucket a cluster's backups can go to: an S3 bucket resource in its internal project. */
+export const backupBuckets = t.pgTable(
+    "backup_buckets",
+    {
+        resourceId: t
+            .uuid("resource_id")
+            .primaryKey()
+            .references(() => s3Buckets.resourceId, { onDelete: "cascade" }),
+        clusterId: t
+            .uuid("cluster_id")
+            .notNull()
+            .references(() => clusters.id, { onDelete: "cascade" }),
+        // The one new backups go to unless another is picked.
+        isDefault: t.boolean("is_default").notNull().default(false),
+    },
+    (table) => [
+        t.index("backup_buckets_cluster_idx").on(table.clusterId),
+        t
+            .uniqueIndex("backup_buckets_default_uidx")
+            .on(table.clusterId)
+            .where(sql`${table.isDefault}`),
+    ],
+);
+
+/** What backs a volume up: its files with restic, or the Postgres in it with WAL-G. */
+export type BackupKind = "volume" | "postgres";
+
+export type BackupRunStatus = "running" | "completed" | "failed";
+
+/** The Postgres a backup came from, as the agent saw it; restoring needs the same one. */
+export type BackupSource = {
+    image: string;
+    mount: string;
+    data: string;
+    owner: string;
+};
+
+/**
+ * One volume's backups in one bucket, made by the agent on the volume's machine. Moving them to
+ * another bucket turns the row off and starts a new one, so what's in the old bucket stays restorable.
+ */
+export const backups = t.pgTable(
+    "backups",
+    {
+        // Also names its prefix in the bucket.
+        id: t.uuid("id").primaryKey(),
+        clusterId: t
+            .uuid("cluster_id")
+            .notNull()
+            .references(() => clusters.id, { onDelete: "cascade" }),
+        // No cascade: a bucket stays while anything in it can be restored.
+        // Migration makes this FK deferred so cluster and organization cascades can finish.
+        bucketId: t
+            .uuid("bucket_id")
+            .notNull()
+            .references(() => backupBuckets.resourceId),
+        // Null once the resource is deleted; its backups are kept until `expires_at`.
+        resourceId: t.uuid("resource_id").references(() => resources.id, { onDelete: "set null" }),
+        // Where it was last, which decides who may see it and where a restore goes.
+        projectId: t.uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
+        environmentId: t
+            .uuid("environment_id")
+            .references(() => environments.id, { onDelete: "set null" }),
+        kind: t.text("kind").$type<BackupKind>().notNull(),
+        // The volume in the resource's Compose file, and its Docker name on the machine.
+        volume: t.text("volume").notNull(),
+        dockerVolume: t.text("docker_volume").notNull(),
+        // The Uncloud service of a Postgres backup.
+        service: t.text("service"),
+        // JSON of what a restored Postgres is created from, Variables included, so it outlives
+        // the resource. See `BackupResource`.
+        resource: encryptedText("resource", "backup-resource", "clowder").notNull(),
+        // Encrypts everything in the bucket: 32 bytes in hex.
+        key: encryptedText("key", "backup-key", "clowder").notNull(),
+        // False once turned off, moved to another bucket or left by its deleted resource.
+        enabled: t.boolean("enabled").notNull().default(true),
+        every: t.text("every").$type<"day" | "week">().notNull(),
+        // 0 (Sunday) to 6, for weekly backups.
+        weekday: t.integer("weekday").notNull().default(0),
+        // "HH:MM" in `time_zone`.
+        at: t.text("at").notNull(),
+        timeZone: t.text("time_zone").notNull(),
+        keepDays: t.integer("keep_days").notNull(),
+        pitr: t.boolean("pitr").notNull().default(false),
+        // A new value asks the agent for a backup right now.
+        request: t.uuid("request"),
+        storedBytes: t.bigint("stored_bytes", { mode: "number" }).notNull().default(0),
+        // The times a Postgres backup with point-in-time recovery can go back to.
+        pitrFrom: t.timestamp("pitr_from", { withTimezone: true }),
+        pitrTo: t.timestamp("pitr_to", { withTimezone: true }),
+        // Why it isn't backed up as asked; null while all is well. Changes are notified.
+        problem: t.text("problem"),
+        // When everything it has in the bucket is deleted; null keeps it.
+        expiresAt: t.timestamp("expires_at", { withTimezone: true }),
+        createdAt: t
+            .timestamp("created_at", { withTimezone: true })
+            .notNull()
+            .$defaultFn(() => new Date()),
+    },
+    (table) => [
+        t.index("backups_cluster_idx").on(table.clusterId),
+        t.index("backups_bucket_idx").on(table.bucketId),
+        t.index("backups_resource_idx").on(table.resourceId),
+        t
+            .uniqueIndex("backups_enabled_volume_uidx")
+            .on(table.resourceId, table.volume)
+            .where(sql`${table.enabled}`),
+        t.check("backups_kind_check", sql`${table.kind} in ('volume', 'postgres')`),
+        t.check("backups_every_check", sql`${table.every} in ('day', 'week')`),
+    ],
+);
+
+/** Every backup the agent made or tried to. */
+export const backupRuns = t.pgTable(
+    "backup_runs",
+    {
+        // The agent's.
+        id: t.text("id").primaryKey(),
+        backupId: t
+            .uuid("backup_id")
+            .notNull()
+            .references(() => backups.id, { onDelete: "cascade" }),
+        trigger: t.text("trigger").$type<"schedule" | "manual">().notNull(),
+        kind: t.text("kind").$type<"full" | "delta" | "snapshot">().notNull(),
+        status: t.text("status").$type<BackupRunStatus>().notNull(),
+        startedAt: t.timestamp("started_at", { withTimezone: true }).notNull(),
+        finishedAt: t.timestamp("finished_at", { withTimezone: true }),
+        // Names the backup in its bucket.
+        snapshot: t.text("snapshot"),
+        addedBytes: t.bigint("added_bytes", { mode: "number" }).notNull().default(0),
+        error: t.text("error"),
+        source: t.jsonb("source").$type<BackupSource>(),
+        // Got too old and was removed from the bucket.
+        expired: t.boolean("expired").notNull().default(false),
+    },
+    (table) => [t.index("backup_runs_backup_idx").on(table.backupId, table.startedAt)],
+);
+
+/** A restore into a new volume, which becomes a volume card or, for Postgres, a new database. */
+export const backupRestores = t.pgTable(
+    "backup_restores",
+    {
+        id: t.uuid("id").primaryKey(),
+        backupId: t
+            .uuid("backup_id")
+            .notNull()
+            .references(() => backups.id, { onDelete: "cascade" }),
+        // The backup to restore, or the time to go back to.
+        runId: t.text("run_id").references(() => backupRuns.id, { onDelete: "set null" }),
+        target: t.timestamp("target", { withTimezone: true }),
+        // The restored resource's name, and the slug its services and volume get.
+        name: t.text("name").notNull(),
+        slug: t.text("slug").notNull(),
+        dockerVolume: t.text("docker_volume").notNull(),
+        machine: t.text("machine").notNull(),
+        projectId: t
+            .uuid("project_id")
+            .notNull()
+            .references(() => projects.id, { onDelete: "cascade" }),
+        environmentId: t
+            .uuid("environment_id")
+            .notNull()
+            .references(() => environments.id, { onDelete: "cascade" }),
+        // What it was restored to; null until it's done.
+        resourceId: t.uuid("resource_id").references(() => resources.id, { onDelete: "set null" }),
+        status: t.text("status").$type<BackupRunStatus>().notNull().default("running"),
+        error: t.text("error"),
+        createdAt: t
+            .timestamp("created_at", { withTimezone: true })
+            .notNull()
+            .$defaultFn(() => new Date()),
+        finishedAt: t.timestamp("finished_at", { withTimezone: true }),
+    },
+    (table) => [t.index("backup_restores_backup_idx").on(table.backupId)],
+);
+
 // Private state of `sandbox` resources, like `s3_buckets`. Never return this table through
 // resource/project APIs. Each provisioning or destroy attempt is a deployment of the resource.
 export const sandboxes = t.pgTable(
@@ -917,7 +1093,9 @@ export type NotificationEvent =
     | "deployment.failed"
     | "deployment.succeeded"
     | "cluster.unhealthy"
-    | "cluster.recovered";
+    | "cluster.recovered"
+    | "backup.failed"
+    | "backup.recovered";
 
 /** Where a channel delivers. Webhook URLs and bot tokens are credentials. */
 export type NotificationChannelConfig =

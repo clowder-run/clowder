@@ -30,6 +30,8 @@ const unaudited = [
     "apiKeys.listTargets",
     "audit.actors",
     "audit.list",
+    "backups.get",
+    "backups.list",
     "buckets.downloadUrl",
     "buckets.get",
     "buckets.listFiles",

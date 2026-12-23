@@ -213,6 +213,30 @@ export function clusterNotice(
     };
 }
 
+export function backupNotice(
+    backup: { volume: string; resource: string | null; cluster: { id: string; name: string } },
+    problem: string | null,
+    at: Date,
+): Notice {
+    const base = appUrl();
+    const name = backup.resource ?? backup.volume;
+
+    return {
+        event: problem ? "backup.failed" : "backup.recovered",
+        tone: problem ? "failure" : "success",
+        title: problem ? `Backing up ${name} failed` : `${name} is backed up again`,
+        detail: problem,
+        url: base ? new URL(`/clusters/${backup.cluster.id}`, base).toString() : null,
+        facts: [
+            { label: "Cluster", value: backup.cluster.name },
+            { label: "Volume", value: backup.volume },
+        ],
+        at,
+        deployment: null,
+        cluster: null,
+    };
+}
+
 export function testNotice(channelName: string): Notice {
     return {
         event: "test",

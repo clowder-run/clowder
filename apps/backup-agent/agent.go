@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -208,6 +210,7 @@ func (a *agent) runBackup(ctx context.Context, backup Backup, trigger string) {
 		}
 		if run.Status == statusCompleted {
 			state.NeedsBackup = false
+			state.Snapshots = append(state.Snapshots, run.Snapshot)
 			state.PITRFrom = recoverableFrom(*state)
 		}
 	}); err != nil {
@@ -231,6 +234,7 @@ func (a *agent) expire(ctx context.Context, backup Backup) {
 	}
 	if err := a.store.updateBackup(backup.ID, func(state *BackupState) {
 		state.StoredBytes = stored
+		state.Snapshots = slices.Sorted(maps.Keys(kept))
 		for i := range state.Runs {
 			run := &state.Runs[i]
 			run.Expired = run.Expired || (run.Snapshot != "" && !kept[run.Snapshot])

@@ -27,6 +27,8 @@ type BackupState struct {
 	// Request is the last on-demand request a run was started for.
 	Request string `json:"request,omitempty"`
 	Runs    []Run  `json:"runs"`
+	// Snapshots names every backup the bucket still has, including ones from before this state.
+	Snapshots []string `json:"snapshots,omitempty"`
 	// StoredBytes is what the backup takes up in its bucket.
 	StoredBytes int64 `json:"storedBytes"`
 	// PITRFrom and PITRTo bound the times a Postgres backup can be restored to.
@@ -161,12 +163,16 @@ func (s *store) save() error {
 	return writeJSON(filepath.Join(s.dir, "state.json"), s.state)
 }
 
-// writeJSON replaces the file in one step and keeps it readable by root only: the plan has keys.
 func writeJSON(path string, value any) error {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
+	return writeFile(path, data)
+}
+
+// writeFile replaces the file in one step and keeps it readable by root only: the plan has keys.
+func writeFile(path string, data []byte) error {
 	file, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
 	if err != nil {
 		return err

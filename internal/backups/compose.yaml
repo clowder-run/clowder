@@ -1,0 +1,17 @@
+####################################################################################################
+# The agent that backs up a cluster's volumes and databases to S3, on every machine.
+#
+# It follows a plan Clowder writes to it through the sidecar, so it publishes no ports and keeps
+# working while Clowder is down. Clowder deploys it with the first backup set up on a cluster.
+####################################################################################################
+services:
+    clowder-backup-agent:
+        image: ${BACKUP_AGENT_IMAGE:?set by Clowder}
+        restart: unless-stopped
+        deploy:
+            mode: global
+        volumes:
+            # Starts a container beside the volume or database it backs up.
+            - /var/run/docker.sock:/var/run/docker.sock
+            # Its plan, with the keys, and what it did. Readable by root only.
+            - /var/lib/clowder/backup-agent:/state

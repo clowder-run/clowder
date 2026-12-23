@@ -11,6 +11,7 @@ import { projectsRouter } from "./projects";
 import { environmentsRouter } from "./environments";
 import { resourcesRouter } from "./resources";
 import { connectionsRouter } from "./connections";
+import { backupsRouter } from "./backups";
 import { bucketsRouter } from "./buckets";
 import { s3Router } from "./s3";
 import { sandboxesRouter } from "./sandboxes";
@@ -34,6 +35,7 @@ export type AppRouter = {
     resources: typeof resourcesRouter;
     connections: typeof connectionsRouter;
     s3: typeof s3Router;
+    backups: typeof backupsRouter;
     buckets: typeof bucketsRouter;
     sandboxes: typeof sandboxesRouter;
     volumes: typeof volumesRouter;
@@ -53,6 +55,7 @@ export const appRouter: AppRouter = {
     resources: resourcesRouter,
     connections: connectionsRouter,
     s3: s3Router,
+    backups: backupsRouter,
     buckets: bucketsRouter,
     sandboxes: sandboxesRouter,
     volumes: volumesRouter,

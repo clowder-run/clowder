@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -56,24 +58,40 @@ func command(ctx context.Context, args []string) error {
 	}
 }
 
-// apply replaces the plan with the one on stdin. The running agent picks it up.
+// apply replaces the plan with the one on stdin, byte for byte, so Clowder can compare hashes. The
+// running agent picks it up.
 func apply(input io.Reader, dir string) error {
-	decoder := json.NewDecoder(input)
-	decoder.DisallowUnknownFields()
-	var plan Plan
-	if err := decoder.Decode(&plan); err != nil {
-		return fmt.Errorf("read the plan: %w", err)
-	}
-	return writeJSON(planPath(dir), plan)
-}
-
-// status prints the state gzipped in base64: years of daily backups would outgrow what the
-// sidecar returns from a command.
-func status(output io.Writer, dir string) error {
-	data, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	data, err := io.ReadAll(input)
 	if err != nil {
 		return err
 	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&Plan{}); err != nil {
+		return fmt.Errorf("read the plan: %w", err)
+	}
+	return writeFile(planPath(dir), data)
+}
+
+// status prints the state and the plan's hash, gzipped in base64: years of daily backups would
+// outgrow what the sidecar returns from a command.
+func status(output io.Writer, dir string) error {
+	var state State
+	if err := readJSON(filepath.Join(dir, "state.json"), &state); err != nil {
+		return err
+	}
+	plan, err := os.ReadFile(planPath(dir))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	data, err := json.Marshal(struct {
+		Plan string `json:"plan"`
+		State
+	}{fmt.Sprintf("%x", sha256.Sum256(plan)), state})
+	if err != nil {
+		return err
+	}
+
 	var packed bytes.Buffer
 	writer := gzip.NewWriter(&packed)
 	if _, err := writer.Write(data); err != nil {

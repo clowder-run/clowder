@@ -1,3 +1,5 @@
+import clowder from "../../../package.json" with { type: "json" };
+
 // The web app validates these through varlock at startup; the packages read them here so every
 // check and error message is the same. Each call reads process.env, so tests can stub values.
 
@@ -24,4 +26,11 @@ export function databaseUrl() {
     if (!url) throw new Error("DATABASE_URL is required.");
 
     return url;
+}
+
+/** The backup agent Clowder runs on clusters; its release image unless one is set, as in development. */
+export function backupAgentImage() {
+    return (
+        process.env.BACKUP_AGENT_IMAGE || `ghcr.io/clowder-run/backup-agent:${clowder.version}`
+    );
 }

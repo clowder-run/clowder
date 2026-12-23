@@ -1,0 +1,636 @@
+import { createHash, randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { gzipSync } from "node:zlib";
+import { call } from "@orpc/server";
+import { createDb } from "@clowder/db";
+import {
+    backupBuckets,
+    backupRestores,
+    backupRuns,
+    backups,
+    clusters,
+    deployments,
+    projects,
+    resources,
+    s3Buckets,
+    s3Connections,
+    volumes,
+} from "@clowder/db/schema/index";
+import { encryptS3BucketCredentials, resolveS3Connection } from "@clowder/s3";
+import * as uncloud from "@clowder/uncloud";
+import type { BackupPlan } from "@clowder/uncloud/backup-agent";
+import * as deployCompose from "@clowder/uncloud/deploy-compose";
+import * as notifications from "@clowder/workflows/notifications/send";
+import * as runtime from "@clowder/workflows/runtime";
+import { eq, sql } from "drizzle-orm";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { backupProblem, syncBackups } from "../../packages/api/src/backups/sync";
+import { backupVolumes } from "../../packages/api/src/backups/volumes";
+import type { Context } from "../../packages/api/src/context";
+import { backupsRouter } from "../../packages/api/src/routers/backups";
+import { insertUserWithOrganization } from "../users";
+
+const signal = new AbortController().signal;
+
+const shopSpec = `services:
+    postgres:
+        image: postgres:18-alpine
+        environment:
+            POSTGRES_PASSWORD: \${POSTGRES_PASSWORD}
+        x-ports:
+            - 5432:5432@host
+        volumes:
+            - data:/var/lib/postgresql
+volumes:
+    data:
+`;
+
+const filesSpec = `services:
+    app:
+        image: nginx
+        volumes:
+            - \${FILES:-uploads}:/files
+            - pinned:/pinned
+            - /srv:/srv
+    cache:
+        image: redis:8
+        volumes:
+            - cache:/data
+volumes:
+    uploads:
+    pinned:
+        name: shared-files
+    cache:
+`;
+
+type AgentState = Record<string, object>;
+
+/** The sidecar as the sync sees it: two machines, what volumes they have, and an agent on each. */
+const cluster = {
+    volumes: new Map<string, string>(),
+    deployed: 0,
+    plans: new Map<string, string>(),
+    backups: {} as AgentState,
+    restores: {} as AgentState,
+};
+
+const machines = [
+    { id: "m1", name: "one", state: "Up" },
+    { id: "m2", name: "two", state: "Up" },
+];
+
+const ok = <T>(data: T) => ({
+    data,
+    error: undefined,
+    response: new Response(null, { status: 200 }),
+});
+
+type Options = {
+    params?: { path?: { id?: string; container?: string } };
+    body?: { command?: string[]; stdin?: string; machine?: string; name?: string };
+};
+
+const client = {
+    GET: async (path: string) => {
+        if (path === "/api/v1/machines") return ok({ items: machines });
+
+        if (path === "/api/v1/volumes")
+            return ok({
+                items: [...cluster.volumes].map(([Name, machineId]) => ({
+                    machineId,
+                    machineName: machines.find(({ id }) => id === machineId)!.name,
+                    volume: { Name },
+                })),
+            });
+
+        // The agent's service.
+        if (!cluster.deployed)
+            return {
+                data: undefined,
+                error: { error: "not found" },
+                response: new Response(null, { status: 404 }),
+            };
+
+        return ok({
+            containers: machines.map(({ id }) => ({
+                machineId: id,
+                container: {
+                    Id: id,
+                    Config: { Image: "backup-agent:test" },
+                    State: { Running: true },
+                },
+            })),
+        });
+    },
+    POST: async (path: string, { params, body }: Options) => {
+        if (path === "/api/v1/volumes") {
+            cluster.volumes.set(body!.name!, body!.machine === "one" ? "m1" : "m2");
+
+            return ok({});
+        }
+
+        const machine = params!.path!.container!;
+
+        if (body!.command![1] === "apply") {
+            cluster.plans.set(machine, body!.stdin!);
+
+            return ok({ exitCode: 0, stdout: "", stderr: "" });
+        }
+
+        const plan = cluster.plans.get(machine) ?? "";
+
+        const status = {
+            plan: createHash("sha256").update(plan).digest("hex"),
+            backups: cluster.backups,
+            restores: cluster.restores,
+        };
+
+        return ok({
+            exitCode: 0,
+            stdout: gzipSync(JSON.stringify(status)).toString("base64"),
+            stderr: "",
+        });
+    },
+};
+
+// SAFETY: the code under test only calls the methods above, with the paths they answer.
+vi.spyOn(uncloud, "ucClient").mockReturnValue(
+    client as typeof client & ReturnType<typeof uncloud.ucClient>,
+);
+
+vi.spyOn(deployCompose, "deployCompose").mockImplementation(async () => {
+    cluster.deployed++;
+});
+
+vi.spyOn(runtime, "queueBackupSync").mockResolvedValue();
+
+vi.spyOn(runtime, "queueBucketReconcile").mockResolvedValue();
+
+const deployed = vi.spyOn(runtime, "queueResourceDeployment").mockResolvedValue();
+
+const notified = vi.spyOn(notifications, "queueBackupNotification").mockResolvedValue();
+
+const plan = (machine: string): BackupPlan => JSON.parse(cluster.plans.get(machine) ?? "{}");
+
+describe("which volumes can be backed up", () => {
+    it("backs a database's volume up through its server, and refuses other servers' files", () => {
+        const resource = { slug: "shop-abc123", settings: { env: "FILES=media" } };
+
+        expect(backupVolumes({ ...resource, spec: shopSpec }, false)).toEqual([
+            {
+                name: "data",
+                dockerVolume: "shop-abc123-data",
+                kind: "postgres",
+                service: "shop-abc123-postgres",
+                unsupported: null,
+            },
+        ]);
+        expect(backupVolumes({ ...resource, spec: filesSpec }, false)).toMatchObject([
+            { name: "media", dockerVolume: "shop-abc123-media", kind: "volume", unsupported: null },
+            { name: "pinned", dockerVolume: "shared-files", kind: "volume" },
+            { name: "cache", unsupported: expect.stringContaining("database") },
+        ]);
+        expect(backupVolumes({ ...resource, spec: null }, false)).toEqual([]);
+    });
+});
+
+describe("whether a backup is up to date", () => {
+    const now = Date.parse("2026-12-23T12:00:00Z");
+    const createdAt = new Date("2026-12-01T00:00:00Z");
+
+    const run = (status: string, startedAt: string, error: string | null = null) => ({
+        status,
+        startedAt: new Date(startedAt),
+        error,
+    });
+
+    it.each([
+        ["fine", [run("completed", "2026-12-23T03:00:00Z")], null],
+        ["overdue", [run("completed", "2026-12-22T03:00:00Z")], "The last backup is overdue."],
+        [
+            "failing",
+            [run("completed", "2026-12-23T03:00:00Z"), run("failed", "2026-12-23T04:00:00Z", "no")],
+            "no",
+        ],
+        ["running", [run("completed", "2026-12-23T03:00:00Z"), run("running", "2026-12-23T11:59:00Z")], null],
+        ["never made", [], "The last backup is overdue."],
+    ])("is %s", (_, runs, problem) => {
+        expect(backupProblem({ createdAt, every: "day" }, runs, now)).toBe(problem);
+    });
+
+    it("gives weekly backups a week", () => {
+        expect(
+            backupProblem(
+                { createdAt, every: "week" },
+                [run("completed", "2026-12-17T03:00:00Z")],
+                now,
+            ),
+        ).toBeNull();
+    });
+});
+
+describe("backups (PostgreSQL)", () => {
+    const databaseName = `clowder_backups_test_${randomUUID().replaceAll("-", "")}`;
+    const clusterId = randomUUID();
+    const projectId = randomUUID();
+    const connectionId = randomUUID();
+    const shop = randomUUID();
+    const files = randomUUID();
+    let admin: ReturnType<typeof createDb>;
+    let db: ReturnType<typeof createDb>;
+    let context: Context;
+    let stranger: Context;
+    let bucketId: string;
+    let otherBucketId: string;
+
+    const settings = {
+        every: "day" as const,
+        at: "03:00",
+        timeZone: "Europe/Bucharest",
+        keepDays: 30,
+    };
+
+    async function readyBucket(name: string) {
+        const { id } = await call(
+            backupsRouter.addBucket,
+            { clusterId, connectionId, bucket: name },
+            { context },
+        );
+
+        await db
+            .update(s3Buckets)
+            .set({
+                status: "ready",
+                encryptedCredentials: encryptS3BucketCredentials(
+                    { accessKey: `${name}-access`, secretKey: `${name}-secret` },
+                    id,
+                ),
+            })
+            .where(eq(s3Buckets.resourceId, id));
+
+        return id;
+    }
+
+    const save = (resourceId: string, volume: string, overrides = {}) =>
+        call(
+            backupsRouter.save,
+            { projectId, resourceId, volume, bucketId, ...settings, ...overrides },
+            { context },
+        );
+
+    const stored = async (id: string) =>
+        (await db.select().from(backups).where(eq(backups.id, id)))[0]!;
+
+    beforeAll(async () => {
+        vi.stubEnv("APP_SECRET", "backups-test-secret-that-is-at-least-32-bytes");
+        vi.stubEnv("BACKUP_AGENT_IMAGE", "backup-agent:test");
+        admin = createDb({ DATABASE_URL: process.env.DATABASE_URL! });
+        await admin.$client.query(`CREATE DATABASE "${databaseName}"`);
+        const url = new URL(process.env.DATABASE_URL!);
+        url.pathname = `/${databaseName}`;
+        db = createDb({ DATABASE_URL: url.href });
+        await migrate(db, { migrationsFolder: resolve("packages/db/src/migrations") });
+
+        const person = async (id: string) => {
+            const organizationId = await insertUserWithOrganization(db, id, id, `${id}@test.dev`);
+
+            // SAFETY: procedures only read the user's id and the active organization.
+            return {
+                db,
+                session: { user: { id }, session: { activeOrganizationId: organizationId } },
+            } as Context;
+        };
+
+        context = await person("owner");
+        stranger = await person("stranger");
+        const organizationId = context.session!.session.activeOrganizationId!;
+
+        await db.insert(clusters).values({
+            id: clusterId,
+            name: "Cluster",
+            sidecarUrl: "http://sidecar.test",
+            sidecarToken: "token",
+            organizationId,
+        });
+        await db.insert(projects).values({ id: projectId, name: "Shop", clusterId });
+        await db.insert(s3Connections).values({
+            id: connectionId,
+            organizationId,
+            name: "S3",
+            ...(await resolveS3Connection(
+                {
+                    provider: "generic",
+                    endpoint: "https://s3.example.com",
+                    region: "us-east-1",
+                    forcePathStyle: true,
+                    accessKey: "access",
+                    secretKey: "secret",
+                },
+                organizationId,
+                connectionId,
+            )),
+        });
+        await db.insert(resources).values([
+            {
+                id: shop,
+                name: "postgres",
+                slug: "shop-abc123",
+                type: "database",
+                spec: shopSpec,
+                settings: { env: "POSTGRES_PASSWORD=secret", engine: "postgresql" },
+                projectId,
+                environmentId: projectId,
+            },
+            {
+                id: files,
+                name: "files",
+                slug: "files-abc123",
+                spec: filesSpec,
+                projectId,
+                environmentId: projectId,
+            },
+        ]);
+        bucketId = await readyBucket("backups");
+        otherBucketId = await readyBucket("archive");
+    }, 60_000);
+
+    afterAll(async () => {
+        vi.unstubAllEnvs();
+        await db.$client.end();
+        await admin.$client.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+        await admin.$client.end();
+    });
+
+    beforeEach(async () => {
+        await db.delete(backups);
+        cluster.volumes = new Map([
+            ["shop-abc123-data", "m1"],
+            ["files-abc123-uploads", "m2"],
+        ]);
+        cluster.deployed = 0;
+        cluster.plans.clear();
+        cluster.backups = {};
+        cluster.restores = {};
+        notified.mockClear();
+        deployed.mockClear();
+    });
+
+    it("makes the first bucket the default, and only refuses to remove one in use", async () => {
+        const [first] = await db
+            .select()
+            .from(backupBuckets)
+            .where(eq(backupBuckets.isDefault, true));
+
+        expect(first?.resourceId).toBe(bucketId);
+
+        await save(shop, "data");
+        await expect(
+            call(backupsRouter.removeBucket, { clusterId, bucketId }, { context }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+    });
+
+    it("keeps encryption keys and passwords out of plain sight", async () => {
+        const { id } = await save(shop, "data");
+
+        const { rows } = await db.$client.query<{ key: string; resource: string }>(
+            "SELECT key, resource FROM backups WHERE id = $1",
+            [id],
+        );
+
+        expect(rows[0]!.key).toMatch(/^enc:v1:/u);
+        expect(rows[0]!.resource).toMatch(/^enc:v1:/u);
+
+        const seen = await call(
+            backupsRouter.get,
+            { projectId, resourceId: shop },
+            { context },
+        );
+
+        expect(JSON.stringify(seen)).not.toContain((await stored(id)).key);
+        expect(seen).toMatchObject({ volume: { name: "data", kind: "postgres" }, backups: [{ id }] });
+    });
+
+    it("moves to another bucket by starting over there, and picks up where it left off", async () => {
+        const { id } = await save(files, "uploads");
+
+        expect(await save(files, "uploads", { keepDays: 7 })).toEqual({ id });
+
+        const moved = await save(files, "uploads", { bucketId: otherBucketId });
+
+        expect(moved.id).not.toBe(id);
+        expect(await stored(id)).toMatchObject({ enabled: false, expiresAt: expect.any(Date) });
+        // Point-in-time recovery is for databases only.
+        expect(await stored(moved.id)).toMatchObject({ enabled: true, pitr: false });
+
+        await call(backupsRouter.turnOff, { backupId: moved.id }, { context });
+        expect(await stored(moved.id)).toMatchObject({ enabled: false, expiresAt: null });
+        expect(await save(files, "uploads", { bucketId: otherBucketId })).toEqual(moved);
+    });
+
+    it("refuses what it can't back up, and sets up many or none", async () => {
+        await expect(save(files, "cache")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await expect(save(files, "nope")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+        const many = (names: string[]) =>
+            call(
+                backupsRouter.saveMany,
+                {
+                    clusterId,
+                    bucketId,
+                    ...settings,
+                    volumes: names.map((volume) => ({ projectId, resourceId: files, volume })),
+                },
+                { context },
+            );
+
+        await expect(many(["uploads", "cache"])).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(await db.$count(backups)).toBe(0);
+        expect(await many(["uploads", "pinned"])).toEqual({ saved: 2 });
+    });
+
+    it("stays within the organization", async () => {
+        const { id } = await save(shop, "data");
+
+        for (const attempt of [
+            () => call(backupsRouter.recoveryKey, { backupId: id }, { context: stranger }),
+            () => call(backupsRouter.turnOff, { backupId: id }, { context: stranger }),
+            () => call(backupsRouter.list, { clusterId }, { context: stranger }),
+            () => call(backupsRouter.get, { projectId, resourceId: shop }, { context: stranger }),
+        ])
+            await expect(attempt()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+
+    it("gives each machine only its own backups, and stores what they did", async () => {
+        const { id } = await save(shop, "data");
+        const other = await save(files, "uploads", { bucketId: otherBucketId });
+
+        await syncBackups(db, signal);
+
+        expect(cluster.deployed).toBe(1);
+        expect(plan("m1").backups).toMatchObject([
+            {
+                id,
+                kind: "postgres",
+                volume: "shop-abc123-data",
+                service: "shop-abc123-postgres",
+                pitr: true,
+                storage: { bucket: "backups", accessKey: "backups-access" },
+            },
+        ]);
+        expect(plan("m2").backups).toMatchObject([
+            { id: other.id, storage: { bucket: "archive", accessKey: "archive-access" } },
+        ]);
+
+        const run = {
+            id: "run-1",
+            trigger: "schedule",
+            kind: "full",
+            status: "completed",
+            startedAt: new Date(Date.now() - 60_000).toISOString(),
+            finishedAt: new Date().toISOString(),
+            snapshot: "base_1",
+            addedBytes: 10,
+        };
+
+        cluster.backups = { [id]: { runs: [run], snapshots: ["base_1"], storedBytes: 42 } };
+        await syncBackups(db, signal);
+        expect(await stored(id)).toMatchObject({ storedBytes: 42, problem: null });
+        expect(await db.select().from(backupRuns)).toMatchObject([
+            { id: "run-1", status: "completed", expired: false },
+        ]);
+        // Nothing changed, so the agents weren't deployed again.
+        expect(cluster.deployed).toBe(1);
+
+        const failure = {
+            ...run,
+            id: "run-2",
+            status: "failed",
+            snapshot: undefined,
+            startedAt: new Date().toISOString(),
+            error: "no space",
+        };
+
+        cluster.backups = {
+            [id]: { runs: [run, failure], snapshots: ["base_2"], storedBytes: 42 },
+        };
+        await syncBackups(db, signal);
+        await syncBackups(db, signal);
+        expect(await stored(id)).toMatchObject({ problem: "no space" });
+        // Told once, not on every pass.
+        expect(notified.mock.calls.filter(([, backupId]) => backupId === id)).toHaveLength(1);
+        // The bucket no longer has it.
+        expect(
+            await db.select().from(backupRuns).where(eq(backupRuns.id, "run-1")),
+        ).toMatchObject([{ expired: true }]);
+    });
+
+    it("restores a database to a time as a new resource, and a volume as a card", async () => {
+        const { id } = await save(shop, "data");
+        const { id: filesId } = await save(files, "uploads");
+        const from = new Date(Date.now() - 3_600_000);
+        const source = { image: "postgres:18-alpine", mount: "/m", data: "/m/d", owner: "70:70" };
+
+        await db.insert(backupRuns).values([
+            {
+                id: "base",
+                backupId: id,
+                trigger: "schedule",
+                kind: "full",
+                status: "completed",
+                startedAt: from,
+                finishedAt: from,
+                snapshot: "base_1",
+                source,
+            },
+            {
+                id: "snapshot",
+                backupId: filesId,
+                trigger: "schedule",
+                kind: "snapshot",
+                status: "completed",
+                startedAt: from,
+                finishedAt: from,
+                snapshot: "abc",
+            },
+        ]);
+
+        const target = new Date(Date.now() - 1_800_000).toISOString();
+
+        const restore = (input: object) =>
+            call(
+                backupsRouter.restore,
+                { backupId: id, name: "postgres-restored", ...input },
+                { context },
+            );
+
+        // Nothing says the log reaches that far.
+        await expect(restore({ target })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await db
+            .update(backups)
+            .set({ pitrFrom: from, pitrTo: new Date() })
+            .where(eq(backups.id, id));
+
+        const database = await restore({ target });
+        const card = await restore({ backupId: filesId, runId: "snapshot", name: "old uploads" });
+
+        await syncBackups(db, signal);
+
+        expect(plan("m1").restores).toMatchObject([
+            { id: database.id, kind: "postgres", target, source },
+        ]);
+        expect(plan("m2").restores).toMatchObject([{ id: card.id, snapshot: "abc" }]);
+
+        cluster.restores = {
+            [database.id]: { status: "completed" },
+            [card.id]: { status: "completed" },
+        };
+        await syncBackups(db, signal);
+
+        const [restored] = await db
+            .select()
+            .from(resources)
+            .where(eq(resources.name, "postgres-restored"));
+
+        expect(restored).toMatchObject({
+            type: "database",
+            settings: { env: "POSTGRES_PASSWORD=secret", engine: "postgresql", prefixNames: true },
+        });
+        // The original keeps its port, and the new one's volume is the restored one.
+        expect(restored!.draftSpec).not.toContain("5432:5432@host");
+        expect(cluster.volumes.has(`${restored!.slug}-data`)).toBe(true);
+        expect(deployed).toHaveBeenCalledOnce();
+        expect(await db.$count(deployments, eq(deployments.resourceId, restored!.id))).toBe(1);
+
+        expect(await db.select().from(volumes)).toMatchObject([
+            { machine: "two", resourceId: expect.any(String) },
+        ]);
+        expect(
+            await db.select({ status: backupRestores.status }).from(backupRestores),
+        ).toEqual([{ status: "completed" }, { status: "completed" }]);
+
+        // Finished ones leave the plan, so they never run again.
+        await syncBackups(db, signal);
+        expect(plan("m1").restores).toEqual([]);
+    });
+
+    it("keeps a deleted resource's backups for as long as they'd have been kept", async () => {
+        const { id } = await save(files, "uploads");
+
+        await syncBackups(db, signal);
+        expect(plan("m2").backups).toHaveLength(1);
+
+        await db.execute(sql`UPDATE backups SET resource_id = NULL WHERE id = ${id}`);
+        await syncBackups(db, signal);
+
+        const { enabled, expiresAt } = await stored(id);
+
+        expect(enabled).toBe(false);
+        expect(Math.round((expiresAt!.getTime() - Date.now()) / 86_400_000)).toBe(30);
+        expect(plan("m2").backups).toEqual([]);
+
+        const { former } = await call(backupsRouter.list, { clusterId }, { context });
+
+        expect(former).toMatchObject([{ id, volume: "uploads" }]);
+    });
+});
