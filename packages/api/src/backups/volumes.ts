@@ -223,7 +223,7 @@ export async function refuseShared(
                 eq(projects.clusterId, clusterId),
                 inArray(resources.type, composeResourceTypes),
                 // Only these can name another resource's volume; parsing every file is slow.
-                sql`(position('external' in ${resources.spec}) > 0 or exists (
+                sql`(${resources.spec} ~ ${`(external|name)["']?\\s*:`} or exists (
                     select 1 from unnest(${sql.param(names)}::text[]) as name
                     where position(name in ${resources.spec}) > 0
                         -- A resource's own volumes are only prefixed when it's deployed.
@@ -241,7 +241,7 @@ export async function refuseShared(
         rows.flatMap(({ resource, preview }) =>
             backupVolumes(resource, preview, deployed.get(resource.id)).flatMap((volume) =>
                 volume.kind === "postgres" || volume.unsupported
-                    ? [{ resourceId: resource.id, dockerVolume: volume.dockerVolume }]
+                    ? [{ ...volume, resourceId: resource.id }]
                     : [],
             ),
         ),
@@ -254,11 +254,15 @@ export async function refuseShared(
             volumes.map((volume) =>
                 volume.kind === "volume" &&
                 !volume.unsupported &&
-                servers.get(volume.dockerVolume)?.some((server) => server.resourceId !== resourceId)
+                servers
+                    .get(volume.dockerVolume)
+                    ?.some(
+                        (server) => server.resourceId !== resourceId || server.name !== volume.name,
+                    )
                     ? {
                           ...volume,
                           unsupported:
-                              "Another resource's database keeps its data in this volume. Back it up from there.",
+                              "Another database keeps its data in this volume. Back it up from there.",
                       }
                     : volume,
             ),

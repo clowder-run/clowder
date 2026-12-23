@@ -2155,6 +2155,13 @@ describe("interpolateCompose", () => {
         expect(interpolateCompose(spec("    env_file: ${FILE}\n"), env)).toContain(
             "PGDATA: /elsewhere",
         );
+        // Behind an anchor too.
+        expect(
+            interpolateCompose(
+                "x-own: &own { variables: false }\nservices:\n  db:\n    image: x\n    x-clowder: *own\n",
+                env,
+            ),
+        ).not.toContain("PGDATA");
         // Moved into Variables, its environment would never reach it.
         expect(moveComposeEnvironment(spec("").replace("${SECRET}", "y"), "")).toMatchObject({
             env: "",

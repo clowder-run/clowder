@@ -122,13 +122,17 @@ func status(output io.Writer, dir, only string) error {
 	return err
 }
 
+// accepts names the plan's newer fields this agent knows. It refuses a plan with any other.
+var accepts = []string{"leaving", "system"}
+
 func pack(plan []byte, next map[string]time.Time, state State) (string, error) {
 	data, err := json.Marshal(struct {
-		Plan string `json:"plan"`
+		Plan    string   `json:"plan"`
+		Accepts []string `json:"accepts"`
 		// Next is when the schedule wants each backup to run again.
 		Next map[string]time.Time `json:"next"`
 		State
-	}{fmt.Sprintf("%x", sha256.Sum256(plan)), next, state})
+	}{fmt.Sprintf("%x", sha256.Sum256(plan)), accepts, next, state})
 	if err != nil {
 		return "", err
 	}

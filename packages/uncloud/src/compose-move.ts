@@ -3,7 +3,7 @@ import {
     CADDY_UPSTREAMS_SERVICE,
     composeConfigFiles,
     expandAliases,
-    loadsResourceEnv,
+    mayLoadResourceEnv,
     takesResourceEnv,
     rewriteComposeHostname,
     serviceVariable,
@@ -247,7 +247,9 @@ function interpolated(service: YAMLMap) {
 function variablesRead(service: YAMLMap, values: Record<string, string | undefined>, only = false) {
     const keys = interpolated(service);
 
-    return takesResourceEnv(service, only) ? [...keys, ...Object.keys(values)] : keys;
+    return mayLoadResourceEnv(service) || takesResourceEnv(service, only)
+        ? [...keys, ...Object.keys(values)]
+        : keys;
 }
 
 // --- Hostnames across resources ---
@@ -709,7 +711,7 @@ export function moveComposeService(options: {
     const [onlySource] = remainingResolved();
 
     const dependsOnBeingOnly = (service: YAMLMap) =>
-        takesResourceEnv(service, true) && !loadsResourceEnv(service);
+        takesResourceEnv(service, true) && !mayLoadResourceEnv(service);
 
     if (existingTargetServices.length === 1 && onlyTarget && dependsOnBeingOnly(onlyTarget))
         warnings.push(
@@ -776,7 +778,7 @@ export function moveComposeService(options: {
     // Services already in the target that read a copied key would change with it.
     const shared = [...needed].filter((key) =>
         existingTargetServices.some(
-            (other) => loadsResourceEnv(other) || interpolated(other).includes(key),
+            (other) => mayLoadResourceEnv(other) || interpolated(other).includes(key),
         ),
     );
 

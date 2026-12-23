@@ -83,7 +83,10 @@ const cluster: {
     agents: Record<string, "missing" | "stopped" | "outdated">;
     /** Backups whose runs don't fit in the status of everything. */
     partial: Set<string>;
+    /** The newer fields of a plan its agents know. */
+    accepts: string[];
 } = {
+    accepts: [],
     agents: {},
     partial: new Set(),
     next: {},
@@ -182,6 +185,7 @@ const client = {
 
         const status = {
             plan: createHash("sha256").update(plan).digest("hex"),
+            accepts: cluster.accepts,
             next: cluster.next,
             backups: Object.fromEntries(
                 Object.entries(cluster.backups).map(([id, state]) => [
@@ -222,7 +226,7 @@ const deploying = vi.spyOn(deployCompose, "deployCompose").mockImplementation(as
     cluster.deployed++;
 });
 
-vi.spyOn(runtime, "queueBackupSync").mockResolvedValue();
+const queued = vi.spyOn(runtime, "queueBackupSync").mockResolvedValue();
 
 vi.spyOn(runtime, "queueBucketReconcile").mockResolvedValue();
 
@@ -493,6 +497,7 @@ describe("backups (PostgreSQL)", () => {
         cluster.commands = [];
         cluster.agents = {};
         cluster.partial.clear();
+        cluster.accepts = ["leaving", "system"];
         deletedPrefix.mockClear();
         notified.mockClear();
         deployed.mockClear();
@@ -993,6 +998,121 @@ describe("backups (PostgreSQL)", () => {
         await db.delete(resources).where(eq(resources.id, row!.resourceId!));
     });
 
+    it("restores a database whose Compose file is made of anchors", async () => {
+        const { id } = await save(shop, "data");
+        const at = new Date();
+
+        await db.insert(backupRuns).values({
+            id: "anchors",
+            backupId: id,
+            trigger: "schedule",
+            kind: "full",
+            status: "completed",
+            startedAt: at,
+            finishedAt: at,
+            snapshot: "base_1",
+            source: { image: "postgres@sha256:abc", mount: "/m", data: "/m/d", owner: "70:70" },
+            resource: JSON.stringify({
+                icon: null,
+                type: "compose",
+                settings: { env: "DATA_DIR=/m/other" },
+                spec: `x-defaults: &defaults
+    restart: always
+    environment: ["PGDATA=\${DATA_DIR}", KEPT=1]
+x-services: &services
+    app: { image: nginx }
+services:
+    <<: *services
+    db:
+        <<: *defaults
+        image: postgres:latest
+        volumes: ["data:/m"]
+volumes: { data: }
+`,
+            }),
+        });
+
+        const restore = await call(
+            backupsRouter.restore,
+            { backupId: id, runId: "anchors", name: "anchors" },
+            { context },
+        );
+
+        cluster.restores = { [restore.id]: { status: "completed", checked: true } };
+        await syncBackups(db, signal);
+
+        const [restored] = await db.select().from(resources).where(eq(resources.name, "anchors"));
+
+        expect(YAML.parse(restored!.draftSpec!).services).toEqual({
+            db: {
+                restart: "always",
+                // Where its files are, whatever the Variables say now.
+                environment: ["KEPT=1", "PGDATA=/m/d"],
+                image: "postgres@sha256:abc",
+                volumes: ["data:/m"],
+                "x-clowder": { variables: false },
+            },
+        });
+    });
+
+    it("never starts a restore it gave up on", async () => {
+        const { id } = await save(files, "uploads");
+        const at = new Date();
+
+        await db.insert(backupRuns).values({
+            id: "late",
+            backupId: id,
+            trigger: "schedule",
+            kind: "snapshot",
+            status: "completed",
+            startedAt: at,
+            finishedAt: at,
+            snapshot: "abc",
+        });
+
+        const restore = await call(
+            backupsRouter.restore,
+            { backupId: id, runId: "late", name: "late" },
+            { context },
+        );
+
+        await db
+            .update(backupRestores)
+            .set({ createdAt: new Date(Date.now() - 25 * 3_600_000) })
+            .where(eq(backupRestores.id, restore.id));
+        await syncBackups(db, signal);
+
+        expect(plan("m2").restores).toEqual([]);
+        expect(await db.select().from(backupRestores)).toMatchObject([
+            { status: "failed", error: expect.stringContaining("never started") },
+        ]);
+    });
+
+    it("doesn't let what only waits hold up the agent's update, or keep it polling", async () => {
+        await save(files, "uploads");
+        await syncBackups(db, signal);
+        await db.delete(backups);
+        await save(shop, "data", { bucketId: otherBucketId });
+        await db
+            .update(s3Buckets)
+            .set({ status: "provisioning" })
+            .where(eq(s3Buckets.resourceId, otherBucketId));
+        await save(files, "uploads");
+        cluster.agents = { m1: "outdated", m2: "outdated" };
+        queued.mockClear();
+
+        try {
+            await syncBackups(db, signal);
+            expect(cluster.deployed).toBe(2);
+            expect(queued).not.toHaveBeenCalled();
+        } finally {
+            await db
+                .update(s3Buckets)
+                .set({ status: "ready" })
+                .where(eq(s3Buckets.resourceId, otherBucketId));
+        }
+    });
+
     it("only deletes a failed restore's volume when it was found empty", async () => {
         const { id } = await save(files, "uploads");
         const at = new Date();
@@ -1074,7 +1194,7 @@ describe("backups (PostgreSQL)", () => {
                 storedBytes: 0,
             },
         };
-        cluster.agents = { m1: "outdated" };
+        cluster.accepts = [];
         await call(backupsRouter.turnOff, { backupId: id }, { context });
         await save(files, "uploads");
         await syncBackups(db, signal);
@@ -1141,13 +1261,13 @@ volumes:
 
         try {
             await expect(save(files, "pinned")).rejects.toMatchObject({
-                message: expect.stringContaining("Another resource's database"),
+                message: expect.stringContaining("Another database"),
             });
 
             const { volumes: listed } = await call(backupsRouter.list, { clusterId }, { context });
 
             expect(listed.find(({ volume }) => volume === "pinned")).toMatchObject({
-                unsupported: expect.stringContaining("Another resource's database"),
+                unsupported: expect.stringContaining("Another database"),
             });
         } finally {
             await db.delete(resources).where(eq(resources.id, id));
@@ -1162,7 +1282,7 @@ volumes:
                 .set({ spec: filesSpec.replace("shared-files", "shop-abc123-data") })
                 .where(eq(resources.id, files));
             await expect(save(files, "pinned")).rejects.toMatchObject({
-                message: expect.stringContaining("Another resource's database"),
+                message: expect.stringContaining("Another database"),
             });
         } finally {
             await db.update(resources).set({ spec: filesSpec }).where(eq(resources.id, files));
@@ -1323,11 +1443,14 @@ volumes:
             expect(deployedSpec.services.db.environment).toMatchObject({
                 POSTGRES_PASSWORD: "hidden",
             });
-            expect(deployedSpec.services.db.environment).not.toHaveProperty("PGDATA");
+            expect(deployedSpec.services.db.environment).not.toHaveProperty("APP");
             expect(YAML.parse(restored!.draftSpec!)).toEqual({
                 services: {
                     db: {
-                        environment: { POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}" },
+                        environment: {
+                            POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}",
+                            PGDATA: "/m/d",
+                        },
                         healthcheck: { test: "ls $$PGDATA" },
                         "x-clowder": { variables: false },
                         image: "postgres@sha256:abc",
@@ -1500,6 +1623,20 @@ volumes:
                 problem: null,
             });
             expect(plan("m2").backups).toHaveLength(1);
+
+            // Its file no longer has the volume, but a database's does.
+            await edited(
+                null,
+                `services:
+    db: { image: mariadb, volumes: ["taken:/var/lib/mysql"] }
+volumes:
+    taken: { name: files-abc123-uploads }
+`,
+            );
+            await syncBackups(db, signal);
+            expect(await stored(id)).toMatchObject({
+                problem: expect.stringContaining("Another database"),
+            });
 
             await edited(null, filesSpec.replace("image: nginx", "image: mariadb"));
             await syncBackups(db, signal);

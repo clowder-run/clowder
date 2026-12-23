@@ -4,6 +4,7 @@ import { ORPCError } from "@orpc/server";
 import { backupAgentImage } from "@clowder/config/env";
 import type { Database } from "@clowder/db";
 import {
+    type BackupSource,
     backupBuckets,
     backupRestores,
     backupRuns,
@@ -50,7 +51,7 @@ import {
     sql,
 } from "drizzle-orm";
 import * as v from "valibot";
-import YAML, { isMap, isScalar, isSeq } from "yaml";
+import YAML, { isMap, isScalar, isSeq, type YAMLMap } from "yaml";
 
 import { isPreview } from "../environment-kind";
 import { insertResourceDeployment } from "../resources/deployment";
@@ -165,10 +166,10 @@ export async function syncBackups(db: Database, signal: AbortSignal, clusterId?:
             signal.throwIfAborted();
 
             try {
-                const busy = await syncCluster(db, next.id, clusterId !== undefined, signal);
+                const working = await syncCluster(db, next.id, clusterId !== undefined, signal);
 
                 // One the schedule started is followed like one asked for by hand.
-                if (busy) await queueBackupSync(next.id).catch(() => {});
+                if (working) await queueBackupSync(next.id).catch(() => {});
             } catch (error) {
                 // One cluster's failure must not stop the others.
                 signal.throwIfAborted();
@@ -203,13 +204,14 @@ async function syncCluster(db: Database, clusterId: string, follow: boolean, sig
 
         const deadline = Date.now() + FOLLOW_MS;
 
-        while (await syncOnce(db, clusterId, signal)) {
-            if (!follow || Date.now() > deadline) return true;
+        for (;;) {
+            const progress = await syncOnce(db, clusterId, signal);
+
+            // What only waits for something may do so for days, such as a machine that is off.
+            if (!progress || !follow || Date.now() > deadline) return progress === "working";
 
             await sleep(FOLLOW_EVERY_MS, undefined, { signal });
         }
-
-        return false;
     } finally {
         try {
             if (acquired)
@@ -222,11 +224,15 @@ async function syncCluster(db: Database, clusterId: string, follow: boolean, sig
     }
 }
 
-/** One pass over a cluster. Returns whether a backup or restore is on its way there. */
-async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
+/** One pass over a cluster. Returns whether a backup or restore runs there, or is about to. */
+async function syncOnce(
+    db: Database,
+    clusterId: string,
+    signal: AbortSignal,
+): Promise<"working" | "waiting" | null> {
     const cluster = await db.query.clusters.findFirst({ where: { id: clusterId } });
 
-    if (!cluster || cluster.provisioning || !hasSidecar(cluster)) return false;
+    if (!cluster || cluster.provisioning || !hasSidecar(cluster)) return null;
 
     await retireBackups(db, clusterId);
     const changed = await refreshResources(db, clusterId);
@@ -281,7 +287,7 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
     const { machines, agents, failure } = await runningAgents(
         uc,
         active.length > 0 || restores.length > 0 || held.length > 0,
-        await isBusy(db, clusterId),
+        (await activity(db, clusterId)).working,
         signal,
     );
 
@@ -474,6 +480,8 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
                 .where(and(eq(backups.id, id), gt(backups.expiresAt, new Date())));
         }
 
+        const settled = new Set<string>();
+
         for (const { id } of plan.restores) {
             const state = status.restores[id];
             const row = restores.find(({ restore }) => restore.id === id);
@@ -489,11 +497,14 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
                     : undefined);
 
             if (row && finished && finished.status !== "running")
-                await finishRestore(db, uc, row, finished, signal).catch((error: Error) => {
-                    // The next pass tries again. Backups don't wait for it.
-                    signal.throwIfAborted();
-                    console.error(`Finishing the restore ${id} failed:`, error);
-                });
+                await finishRestore(db, uc, row, finished, signal).then(
+                    () => settled.add(id),
+                    (error: Error) => {
+                        // The next pass tries again. Backups don't wait for it.
+                        signal.throwIfAborted();
+                        console.error(`Finishing the restore ${id} failed:`, error);
+                    },
+                );
         }
 
         if (planned.length)
@@ -502,13 +513,14 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
         const changed = await applyBackupPlan(
             uc,
             agent.id,
-            // An older agent refuses what it doesn't know. It's replaced once nothing runs.
-            agent.image === backupAgentImage()
-                ? plan
-                : {
-                      restores: plan.restores,
-                      backups: plan.backups.map((backup) => ({ ...backup, system: undefined })),
-                  },
+            {
+                backups: status.accepts.includes("system")
+                    ? plan.backups
+                    : plan.backups.map((backup) => ({ ...backup, system: undefined })),
+                // One given up on must not start after all.
+                restores: plan.restores.filter(({ id }) => !settled.has(id)),
+                leaving: status.accepts.includes("leaving") ? plan.leaving : undefined,
+            },
             status.plan,
             bounded(signal, 60_000),
         ).catch(silent);
@@ -539,7 +551,11 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
     );
     await deleteExpired(db, clusterId, signal);
 
-    return letting || requested.size > 0 || (await isBusy(db, clusterId));
+    const { working, waiting } = await activity(db, clusterId);
+
+    if (working) return "working";
+
+    return letting || waiting || requested.size > 0 ? "waiting" : null;
 }
 
 /** What an agent did, with all the runs of the backups in `ids` even when not everything fits. */
@@ -656,22 +672,23 @@ async function releaseRemovedMachines(
 const bounded = (signal: AbortSignal, ms: number) =>
     AbortSignal.any([signal, AbortSignal.timeout(ms)]);
 
-/** Whether a first backup, a running one or a restore is on its way on the cluster. */
-async function isBusy(db: Database, clusterId: string) {
-    const { rows } = await db.execute<{ busy: boolean }>(sql`
-        select exists (
-            select 1 from ${backups}
-            left join ${backupRuns} on ${backupRuns.backupId} = ${backups.id}
-            where ${backups.clusterId} = ${clusterId} and ${backups.enabled}
-                and ${backups.problem} is null
-                and (${backupRuns.id} is null or ${backupRuns.status} = 'running')
-        ) or exists (
+/** Whether a backup or restore is running on the cluster, and whether a first backup is to come. */
+async function activity(db: Database, clusterId: string) {
+    const backup = (condition: SQL) => sql`exists (
+        select 1 from ${backups}
+        left join ${backupRuns} on ${backupRuns.backupId} = ${backups.id}
+        where ${backups.clusterId} = ${clusterId} and ${backups.enabled}
+            and ${backups.problem} is null and ${condition}
+    )`;
+
+    const { rows } = await db.execute<{ working: boolean; waiting: boolean }>(sql`
+        select ${backup(eq(backupRuns.status, "running"))} or exists (
             select 1 from ${backupRestores}
             join ${backups} on ${backups.id} = ${backupRestores.backupId}
             where ${backups.clusterId} = ${clusterId} and ${backupRestores.status} = 'running'
-        ) as busy`);
+        ) as working, ${backup(isNull(backupRuns.id))} as waiting`);
 
-    return rows[0]?.busy === true;
+    return rows[0] ?? { working: false, waiting: false };
 }
 
 /** The cluster's machines and the agent on each, deployed first where it's missing or outdated. */
@@ -762,6 +779,27 @@ async function refreshResources(db: Database, clusterId: string) {
                 ),
             );
 
+    // A volume dropped from the Compose file is still on the machine, and may be another's by now.
+    const dropped = new Set<string>();
+
+    for (const { backup, resource } of rows) {
+        const volumes = parsed.get(resource.id) ?? [];
+
+        if (volumes.some(({ name }) => name === backup.volume)) continue;
+
+        dropped.add(backup.id);
+        parsed.set(resource.id, [
+            ...volumes,
+            {
+                name: backup.volume,
+                dockerVolume: backup.dockerVolume,
+                kind: backup.kind,
+                service: backup.service,
+                unsupported: null,
+            },
+        ]);
+    }
+
     const volumesOf = await refuseShared(db, clusterId, parsed);
 
     for (const { backup, resource } of rows) {
@@ -778,11 +816,13 @@ async function refreshResources(db: Database, clusterId: string) {
         const next = {
             projectId: resource.projectId,
             environmentId: resource.environmentId,
-            // A volume dropped from the Compose file is still on the machine.
             dockerVolume: found?.dockerVolume ?? backup.dockerVolume,
             service: found?.service ?? backup.service,
-            // And only what still has it can start on its files.
-            resource: found && resource.spec ? packResource(resource, inputs) : backup.resource,
+            // Only a Compose file that has the volume can start on its files.
+            resource:
+                resource.spec && !dropped.has(backup.id)
+                    ? packResource(resource, inputs)
+                    : backup.resource,
         };
 
         // SAFETY: Object.keys returns exactly the keys of this literal.
@@ -865,7 +905,8 @@ async function resourcesOf(db: Database, backup: Backup, runs: Run[]) {
             JSON.stringify({
                 ...latest,
                 spec: spec ?? latest.spec,
-                settings: { ...latest.settings, env: env ?? latest.settings?.env },
+                // Ones that can't be decrypted stay so: another deploy's may not fit its files.
+                settings: { ...latest.settings, env: env ?? { unreadable: "" } },
             }),
         ]),
     );
@@ -1059,19 +1100,20 @@ type RestoredDatabase = v.InferOutput<typeof backupResource>;
 function restoredDatabase(
     original: RestoredDatabase,
     volume: string,
-    image: string | undefined,
+    source: BackupSource | null | undefined,
 ): RestoredDatabase {
     const { settings } = original;
     const spec = previewCompose(original.spec);
     const doc = YAML.parseDocument(spec);
-    const services = doc.get("services", true);
     const env = resourceEnv({ settings });
+    const expanded = expandAliases(doc);
+    const services = doc.get("services", true);
 
     const name = backupVolumes({ slug: "", settings, spec }, false, { env, prefix: "" }).find(
         (item) => item.name === volume,
     )?.service;
 
-    if (!name || !expandAliases(doc) || !isMap(services))
+    if (!name || !expanded || !isMap(services))
         throw new Error(`its Compose file has no Postgres with its data in "${volume}".`);
 
     const database = services.get(name, true);
@@ -1087,7 +1129,9 @@ function restoredDatabase(
     for (const key of ["depends_on", "links"]) database.delete(key);
 
     // A tag like `latest` may be a newer version by now.
-    if (image && !database.has("build")) database.set("image", image);
+    if (source && !database.has("build")) database.set("image", source.image);
+
+    if (source) setDataDirectory(database, source.data);
 
     const mounts = database.get("volumes", true);
 
@@ -1115,6 +1159,25 @@ function restoredDatabase(
                 for (const key of ["external", "name", "driver", "driver_opts"]) value.delete(key);
 
     return { ...original, spec: doc.toString() };
+}
+
+/** Points Postgres at its restored files. Anywhere else, it would start an empty database. */
+function setDataDirectory(service: YAMLMap, data: string) {
+    const value = data.replaceAll("$", "$$$$");
+    const environment = service.get("environment", true);
+
+    if (isSeq(environment)) {
+        environment.items = environment.items.filter(
+            (item) => !/^PGDATA(?:=|$)/u.test(String(isScalar(item) ? item.value : item)),
+        );
+        environment.add(`PGDATA=${value}`);
+
+        return;
+    }
+
+    if (!isMap(environment)) service.delete("environment");
+
+    service.setIn(["environment", "PGDATA"], value);
 }
 
 /** `./conf:/etc/conf:z` as `./conf:/etc/conf:z,ro`, where `${VAR:-default}` is one piece. */
@@ -1167,7 +1230,7 @@ async function finishRestore(
             original = restoredDatabase(
                 v.parse(backupResource, JSON.parse(run?.resource ?? backup.resource)),
                 backup.volume,
-                run?.source?.image,
+                run?.source,
             );
         } catch (error) {
             // Trying again would fail the same way, and its data is back.

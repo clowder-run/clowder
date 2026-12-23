@@ -156,7 +156,7 @@ export function moveComposeEnvironment(compose: string, env: string) {
     if (
         document.errors.length ||
         !isMap(service) ||
-        !takesResourceEnv(service, true) ||
+        !takesResourceEnv(service, true, document) ||
         !(isSeq(environment) || isMap(environment))
     )
         return { compose, env };
