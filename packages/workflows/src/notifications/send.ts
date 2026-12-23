@@ -1,10 +1,12 @@
 import type { Database } from "@clowder/db";
 import {
+    backups,
     type ClusterHealth,
     clusters,
     type NotificationChannelConfig,
     notificationChannels,
     type NotificationEvent,
+    resources,
 } from "@clowder/db/schema/index";
 import { and, eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
@@ -13,9 +15,16 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import { isBlockedAddress } from "@clowder/config/blocked-address";
-import { type ClusterNotification, SendClusterNotification, SendNotification } from "../jobs";
+import {
+    type BackupNotification,
+    type ClusterNotification,
+    SendBackupNotification,
+    SendClusterNotification,
+    SendNotification,
+} from "../jobs";
 import { runWithJobStore } from "../store";
 import {
+    backupNotice,
     clusterEvent,
     clusterNotice,
     deploymentEvent,
@@ -233,6 +242,76 @@ export async function deliverClusterNotification(
             issues,
             new Date(notification.at),
         ),
+        signal,
+    );
+}
+
+/** Queues one `SendBackupNotification` per enabled channel that wants it. Throws, so the caller can try again. */
+export async function queueBackupNotification(
+    db: Pick<Database, "select">,
+    backupId: string,
+    problem: string | null,
+    at: Date,
+) {
+    const [row] = await db
+        .select({ organizationId: clusters.organizationId })
+        .from(backups)
+        .innerJoin(clusters, eq(clusters.id, backups.clusterId))
+        .where(eq(backups.id, backupId));
+
+    if (!row) return;
+
+    const channels = await channelsFor(
+        db,
+        row.organizationId,
+        problem ? "backup.failed" : "backup.recovered",
+    );
+
+    if (!channels.length) return;
+
+    await runWithJobStore(
+        Effect.forEach(
+            channels,
+            ({ id }) =>
+                SendBackupNotification.enqueue({
+                    backupId,
+                    channelId: id,
+                    problem,
+                    at: at.toISOString(),
+                }),
+            { discard: true },
+        ),
+    );
+}
+
+/** The `SendBackupNotification` job: tell one channel that a backup stopped working, or works again. */
+export async function deliverBackupNotification(
+    db: Database,
+    { backupId, channelId, problem, at }: BackupNotification,
+    signal: AbortSignal,
+) {
+    // Joined on the organization, so a notification never leaves the one the backup belongs to.
+    const [row] = await db
+        .select({
+            channel: notificationChannels,
+            volume: backups.volume,
+            resource: resources.name,
+            cluster: { id: clusters.id, name: clusters.name },
+        })
+        .from(notificationChannels)
+        .innerJoin(clusters, eq(clusters.organizationId, notificationChannels.organizationId))
+        .innerJoin(backups, eq(backups.clusterId, clusters.id))
+        .leftJoin(resources, eq(resources.id, backups.resourceId))
+        .where(and(eq(notificationChannels.id, channelId), eq(backups.id, backupId)))
+        .limit(1);
+
+    // Removed or paused since it was queued.
+    if (!row?.channel.enabled) return;
+
+    await sendNotice(
+        readChannelConfig(row.channel.config),
+        row.channel.name,
+        backupNotice(row, problem, new Date(at)),
         signal,
     );
 }

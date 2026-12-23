@@ -34,6 +34,7 @@
     import { clusterImageSizes } from "./cluster-image-sizes";
     import type { DatabaseAccess } from "./database/query";
     import { getCanvasCluster } from "../context";
+    import CanvasStackedPanel from "./canvas-stacked-panel.svelte";
 
     let {
         clusterId,
@@ -79,6 +80,7 @@
         "metrics",
         "logs",
         "terminal",
+        "backups",
         "settings",
     ] as const;
 
@@ -93,6 +95,7 @@
         metrics: "Metrics",
         logs: "Logs",
         terminal: "Terminal",
+        backups: "Backups",
         settings: "Settings",
     };
 
@@ -187,7 +190,8 @@
                             (name !== "tables" ||
                                 databaseAccess.query) &&
                             ((name !== "tables" &&
-                                name !== "config") ||
+                                name !== "config" &&
+                                name !== "backups") ||
                                 isPostgres),
                     ),
     );
@@ -207,6 +211,12 @@
     // The deployment whose logs are stacked on top of this panel.
     const deployment = useQueryState(
         "deployment",
+        parseAsString.withOptions(urlOptions),
+    );
+
+    // The backup whose logs are, for a database.
+    const backup = useQueryState(
+        "backup",
         parseAsString.withOptions(urlOptions),
     );
 
@@ -254,7 +264,9 @@
         easing: cubicOut,
     });
 
-    const stacked = $derived(Boolean(deployment.current));
+    const stacked = $derived(
+        Boolean(deployment.current ?? backup.current),
+    );
 
     const edge = $derived(
         inset ? "right-0" : "right-0 rounded-tl-xl",
@@ -274,6 +286,10 @@
 
     const deploymentLogs = new Lazy(
         () => import("./canvas-deployment-logs.svelte"),
+    );
+
+    const backupLogs = new Lazy(
+        () => import("$lib/components/backups/backup-logs.svelte"),
     );
 
     const resourceLogs = new Lazy(
@@ -313,6 +329,10 @@
         () => import("./canvas-settings.svelte"),
     );
 
+    const backupsTab = new Lazy(
+        () => import("$lib/components/backups/backups-tab.svelte"),
+    );
+
     const terminalTab = new Lazy(
         () => import("./canvas-terminal.svelte"),
     );
@@ -335,6 +355,10 @@
 
     $effect(() => {
         if (deployment.current) deploymentLogs.load();
+    });
+
+    $effect(() => {
+        if (backup.current) backupLogs.load();
     });
 
     const activeSlot = $derived.by(() => {
@@ -367,6 +391,8 @@
                 return resourceLogs;
             case "terminal":
                 return terminalTab;
+            case "backups":
+                return backupsTab;
             default:
                 return settingsTab;
         }
@@ -656,6 +682,14 @@
                         />
                     {/if}
                 {/key}
+            {:else if active === "backups"}
+                {#if backupsTab.current}
+                    <backupsTab.current
+                        projectId={resource.projectId}
+                        resourceId={resource.id}
+                        name={resource.name}
+                    />
+                {/if}
             {:else if settingsTab.current}
                 <settingsTab.current {resource} {services} />
             {/if}
@@ -664,19 +698,11 @@
 </aside>
 
 {#if deployment.current}
-    <!-- Sits higher and 24px narrower than the resource panel, which drops down behind it so its left and top edges stay visible, like Railway. -->
-    <aside
-        class={[
-            "absolute bottom-0 z-20 flex translate-x-(--panel-shift) flex-col overflow-hidden border-border bg-card shadow-xl/15 transition-[top] duration-300",
-            full ? "top-0" : "top-6",
-            edge,
-            // The resource panel is a frame whose surround marks its edge; this card needs a border.
-            !inset && "border-t border-l",
-        ]}
-        style:width="{width - 24}px"
-        aria-label="Deployment logs"
-        in:fly|global={enter}
-        out:fly|global={leave}
+    <CanvasStackedPanel
+        label="Deployment logs"
+        {width}
+        {inset}
+        {full}
     >
         {#key deployment.current}
             {#if deploymentLogs.error}
@@ -722,5 +748,25 @@
                 </div>
             {/if}
         {/key}
-    </aside>
+    </CanvasStackedPanel>
+{/if}
+
+{#if backup.current}
+    <CanvasStackedPanel label="Backup logs" {width} {inset} {full}>
+        {#if backupLogs.error}
+            <LazyError
+                error={backupLogs.error}
+                onretry={() => backupLogs.retry()}
+            />
+        {:else if backupLogs.current}
+            <backupLogs.current
+                projectId={resource.projectId}
+                resourceId={resource.id}
+                runId={backup.current}
+                name={resource.name}
+                {icon}
+                onclose={() => void backup.set(null)}
+            />
+        {/if}
+    </CanvasStackedPanel>
 {/if}

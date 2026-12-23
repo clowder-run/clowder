@@ -1,12 +1,19 @@
 import type { Database } from "@clowder/db";
 import { sandboxServiceName } from "@clowder/db/sandboxes";
 import { formatComposeFile, prefixName, resourceComposePrefix } from "./compose";
+import { BACKUP_AGENT_SERVICE } from "./backup-agent";
 import { BUILDER_SERVICE } from "./builder";
 import { CADDY_SERVICE } from "./caddy";
 import { ALLOY_SERVICE, GREPTIME_SERVICE } from "./monitoring-compose";
 
 /** Cluster services Clowder runs itself; no resource deploy may ever remove them. */
-const RESERVED_SERVICES = ["sidecar", CADDY_SERVICE, GREPTIME_SERVICE, ALLOY_SERVICE];
+const RESERVED_SERVICES = [
+    "sidecar",
+    CADDY_SERVICE,
+    GREPTIME_SERVICE,
+    ALLOY_SERVICE,
+    BACKUP_AGENT_SERVICE,
+];
 
 type Builder = { slug: string; settings: unknown };
 

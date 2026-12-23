@@ -10,11 +10,18 @@
     import Trash2 from "phosphor-svelte/lib/TrashIcon";
     import Unplug from "phosphor-svelte/lib/PlugsIcon";
     import X from "phosphor-svelte/lib/XIcon";
-    import { parseAsStringLiteral, useQueryState } from "nuqs-svelte";
+    import {
+        parseAsString,
+        parseAsStringLiteral,
+        useQueryState,
+    } from "nuqs-svelte";
     import { cubicOut, expoOut } from "svelte/easing";
     import { prefersReducedMotion } from "svelte/motion";
     import { fly } from "svelte/transition";
     import VolumeDialog from "../controls/volume-dialog.svelte";
+    import BackupLogs from "$lib/components/backups/backup-logs.svelte";
+    import BackupsTab from "$lib/components/backups/backups-tab.svelte";
+    import CanvasStackedPanel from "./canvas-stacked-panel.svelte";
     import CanvasVolumeMetrics from "./canvas-volume-metrics.svelte";
     import type {
         CanvasResource,
@@ -47,18 +54,30 @@
         onremove: () => void;
     } = $props();
 
-    const tabs = ["metrics", "settings"] as const;
+    const tabs = ["metrics", "backups", "settings"] as const;
 
-    const labels = { metrics: "Metrics", settings: "Settings" };
+    const labels = {
+        metrics: "Metrics",
+        backups: "Backups",
+        settings: "Settings",
+    };
 
-    // Matches project-canvas, so Back steps through tabs.
+    // Matches project-canvas, so Back steps through tabs and stacked logs.
+    const urlOptions = {
+        history: "push",
+        shallow: true,
+        scroll: false,
+    } as const;
+
     const tab = useQueryState(
         "tab",
-        parseAsStringLiteral(tabs).withOptions({
-            history: "push",
-            shallow: true,
-            scroll: false,
-        }),
+        parseAsStringLiteral(tabs).withOptions(urlOptions),
+    );
+
+    // The backup whose logs are stacked on top of this panel.
+    const backup = useQueryState(
+        "backup",
+        parseAsString.withOptions(urlOptions),
     );
 
     // A sandbox's volume, a volume card and a PersistentVolumeClaim have no Compose to edit, and
@@ -202,7 +221,13 @@
 <aside
     class={[
         "absolute bottom-0 z-10 flex translate-x-(--panel-shift) flex-col overflow-hidden border-border bg-card shadow-md/10 transition-[top] duration-300",
-        full ? "top-0" : "top-6",
+        full
+            ? backup.current
+                ? "top-6"
+                : "top-0"
+            : backup.current
+              ? "top-12"
+              : "top-6",
         edge,
     ]}
     style:width="{width}px"
@@ -231,7 +256,7 @@
         </Button>
     </header>
 
-    <!-- Railway's volume tabs: Metrics, then Settings. -->
+    <!-- Railway's volume tabs: Metrics, Backups, then Settings. -->
     <div
         class="flex shrink-0 gap-8 border-b border-border px-5 sm:px-12"
         role="tablist"
@@ -265,6 +290,13 @@
                 resourceId={resource.id}
                 volume={volume.name}
                 mountedBy={volume.services}
+            />
+        {:else if active === "backups"}
+            <BackupsTab
+                projectId={resource.projectId}
+                resourceId={resource.id}
+                volume={volume.name}
+                name={volume.name}
             />
         {:else}
             <div class="space-y-10">
@@ -375,6 +407,19 @@
         {/if}
     </div>
 </aside>
+
+{#if backup.current}
+    <CanvasStackedPanel label="Backup logs" {width} {inset} {full}>
+        <BackupLogs
+            projectId={resource.projectId}
+            resourceId={resource.id}
+            volume={volume.name}
+            runId={backup.current}
+            name={volume.name}
+            onclose={() => void backup.set(null)}
+        />
+    </CanvasStackedPanel>
+{/if}
 
 {#if connecting}
     <VolumeDialog

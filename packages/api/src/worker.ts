@@ -1,4 +1,5 @@
 import { startWorker } from "@clowder/workflows/lifecycle";
+import { syncBackups } from "./backups/sync";
 import { checkoutSource } from "./git/checkout";
 import { watchGitSources } from "./git/watch";
 import { appSecret, databaseUrl } from "@clowder/config/env";
@@ -42,7 +43,9 @@ export function startMonitoringWorker(db: Database) {
     setTimeout(() => encryptStoredVariables(db), 10 * 60_000).unref();
 
     startWorker(
-        Layer.launch(monitoringWorkerLive(watchGitSources, checkoutSource)),
+        Layer.launch(
+            monitoringWorkerLive({ watchGitSources, checkout: checkoutSource, syncBackups }),
+        ),
         pollInitializationOutbox(db).pipe(Effect.provide(JobStoreLive)),
     );
 }

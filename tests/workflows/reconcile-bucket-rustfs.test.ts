@@ -5,13 +5,14 @@ import {
     CreateBucketCommand,
     DeleteBucketCommand,
     HeadBucketCommand,
+    ListObjectsV2Command,
     PutObjectCommand,
     S3Client,
 } from "@aws-sdk/client-s3";
 import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
 import { clusters, projects, resources, s3Buckets } from "@clowder/db/schema/index";
-import { decryptS3BucketCredentials, type S3Credentials } from "@clowder/s3";
+import { decryptS3BucketCredentials, deleteS3Prefix, type S3Credentials } from "@clowder/s3";
 import * as s3Client from "@clowder/s3/client";
 import { createRustfsKey, deleteRustfsKey } from "@clowder/s3/providers/rustfs";
 import { reconcileBucket } from "@clowder/workflows/reconcile-bucket";
@@ -268,6 +269,39 @@ describe("bucket reconciliation against RustFS", () => {
         expect(await db.select().from(resources).where(eq(resources.id, resourceId))).toEqual([]);
         await expect(put(key, "kept", "after.txt")).rejects.toMatchObject(refused);
     });
+
+    it("deletes everything under a prefix, and nothing beside it", async () => {
+        const target = { endpoint, region: "us-east-1", forcePathStyle: true, credentials: root };
+        const s3 = client(root);
+
+        try {
+            await s3.send(new CreateBucketCommand({ Bucket: "backups" }));
+
+            // More than one page of a listing.
+            const keys = Array.from({ length: 1005 }, (_, index) => `one/${index}`);
+
+            for (let index = 0; index < keys.length; index += 20)
+                await Promise.all(
+                    keys
+                        .slice(index, index + 20)
+                        .map((Key) =>
+                            s3.send(new PutObjectCommand({ Bucket: "backups", Key, Body: "a" })),
+                        ),
+                );
+
+            await put(root, "backups", "one-more/kept");
+
+            await expect(deleteS3Prefix(target, "backups", "one", signal)).rejects.toThrow();
+            await expect(deleteS3Prefix(target, "backups", "/", signal)).rejects.toThrow();
+            await deleteS3Prefix(target, "backups", "one/", signal);
+
+            const { Contents } = await s3.send(new ListObjectsV2Command({ Bucket: "backups" }));
+
+            expect(Contents?.map(({ Key }) => Key)).toEqual(["one-more/kept"]);
+        } finally {
+            s3.destroy();
+        }
+    }, 60_000);
 
     it("tests, imports, and disconnects an existing bucket using object-only bucket-scoped keys", async () => {
         const target = { endpoint, region: "us-east-1", forcePathStyle: true, credentials: root };

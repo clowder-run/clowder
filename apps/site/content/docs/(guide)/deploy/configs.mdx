@@ -30,6 +30,8 @@ services:
 
 A key the service sets in `environment` wins over the same Variable. `env_file: .env` is the only env file a deploy reads; any other path stops the deployment, unless it's marked `required: false`, which is skipped.
 
+To give a resource's only service just the variables it references, set `variables: false` under its `x-clowder`. A database restored out of a file with several services has it, so it starts with the environment it had.
+
 ## Interpolation
 
 Clowder interpolates the Compose file at deploy, like `docker compose`, with the resource's Variables and the [built-ins](#built-in-variables):

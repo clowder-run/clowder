@@ -88,22 +88,25 @@ describe("terminal API", () => {
         );
     });
 
-    it("never opens a shell in Clowder's own services, even when a resource names one", async () => {
-        const unprefixed = randomUUID();
+    it.each(["sidecar", "clowder-backup-agent"])(
+        "never opens a shell in Clowder's own %s, even when a resource names it",
+        async (service) => {
+            const unprefixed = randomUUID();
 
-        await db.insert(resources).values({
-            id: unprefixed,
-            projectId,
-            environmentId: projectId,
-            name: "Sneaky",
-            spec: "services:\n  sidecar:\n    image: nginx\n",
-            settings: { prefixNames: false },
-        });
+            await db.insert(resources).values({
+                id: unprefixed,
+                projectId,
+                environmentId: projectId,
+                name: "Sneaky",
+                spec: `services:\n  ${service}:\n    image: nginx\n`,
+                settings: { prefixNames: false },
+            });
 
-        await expect(open(owner, unprefixed, "sidecar")).rejects.toThrow(
-            "This resource has no service to open a shell in.",
-        );
-    });
+            await expect(open(owner, unprefixed, service)).rejects.toThrow(
+                "This resource has no service to open a shell in.",
+            );
+        },
+    );
 
     it("keeps other organizations out", async () => {
         await expect(open(stranger, resourceId, "web")).rejects.toThrow("Project not found.");

@@ -545,6 +545,7 @@ const handlers: Handlers<AppRouterClient> = {
             return { id, status: "queued" as const };
         },
     },
+    backups: { active: () => [] },
     cluster: {
         listUnhealthyClusters: () => [],
         listAllDeployments: (input) => {

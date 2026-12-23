@@ -787,6 +787,32 @@ export function loadsResourceEnv(service: YAMLMap) {
     return envFiles(service).some(({ path }) => RESOURCE_ENV_FILE.test(path));
 }
 
+/** Whether it may, before interpolation: a path like `${ENV_FILE}` can turn out to be `.env`. */
+export function mayLoadResourceEnv(service: YAMLMap) {
+    return loadsResourceEnv(service) || envFiles(service).some(({ path }) => path.includes("$"));
+}
+
+/**
+ * Whether a service gets every Variable as its environment: with `env_file: .env`, or as its
+ * resource's `only` one, unless `x-clowder.variables: false` leaves it the ones it references.
+ */
+export function takesResourceEnv(
+    service: YAMLMap,
+    only: boolean,
+    /** The file it's from, for one that may still have aliases. */
+    doc = new YAML.Document(),
+) {
+    if (loadsResourceEnv(service)) return true;
+
+    const settings = resolvedNode(doc, mergedEntries(doc, service).get("x-clowder"));
+
+    const variables = isMap(settings)
+        ? resolvedNode(doc, mergedEntries(doc, settings).get("variables"))
+        : undefined;
+
+    return only && !(isScalar(variables) && variables.value === false);
+}
+
 /**
  * Uncloud loads Compose from a temporary directory with no `.env` beside it, so
  * `env_file: .env` (the resource's Variables) becomes plain `environment` entries.
@@ -810,7 +836,7 @@ function inlineEnvFiles(doc: YAML.Document, variables: Record<string, string>) {
                 `Service ${String(key)} loads env_file ${unreadable.path}, which a deploy cannot read. Put those variables in the resource's Variables and use env_file: .env.`,
             );
 
-        const usesResourceEnv = services.items.length === 1 || loadsResourceEnv(service);
+        const usesResourceEnv = takesResourceEnv(service, services.items.length === 1, doc);
 
         service.delete("env_file");
 
@@ -871,7 +897,7 @@ export function expandAliases(doc: YAML.Document) {
 
             if (!isMap(node) || !node.has("<<")) return;
 
-            const merged = new YAMLMap<Node, Node | null>();
+            const merged = new YAMLMap<Node, Node | null>(doc.schema);
 
             for (const [key, value] of mergedEntries(doc, node))
                 merged.set(doc.createNode(key), value);

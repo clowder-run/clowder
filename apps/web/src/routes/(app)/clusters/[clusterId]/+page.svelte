@@ -2,6 +2,7 @@
     import { goto } from "$app/navigation";
     import { page } from "$app/state";
     import AddMachineDialog from "$lib/components/clusters/add-machine-dialog.svelte";
+    import ClusterBackupsCard from "$lib/components/backups/cluster-backups-card.svelte";
     import ClusterBuildersCard from "$lib/components/clusters/cluster-builders-card.svelte";
     import ClusterCaddyCard from "$lib/components/clusters/cluster-caddy-card.svelte";
     import ClusterConnectionsMatrix from "$lib/components/clusters/cluster-connections-matrix.svelte";
@@ -740,6 +741,12 @@
             <ClusterBuildersCard
                 clusterId={cluster.id}
                 {machines}
+                canManage={cluster.canInitialize}
+            />
+
+            <!-- TODO: backups for Kubernetes clusters. -->
+            <ClusterBackupsCard
+                clusterId={cluster.id}
                 canManage={cluster.canInitialize}
             />
 

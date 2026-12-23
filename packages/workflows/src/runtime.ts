@@ -29,12 +29,15 @@ import {
     ProvisionSandbox,
     ReapSandboxes,
     RollOutMonitoring,
+    SendBackupNotification,
     SendClusterNotification,
     SendNotification,
+    SyncBackups,
     WatchClusters,
     WatchGitSources,
 } from "./jobs";
 import {
+    deliverBackupNotification,
     deliverClusterNotification,
     deliverNotification,
     notifyDeploymentSettled,
@@ -147,14 +150,21 @@ function attempt(run: (signal: AbortSignal) => Promise<void>, failure: (error: E
 }
 
 // Each deploy holds one of the worker pool's 25 connections (packages/db/src/index.ts) and borrows
-// others. The remaining jobs can hold 8 more, so this leaves room for queries and Git watches.
+// others. The remaining jobs can hold 12 more, so this leaves room for queries and Git watches.
 const DEPLOY_CONCURRENCY = 8;
 
 type GitWatcher = (db: Database, signal: AbortSignal, connectionId?: string) => Promise<void>;
 
-// The Git code lives in @clowder/api (it needs Git and deploy logic), which depends on this
-// package, so the worker bootstrap passes it in.
-function jobHandlersLive(db: Database, watchGitSources: GitWatcher, checkout: CheckoutSource) {
+type BackupSync = (db: Database, signal: AbortSignal, clusterId?: string) => Promise<void>;
+
+/** Work that lives in @clowder/api, which depends on this package, so the worker bootstrap passes it in. */
+export type ApiJobs = {
+    watchGitSources: GitWatcher;
+    checkout: CheckoutSource;
+    syncBackups: BackupSync;
+};
+
+function jobHandlersLive(db: Database, { watchGitSources, checkout, syncBackups }: ApiJobs) {
     return Layer.mergeAll(
         InitializeCluster.toLayer(
             (payload) => runAttempt(db, payload.clusterId, payload.requestId),
@@ -285,6 +295,15 @@ function jobHandlersLive(db: Database, watchGitSources: GitWatcher, checkout: Ch
             // A webhook check runs beside a slow poll instead of waiting behind it; row locks keep both safe.
             { concurrency: 2 },
         ),
+        SyncBackups.toLayer(
+            ({ clusterId }) =>
+                attempt(
+                    (signal) => syncBackups(db, signal, clusterId),
+                    (error) => error,
+                ),
+            // A cluster someone is watching a backup on holds one; the minutely pass needs another.
+            { concurrency: 3 },
+        ),
         SendNotification.toLayer(
             ({ deploymentId, channelId }) =>
                 attempt(
@@ -298,6 +317,14 @@ function jobHandlersLive(db: Database, watchGitSources: GitWatcher, checkout: Ch
             (notification) =>
                 attempt(
                     (signal) => deliverClusterNotification(db, notification, signal),
+                    (error) => error,
+                ),
+            { concurrency: 4 },
+        ),
+        SendBackupNotification.toLayer(
+            (notification) =>
+                attempt(
+                    (signal) => deliverBackupNotification(db, notification, signal),
                     (error) => error,
                 ),
             { concurrency: 4 },
@@ -318,6 +345,7 @@ export const SchedulesLive = JobSchedules.layer({
         JobSchedules.schedule(WatchGitSources, "minutely", { cron: MINUTELY_CRON, payload: {} }),
         JobSchedules.schedule(ReapSandboxes, "minutely", { cron: MINUTELY_CRON, payload: {} }),
         JobSchedules.schedule(WatchClusters, "minutely", { cron: MINUTELY_CRON, payload: {} }),
+        JobSchedules.schedule(SyncBackups, "minutely", { cron: MINUTELY_CRON, payload: {} }),
     ],
     // Schedules dropped from this list are removed after the grace window.
     removal: "group",
@@ -460,6 +488,7 @@ function workerLive(db: Database) {
             provision: { concurrency: 2 },
             machines: { concurrency: 2 },
             notifications: { concurrency: 4 },
+            backups: { concurrency: 3 },
         },
         lockDuration: "10 minutes",
         // effect-mq also delivers cross-process cancellation on this heartbeat.
@@ -491,10 +520,10 @@ function workerLive(db: Database) {
     });
 }
 
-export function monitoringWorkerLive(watchGitSources: GitWatcher, checkout: CheckoutSource) {
+export function monitoringWorkerLive(jobs: ApiJobs) {
     return Layer.unwrap(
         Effect.map(WorkerDb, (db) =>
-            Layer.mergeAll(jobHandlersLive(db, watchGitSources, checkout), SchedulesLive).pipe(
+            Layer.mergeAll(jobHandlersLive(db, jobs), SchedulesLive).pipe(
                 Layer.provideMerge(workerLive(db)),
                 Layer.provideMerge(JobStoreLive),
             ),
@@ -545,6 +574,11 @@ export async function queueBucketReconcile(resourceId: string, requestedAt: Date
     await runWithJobStore(
         ReconcileBucket.enqueue({ resourceId, requestId: requestedAt.toISOString() }),
     );
+}
+
+// The rows are what counts: without the queue, the next minutely pass picks them up.
+export async function queueBackupSync(clusterId: string): Promise<void> {
+    await runWithJobStore(SyncBackups.enqueue({ clusterId }));
 }
 
 // At most one manual run per cluster a minute, however often the button is pressed.

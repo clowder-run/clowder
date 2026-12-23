@@ -2,6 +2,7 @@ import {
     type BucketLocationConstraint,
     CreateBucketCommand,
     DeleteBucketCommand,
+    DeleteObjectsCommand,
     GetObjectCommand,
     ListBucketsCommand,
     ListObjectsV2Command,
@@ -519,6 +520,44 @@ export async function listS3Objects(
             ),
             cursor: result.NextContinuationToken ?? null,
         };
+    } finally {
+        client.destroy();
+    }
+}
+
+/** Deletes every object under a prefix, which has to end in a slash so it can't match its neighbours. */
+export async function deleteS3Prefix(
+    target: S3Target,
+    bucket: string,
+    prefix: string,
+    signal: AbortSignal,
+) {
+    if (!/[^/]\/$/u.test(prefix)) throw new Error("Refusing to delete an open-ended prefix.");
+
+    const client = createS3Client(target);
+
+    try {
+        for (;;) {
+            // Always the first page: what it listed is gone the next time.
+            const { Contents = [] } = await client.send(
+                new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix }),
+                { abortSignal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) },
+            );
+
+            const objects = Contents.flatMap(({ Key }) => (Key ? [{ Key }] : []));
+
+            if (!objects.length) return;
+
+            const { Errors } = await client.send(
+                new DeleteObjectsCommand({
+                    Bucket: bucket,
+                    Delete: { Objects: objects, Quiet: true },
+                }),
+                { abortSignal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) },
+            );
+
+            if (Errors?.length) throw new Error(`The provider kept ${Errors.length} objects.`);
+        }
     } finally {
         client.destroy();
     }

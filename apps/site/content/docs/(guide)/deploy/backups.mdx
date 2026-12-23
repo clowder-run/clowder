@@ -1,0 +1,82 @@
+---
+title: Backups
+icon: ClockCounterClockwise
+description: Back up volumes and Postgres databases to S3, and restore them
+---
+
+Clowder backs up volumes and PostgreSQL databases on Uncloud clusters to any S3 bucket. Only what changed is uploaded, and everything is encrypted before it leaves the machine.
+
+Nothing is backed up until you turn it on.
+
+## Set it up
+
+1. Add an [S3 connection](/docs/connections/s3) if you haven't.
+2. Open a volume or a database on the canvas, then its **Backups** tab.
+3. Click **Set up backups**, pick a bucket, a schedule and how long to keep backups. **Add bucket** creates one, or uses one you have.
+
+The first backup starts right away. **Back up now** makes one whenever you need it. While one runs, its volume on the canvas shows a spinner, and **Stop** ends it. **Logs** shows what a backup is doing or did; each machine keeps the logs of a volume's last 50.
+
+When a backup fails, the Backups tab and the cluster's page say why, and its volume on the canvas gets a warning.
+
+To set up many at once, click **Set up backups** on the cluster's page. Volumes added later aren't included; the page shows what isn't backed up.
+
+### Schedule
+
+Backups run every day or week at the time you pick, or on any cron schedule with **Custom**, such as `0 */6 * * *` for every six hours. Times are in the time zone you set it up from.
+
+### What is kept
+
+Every backup is kept for the number of days you set. Volumes can keep some for longer: with **Weekly** at 4 and **Monthly** at 12, the newest backup of each of the last 4 weeks and 12 months that have one stays too. **Latest** keeps the newest ones however old they are.
+
+Older backups are deleted after each successful one, so the last good backup is never deleted. A database's backups build on each other, so they're only kept by days, and up to a week longer when a newer one needs them.
+
+## Restore
+
+Click **Restore** on a backup. It always goes into a new volume or database next to the original, so nothing is overwritten:
+
+- **A database** comes back as a new resource with the same Variables, without the original's hostnames and host ports. Only the database's own service is restored, not the others in its Compose file. It runs the exact Postgres image it was backed up from, and can only read files mounted from the machine. Check it, then point your apps at it.
+- **A volume** comes back as a volume card. Use it from a Compose file by its name:
+
+    ```yaml title="compose.yaml"
+    volumes:
+        uploads:
+            external: true
+            name: uploads-restored-k3f9x2
+    ```
+
+### Point-in-time recovery
+
+With **Point-in-time recovery** on, Postgres's log is sent to the bucket every minute, and **Restore** also takes a time, down to the second. Use it to go back to just before a bad migration.
+
+It needs Postgres 13 or newer. Clowder turns it on without a restart: it adds a replication slot and, if you have no limit, sets `max_slot_wal_keep_size` to 10 GB so an unreachable bucket can't fill the disk. A server that already has other replication slots keeps its own setting, since the limit would apply to them too. If that limit is ever hit, a new backup starts by itself, and times before it can't be picked anymore.
+
+## Buckets
+
+A cluster can have several backup buckets, on any of your S3 connections. New backups go to the default one unless you pick another.
+
+- Moving a backup to another bucket starts over there. What's in the old bucket can still be restored until it's too old.
+- Each machine only gets the keys of the buckets its own backups use. A Generic S3 connection has one set of keys for all its buckets, so use keys limited to one bucket.
+- A bucket on the same cluster is lost along with it. Use one somewhere else.
+- The bucket's server needs a certificate from a public authority.
+- In a bucket with versioning, deleted backups leave their old versions behind. Add a lifecycle rule that removes noncurrent versions.
+
+## When Clowder is down
+
+Backups keep running. An agent on every machine, the `clowder-backup-agent` service, has the schedule and the keys and works on its own. Clowder catches up on what it did once it's back.
+
+[Notification channels](/docs/organization/notifications) tell you when a backup fails, is overdue or works again. While Clowder is down, nobody is told.
+
+### Restore without Clowder
+
+Open **Recovery key** in the **⋯** menu of the Backups tab and save the file somewhere other than Clowder. It has the bucket, the encryption key and the commands to restore with [restic](https://restic.net) or [WAL-G](https://github.com/wal-g/wal-g). Without it, a backup can't be read if Clowder's database is lost.
+
+## What to know
+
+- **Files are read while your app runs.** A file that changes during a backup may be saved half-written, so SQLite databases may not open after a restore. Stop the app first when it matters.
+- **Other databases aren't supported yet**: MariaDB, MySQL, MongoDB, Redis, Dragonfly and ClickHouse. Clowder refuses them rather than copy files that may not open again. Use the [engine's own tools](/docs/deploy/databases#other-databases).
+- **A database restores as a whole**, into the same major version.
+- **A volume that is on several machines** can't be backed up yet, like one of a global service.
+- **A volume that is on another machine now, or a database created anew,** starts over with a full backup. The earlier ones can still be restored until they're too old.
+- **Wipe a machine you removed while it was off** before you start it again. Its agent never heard that it left, and would go on backing up to your bucket.
+- **Turning backups off** keeps the ones you have. Deleting a resource, or moving its backups to another bucket, keeps what it has for as long as your longest rule or as long as the oldest one was kept already, whichever is longer. Restore a deleted resource's from the cluster's page.
+- **Kubernetes** clusters aren't supported yet.

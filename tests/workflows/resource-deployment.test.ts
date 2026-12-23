@@ -211,10 +211,11 @@ describe("resource deployment worker", () => {
         });
         worker = Effect.runPromise(
             Layer.launch(
-                monitoringWorkerLive(
-                    async () => {},
-                    async () => {},
-                ),
+                monitoringWorkerLive({
+                    watchGitSources: async () => {},
+                    checkout: async () => {},
+                    syncBackups: async () => {},
+                }),
             ),
             {
                 signal: controller.signal,

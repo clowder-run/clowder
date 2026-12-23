@@ -349,3 +349,50 @@ export const SendClusterNotification: Job.Job<
     queue: "notifications",
     defaults: deliveryDefaults,
 });
+
+const syncBackupsPayload = Schema.Struct({ clusterId: Schema.optional(Schema.String) });
+
+// Hands every cluster's backup agents their plan and stores what they did. Runs every minute from
+// a schedule, and for one cluster right after its backups change.
+export const SyncBackups: Job.Job<
+    "SyncBackups",
+    typeof syncBackupsPayload,
+    Schema.Void,
+    Schema.Never
+> = Job.make("SyncBackups", {
+    payload: syncBackupsPayload,
+    success: Schema.Void,
+    queue: "backups",
+    defaults: {
+        // The next tick is the retry.
+        attempts: 1,
+        timeout: "15 minutes",
+        keep: {
+            completed: { age: "1 hour" },
+            failed: { age: "7 days" },
+        },
+    },
+});
+
+const backupNotificationPayload = Schema.Struct({
+    backupId: Schema.String,
+    channelId: Schema.String,
+    // Null once it's fine again.
+    problem: Schema.NullOr(Schema.String),
+    at: Schema.String,
+});
+
+export type BackupNotification = typeof backupNotificationPayload.Type;
+
+export const SendBackupNotification: Job.Job<
+    "SendBackupNotification",
+    typeof backupNotificationPayload,
+    Schema.Void,
+    Schema.Never
+> = Job.make("SendBackupNotification", {
+    payload: backupNotificationPayload,
+    success: Schema.Void,
+    idempotencyKey: ({ backupId, channelId, at }) => `${backupId}:${at}:${channelId}`,
+    queue: "notifications",
+    defaults: deliveryDefaults,
+});

@@ -216,6 +216,8 @@
             label: "Cluster degraded or unreachable",
         },
         { value: "cluster.recovered", label: "Cluster recovered" },
+        { value: "backup.failed", label: "Backup failed or overdue" },
+        { value: "backup.recovered", label: "Backup working again" },
     ];
 
     const allEvents = eventOptions.map((option) => option.value);

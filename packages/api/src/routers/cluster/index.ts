@@ -882,7 +882,8 @@ export const clusterRouter = {
                 // Cascading would drop bucket rows and leave their provider keys unrevoked.
                 if (bucket) {
                     throw new ORPCError("CONFLICT", {
-                        message: "Delete the S3 buckets in this cluster's projects first.",
+                        message:
+                            "Delete the S3 buckets in this cluster's projects and its backup buckets first.",
                     });
                 }
 

@@ -2142,6 +2142,32 @@ describe("interpolateCompose", () => {
         expect(long).toContain("- SECRET=p$$w");
     });
 
+    it("leaves an only service that opted out the Variables it references", () => {
+        const env = "PGDATA=/elsewhere\nSECRET=x\nFILE=.env\n";
+
+        const spec = (extra: string) =>
+            `services:\n  db:\n    image: x\n${extra}    environment:\n      PASSWORD: \${SECRET}\n    x-clowder:\n      variables: false\n`;
+
+        const named = interpolateCompose(spec(""), env);
+
+        expect(named).toContain("PASSWORD: x");
+        expect(named).not.toContain("PGDATA");
+        expect(interpolateCompose(spec("    env_file: ${FILE}\n"), env)).toContain(
+            "PGDATA: /elsewhere",
+        );
+        // Behind an anchor too.
+        expect(
+            interpolateCompose(
+                "x-own: &own { variables: false }\nservices:\n  db:\n    image: x\n    x-clowder: *own\n",
+                env,
+            ),
+        ).not.toContain("PGDATA");
+        // Moved into Variables, its environment would never reach it.
+        expect(moveComposeEnvironment(spec("").replace("${SECRET}", "y"), "")).toMatchObject({
+            env: "",
+        });
+    });
+
     it("keeps anchored and merged environment keys ahead of env_file: .env", () => {
         const compose = [
             "x-env: &sharedEnv",

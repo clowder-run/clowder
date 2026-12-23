@@ -1,4 +1,5 @@
 <script lang="ts">
+    import BackupMark from "$lib/components/backups/backup-mark.svelte";
     import BucketIcon from "$lib/components/shared/bucket-icon.svelte";
     import { Frame, FramePanel } from "$lib/components/ui/frame";
     import { cn } from "$lib/utils";
@@ -9,7 +10,7 @@
     import FileCog from "$lib/components/shared/file-gear-icon.svelte";
     import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
     import type { Node, NodeProps } from "@xyflow/svelte";
-    import { getCanvasActions } from "../context";
+    import { getCanvasActions, getCanvasCluster } from "../context";
     import {
         CARD_HEIGHT,
         cardTrays,
@@ -30,6 +31,8 @@
     const trays = $derived(cardTrays(service));
 
     const actions = getCanvasActions();
+
+    const cluster = getCanvasCluster();
 
     // Railway shows one domain under the name; the rest are on the ingress page.
     const domain = $derived(service?.domains[0]);
@@ -281,7 +284,7 @@
                 }}
             >
                 <span
-                    class="grid flex-1 grid-cols-[24px_1fr] items-center gap-3 px-6 text-sm text-muted-foreground group-hover/volume:text-foreground"
+                    class="grid flex-1 grid-cols-[24px_1fr_auto] items-center gap-3 px-6 text-sm text-muted-foreground group-hover/volume:text-foreground"
                 >
                     {#if kind === "config"}
                         <FileCog class="size-4" aria-hidden="true" />
@@ -301,6 +304,9 @@
                         />
                     {/if}
                     <span class="truncate" title={name}>{name}</span>
+                    {#if kind === "volume" && !cluster.kubernetes}
+                        <BackupMark {resource} volume={name} />
+                    {/if}
                 </span>
             </button>
         {/each}

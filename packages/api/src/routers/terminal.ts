@@ -9,6 +9,7 @@ import { podShell } from "@clowder/kubernetes/exec";
 import { namespaceOf } from "../environment-kind";
 import { runningPod, workloadNames } from "@clowder/kubernetes/pods";
 import { hasSidecar, openTerminal } from "@clowder/uncloud";
+import { BACKUP_AGENT_SERVICE } from "@clowder/uncloud/backup-agent";
 import { prefixName } from "@clowder/uncloud/compose";
 import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
@@ -173,6 +174,7 @@ async function containerShell(
     const clowders =
         name === "sidecar" ||
         name === "caddy" ||
+        name === BACKUP_AGENT_SERVICE ||
         name?.startsWith("clowder-monitoring-") ||
         name?.startsWith(SANDBOX_PREFIX);
 

@@ -137,6 +137,21 @@ describe("moveComposeService", () => {
         expect(move("db").sourceEmpty).toBe(false);
     });
 
+    it("takes every Variable along when a variable names its env_file", () => {
+        const moved = moveComposeService({
+            service: "db",
+            source: "services:\n  db:\n    image: x\n    env_file: ${FILE}\n    x-clowder: { variables: false }\n",
+            target,
+            sourceId: SOURCE_ID,
+            targetId: TARGET_ID,
+            sourcePrefix: undefined,
+            sourceEnv: "FILE=.env\nPGDATA=/custom\n",
+            targetEnv: "",
+        });
+
+        expect(parseEnv(moved.targetEnv)).toMatchObject({ FILE: ".env", PGDATA: "/custom" });
+    });
+
     it("splits a service into a new, empty resource with its volume, pinned, and its variables", () => {
         const result = move("db", { target: "", targetEnv: "" });
 

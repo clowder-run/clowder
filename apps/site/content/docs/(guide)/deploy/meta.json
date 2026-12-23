@@ -13,6 +13,7 @@
         "environments",
         "configs",
         "volumes",
+        "backups",
         "networking",
         "logs-and-terminal"
     ]
