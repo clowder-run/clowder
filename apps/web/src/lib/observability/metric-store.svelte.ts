@@ -147,6 +147,17 @@ export function sliceWindow(
     return { state: { window, start, end, step, status }, rows };
 }
 
+/**
+ * Whether a fetched tail completes the stored window. Samples at another step (the scrape interval
+ * changed) can't mix with it, and a zoomed range can start a step before what was copied for it.
+ */
+export function extendsWindow(
+    stored: Pick<MetricWindowState, "start" | "step"> | undefined,
+    fetched: Pick<MetricWindowState, "start" | "step">,
+) {
+    return stored?.step === fetched.step && fetched.start >= stored.start;
+}
+
 function rowsOf(window: string) {
     return [...(byWindow.get(window)?.values() ?? [])];
 }
@@ -259,8 +270,7 @@ export function metricQueryOptions(request: MetricRequest) {
             let after = newest(window);
             let response = await load(after);
 
-            // Samples stored at another step (the scrape interval changed) can't mix with the new ones.
-            if (after !== undefined && response.step !== loaded.get(window)?.step) {
+            if (after !== undefined && !extendsWindow(loaded.get(window), response)) {
                 after = undefined;
                 response = await load();
             }

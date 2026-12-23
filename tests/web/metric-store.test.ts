@@ -8,11 +8,12 @@ import {
     rangeQuantile,
 } from "../../apps/web/src/lib/observability/http";
 import {
+    extendsWindow,
     mergeWindow,
     sliceWindow,
     type StoredSeries,
 } from "../../apps/web/src/lib/observability/metric-store.svelte";
-import type { PackedMetricSeries } from "../../packages/api/src/observability";
+import { metricWindow, type PackedMetricSeries } from "../../packages/api/src/observability";
 
 const packed = (labels: Partial<PackedMetricSeries>, start: number, values: (number | null)[]) => ({
     machineId: "m1",
@@ -83,6 +84,25 @@ it("slices a zoomed range out of a stored window that covers it", () => {
     expect(slice(600, 3611)).toBeNull();
     expect(slice(600, 809)).toBeNull();
     expect(slice(600, 810)).not.toBeNull();
+});
+
+it("refetches a zoomed range whole when the server's window starts before its copy", () => {
+    const source = { window: "1h", start: 0, end: 3600, step: 30, status: "ok" as const };
+    const values = Array.from({ length: 121 }, () => 1);
+    const stored = mergeWindow([], "1h", 0, [packed({ step: 30 }, 0, values)], true).upserts;
+
+    const refreshed = (from: number, to: number) => {
+        const slice = sliceWindow("zoom", { from, to }, source, stored);
+
+        return extendsWindow(slice?.state, metricWindow({ from, to }, 30, 120, 3600));
+    };
+
+    // 610 to 925 spans 11 steps, which the server counts back from 900 to 570, not 600.
+    expect(refreshed(610, 925)).toBe(false);
+    expect(refreshed(600, 900)).toBe(true);
+    // A live window only moves forward; one at another step can't be extended.
+    expect(extendsWindow(source, { start: 30, step: 30 })).toBe(true);
+    expect(extendsWindow(source, { start: 30, step: 15 })).toBe(false);
 });
 
 it("sums raw host series per service and takes quantiles over all of a service's hosts", () => {
