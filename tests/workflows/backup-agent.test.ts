@@ -252,8 +252,11 @@ describe("the backup agent", () => {
     afterAll(async () => {
         await docker("rm", "-fv", names.agent).catch(() => {});
 
-        const helpers = await docker("ps", "-aq", "--filter", "label=clowder.run/backup").catch(
-            () => "",
+        // Its log streams and unfinished jobs outlive it.
+        const helpers = await Promise.all(
+            ["clowder.run/backup", "clowder.run/backup-job"].map((label) =>
+                docker("ps", "-aq", "--filter", `label=${label}`).catch(() => ""),
+            ),
         );
 
         await docker(
@@ -262,7 +265,7 @@ describe("the backup agent", () => {
             names.s3,
             names.database,
             names.restored,
-            ...helpers.split("\n").filter(Boolean),
+            ...helpers.join("\n").split("\n").filter(Boolean),
         ).catch(() => {});
         await docker("volume", "rm", "-f", ...Object.values(volumes)).catch(() => {});
         await docker("network", "rm", names.network).catch(() => {});
