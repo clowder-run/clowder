@@ -60,8 +60,11 @@ function slotKey(request: MetricRequest) {
 /** The last window each slot showed, kept on screen while another range loads. */
 const lastShown = new Map<string, MetricWindowState>();
 
-// Each stored window's step, which changes with the cluster's scrape interval.
-const steps = new Map<string, number>();
+/** Every stored window with its slot, so a zoomed range can reuse one that covers it. */
+const loaded = new Map<string, MetricWindowState & { slot: string }>();
+
+/** A slice with fewer samples than this is too coarse to draw, so the range is fetched instead. */
+const minSlicedSamples = 8;
 
 /**
  * The writes that fold a fetched part of a window into the rows already stored for it. Samples
@@ -109,6 +112,52 @@ export function mergeWindow(
     return { upserts, deletes };
 }
 
+/**
+ * The part of a stored window that `range` covers, as a window of its own. Null when the range
+ * reaches outside the stored one or holds too few of its samples.
+ */
+export function sliceWindow(
+    window: string,
+    range: { from: number; to: number },
+    source: MetricWindowState,
+    stored: StoredSeries[],
+) {
+    const { step, status } = source;
+
+    if (range.from < source.start || range.to > source.end) return null;
+    const start = Math.floor(range.from / step) * step;
+    const gridEnd = Math.floor(range.to / step) * step;
+
+    if ((gridEnd - start) / step + 1 < minSlicedSamples) return null;
+
+    const rows = stored.flatMap((row): StoredSeries[] => {
+        const points = row.points.filter(
+            (point) => point.time >= start * 1000 && point.time <= range.to * 1000,
+        );
+
+        return points.some((point) => point.value !== null)
+            ? [{ ...row, key: `${window}|${seriesKey(row)}`, window, points }]
+            : [];
+    });
+
+    if (!rows.length) return null;
+    // The newest scrape can trail past the grid.
+    const end = Math.max(gridEnd, ...rows.map((row) => (row.points.at(-1)?.time ?? 0) / 1000));
+
+    return { state: { window, start, end, step, status }, rows };
+}
+
+/**
+ * Whether a fetched tail completes the stored window. Samples at another step (the scrape interval
+ * changed) can't mix with it, and a zoomed range can start a step before what was copied for it.
+ */
+export function extendsWindow(
+    stored: Pick<MetricWindowState, "start" | "step"> | undefined,
+    fetched: Pick<MetricWindowState, "start" | "step">,
+) {
+    return stored?.step === fetched.step && fetched.start >= stored.start;
+}
+
 function rowsOf(window: string) {
     return [...(byWindow.get(window)?.values() ?? [])];
 }
@@ -148,8 +197,33 @@ function apply(window: string, start: number, series: PackedMetricSeries[], full
     revision++;
 }
 
+/** Fills a zoomed window from the finest stored one that covers it; null when none does. */
+function reuse(request: MetricRequest) {
+    const { range } = request;
+
+    if (!(range instanceof Object)) return null;
+    const window = windowKey(request);
+    const slot = slotKey(request);
+
+    const sources = [...loaded.values()]
+        .filter((source) => source.slot === slot)
+        .sort((a, b) => a.step - b.step);
+
+    for (const source of sources) {
+        const slice = sliceWindow(window, range, source, rowsOf(source.window));
+
+        if (!slice) continue;
+        byWindow.set(window, new Map(slice.rows.map((row) => [row.key, row])));
+        revision++;
+
+        return slice.state;
+    }
+
+    return null;
+}
+
 function dropWindow(window: string) {
-    steps.delete(window);
+    loaded.delete(window);
 
     for (const [slot, state] of lastShown) if (state.window === window) lastShown.delete(slot);
 
@@ -167,41 +241,49 @@ if (browser)
     });
 
 /**
- * Query options that keep a window's series in the store. Each run asks only for what follows the
- * newest stored sample; the result describes the window, while its series are read with
- * useMetricSeries under `data.window`.
+ * Query options that keep a window's series in the store. A zoomed range starts from a stored
+ * window that covers it, without a request; any other run, a refresh of that range included, asks
+ * only for what follows the newest stored sample. The result describes the window, while its
+ * series are read with useMetricSeries under `data.window`.
  */
 export function metricQueryOptions(request: MetricRequest) {
     const window = windowKey(request);
+    const slot = slotKey(request);
+
+    const remember = (state: MetricWindowState) => {
+        loaded.set(window, { ...state, slot });
+        lastShown.set(slot, state);
+
+        return state;
+    };
 
     return {
         queryKey: [queryPrefix, window],
         queryFn: async (): Promise<MetricWindowState> => {
+            const reused = loaded.has(window) ? null : reuse(request);
+
+            if (reused) return remember(reused);
+
             const load = (after?: number) =>
                 client.cluster.getObservabilityMetric({ ...request, after });
 
             let after = newest(window);
             let response = await load(after);
 
-            // Samples stored at another step (the scrape interval changed) can't mix with the new ones.
-            if (after !== undefined && response.step !== steps.get(window)) {
+            if (after !== undefined && !extendsWindow(loaded.get(window), response)) {
                 after = undefined;
                 response = await load();
             }
 
             const { series, start, end, step, status } = response;
-            steps.set(window, step);
-
             apply(window, start, series, after === undefined);
-            const state = { window, start, end, step, status };
-            lastShown.set(slotKey(request), state);
 
-            return state;
+            return remember({ window, start, end, step, status });
         },
         // A new range keeps the previous one on screen, read by its `window`, until its own lands, so
         // only a first load shows skeletons. (createQueries starts a new observer per key, so
         // keepPreviousData has nothing to keep.)
-        placeholderData: () => lastShown.get(slotKey(request)),
+        placeholderData: () => lastShown.get(slot),
     };
 }
 

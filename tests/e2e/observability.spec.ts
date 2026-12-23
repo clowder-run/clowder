@@ -117,6 +117,48 @@ test.describe("with monitoring", () => {
         await expect(page).toHaveURL(/[?&]machine=/u);
     });
 
+    test("zooming a chart reuses the metrics already loaded", async ({ page }) => {
+        const clusterId = await monitoredCluster(page);
+        const requests: string[] = [];
+
+        await fetch(`${process.env.E2E_SIDECAR_URL}/__metrics`, {
+            method: "POST",
+            body: "clowder-monitoring-greptimedb",
+        });
+        onRpcResponse(page, ({ path }) => {
+            if (path.endsWith("getObservabilityMetric")) requests.push(path);
+        });
+
+        for (const view of ["machines", "services"]) {
+            // Paused, so no live refresh is mistaken for one the zoom caused.
+            await page.goto(`/observability/${view}?clusters=${clusterId}&paused=true`);
+            await expect(page.locator("[skullet-reveal][aria-busy]")).toHaveCount(0);
+
+            const chart = page.locator("[role=presentation].h-40").first();
+            await expect(chart.locator("svg, canvas").first()).toBeVisible();
+            await page.waitForTimeout(1_000);
+            expect(requests.length, view).toBeGreaterThan(0);
+            requests.length = 0;
+
+            const box = (await chart.boundingBox())!;
+            const y = box.y + box.height / 2;
+            await page.mouse.move(box.x + box.width * 0.4, y);
+            await page.mouse.down();
+            await page.mouse.move(box.x + box.width * 0.7, y, { steps: 5 });
+            await page.mouse.up();
+
+            await expect(page).toHaveURL(/[?&]from=\d+/u);
+            await page.waitForTimeout(1_000);
+            await expect(chart.locator("svg, canvas").first()).toBeVisible();
+            expect(requests, view).toEqual([]);
+
+            // A refresh still asks the server.
+            await page.getByRole("button", { name: "Refresh metrics" }).click();
+            await expect.poll(() => requests.length, { message: view }).toBeGreaterThan(0);
+            requests.length = 0;
+        }
+    });
+
     test("a stack that stops answering is reported without breaking the page", async ({ page }) => {
         const clusterId = await monitoredCluster(page);
         await sql("UPDATE clusters SET sidecar_url = 'http://127.0.0.1:9' WHERE id = $1", [

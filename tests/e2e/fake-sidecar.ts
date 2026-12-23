@@ -114,13 +114,17 @@ function json(response: ServerResponse, status: number, body: Reply) {
 /**
  * What GreptimeDB (reached through the sidecar's HTTP proxy) answers. Initialization only
  * needs to see this machine reporting metrics and at least one log line; every other query
- * finds no data, so monitoring pages show their empty states.
+ * finds no data, so monitoring pages show their empty states, unless `metered` names a service
+ * to report steady metrics for.
  */
-function monitoringAnswer(path: string, form: Record<string, string>) {
+function monitoringAnswer(path: string, form: Record<string, string>, metered: string | undefined) {
     const query = form.sql ?? "";
 
     if (path.includes("/prometheus/"))
-        return { status: "success", data: { resultType: "matrix", result: [] } };
+        return {
+            status: "success",
+            data: { resultType: "matrix", result: metered ? [steadySeries(form, metered)] : [] },
+        };
 
     const rows = query.includes("node_uname_info")
         ? [[MACHINE.id]]
@@ -138,15 +142,36 @@ const monitoringSchema = v.object({
 
 const machineSchema = v.object({ id: v.string(), name: v.string(), state: v.string() });
 
+/** A constant sample at every step of a range query, for MACHINE or a service on it. */
+function steadySeries({ query = "", start, end, step }: Record<string, string>, service: string) {
+    const values: [number, string][] = [];
+
+    for (let time = Number(start); time <= Number(end); time += Number(step))
+        values.push([time, "1"]);
+
+    return {
+        metric: {
+            machine_id: MACHINE.id,
+            ...(query.includes("container_label_uncloud_service_id") && {
+                container_label_uncloud_service_id: `svc-${service}`,
+                name: `${service}-e2e`,
+            }),
+        },
+        values,
+    };
+}
+
 /**
  * Just enough of the Uncloud sidecar for the app: cluster info, machines, a deploy stream
  * that records services, service lookups, and log streams. Unknown routes get a fast 404 so
  * nothing in the app hangs. `/__received` and `/__reset` let specs (in other processes)
- * inspect and clear what was deployed, and `/__machines` adds a machine next to MACHINE.
+ * inspect and clear what was deployed, `/__machines` adds a machine next to MACHINE, and
+ * `/__metrics` makes the monitoring stack report metrics for the service it is sent.
  */
 export async function startFakeSidecar() {
     let received: string[] = [];
     let workers: Machine[] = [];
+    let metered: string | undefined;
     const services = new Map<string, Service>();
     const reserved = { domain: SIDECAR_DOMAIN, reserved: true };
     let domain: { domain: string; reserved: boolean } | null = reserved;
@@ -251,8 +276,15 @@ export async function startFakeSidecar() {
             services.clear();
             domain = reserved;
             workers = [];
+            metered = undefined;
 
             return json(response, 200, received);
+        }
+
+        if (request.method === "POST" && path === "/__metrics") {
+            metered = Buffer.concat(chunks).toString();
+
+            return json(response, 200, { status: "reporting" });
         }
 
         if (request.method === "POST" && path === "/__machines") {
@@ -374,7 +406,7 @@ export async function startFakeSidecar() {
             return json(response, 200, {
                 status: 200,
                 truncated: false,
-                body: JSON.stringify(monitoringAnswer(target, form)),
+                body: JSON.stringify(monitoringAnswer(target, form, metered)),
             });
         }
 
