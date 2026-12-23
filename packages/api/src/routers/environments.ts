@@ -350,7 +350,17 @@ export async function pullFromParent(
             pendingDelete: false,
         };
 
-        await tx.update(resources).set(changes).where(eq(resources.id, child.id));
+        await tx
+            .update(resources)
+            .set({
+                ...changes,
+                // Writing unchanged Variables back would encrypt them again and count as an edit.
+                settings:
+                    changes.settings === child.settings
+                        ? sql`${resources.settings}`
+                        : changes.settings,
+            })
+            .where(eq(resources.id, child.id));
         await assertPrefixFree(tx, environment.clusterId, { ...child, ...changes });
     }
 

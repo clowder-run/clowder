@@ -16,6 +16,20 @@ Clowder sets [built-in variables](/docs/deploy/configs#built-in-variables) in ev
 
 After the upgrade, Clowder updates the [monitoring stack](/docs/clusters/monitoring) on your clusters by itself when the new version needs it.
 
+## Encrypted Variables
+
+Clowder now encrypts [Variables](/docs/deploy/configs#storage) with `APP_SECRET`, including the ones already saved, when the new version starts.
+
+- Upgrade an [external worker](/docs/self-hosting/external-worker) together with Clowder. Until both run the new version, deployments can fail and the dashboard can show errors. Redeploy whatever failed once the upgrade is done.
+- Don't change, deploy or delete resources until the upgrade is done. The old version can't read encrypted Variables, so it doesn't see which resources reference each other.
+
+## Going back
+
+Older versions can't read a newer version's database, so going back takes a [backup](/docs/self-hosting/backups#database) from before the upgrade.
+
+1. In `compose.yml`, replace `latest` with the older version in the `clowder` image, and in the worker's, if you run one, like `ghcr.io/clowder-run/clowder:1.5.1`. With `latest`, the next deploy installs the new version again.
+2. [Restore the backup](/docs/self-hosting/backups#database).
+
 ## Cache password
 
 The bundled `clowder-cache` holds login sessions, and every container on the cluster can reach it. To give an existing install a password:

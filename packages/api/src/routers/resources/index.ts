@@ -86,6 +86,7 @@ import { resourceGraphRouter } from "./graph";
 import { resourceCreateRouter } from "./create";
 import { resourceImportRouter } from "./import";
 import { resourceConnectionRouter } from "./connection";
+import { settingsWithEnv } from "../../resources/variables";
 
 const MAX_ENV_LENGTH = 256 * 1024;
 
@@ -310,7 +311,7 @@ export const resourcesRouter = {
                     .update(resources)
                     .set({
                         draftSpec: compose,
-                        settings: sql`coalesce(${resources.settings}, '{}'::jsonb) || jsonb_build_object('env', ${env}::text)`,
+                        settings: settingsWithEnv(locked, env),
                     })
                     .where(eq(resources.id, input.resourceId))
                     .returning();
@@ -364,32 +365,28 @@ export const resourcesRouter = {
                 editableResource,
             );
 
-            const [resource] = await db
-                .update(resources)
-                .set({
-                    settings: sql`coalesce(${resources.settings}, '{}'::jsonb) || jsonb_build_object('env', ${env}::text)`,
-                })
-                .where(
-                    and(
-                        scope,
-                        expectedEnv === undefined
-                            ? undefined
-                            : sql`coalesce(${resources.settings}->>'env', '') = ${expectedEnv}`,
-                    ),
-                )
-                .returning();
+            // Encrypted Variables can't be compared in SQL, so the row is locked and compared here.
+            return db.transaction(async (tx) => {
+                const [locked] = await tx
+                    .select({ id: resources.id, settings: resources.settings })
+                    .from(resources)
+                    .where(scope)
+                    .for("update");
 
-            if (!resource && expectedEnv !== undefined) {
-                const [exists] = await db.select({ id: resources.id }).from(resources).where(scope);
+                if (!locked)
+                    throw new ORPCError("NOT_FOUND", { message: "Compose resource not found." });
 
-                if (exists) throw variablesChanged();
-            }
+                if (expectedEnv !== undefined && resourceEnv(locked) !== expectedEnv)
+                    throw variablesChanged();
 
-            if (!resource) {
-                throw new ORPCError("NOT_FOUND", { message: "Compose resource not found." });
-            }
+                const [resource] = await tx
+                    .update(resources)
+                    .set({ settings: settingsWithEnv(locked, env) })
+                    .where(eq(resources.id, locked.id))
+                    .returning();
 
-            return resource;
+                return resource!;
+            });
         }),
 
     updateSettings: organizationProcedure

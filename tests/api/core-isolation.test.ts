@@ -1442,7 +1442,7 @@ describe("core project and resource isolation (PostgreSQL)", () => {
                             const result = await db.$client.query<{ count: number }>(
                                 `SELECT count(*)::int AS count FROM pg_stat_activity
                                  WHERE datname = current_database() AND wait_event_type = 'Lock'
-                                 AND query LIKE 'update "resources"%'`,
+                                 AND (query LIKE 'update "resources"%' OR query LIKE 'select % from "resources" % for update')`,
                             );
 
                             return result.rows[0]!.count;

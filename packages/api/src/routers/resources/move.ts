@@ -22,6 +22,7 @@ import {
     serviceConfigFiles,
     type ComposeMove,
 } from "@clowder/uncloud/compose-move";
+import { settingsWithEnv } from "../../resources/variables";
 
 export const resourceMoveRouter = {
     // Drag a service onto another resource on the canvas: both drafts change, nothing deploys.
@@ -193,7 +194,7 @@ export const resourceMoveRouter = {
                         .update(resources)
                         .set({
                             draftSpec: moved.target,
-                            settings: sql`coalesce(${resources.settings}, '{}'::jsonb) || jsonb_build_object('env', ${moved.targetEnv}::text)`,
+                            settings: settingsWithEnv(existing.resource, moved.targetEnv),
                         })
                         .where(eq(resources.id, to.id));
                 else
@@ -215,6 +216,22 @@ export const resourceMoveRouter = {
 
                 // Resources elsewhere in the project that referenced the service follow it too, before
                 // an emptied source is removed, which refuses while anything still references it.
+                const onCluster = and(
+                    eq(projects.clusterId, from.clusterId),
+                    notInArray(resources.id, [from.resource.id, to.id]),
+                );
+
+                // Encrypted Variables can't be searched in SQL.
+                const others = await tx
+                    .select({ id: resources.id, settings: resources.settings })
+                    .from(resources)
+                    .innerJoin(projects, eq(resources.projectId, projects.id))
+                    .where(onCluster);
+
+                const readerIds = others.flatMap((other) =>
+                    resourceEnv(other).toLowerCase().includes(from.resource.id) ? [other.id] : [],
+                );
+
                 const readers = await tx
                     .select({
                         id: resources.id,
@@ -225,13 +242,7 @@ export const resourceMoveRouter = {
                     })
                     .from(resources)
                     .innerJoin(projects, eq(resources.projectId, projects.id))
-                    .where(
-                        and(
-                            eq(projects.clusterId, from.clusterId),
-                            notInArray(resources.id, [from.resource.id, to.id]),
-                            sql`${resources.settings}->>'env' ilike ${`%${from.resource.id}%`}`,
-                        ),
-                    )
+                    .where(and(onCluster, inArray(resources.id, readerIds)))
                     .orderBy(asc(resources.id))
                     .for("update", { of: resources });
 
@@ -256,7 +267,7 @@ export const resourceMoveRouter = {
                     await tx
                         .update(resources)
                         .set({
-                            settings: sql`coalesce(${resources.settings}, '{}'::jsonb) || jsonb_build_object('env', ${next}::text)`,
+                            settings: settingsWithEnv(reader, next),
                         })
                         .where(eq(resources.id, reader.id));
                 }
@@ -267,7 +278,7 @@ export const resourceMoveRouter = {
                         .update(resources)
                         .set({
                             draftSpec: moved.source,
-                            settings: sql`coalesce(${resources.settings}, '{}'::jsonb) || jsonb_build_object('env', ${moved.sourceEnv}::text)`,
+                            settings: settingsWithEnv(from.resource, moved.sourceEnv),
                         })
                         .where(eq(resources.id, from.resource.id));
 

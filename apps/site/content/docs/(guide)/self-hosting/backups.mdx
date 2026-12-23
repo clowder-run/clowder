@@ -8,9 +8,9 @@ To restore Clowder you need two things: its **Postgres database** and its **`APP
 
 ## APP_SECRET
 
-`APP_SECRET` in the `.env` next to your `compose.yml` encrypts the credentials Clowder stores: sidecar and Kubernetes tokens, Git and S3 credentials, SSO client secrets, sandbox passwords and notification channels. A database backup without it can't decrypt any of them.
+`APP_SECRET` in the `.env` next to your `compose.yml` encrypts the secrets Clowder stores: your apps' [Variables](/docs/deploy/configs#storage), sidecar and Kubernetes tokens, Git and S3 credentials, SSO client secrets, sandbox passwords and notification channels. A database backup without it can't decrypt any of them.
 
-[Variables](/docs/deploy/configs#storage) aren't encrypted, so anyone with a database backup can read your apps' passwords and keys. Store backups as carefully as the `.env`.
+Compose files, manifests and config files aren't encrypted, so keep passwords and keys in Variables. Backups made before Clowder encrypted Variables still hold them as plain text.
 
 Keep a copy of the `.env` somewhere other than the server, like a password manager.
 
@@ -22,13 +22,27 @@ Clowder's state lives in the bundled `clowder-db` Postgres, or the one `DATABASE
 uc exec -T clowder-db pg_dump -U postgres -Fc clowder > clowder.dump
 ```
 
-To restore, stop Clowder first with `uc stop clowder` (and the worker, if you run one), restore, then start it again with `uc start clowder`:
+To restore:
 
-```bash
-cat clowder.dump | uc exec -T clowder-db pg_restore -U postgres -d clowder --clean --if-exists
-```
+1. Stop Clowder with `uc stop clowder`, and the worker, if you run one.
 
-With your own Postgres in `DATABASE_URL`, run `pg_dump` and `pg_restore` against it directly instead.
+2. Restore into a new database, then swap it with the current one. If a command fails, the ones after it don't run and the current database stays as it is. Before trying again, delete the new one with `uc exec -T clowder-db psql -U postgres -c "DROP DATABASE clowder_restored"`.
+
+    ```bash
+    uc exec -T clowder-db psql -U postgres -c "CREATE DATABASE clowder_restored" &&
+        uc exec -T clowder-db pg_restore -U postgres -d clowder_restored --exit-on-error < clowder.dump &&
+        uc exec -T clowder-db psql -U postgres -c "ALTER DATABASE clowder RENAME TO clowder_before_restore; ALTER DATABASE clowder_restored RENAME TO clowder"
+    ```
+
+3. Run `uc deploy --recreate`. It starts Clowder again and runs the database migrations, which a backup from an older version needs. To run that older version instead, [set its image](/docs/self-hosting/upgrading#going-back) first.
+
+4. Once everything works, delete the previous database:
+
+    ```bash
+    uc exec -T clowder-db psql -U postgres -c "DROP DATABASE clowder_before_restore"
+    ```
+
+With your own Postgres in `DATABASE_URL`, run these against it directly instead.
 
 Run the dump on a schedule, such as a cron job, and copy it off the server.
 

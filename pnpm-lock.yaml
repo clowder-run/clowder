@@ -818,6 +818,9 @@ importers:
       pg:
         specifier: ^8.23.0
         version: 8.23.1
+      valibot:
+        specifier: 'catalog:'
+        version: 1.6.0(typescript@6.0.3)
     devDependencies:
       '@types/pg':
         specifier: ^8.23.1
