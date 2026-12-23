@@ -111,8 +111,14 @@ const chapters = [
         touch-action: auto;
     }
 
-    /* Recorded scroll areas are driven by the story's scrollTop, not the visitor's wheel. */
-    .picture :global([data-slot="scroll-area-viewport"]) {
-        overflow: hidden;
+    /* Recorded scroll areas are driven by the story's scrollTop, not the visitor's wheel.
+       !important beats Bits UI's inline style="overflow: scroll" on scroll-area viewports. */
+    .picture :global([data-slot="scroll-area-viewport"]),
+    .picture :global(.overflow-auto),
+    .picture :global(.overflow-y-auto),
+    .picture :global(.overflow-x-auto),
+    .picture :global(.xterm-viewport) {
+        overflow: hidden !important;
+        overscroll-behavior: auto !important;
     }
 </style>

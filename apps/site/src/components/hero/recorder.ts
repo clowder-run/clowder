@@ -6,7 +6,7 @@ import { parse, type Animation, type Operation, type Recording } from "./recordi
 const escape = (text: string) =>
     text.replace(/[&<>]/g, (character) => `&#${character.charCodeAt(0)};`);
 
-const ignoredAttributes = new Set(["inert", "href", "target", "tabindex"]);
+const ignoredAttributes = new Set(["inert", "href", "target", "tabindex", "autofocus"]);
 
 /** Strips interactivity and tab stops so the recorded dashboard stays selectable without acting live. */
 function sanitize(element: Element) {
@@ -24,6 +24,7 @@ function sanitize(element: Element) {
         if (item.tagName === "BUTTON" || item.tagName === "SELECT" || item.hasAttribute("tabindex"))
             item.setAttribute("tabindex", "-1");
 
+        item.removeAttribute("autofocus");
         item.removeAttribute("inert");
     }
 }
