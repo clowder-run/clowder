@@ -465,6 +465,8 @@ function workerLive(db: Database) {
         // effect-mq also delivers cross-process cancellation on this heartbeat.
         lockRenewInterval: "2 seconds",
         stalledInterval: "1 minute",
+        // Only a fallback: LISTEN/NOTIFY starts jobs right away, so idle workers needn't ask often.
+        pollInterval: "30 seconds",
         maxStalledCount: 2,
         onJobFailure: (failure) => {
             if (failure.name === "ReconcileBucket")

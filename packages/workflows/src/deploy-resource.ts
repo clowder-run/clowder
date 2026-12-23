@@ -60,6 +60,25 @@ export async function deployResource(
         try {
             const backend = await lock.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
 
+            // A waiting statement keeps its snapshot, and vacuum can't clean the database past it.
+            await lock.query("SET lock_timeout = '10s'");
+
+            const waitForLock = async (query: string, key: string) => {
+                for (;;) {
+                    signal.throwIfAborted();
+
+                    try {
+                        await lock.query(query, [key]);
+
+                        return;
+                    } catch (error) {
+                        // 55P03: lock_timeout ended this wait. Locks already taken stay held.
+                        if (!(error instanceof Error && "code" in error && error.code === "55P03"))
+                            throw error;
+                    }
+                }
+            };
+
             // Session advisory locks, held until the session closes. Keys are taken in sorted order,
             // so two deploys waiting on overlapping keys can never deadlock.
             const acquire = async (keys: string[], shared = false) => {
@@ -79,14 +98,15 @@ export async function deployResource(
                     // Old workers (before split locking) take the whole cluster exclusively. Taking
                     // it shared still serializes against them during a rolling update, while newer
                     // workers keep deploying different resources in parallel with each other.
-                    await lock.query("SELECT pg_advisory_lock_shared(hashtextextended($1, 0))", [
+                    await waitForLock(
+                        "SELECT pg_advisory_lock_shared(hashtextextended($1, 0))",
                         `stoat:resource-deploy:${deployment.clusterId}`,
-                    ]);
+                    );
 
                     for (const key of [...new Set(keys)].toSorted())
-                        await lock.query(
+                        await waitForLock(
                             `SELECT pg_advisory_lock${shared ? "_shared" : ""}(hashtextextended($1, 0))`,
-                            [`stoat:resource-deploy:${deployment.clusterId}:${key}`],
+                            `stoat:resource-deploy:${deployment.clusterId}:${key}`,
                         );
                 } finally {
                     // Once acquired, keep the lock until the sidecar stream has drained on abort.

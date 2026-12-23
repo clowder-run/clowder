@@ -826,6 +826,52 @@ describe("resource deployment worker", () => {
         }
     });
 
+    it("keeps waiting for a lock in short statements, so vacuum isn't held back", async () => {
+        const key = `stoat:resource-deploy:${clusterId}`;
+        const holder = await other.$client.connect();
+
+        const waiting = async () => {
+            const result = await db.$client.query<{ pid: number; startedAt: string }>(
+                `SELECT pid, query_start::text AS "startedAt" FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event = 'advisory'`,
+            );
+
+            return result.rows[0];
+        };
+
+        try {
+            await holder.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [key]);
+
+            const id = await snapshot();
+            const deploying = deployResource(db, id, new AbortController().signal, async () => {});
+            void deploying.catch(() => {});
+
+            await expect.poll(waiting).toBeDefined();
+            const first = await waiting();
+
+            // The same session asks again once lock_timeout ended its first wait.
+            await expect
+                .poll(
+                    async () => {
+                        const now = await waiting();
+
+                        return now?.pid === first?.pid && now?.startedAt !== first?.startedAt;
+                    },
+                    { timeout: 15_000 },
+                )
+                .toBe(true);
+            expect((await getDeploymentWithLogs(db, id))?.status).toBe("queued");
+
+            await holder.query("SELECT pg_advisory_unlock_all()");
+            await deploying;
+            expect((await getDeploymentWithLogs(db, id))?.status).toBe("ready");
+        } finally {
+            // Never hand a connection holding the lock back to the pool.
+            await holder.query("SELECT pg_advisory_unlock_all()").catch(() => {});
+            holder.release();
+        }
+    }, 30_000);
+
     it("deploys different resources on one cluster in parallel", async () => {
         mode = "pause";
         const first = await snapshot();
