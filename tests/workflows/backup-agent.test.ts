@@ -26,6 +26,7 @@ const volumes = {
     data: `backup-test-${id}-data`,
     restoredFiles: `backup-test-${id}-restored-files`,
     restoredData: `backup-test-${id}-restored-data`,
+    restoredNightly: `backup-test-${id}-restored-nightly`,
 };
 
 async function docker(...args: string[]) {
@@ -150,6 +151,24 @@ const database = {
 };
 
 const slots = () => sql(names.database, "select count(*) from pg_replication_slots");
+
+/** Starts Postgres on a restored volume, like the resource Clowder creates. */
+async function startRestored(volume: string) {
+    await docker(
+        "run",
+        "-d",
+        "--name",
+        names.restored,
+        "-e",
+        "POSTGRES_USER=shop",
+        "-e",
+        "POSTGRES_PASSWORD=secret",
+        "-v",
+        `${volume}:/var/lib/postgresql`,
+        "postgres:18-alpine",
+    );
+    await databaseReady(names.restored);
+}
 
 describe("the backup agent", () => {
     beforeAll(async () => {
@@ -343,20 +362,7 @@ describe("the backup agent", () => {
         ).toBe("one\n1000:1000");
         expect(await inVolume(volumes.files, "cat /data/a.txt")).toBe("two");
 
-        await docker(
-            "run",
-            "-d",
-            "--name",
-            names.restored,
-            "-e",
-            "POSTGRES_USER=shop",
-            "-e",
-            "POSTGRES_PASSWORD=secret",
-            "-v",
-            `${volumes.restoredData}:/var/lib/postgresql`,
-            "postgres:18-alpine",
-        );
-        await databaseReady(names.restored);
+        await startRestored(volumes.restoredData);
 
         expect(await sql(names.restored, "select string_agg(id::text, ',') from orders")).toBe(
             "1,2",
@@ -364,6 +370,42 @@ describe("the backup agent", () => {
         expect(await sql(names.restored, "select to_regclass('later') is null")).toBe("t");
         expect((await status()).backups[database.id]?.storedBytes).toBeGreaterThan(1_000_000);
     }, 240_000);
+
+    it("restores a backup made without point-in-time recovery, and keeps no log for it", async () => {
+        const nightly = { ...database, pitr: false, request: "nightly" };
+
+        await sql(names.database, "create table nightly (id int); insert into nightly values (7)");
+        await apply({ backups: [nightly], restores: [] });
+
+        const run = await finishedRun(database.id, 3);
+
+        expect(run.error).toBeUndefined();
+        expect(await until(async () => (await slots()) === "0")).toBe(true);
+
+        await docker("volume", "create", volumes.restoredNightly);
+
+        const restore = {
+            id: randomUUID(),
+            kind: "postgres",
+            storage: database.storage,
+            volume: volumes.restoredNightly,
+            snapshot: run.snapshot,
+            source: run.source,
+        };
+
+        await apply({ backups: [nightly], restores: [restore] });
+        expect(await finishedRestore(restore.id)).toEqual(
+            expect.objectContaining({ status: "completed" }),
+        );
+        await docker("rm", "-fv", names.restored);
+        await startRestored(volumes.restoredNightly);
+
+        expect(await sql(names.restored, "select id from nightly")).toBe("7");
+
+        // Back on, for the next test.
+        await apply({ backups: [{ ...nightly, pitr: true }], restores: [] });
+        expect(await until(async () => (await slots()) === "1")).toBe(true);
+    }, 180_000);
 
     it("lets go of the database's log once its backup is turned off", async () => {
         expect(await slots()).toBe("1");
