@@ -11,7 +11,7 @@ import {
     resources,
 } from "@clowder/db/schema/index";
 import { resourceSlug } from "@clowder/db/slug";
-import { referencedResourceIds, referenceEnv } from "@clowder/workflows/references";
+import { referencedIds } from "../../resources/variables";
 import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import { and, asc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import * as v from "valibot";
@@ -139,15 +139,6 @@ async function lockedGroup(db: Executor, projectId: string, groupId: string) {
     members.forEach(assertTransferable);
 
     return { group, members };
-}
-
-// An unreadable `.env` or manifest references nothing; the Variables page or a deploy reports it.
-function referencedIds(resource: Pick<Resource, "type" | "settings" | "spec" | "draftSpec">) {
-    try {
-        return referencedResourceIds(referenceEnv(resource, resource.draftSpec ?? resource.spec));
-    } catch {
-        return [];
-    }
 }
 
 /**

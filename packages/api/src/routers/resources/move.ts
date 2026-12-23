@@ -11,7 +11,7 @@ import { organizationProcedure } from "../..";
 import { assertEnvironmentAccess, scope } from "../../scopes";
 import { assertValuesStayHidden } from "../../secrets";
 import { deployTarget } from "./deploy";
-import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
+import { resourceComposePrefix, resourceEnv, resourceEnvOrEmpty } from "@clowder/uncloud/compose";
 import { getBoundGitRepository } from "../connections";
 import { removeResources } from "../../resources/removal";
 import { readComposeConfigFiles } from "../../resources/deployment";
@@ -229,7 +229,9 @@ export const resourceMoveRouter = {
                     .where(onCluster);
 
                 const readerIds = others.flatMap((other) =>
-                    resourceEnv(other).toLowerCase().includes(from.resource.id) ? [other.id] : [],
+                    resourceEnvOrEmpty(other).toLowerCase().includes(from.resource.id)
+                        ? [other.id]
+                        : [],
                 );
 
                 const readers = await tx

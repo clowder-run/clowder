@@ -8,7 +8,8 @@ import {
 } from "@clowder/db/deployments";
 import {
     ComposeVariableError,
-    resourceEnv,
+    resourceEnvOrEmpty,
+    UnreadableVariablesError,
     type ResourceIdentity,
     type VariableReferences,
 } from "@clowder/uncloud/compose";
@@ -112,7 +113,7 @@ export async function deployResource(
             step = "Loading deployment input.";
             await log(step);
 
-            const input = await db.query.resourceDeploymentInputs.findFirst({
+            const saved = await db.query.resourceDeploymentInputs.findFirst({
                 where: { deploymentId },
             });
 
@@ -121,7 +122,17 @@ export async function deployResource(
                 where: { id: deployment.clusterId },
             });
 
-            if (!input || !cluster || !deployment.spec) throw new Error(RESOURCE_FAILURE_MESSAGE);
+            if (!saved || !cluster || !deployment.spec) throw new Error(RESOURCE_FAILURE_MESSAGE);
+
+            // Deploying without them would start the services with blank values.
+            if (saved.env === null) {
+                const { message } = new UnreadableVariablesError();
+
+                await log(message, "error", "attempt-failed");
+                throw new DeploymentError(message);
+            }
+
+            const input = { ...saved, env: saved.env };
             const savedSpec = deployment.spec;
             const resourceId = deployment.resourceId;
             signal.throwIfAborted();
@@ -197,7 +208,7 @@ export async function deployResource(
                                 // Drafts too: a reference can resolve from a service only the draft has yet.
                                 targets.map(
                                     (target) =>
-                                        `${target.spec}\n${target.draftSpec ?? ""}\n${resourceEnv(target)}`,
+                                        `${target.spec}\n${target.draftSpec ?? ""}\n${resourceEnvOrEmpty(target)}`,
                                 ),
                             ),
                             resolve: (domain) =>

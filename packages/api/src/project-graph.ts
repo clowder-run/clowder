@@ -5,7 +5,12 @@ import { referencedResourceIds, referenceEnv } from "@clowder/workflows/referenc
 import * as v from "valibot";
 import YAML from "yaml";
 
-import { internalHostname, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
+import {
+    internalHostname,
+    resourceComposePrefix,
+    resourceEnv,
+    resourceEnvOrEmpty,
+} from "@clowder/uncloud/compose";
 import { composeConfigs, type GraphConfig } from "@clowder/uncloud/compose-configs";
 import { NAMED_VOLUME, volumeMounts } from "@clowder/uncloud/compose-volumes";
 import { environmentNamespace, WORKLOAD_KINDS } from "@clowder/kubernetes/manifests";
@@ -278,15 +283,6 @@ export function templateMatcher(templates: GraphTemplate[]) {
 }
 
 /** Service names of the deployed spec, or undefined when nothing was deployed or it can't be read. */
-// An unreadable `.env` compares as empty; the Variables page reports the error itself.
-function safeEnv(row: GraphResourceInput) {
-    try {
-        return resourceEnv(row);
-    } catch {
-        return "";
-    }
-}
-
 // Configs it can't read are left off the canvas rather than failing the whole resource.
 function safeConfigs(compose: string) {
     try {
@@ -602,14 +598,14 @@ export function buildProjectGraph(
             configChanged ||
             (row.attempted
                 ? row.draftSpec !== row.attempted.spec ||
-                  safeEnv(row) !== row.attempted.env ||
+                  resourceEnvOrEmpty(row) !== row.attempted.env ||
                   (resourceComposePrefix(row) ?? "") !== row.attempted.prefix ||
                   (row.attempted.failed && removed.length > 0)
                 : draftOnly ||
                   Boolean(
                       row.spec?.trim() && row.draftSpec?.trim() && row.draftSpec !== row.spec,
                   ) ||
-                  (row.deployed !== null && row.deployed.env !== safeEnv(row)) ||
+                  (row.deployed !== null && row.deployed.env !== resourceEnvOrEmpty(row)) ||
                   prefixChanged);
 
         return {

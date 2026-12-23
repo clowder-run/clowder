@@ -123,8 +123,6 @@ export async function insertResourceDeployment(
 
     const prefix = resourceComposePrefix(resource) ?? "";
 
-    const env = resourceEnv(resource);
-
     if (manifests) {
         if (validateManifests(spec).length === 0)
             throw new ORPCError("BAD_REQUEST", { message: "The manifests define no objects." });
@@ -141,9 +139,12 @@ export async function insertResourceDeployment(
     }
 
     let builds = false;
+    let env: string;
 
     // Fail fast on broken references; the worker resolves them again at deploy time.
     try {
+        env = resourceEnv(resource);
+
         if (manifests) await checkManifestReferences(tx, clusterId, resource.id, spec);
         else {
             await checkVariableReferences(tx, clusterId, resource.id, spec, env);

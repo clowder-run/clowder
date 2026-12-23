@@ -110,6 +110,14 @@
         v.parse(envSchema, resourceQuery.data?.settings).env,
     );
 
+    // Encrypted with another APP_SECRET, or damaged: the server still has them, but can't read them.
+    const unreadable = $derived(
+        v.is(
+            v.object({ env: v.object({ unreadable: v.string() }) }),
+            resourceQuery.data?.settings,
+        ),
+    );
+
     const variables = $derived(parseEnvLines(env));
 
     const names = $derived(
@@ -659,6 +667,16 @@
     {#if error && !removing && !rawOpen}
         <Alert variant="error">
             <AlertDescription>{error}</AlertDescription>
+        </Alert>
+    {/if}
+
+    {#if unreadable}
+        <Alert variant="error">
+            <AlertDescription>
+                These Variables can't be decrypted. Restore the
+                APP_SECRET they were saved with; saving here replaces
+                them all.
+            </AlertDescription>
         </Alert>
     {/if}
 

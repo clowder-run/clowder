@@ -705,6 +705,8 @@ export const resourcePostgresRouter = {
                     .where(eq(deployments.resourceId, resource.id));
 
                 for (const snapshot of snapshots) {
+                    if (snapshot.env === null) continue;
+
                     const replaced = replacePostgresPassword(snapshot.env, password);
 
                     if ("env" in replaced)

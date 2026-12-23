@@ -1,6 +1,18 @@
 import { resources } from "@clowder/db/schema/index";
 import { encryptVariables, type ResourceSettings } from "@clowder/db/secret-column";
+import { referencedResourceIds, referenceEnv } from "@clowder/workflows/references";
 import { sql } from "drizzle-orm";
+
+/** An unreadable `.env` or manifest references nothing; the Variables page or a deploy reports it. */
+export function referencedIds(
+    resource: Pick<typeof resources.$inferSelect, "type" | "settings" | "spec" | "draftSpec">,
+) {
+    try {
+        return referencedResourceIds(referenceEnv(resource, resource.draftSpec ?? resource.spec));
+    } catch {
+        return [];
+    }
+}
 
 /**
  * SQL for `row`'s settings with `env` as its Variables; `row` must be locked. Unchanged Variables

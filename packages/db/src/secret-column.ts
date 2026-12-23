@@ -77,13 +77,46 @@ const withEnv = v.looseObject({ env: v.string() });
 /** A resource's `settings`: its Variables in `env`, plus per-type options like `prefixNames`. */
 export type ResourceSettings = v.InferOutput<typeof settingsSchema>;
 
-// Settings without a string `env`, like `{"env": null}`, stay as they are.
-const mapEnv = (settings: ResourceSettings, map: (env: string) => string): ResourceSettings =>
-    v.is(withEnv, settings) ? { ...settings, env: map(settings.env) } : settings;
+const withUnreadable = v.looseObject({ env: v.object({ unreadable: v.string() }) });
 
-/** Decrypts settings read with raw SQL, which skips the column type below. */
-export const decryptResourceSettings = (settings: ResourceSettings) =>
-    mapEnv(settings, decryptVariables);
+/**
+ * Decrypts settings read with raw SQL, which skips the column type below. Variables that can't be
+ * decrypted become `{ unreadable: <stored text> }`, so one bad row doesn't fail every query it's
+ * in; `resourceEnv` throws on them. Settings without a string `env` stay as they are.
+ */
+export function decryptResourceSettings(settings: ResourceSettings): ResourceSettings {
+    if (!v.is(withEnv, settings)) return settings;
+
+    try {
+        return { ...settings, env: decryptVariables(settings.env) };
+    } catch {
+        return { ...settings, env: { unreadable: settings.env } };
+    }
+}
+
+/** Unreadable Variables go back as they were stored, so saving other settings never loses them. */
+function encryptResourceSettings(settings: ResourceSettings): ResourceSettings {
+    if (v.is(withUnreadable, settings)) return { ...settings, env: settings.env.unreadable };
+
+    return v.is(withEnv, settings)
+        ? { ...settings, env: encryptVariables(settings.env) }
+        : settings;
+}
+
+/** A deployment's copy of the Variables; null when it can't be decrypted, which must never deploy. */
+export function deployedVariables(name: string) {
+    return customType<{ data: string | null; driverData: string }>({
+        dataType: () => "text",
+        toDriver: (env) => encryptVariables(env ?? ""),
+        fromDriver: (stored) => {
+            try {
+                return decryptVariables(stored);
+            } catch {
+                return null;
+            }
+        },
+    })(name);
+}
 
 /**
  * `resources.settings`: jsonb whose `env`, the resource's Variables, is encrypted at rest. Raw SQL
@@ -92,7 +125,7 @@ export const decryptResourceSettings = (settings: ResourceSettings) =>
 export function resourceSettings(name: string) {
     return customType<{ data: ResourceSettings; driverData: string | ResourceSettings }>({
         dataType: () => "jsonb",
-        toDriver: (settings) => JSON.stringify(mapEnv(settings, encryptVariables)),
+        toDriver: (settings) => JSON.stringify(encryptResourceSettings(settings)),
         // node-postgres parses jsonb already; a string only arrives through other drivers.
         fromDriver: (stored) =>
             decryptResourceSettings(v.is(v.string(), stored) ? JSON.parse(stored) : stored),

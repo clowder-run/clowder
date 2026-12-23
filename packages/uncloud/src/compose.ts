@@ -566,9 +566,28 @@ export function formatComposeFile(compose: string, prefix?: string): FormattedCo
     return transformComposeNames(compose, (name) => prefixName(name, prefix));
 }
 
-// Raw SQL reads settings encrypted: they go through `decryptResourceSettings` first.
-export const resourceEnv = (resource: { settings: unknown }): string =>
-    isObject(resource.settings) && isString(resource.settings.env) ? resource.settings.env : "";
+/**
+ * A resource's Variables. Throws when they can't be decrypted, so they're never taken for empty.
+ * Raw SQL reads settings encrypted: they go through `decryptResourceSettings` first.
+ */
+export function resourceEnv(resource: { settings: unknown }): string {
+    if (!isObject(resource.settings)) return "";
+
+    const { env } = resource.settings;
+
+    if (isObject(env) && isString(env.unreadable)) throw new UnreadableVariablesError();
+
+    return isString(env) ? env : "";
+}
+
+/** For what only shows or searches Variables, where unreadable ones may count as empty. */
+export function resourceEnvOrEmpty(resource: { settings: unknown }) {
+    try {
+        return resourceEnv(resource);
+    } catch {
+        return "";
+    }
+}
 
 // Uncloud reads `configs.*.file` next to a temporary copy of the Compose file, so relative
 // paths never resolve. Git-backed resources ship those files with each deployment instead.
@@ -616,6 +635,14 @@ export function inlineComposeConfigs(compose: string, files: Record<string, stri
 }
 
 export class ComposeVariableError extends Error {}
+
+export class UnreadableVariablesError extends ComposeVariableError {
+    constructor() {
+        super(
+            "The Variables can't be decrypted. Restore the APP_SECRET they were saved with, or replace them on the Variables page.",
+        );
+    }
+}
 
 const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*/u;
 

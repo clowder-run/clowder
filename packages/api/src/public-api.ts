@@ -19,6 +19,7 @@ import {
     composeSystemVariables,
     resourceComposePrefix,
     resourceEnv,
+    resourceEnvOrEmpty,
 } from "@clowder/uncloud/compose";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import {
@@ -365,7 +366,7 @@ async function ownedResource(
 
 function variablesOf(resource: Resource) {
     return Object.fromEntries(
-        parseEnvLines(resourceEnv(resource)).map(({ key, value }) => [key, value]),
+        parseEnvLines(resourceEnvOrEmpty(resource)).map(({ key, value }) => [key, value]),
     );
 }
 
@@ -458,7 +459,7 @@ async function builtinReferences(
 }
 
 /** What a deployment ran: its Compose, naming prefix (empty when unprefixed) and env. */
-type DeployInputs = { spec: string | null; env: string; prefix: string };
+type DeployInputs = { spec: string | null; env: string | null; prefix: string };
 
 /** Like the dashboard's "variables added by Clowder", from what runs, as references read it. */
 async function builtinVariables(
@@ -485,7 +486,7 @@ async function builtinVariables(
         resourceName: row.name,
     };
 
-    const stored = live ? live.env : resourceEnv(row);
+    const stored = live ? (live.env ?? "") : resourceEnvOrEmpty(row);
     // Public domains are built from Variables.
     const envText = canReadSecrets(access, row) ? stored : hideEnvValues(stored);
     const references = await builtinReferences(db, clusterId, row.id, envText, domain, access);
@@ -1360,7 +1361,7 @@ export const publicRouter = {
                 const baseEnv =
                     savedSpec !== undefined && !manifests && !keepsGit
                         ? moveComposeEnvironment(savedSpec, resourceEnv(resource)).env
-                        : resourceEnv(resource);
+                        : resourceEnvOrEmpty(resource);
 
                 const env =
                     input.variables &&
@@ -1370,7 +1371,7 @@ export const publicRouter = {
                             context.access,
                             resource,
                             input.variables,
-                            resourceEnv(resource),
+                            resourceEnvOrEmpty(resource),
                         ),
                     );
 
@@ -1411,7 +1412,7 @@ export const publicRouter = {
                     );
 
                 // Someone else changed them since they were read above.
-                if (newEnv !== undefined && !readable && resourceEnv(resource) !== baseEnv)
+                if (newEnv !== undefined && !readable && resourceEnvOrEmpty(resource) !== baseEnv)
                     throw new ORPCError("CONFLICT", {
                         message: "The resource's Variables changed. Send the request again.",
                     });

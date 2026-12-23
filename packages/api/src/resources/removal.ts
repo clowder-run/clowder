@@ -25,7 +25,7 @@ import * as v from "valibot";
 import YAML from "yaml";
 import { prefixName, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { previewCompose } from "@clowder/uncloud/preview";
-import { referencedResourceIds, referenceEnv } from "@clowder/workflows/references";
+import { referencedIds } from "./variables";
 import { removeBuiltImages } from "@clowder/uncloud/build";
 import { isPreview } from "../environment-kind";
 import {
@@ -326,9 +326,7 @@ export async function removeResources(
         );
 
     for (const other of others) {
-        const target = referencedResourceIds(
-            referenceEnv(other, other.draftSpec ?? other.spec),
-        ).find((id) => names.has(id));
+        const target = referencedIds(other).find((id) => names.has(id));
 
         if (target)
             throw new ORPCError("CONFLICT", {

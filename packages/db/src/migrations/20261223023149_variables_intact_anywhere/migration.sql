@@ -1,0 +1,1 @@
+ALTER TABLE "resources" DROP CONSTRAINT "resources_variables_intact", ADD CONSTRAINT "resources_variables_intact" CHECK ("settings"->>'env' !~ '(?n)^enc:v1:' or "settings"->>'env' ~ '^enc:v1:[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]*$') NOT VALID;

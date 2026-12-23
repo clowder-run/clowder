@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import * as t from "drizzle-orm/pg-core";
 import type { AuditAction, AuditTargetType } from "../audit-actions";
-import { encryptedText, resourceSettings } from "../secret-column";
+import { deployedVariables, encryptedText, resourceSettings } from "../secret-column";
 import { resourceSlug } from "../slug";
 import type { MemberPermissions } from "../api-key-scopes";
 import { apikey, member, organization, user } from "./auth";
@@ -451,11 +451,11 @@ export const resources = t.pgTable(
         t.index("resources_group_idx").on(table.groupId),
         t.index("resources_git_connection_idx").on(table.gitConnectionId),
         t.uniqueIndex("resources_slug_idx").on(table.slug),
-        // Text added to encrypted Variables makes them unreadable. A version from before they were
+        // Text added before or after encrypted Variables makes them unreadable. A version from before they were
         // encrypted would do that while it's being replaced, so its save fails instead.
         t.check(
             "resources_variables_intact",
-            sql`${table.settings}->>'env' not like 'enc:v1:%' or ${table.settings}->>'env' ~ '^enc:v1:[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]*$'`,
+            sql`${table.settings}->>'env' !~ '(?n)^enc:v1:' or ${table.settings}->>'env' ~ '^enc:v1:[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]*$'`,
         ),
     ],
 );
@@ -625,7 +625,7 @@ export const resourceDeploymentInputs = t.pgTable("resource_deployment_inputs", 
     prefix: t.text("prefix").notNull(),
     // The Variables this deployment shipped, encrypted like `resources.settings.env`. The column was
     // renamed from `env` so a worker from before that fails, instead of deploying them as empty.
-    env: encryptedText("encrypted_env", "resource-variables", "clowder").notNull().default(""),
+    env: deployedVariables("encrypted_env").notNull().default(""),
     recreate: t.boolean("recreate").notNull().default(false),
     // Contents of relative `configs.*.file` paths read from Git, keyed as written in the Compose file.
     configFiles: t.jsonb("config_files").$type<Record<string, string>>().notNull().default({}),

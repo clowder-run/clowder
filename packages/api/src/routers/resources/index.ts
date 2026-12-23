@@ -60,7 +60,12 @@ import { parseManifests, stopBlocker, type KubernetesObject } from "@clowder/kub
 import { runtimeContainers, setWorkloadsRunning } from "@clowder/kubernetes/runtime";
 import { importedContainers } from "@clowder/kubernetes/workloads";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
-import { formatComposeFile, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
+import {
+    formatComposeFile,
+    resourceComposePrefix,
+    resourceEnv,
+    resourceEnvOrEmpty,
+} from "@clowder/uncloud/compose";
 import { composeResourceTypes } from "../../databases";
 import { serviceReader } from "../../service-values";
 import { imageKey } from "../../image-reference";
@@ -242,7 +247,7 @@ async function readableImages(db: Database, access: Access, projectId: string) {
     const images = rows.flatMap((row) =>
         canReadSecrets(access, row)
             ? [row.spec, row.draftSpec].flatMap((spec) =>
-                  Object.values(deployedImages(spec, resourceEnv(row))),
+                  Object.values(deployedImages(spec, resourceEnvOrEmpty(row))),
               )
             : // An anchor may use a hidden value as an image too.
               [
@@ -334,7 +339,8 @@ export const resourcesRouter = {
         )
         .use(resourceMiddleware)
         .handler(async ({ context: { access, db, organizationId, resource: current }, input }) => {
-            const stored = resourceEnv(current);
+            // Unreadable ones count as empty here: saving replaces them, which the panel warns about.
+            const stored = resourceEnvOrEmpty(current);
             let { env, expectedEnv } = input;
 
             // Someone the values are hidden from sends back the ones they left alone as shown.
@@ -376,7 +382,7 @@ export const resourcesRouter = {
                 if (!locked)
                     throw new ORPCError("NOT_FOUND", { message: "Compose resource not found." });
 
-                if (expectedEnv !== undefined && resourceEnv(locked) !== expectedEnv)
+                if (expectedEnv !== undefined && resourceEnvOrEmpty(locked) !== expectedEnv)
                     throw variablesChanged();
 
                 const [resource] = await tx

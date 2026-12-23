@@ -10,9 +10,19 @@ import {
     resources,
 } from "@clowder/db/schema/index";
 import { encryptLegacyVariables } from "@clowder/db/legacy-variables";
+import { encryptVariables } from "@clowder/db/secret-column";
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import {
+    afterAll,
+    afterEach,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from "vite-plus/test";
 import type { Context } from "../../packages/api/src/context";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
 import { dropTestDatabase } from "../database";
@@ -216,6 +226,8 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
 
         expect(await storedEnv()).toBe(before);
 
+        await expect(write(`B=2\n${before}\n`)).rejects.toThrow("resources_variables_intact");
+
         // A plain value that only mentions the marker isn't encrypted text.
         await write("TOKEN=enc:v1:legacy\n");
 
@@ -223,6 +235,149 @@ describe("Variables encrypted at rest (PostgreSQL)", () => {
         await client.updateVariables({ projectId, resourceId, env: "" });
         expect((await client.getResource({ projectId, resourceId })).settings).toMatchObject({
             env: "",
+        });
+    });
+
+    describe("Variables that can't be decrypted", () => {
+        const spec = "services:\n  web:\n    image: nginx\n";
+        let id: string;
+        let deploymentId: string;
+
+        // A valid envelope sealed under a key this install doesn't have.
+        const foreign = () => {
+            vi.stubEnv("APP_SECRET", "b".repeat(64));
+            const sealed = encryptVariables("PASS=lost\n");
+            vi.stubEnv("APP_SECRET", "a".repeat(64));
+
+            return sealed;
+        };
+
+        const storedIn = async (resource: string) => {
+            const { rows } = await db.$client.query<{ env: string }>(
+                "SELECT settings->>'env' AS env FROM resources WHERE id = $1",
+                [resource],
+            );
+
+            return rows[0]?.env;
+        };
+
+        let sealed: string;
+
+        beforeEach(async () => {
+            id = randomUUID();
+            deploymentId = randomUUID();
+            sealed = foreign();
+            await db.insert(resources).values({
+                id,
+                projectId,
+                environmentId: projectId,
+                name: "broken",
+                spec,
+                draftSpec: spec,
+            });
+            await db.insert(deployments).values({
+                id: deploymentId,
+                clusterId,
+                resourceId: id,
+                name: "DeployResource",
+                jobId: deploymentId,
+                status: "ready",
+                spec,
+            });
+            await db.$client.query(
+                "UPDATE resources SET settings = jsonb_build_object('env', $2::text) WHERE id = $1",
+                [id, sealed],
+            );
+            await db.$client.query(
+                "INSERT INTO resource_deployment_inputs (deployment_id, prefix, encrypted_env) VALUES ($1, '', $2)",
+                [deploymentId, sealed],
+            );
+        });
+
+        afterEach(async () => {
+            await db.delete(resources).where(eq(resources.id, id));
+        });
+
+        it("still draws the canvas and lists the resource", async () => {
+            const graph = await client.getProjectGraph({ projectId });
+
+            expect(graph.resources.map((resource) => resource.id)).toEqual(
+                expect.arrayContaining([id, resourceId]),
+            );
+            expect((await client.getResource({ projectId, resourceId: id })).settings).toEqual({
+                env: { unreadable: sealed },
+            });
+        });
+
+        it("never deploys them as empty", async () => {
+            await expect(client.deploy({ projectId, resourceId: id })).rejects.toMatchObject({
+                code: "BAD_REQUEST",
+                message: expect.stringContaining("can't be decrypted"),
+            });
+        });
+
+        it("says why an edit that needs them is refused", async () => {
+            await expect(
+                client.updateComposeSpec({
+                    projectId,
+                    resourceId: id,
+                    spec: `${spec}    init: true\n`,
+                    expectedSpec: spec,
+                    expectedSource: null,
+                }),
+            ).rejects.toMatchObject({
+                code: "PRECONDITION_FAILED",
+                message: expect.stringContaining("can't be decrypted"),
+            });
+            await expect(
+                client.discardChanges({ projectId, resourceIds: [id] }),
+            ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+            expect(await storedIn(id)).toBe(sealed);
+        });
+
+        it("keeps the stored text when other settings are written", async () => {
+            const [row] = await db.select().from(resources).where(eq(resources.id, id));
+
+            await db
+                .update(resources)
+                .set({ settings: { ...row!.settings, prefixNames: false } })
+                .where(eq(resources.id, id));
+
+            expect(await storedIn(id)).toBe(sealed);
+        });
+
+        it("lets them be replaced", async () => {
+            const saved = await client.updateVariables({
+                projectId,
+                resourceId: id,
+                env: "PASS=new\n",
+                expectedEnv: "",
+            });
+
+            expect(saved.settings).toEqual({ env: "PASS=new\n" });
+        });
+
+        it("lets it and other resources be deleted", async () => {
+            const other = randomUUID();
+
+            await db.insert(resources).values({
+                id: other,
+                projectId,
+                environmentId: projectId,
+                name: "other",
+                draftSpec: spec,
+            });
+
+            await expect(
+                client.deleteResource({ projectId, resourceIds: [other] }),
+            ).resolves.toEqual({ ids: [other] });
+
+            // Its services are removed through the sidecar, which this test doesn't run.
+            await db.update(resources).set({ spec: null }).where(eq(resources.id, id));
+            await db.delete(deployments).where(eq(deployments.id, deploymentId));
+            await expect(client.deleteResource({ projectId, resourceIds: [id] })).resolves.toEqual({
+                ids: [id],
+            });
         });
     });
 
