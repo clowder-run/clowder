@@ -32,6 +32,7 @@
         MenuTrigger,
     } from "$lib/components/ui/menu";
     import { Skeleton } from "$lib/components/ui/skeleton";
+    import { Spinner } from "$lib/components/ui/spinner";
     import {
         Table,
         TableBody,
@@ -74,6 +75,7 @@
     const query = createQuery(() => ({
         ...orpc.backups.list.queryOptions({ input: { clusterId } }),
         refetchInterval: ({ state: { data } }) =>
+            data?.volumes.some(({ running }) => running) ||
             data?.buckets.some(
                 ({ status }) =>
                     status === "provisioning" ||
@@ -409,13 +411,18 @@
                                 <Badge variant="secondary">
                                     Not backed up
                                 </Badge>
-                            {:else if item.backup.problem}
-                                <Badge
-                                    variant="error"
-                                    title={item.backup.problem}
-                                >
-                                    Failing
+                            {:else if item.running}
+                                <Badge variant="info">
+                                    <Spinner class="size-3" />
+                                    Backing up
                                 </Badge>
+                            {:else if item.backup.problem}
+                                <Badge variant="error">Failing</Badge>
+                                <span
+                                    class="mt-1 block max-w-80 text-xs break-words whitespace-pre-line text-destructive-foreground"
+                                >
+                                    {item.backup.problem}
+                                </span>
                             {:else if item.lastBackupAt}
                                 <Badge variant="success">
                                     Backed up

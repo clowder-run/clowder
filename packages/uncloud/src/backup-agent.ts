@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
-import type { BackupKind, BackupSource } from "@clowder/db/schema/index";
+import type { BackupKeep, BackupKind, BackupSource } from "@clowder/db/schema/index";
 import * as v from "valibot";
 import { parseDocument } from "yaml";
 import template from "../../../internal/backups/compose.yaml?raw";
@@ -29,8 +29,8 @@ export type BackupPlan = {
         storage: BackupStorage;
         volume: string;
         service?: string;
-        schedule: { every: "day" | "week"; weekday: number; at: string; timeZone: string };
-        keepDays: number;
+        schedule: { cron: string; timeZone: string };
+        keep: BackupKeep & { days: number };
         pitr: boolean;
         request?: string;
     }[];
@@ -56,6 +56,8 @@ const runStatus = v.picklist(["running", "completed", "failed"]);
 const statusSchema = v.object({
     /** The SHA-256 of the plan it follows. */
     plan: v.string(),
+    /** When each backup's schedule wants it to run again; in the past when that's overdue. */
+    next: v.record(v.string(), time),
     backups: v.record(
         v.string(),
         v.object({
@@ -65,7 +67,7 @@ const statusSchema = v.object({
                         id: v.string(),
                         trigger: v.picklist(["schedule", "manual"]),
                         kind: v.picklist(["full", "delta", "snapshot"]),
-                        status: runStatus,
+                        status: v.picklist([...runStatus.options, "stopped"]),
                         startedAt: time,
                         finishedAt: v.optional(time),
                         snapshot: v.optional(v.string()),
@@ -143,20 +145,20 @@ export async function deployBackupAgent(uc: UcClient, image: string, signal: Abo
 async function run(
     uc: UcClient,
     agent: string,
-    command: string,
+    command: string[],
     stdin: string | undefined,
     signal: AbortSignal,
 ) {
     const { exitCode, stdout, stderr } = await unwrap(
         uc.POST("/api/v1/services/{id}/containers/{container}/exec", {
             params: { path: { id: BACKUP_AGENT_SERVICE, container: agent } },
-            body: { command: ["clowder-backup", command], stdin },
+            body: { command: ["clowder-backup", ...command], stdin },
             signal,
         }),
     );
 
     // Its errors never hold values from the plan.
-    if (exitCode !== 0) throw new Error(`The backup agent failed: ${stderr.trim()}`);
+    if (exitCode !== 0) throw new Error(`The backup agent said: ${stderr.trim()}`);
 
     return stdout;
 }
@@ -166,7 +168,7 @@ export async function backupStatus(
     agent: string,
     signal: AbortSignal,
 ): Promise<BackupStatus> {
-    const packed = await run(uc, agent, "status", undefined, signal);
+    const packed = await run(uc, agent, ["status"], undefined, signal);
 
     return v.parse(
         statusSchema,
@@ -186,5 +188,21 @@ export async function applyBackupPlan(
 
     if (createHash("sha256").update(text).digest("hex") === current) return;
 
-    await run(uc, agent, "apply", text, signal);
+    await run(uc, agent, ["apply"], text, signal);
 }
+
+/** The end of what a run printed, one line starting with its time after another. */
+export const backupLog = (
+    uc: UcClient,
+    agent: string,
+    { backupId, runId }: { backupId: string; runId: string },
+    signal: AbortSignal,
+) => run(uc, agent, ["logs", backupId, runId], undefined, signal);
+
+/** Ends a run, once it's over. */
+export const stopBackup = (
+    uc: UcClient,
+    agent: string,
+    { backupId, runId }: { backupId: string; runId: string },
+    signal: AbortSignal,
+) => run(uc, agent, ["stop", backupId, runId], undefined, signal);

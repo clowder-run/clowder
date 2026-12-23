@@ -226,6 +226,9 @@
                     postgres={chosen.some(
                         ({ kind }) => kind === "postgres",
                     )}
+                    volumes={chosen.some(
+                        ({ kind }) => kind === "volume",
+                    )}
                     bind:settings
                     disabled={saveState.isPending}
                 />

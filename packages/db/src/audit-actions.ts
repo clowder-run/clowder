@@ -28,6 +28,7 @@ export const auditActions = {
     "backup.save": "Set up backup",
     "backup.save_many": "Set up backups",
     "backup.run": "Started backup",
+    "backup.stop": "Stopped backup",
     "backup.turn_off": "Turned off backup",
     "backup.restore": "Restored backup",
     "backup.reveal_key": "Revealed backup recovery key",

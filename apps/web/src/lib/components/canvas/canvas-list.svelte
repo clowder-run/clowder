@@ -1,12 +1,13 @@
 <script lang="ts">
     import BucketIcon from "$lib/components/shared/bucket-icon.svelte";
     import FileCog from "$lib/components/shared/file-gear-icon.svelte";
+    import BackupMark from "$lib/components/backups/backup-mark.svelte";
     import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
     import Box from "phosphor-svelte/lib/CubeIcon";
     import ChartLine from "phosphor-svelte/lib/ChartLineIcon";
     import Folder from "phosphor-svelte/lib/FolderIcon";
     import Stack from "phosphor-svelte/lib/StackIcon";
-    import { getCanvasActions } from "./context";
+    import { getCanvasActions, getCanvasCluster } from "./context";
     import {
         cardTrays,
         type CanvasNode,
@@ -23,6 +24,8 @@
     } = $props();
 
     const actions = getCanvasActions();
+
+    const cluster = getCanvasCluster();
 
     type CardNode = Extract<CanvasNode, { type: "card" }>;
 
@@ -218,7 +221,15 @@
                                     aria-hidden="true"
                                 />
                             {/if}
-                            <span class="truncate">{name}</span>
+                            <span class="flex-1 truncate">
+                                {name}
+                            </span>
+                            {#if kind === "volume" && !cluster.kubernetes}
+                                <BackupMark
+                                    resource={data.resource}
+                                    volume={name}
+                                />
+                            {/if}
                         </button>
                     {/each}
                 </div>

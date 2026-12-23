@@ -28,7 +28,7 @@ import {
 import { previewCompose } from "@clowder/uncloud/preview";
 import { removeVolume } from "@clowder/uncloud/sandbox";
 import { queueBackupNotification } from "@clowder/workflows/notifications/send";
-import { queueResourceDeployment } from "@clowder/workflows/runtime";
+import { queueBackupSync, queueResourceDeployment } from "@clowder/workflows/runtime";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, notInArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
@@ -54,10 +54,8 @@ const FOLLOW_EVERY_MS = 3_000;
 
 const DEPLOY_TIMEOUT_MS = 5 * 60_000;
 
-// A daily backup is late after 26 hours: its day, plus time to run.
+// How long after its time a backup counts as overdue: it may wait for others on its machine.
 const GRACE_MS = 2 * 60 * 60_000;
-
-const DAY_MS = 24 * 60 * 60_000;
 
 export const dockerVolume = v.object({ Name: v.string() });
 
@@ -81,6 +79,15 @@ export function packResource({
 /** Where a backup lives in its bucket. A prefix of its own, so buckets may hold other things too. */
 export const backupPrefix = ({ clusterId, id }: Pick<Backup, "clusterId" | "id">) =>
     `clowder-backups/${clusterId}/${id}`;
+
+/** Until when what a backup has now would have been kept, by its longest rule. */
+export const keptUntil = sql`now() + make_interval(days => greatest(
+    ${backups.keepDays},
+    (${backups.keep} ->> 'daily')::int,
+    (${backups.keep} ->> 'weekly')::int * 7,
+    (${backups.keep} ->> 'monthly')::int * 31,
+    (${backups.keep} ->> 'yearly')::int * 366
+))`;
 
 function storage(backup: Backup, bucket: Bucket, connection: Connection): BackupStorage {
     const target = s3BucketTarget(connection, bucket.resourceId, bucket.encryptedCredentials);
@@ -113,11 +120,19 @@ export async function syncBackups(db: Database, signal: AbortSignal, clusterId?:
             signal.throwIfAborted();
 
             try {
-                await syncCluster(db, next.id, clusterId !== undefined, signal);
+                const busy = await syncCluster(db, next.id, clusterId !== undefined, signal);
+
+                // One the schedule started is followed like one asked for by hand.
+                if (busy) await queueBackupSync(next.id).catch(() => {});
             } catch (error) {
                 // One cluster's failure must not stop the others.
                 signal.throwIfAborted();
                 console.error(`Syncing the backups of cluster ${next.id} failed:`, error);
+                await saveUnreachable(
+                    db,
+                    next.id,
+                    error instanceof Error ? error.message : "Unknown error.",
+                );
             }
         }
     };
@@ -125,6 +140,7 @@ export async function syncBackups(db: Database, signal: AbortSignal, clusterId?:
     await Promise.all(Array.from({ length: CLUSTER_CONCURRENCY }, worker));
 }
 
+/** Returns whether a backup or restore still runs there. */
 async function syncCluster(db: Database, clusterId: string, follow: boolean, signal: AbortSignal) {
     const lock = await db.$client.connect();
     let acquired = false;
@@ -138,15 +154,17 @@ async function syncCluster(db: Database, clusterId: string, follow: boolean, sig
         acquired = result.rows[0]?.acquired === true;
 
         // Whoever has it reads the same rows.
-        if (!acquired) return;
+        if (!acquired) return false;
 
         const deadline = Date.now() + FOLLOW_MS;
 
         while (await syncOnce(db, clusterId, signal)) {
-            if (!follow || Date.now() > deadline) return;
+            if (!follow || Date.now() > deadline) return true;
 
             await sleep(FOLLOW_EVERY_MS, undefined, { signal });
         }
+
+        return false;
     } finally {
         try {
             if (acquired)
@@ -168,19 +186,24 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
     await retireBackups(db, clusterId);
     await refreshResources(db, clusterId);
 
-    const active = await db
+    const enabled = await db
         .select({ backup: backups, bucket: s3Buckets, connection: s3Connections })
         .from(backups)
         .innerJoin(s3Buckets, eq(s3Buckets.resourceId, backups.bucketId))
         .innerJoin(s3Connections, eq(s3Connections.id, s3Buckets.connectionId))
-        .where(
-            and(
-                eq(backups.clusterId, clusterId),
-                eq(backups.enabled, true),
-                eq(s3Buckets.status, "ready"),
-            ),
-        )
+        .where(and(eq(backups.clusterId, clusterId), eq(backups.enabled, true)))
         .orderBy(asc(backups.id));
+
+    const active = enabled.filter(({ bucket }) => bucket.status === "ready");
+
+    // One still being set up is only a matter of time.
+    for (const { backup, bucket } of enabled)
+        if (bucket.status === "failed")
+            await saveProblem(
+                db,
+                backup.id,
+                `The bucket ${bucket.name} couldn't be set up: ${bucket.error ?? "unknown error"}`,
+            );
 
     const restores = await db
         .select({
@@ -203,7 +226,7 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
         certificate: cluster.sidecarCertificate,
     });
 
-    const { machines, agents } = await runningAgents(
+    const { machines, agents, failure } = await runningAgents(
         uc,
         active.length > 0 || restores.length > 0,
         await isBusy(db, clusterId),
@@ -236,13 +259,8 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
                 storage: storage(backup, bucket, connection),
                 volume: backup.dockerVolume,
                 service: backup.service ?? undefined,
-                schedule: {
-                    every: backup.every,
-                    weekday: backup.weekday,
-                    at: backup.at,
-                    timeZone: backup.timeZone,
-                },
-                keepDays: backup.keepDays,
+                schedule: { cron: backup.cron, timeZone: backup.timeZone },
+                keep: { ...backup.keep, days: backup.keepDays },
                 pitr: backup.pitr,
                 request: backup.request ?? undefined,
             });
@@ -271,20 +289,39 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
 
         if (!agent?.running) {
             for (const { id } of plan.backups)
-                problems.set(id, "The backup agent isn't running on the volume's machine.");
+                problems.set(
+                    id,
+                    failure
+                        ? `The backup agent (${backupAgentImage()}) couldn't be started: ${failure}`
+                        : "The backup agent isn't running on the volume's machine.",
+                );
             continue;
         }
 
-        const status = await backupStatus(uc, agent.id, bounded(signal, 60_000));
+        let status: BackupStatus;
 
-        await applyBackupPlan(uc, agent.id, plan, status.plan, bounded(signal, 60_000));
+        try {
+            status = await backupStatus(uc, agent.id, bounded(signal, 60_000));
+            await applyBackupPlan(uc, agent.id, plan, status.plan, bounded(signal, 60_000));
+        } catch (error) {
+            // The other machines' backups go on.
+            signal.throwIfAborted();
+            console.error(`The backup agent on machine ${machineId} failed:`, error);
+
+            for (const { id } of plan.backups)
+                problems.set(
+                    id,
+                    `The backup agent doesn't answer: ${error instanceof Error ? error.message : "unknown error"}`,
+                );
+            continue;
+        }
 
         for (const { id, request } of plan.backups) {
             const state = status.backups[id];
 
             if (request && state?.request !== request) requested.add(id);
 
-            if (state) await saveBackup(db, id, state);
+            if (state) await saveBackup(db, id, machineId, state, status.next[id]);
         }
 
         for (const { id } of plan.restores) {
@@ -342,9 +379,18 @@ async function runningAgents(uc: UcClient, needed: boolean, busy: boolean, signa
 
     if (!needed || !(missing || outdated)) return { machines, agents };
 
-    await deployBackupAgent(uc, image, bounded(signal, DEPLOY_TIMEOUT_MS));
+    let failure: string | undefined;
 
-    return { machines, agents: await backupAgents(uc, bounded(signal, 30_000)) };
+    try {
+        await deployBackupAgent(uc, image, bounded(signal, DEPLOY_TIMEOUT_MS));
+    } catch (error) {
+        // Machines whose agent runs go on with it.
+        signal.throwIfAborted();
+        console.error(`Deploying the backup agent ${image} failed:`, error);
+        failure = error instanceof Error ? error.message : "unknown error";
+    }
+
+    return { machines, agents: await backupAgents(uc, bounded(signal, 30_000)), failure };
 }
 
 /** Backups of deleted resources stop, and stay restorable for as long as they'd have been kept. */
@@ -354,7 +400,7 @@ async function retireBackups(db: Database, clusterId: string) {
         .set({
             enabled: false,
             problem: null,
-            expiresAt: sql`now() + make_interval(days => ${backups.keepDays})`,
+            expiresAt: keptUntil,
         })
         .where(
             and(
@@ -416,7 +462,9 @@ async function sourceBefore(db: Database, backupId: string, target: Date | null)
 async function saveBackup(
     db: Database,
     backupId: string,
+    machineId: string,
     { runs, snapshots, storedBytes, pitrFrom, pitrTo, pitrError }: BackupStatus["backups"][string],
+    nextAt?: Date,
 ) {
     // The agent starts an interrupted one over, so it's neither a backup nor a failure.
     const interrupted = (runs ?? []).flatMap((run) => (run.interrupted ? [run.id] : []));
@@ -427,7 +475,7 @@ async function saveBackup(
     if (kept.length)
         await db
             .insert(backupRuns)
-            .values(kept.map((run) => runColumns(backupId, run)))
+            .values(kept.map((run) => runColumns(backupId, machineId, run)))
             .onConflictDoUpdate({
                 target: backupRuns.id,
                 set: {
@@ -458,13 +506,18 @@ async function saveBackup(
 
     await db
         .update(backups)
-        .set({ storedBytes, pitrFrom: pitrFrom ?? null, pitrTo: pitrTo ?? null })
+        .set({
+            storedBytes,
+            nextAt: nextAt ?? null,
+            pitrFrom: pitrFrom ?? null,
+            pitrTo: pitrTo ?? null,
+        })
         .where(eq(backups.id, backupId));
 
     if (pitrError) await saveProblem(db, backupId, pitrError);
 }
 
-function runColumns(backupId: string, run: Run): typeof backupRuns.$inferInsert {
+function runColumns(backupId: string, machineId: string, run: Run): typeof backupRuns.$inferInsert {
     return {
         id: run.id,
         backupId,
@@ -477,25 +530,45 @@ function runColumns(backupId: string, run: Run): typeof backupRuns.$inferInsert 
         addedBytes: run.addedBytes,
         error: run.error ?? null,
         source: run.source ?? null,
+        machineId,
     };
 }
 
 /** Why a backup isn't up to date, from what the agent did last. */
 export function backupProblem(
-    backup: Pick<Backup, "createdAt" | "every">,
+    backup: Pick<Backup, "createdAt" | "nextAt">,
     runs: { status: string; startedAt: Date; error: string | null }[],
     now = Date.now(),
 ) {
+    // One someone stopped is neither a backup nor a failure.
     const last = runs
-        .filter(({ status }) => status !== "running")
-        .toSorted((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+        .filter(({ status }) => status === "completed" || status === "failed")
+        .toSorted((a, b) => b.startedAt.getTime() - a.startedAt.getTime())[0];
 
-    if (last[0]?.status === "failed") return last[0].error ?? "The last backup failed.";
+    if (last?.status === "failed") return last.error ?? "The last backup failed.";
 
-    const good = last.find(({ status }) => status === "completed")?.startedAt ?? backup.createdAt;
-    const allowed = (backup.every === "week" ? 7 : 1) * DAY_MS + GRACE_MS;
+    if (runs.some(({ status }) => status === "running")) return null;
 
-    return now - good.getTime() > allowed ? "The last backup is overdue." : null;
+    const expected = backup.nextAt ?? backup.createdAt;
+
+    return now - expected.getTime() > GRACE_MS ? "The last backup is overdue." : null;
+}
+
+/**
+ * Says why backups that never ran don't start. The others go on without Clowder, and the cluster's
+ * own health check tells when it can't be reached.
+ */
+async function saveUnreachable(db: Database, clusterId: string, message: string) {
+    const waiting = await db
+        .select({ id: backups.id })
+        .from(backups)
+        .leftJoin(backupRuns, eq(backupRuns.backupId, backups.id))
+        .where(
+            and(eq(backups.clusterId, clusterId), eq(backups.enabled, true), isNull(backupRuns.id)),
+        );
+
+    for (const { id } of waiting)
+        await saveProblem(db, id, `Clowder couldn't start the backup: ${message}`);
 }
 
 /** Stores a backup's problem, and tells the organization when it gets one or is fine again. */

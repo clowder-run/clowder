@@ -857,6 +857,16 @@ export type BackupKind = "volume" | "postgres";
 
 export type BackupRunStatus = "running" | "completed" | "failed";
 
+/** How many of a volume's newest backups stay past `keep_days`, like restic's --keep options. */
+export type BackupKeep = {
+    last?: number;
+    hourly?: number;
+    daily?: number;
+    weekly?: number;
+    monthly?: number;
+    yearly?: number;
+};
+
 /** The Postgres a backup came from, as the agent saw it; restoring needs the same one. */
 export type BackupSource = {
     image: string;
@@ -904,17 +914,18 @@ export const backups = t.pgTable(
         key: encryptedText("key", "backup-key", "clowder").notNull(),
         // False once turned off, moved to another bucket or left by its deleted resource.
         enabled: t.boolean("enabled").notNull().default(true),
-        every: t.text("every").$type<"day" | "week">().notNull(),
-        // 0 (Sunday) to 6, for weekly backups.
-        weekday: t.integer("weekday").notNull().default(0),
-        // "HH:MM" in `time_zone`.
-        at: t.text("at").notNull(),
+        // Five fields, read in `time_zone`.
+        cron: t.text("cron").notNull(),
         timeZone: t.text("time_zone").notNull(),
+        // Every backup stays this long, and a volume's newest ones per `keep` after that.
         keepDays: t.integer("keep_days").notNull(),
+        keep: t.jsonb("keep").$type<BackupKeep>().notNull().default({}),
         pitr: t.boolean("pitr").notNull().default(false),
         // A new value asks the agent for a backup right now.
         request: t.uuid("request"),
         storedBytes: t.bigint("stored_bytes", { mode: "number" }).notNull().default(0),
+        // When the agent wants to back it up again; in the past when that's overdue.
+        nextAt: t.timestamp("next_at", { withTimezone: true }),
         // The times a Postgres backup with point-in-time recovery can go back to.
         pitrFrom: t.timestamp("pitr_from", { withTimezone: true }),
         pitrTo: t.timestamp("pitr_to", { withTimezone: true }),
@@ -936,7 +947,6 @@ export const backups = t.pgTable(
             .on(table.resourceId, table.volume)
             .where(sql`${table.enabled}`),
         t.check("backups_kind_check", sql`${table.kind} in ('volume', 'postgres')`),
-        t.check("backups_every_check", sql`${table.every} in ('day', 'week')`),
     ],
 );
 
@@ -952,7 +962,7 @@ export const backupRuns = t.pgTable(
             .references(() => backups.id, { onDelete: "cascade" }),
         trigger: t.text("trigger").$type<"schedule" | "manual">().notNull(),
         kind: t.text("kind").$type<"full" | "delta" | "snapshot">().notNull(),
-        status: t.text("status").$type<BackupRunStatus>().notNull(),
+        status: t.text("status").$type<BackupRunStatus | "stopped">().notNull(),
         startedAt: t.timestamp("started_at", { withTimezone: true }).notNull(),
         finishedAt: t.timestamp("finished_at", { withTimezone: true }),
         // Names the backup in its bucket.
@@ -960,6 +970,8 @@ export const backupRuns = t.pgTable(
         addedBytes: t.bigint("added_bytes", { mode: "number" }).notNull().default(0),
         error: t.text("error"),
         source: t.jsonb("source").$type<BackupSource>(),
+        // Whose agent made it, and has its log.
+        machineId: t.text("machine_id"),
         // Got too old and was removed from the bucket.
         expired: t.boolean("expired").notNull().default(false),
     },

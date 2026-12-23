@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { ORPCError } from "@orpc/server";
+import { isCron } from "@clowder/config/cron";
 import type { Database } from "@clowder/db";
 import { ensureInternalProject } from "@clowder/db/initialization";
 import {
@@ -17,6 +18,7 @@ import {
 import { resourceSlug } from "@clowder/db/slug";
 import { s3BucketTarget, s3ExistingBucketName, s3Providers } from "@clowder/s3";
 import { unwrap } from "@clowder/uncloud";
+import { backupAgents, backupLog, stopBackup } from "@clowder/uncloud/backup-agent";
 import { prefixName } from "@clowder/uncloud/compose";
 import { queueBackupSync, queueBucketReconcile } from "@clowder/workflows/runtime";
 import { and, asc, count, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
@@ -24,7 +26,7 @@ import * as v from "valibot";
 
 import { audit } from "../audit";
 import { organizationProcedure, readyCluster, uncloudClient } from "..";
-import { backupPrefix, dockerVolume, packResource } from "../backups/sync";
+import { backupPrefix, dockerVolume, keptUntil, packResource } from "../backups/sync";
 import { backupVolumes } from "../backups/volumes";
 import { composeResourceTypes } from "../databases";
 import { isPreview } from "../environment-kind";
@@ -45,11 +47,16 @@ const volumeInput = {
     volume: v.pipe(v.string(), v.minLength(1), v.maxLength(255)),
 };
 
+const keepCount = v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1000)));
+
 const settingsInput = {
     bucketId: id,
-    every: v.picklist(["day", "week"]),
-    weekday: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(6)), 0),
-    at: v.pipe(v.string(), v.regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/u, "Enter a time like 03:00.")),
+    cron: v.pipe(
+        v.string(),
+        v.trim(),
+        v.maxLength(100),
+        v.check(isCron, "Enter a cron schedule of five fields, like 0 3 * * *."),
+    ),
     timeZone: v.pipe(
         v.string(),
         v.maxLength(64),
@@ -62,6 +69,18 @@ const settingsInput = {
         }, "Unknown time zone."),
     ),
     keepDays: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(3650)),
+    // What a volume keeps past `keepDays`; a database's log needs every backup it builds on.
+    keep: v.optional(
+        v.object({
+            last: keepCount,
+            hourly: keepCount,
+            daily: keepCount,
+            weekly: keepCount,
+            monthly: keepCount,
+            yearly: keepCount,
+        }),
+        {},
+    ),
     pitr: v.optional(v.boolean(), true),
 };
 
@@ -80,11 +99,11 @@ const backupColumns = {
     kind: backups.kind,
     volume: backups.volume,
     enabled: backups.enabled,
-    every: backups.every,
-    weekday: backups.weekday,
-    at: backups.at,
+    cron: backups.cron,
     timeZone: backups.timeZone,
     keepDays: backups.keepDays,
+    keep: backups.keep,
+    nextAt: backups.nextAt,
     pitr: backups.pitr,
     storedBytes: backups.storedBytes,
     pitrFrom: backups.pitrFrom,
@@ -93,6 +112,11 @@ const backupColumns = {
     expiresAt: backups.expiresAt,
     createdAt: backups.createdAt,
 };
+
+const isRunning = sql<boolean>`exists (
+    select 1 from ${backupRuns}
+    where ${backupRuns.backupId} = ${backups.id} and ${backupRuns.status} = 'running'
+)`;
 
 /** A resource whose volumes can be backed up, locked against edits by another request. */
 async function volumeOwner(
@@ -179,6 +203,7 @@ async function saveBackup(
     const next = {
         ...settings,
         pitr: volume.kind === "postgres" && settings.pitr,
+        keep: volume.kind === "volume" ? settings.keep : {},
         dockerVolume: volume.dockerVolume,
         service: volume.service,
         projectId: resource.projectId,
@@ -198,7 +223,7 @@ async function saveBackup(
             .set({
                 enabled: false,
                 problem: null,
-                expiresAt: sql`now() + make_interval(days => ${backups.keepDays})`,
+                expiresAt: keptUntil,
             })
             .where(eq(backups.id, current.id));
 
@@ -297,6 +322,42 @@ async function lockBucket(
     return row;
 }
 
+/** The agent that made a backup, which has its log and can stop it. */
+async function runAgent(
+    db: Database,
+    organizationId: string,
+    access: Access,
+    { backupId, runId }: { backupId: string; runId: string },
+    signal: AbortSignal | undefined,
+) {
+    const { backup } = await loadBackup(db, organizationId, access, backupId);
+
+    const [run] = await db
+        .select({ machineId: backupRuns.machineId })
+        .from(backupRuns)
+        .where(and(eq(backupRuns.id, runId), eq(backupRuns.backupId, backupId)));
+
+    if (!run) throw new ORPCError("NOT_FOUND", { message: "Backup not found." });
+
+    const uc = uncloudClient(await readyCluster(db, organizationId, backup.clusterId));
+    const bounded = AbortSignal.any([AbortSignal.timeout(60_000), ...(signal ? [signal] : [])]);
+
+    const agents = await backupAgents(uc, bounded).catch((error: Error) => {
+        throw new ORPCError("BAD_GATEWAY", { message: error.message, cause: error });
+    });
+
+    const agent = run.machineId ? agents.get(run.machineId) : undefined;
+
+    if (!agent?.running)
+        throw new ORPCError("PRECONDITION_FAILED", {
+            message: "The backup agent that made this backup isn't running.",
+        });
+
+    return { backup, uc, agent: agent.id, signal: bounded };
+}
+
+const runInput = v.object({ backupId: id, runId: v.pipe(v.string(), v.maxLength(64)) });
+
 const bucketInput = v.object({ clusterId: id, bucketId: id });
 
 const backupInput = v.object({ backupId: id });
@@ -363,9 +424,35 @@ export const backupsRouter = {
             return { clusterId, volume, buckets, backups: rows, runs, restores };
         }),
 
+    // Which of an environment's volumes are being backed up or fail to, for the canvas.
+    active: organizationProcedure
+        .meta(scope("volumes", "read"))
+        .input(v.object({ projectId: id, environmentId: id }))
+        .handler(({ context: { access, db, organizationId }, input }) => {
+            assertEnvironmentAccess(access, input.projectId, input.environmentId);
+
+            return db
+                .select({
+                    resourceId: backups.resourceId,
+                    volume: backups.volume,
+                    problem: backups.problem,
+                    running: isRunning,
+                })
+                .from(backups)
+                .innerJoin(clusters, eq(clusters.id, backups.clusterId))
+                .where(
+                    and(
+                        eq(backups.projectId, input.projectId),
+                        eq(backups.environmentId, input.environmentId),
+                        eq(backups.enabled, true),
+                        eq(clusters.organizationId, organizationId),
+                    ),
+                );
+        }),
+
     save: organizationProcedure
         .meta(scope("volumes", "write"))
-        .meta(audit("backup.save", "resource", ["volume", "every", "at", "keepDays", "pitr"]))
+        .meta(audit("backup.save", "resource", ["volume", "cron", "keepDays", "pitr"]))
         .input(v.object({ ...volumeInput, ...settingsInput }))
         .handler(async ({ context: { access, db, organizationId }, input }) => {
             const { projectId, resourceId, volume, ...settings } = input;
@@ -382,7 +469,7 @@ export const backupsRouter = {
     // The cluster page's bulk setup: the same settings for every volume picked, or none at all.
     saveMany: organizationProcedure
         .meta(scope("volumes", "write"))
-        .meta(audit("backup.save_many", "cluster", ["every", "at", "keepDays"]))
+        .meta(audit("backup.save_many", "cluster", ["cron", "keepDays"]))
         .input(
             v.object({
                 clusterId: id,
@@ -435,6 +522,33 @@ export const backupsRouter = {
             await queueBackupSync(backup.clusterId).catch(() => {});
 
             return { id: backup.id };
+        }),
+
+    // What a backup printed so far, for as long as its machine keeps it.
+    logs: organizationProcedure
+        .meta(scope("volumes", "read"))
+        .input(runInput)
+        .handler(async ({ context: { access, db, organizationId }, input, signal }) => {
+            const found = await runAgent(db, organizationId, access, input, signal);
+
+            return backupLog(found.uc, found.agent, input, found.signal).catch((error: Error) => {
+                throw new ORPCError("BAD_GATEWAY", { message: error.message, cause: error });
+            });
+        }),
+
+    stop: organizationProcedure
+        .meta(scope("volumes", "write"))
+        .meta(audit("backup.stop", "resource", ["backupId", "runId"]))
+        .input(runInput)
+        .handler(async ({ context: { access, db, organizationId }, input, signal }) => {
+            const found = await runAgent(db, organizationId, access, input, signal);
+
+            await stopBackup(found.uc, found.agent, input, found.signal).catch((error: Error) => {
+                throw new ORPCError("BAD_GATEWAY", { message: error.message, cause: error });
+            });
+            await queueBackupSync(found.backup.clusterId).catch(() => {});
+
+            return { id: input.runId };
         }),
 
     // Stops new backups. The ones it has stay until someone deletes them.
@@ -649,7 +763,7 @@ export const backupsRouter = {
                     )
                     .orderBy(asc(projects.name), asc(resources.name)),
                 db
-                    .select(backupColumns)
+                    .select({ ...backupColumns, running: isRunning })
                     .from(backups)
                     .innerJoin(s3Buckets, eq(s3Buckets.resourceId, backups.bucketId))
                     .where(eq(backups.clusterId, input.clusterId))
@@ -696,6 +810,7 @@ export const backupsRouter = {
                               kind: volume.kind,
                               unsupported: volume.unsupported,
                               backup,
+                              running: backup?.running ?? false,
                               lastBackupAt:
                                   backup && (lastBackup.get(backup.id)?.startedAt ?? null),
                           };

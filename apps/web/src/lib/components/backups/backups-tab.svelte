@@ -27,6 +27,7 @@
     import { Spinner } from "$lib/components/ui/spinner";
     import {
         ago,
+        elapsed,
         formatDurationMs,
         formatImageSize,
         logDateTime,
@@ -39,8 +40,11 @@
     import { parseAsString, useQueryStates } from "nuqs-svelte";
     import Check from "phosphor-svelte/lib/CheckIcon";
     import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
+    import Stop from "phosphor-svelte/lib/StopIcon";
+    import { SvelteDate } from "svelte/reactivity";
     import Warning from "phosphor-svelte/lib/WarningIcon";
     import BackupDialog from "./backup-dialog.svelte";
+    import BackupLogDialog from "./backup-log-dialog.svelte";
     import { keepLabel, scheduleLabel } from "./backup-settings";
     import RecoveryKeyDialog from "./recovery-key-dialog.svelte";
     import RestoreDialog from "./restore-dialog.svelte";
@@ -65,6 +69,20 @@
 
     // When "Back up now" was pressed. The agent takes a few seconds to pick it up.
     let askedAt = $state(0);
+
+    // Ticks while something runs.
+    const now = new SvelteDate();
+
+    $effect(() => {
+        if (!running) return;
+
+        const timer = setInterval(
+            () => now.setTime(Date.now()),
+            1000,
+        );
+
+        return () => clearInterval(timer);
+    });
 
     const query = createQuery(() => ({
         ...orpc.backups.get.queryOptions({
@@ -108,6 +126,10 @@
     const running = $derived(
         query.data?.runs.some(({ status }) => status === "running") ??
             false,
+    );
+
+    const loggedRun = $derived(
+        query.data?.runs.find(({ id }) => id === view.run.current),
     );
 
     const restorable = $derived(
@@ -162,6 +184,10 @@
         }),
     );
 
+    const stopState = createMutation(() =>
+        orpc.backups.stop.mutationOptions({ onSettled: refresh }),
+    );
+
     const offState = createMutation(() =>
         orpc.backups.turnOff.mutationOptions({
             onSuccess: async () => {
@@ -184,7 +210,16 @@
         current
             ? [
                   ["Runs", scheduleLabel(current)],
-                  ["Keep for", keepLabel(current.keepDays)],
+                  ...(current.nextAt &&
+                  current.nextAt.getTime() > Date.now()
+                      ? [
+                            [
+                                "Next",
+                                logDateTime(current.nextAt.getTime()),
+                            ],
+                        ]
+                      : []),
+                  ["Keeps", keepLabel(current)],
                   ["Bucket", current.bucket],
                   ...(current.kind === "postgres"
                       ? [
@@ -194,7 +229,9 @@
                                     ? "Off"
                                     : current.pitrTo
                                       ? `Up to ${ago(current.pitrTo, Date.now())}`
-                                      : "Starting",
+                                      : current.problem
+                                        ? "Not running"
+                                        : "Starting",
                             ],
                         ]
                       : []),
@@ -225,7 +262,7 @@
     </p>
 {:else}
     <div class="space-y-10">
-        {#each [current?.problem, runState.error?.message].filter(Boolean) as message (message)}
+        {#each [current?.problem, runState.error?.message, stopState.error?.message].filter(Boolean) as message (message)}
             <Alert variant="error" role="alert">
                 <AlertDescription
                     class="whitespace-pre-line break-words"
@@ -347,7 +384,7 @@
                                 {label}
                             </dt>
                             <dd
-                                class="mt-0.5 truncate text-sm font-medium"
+                                class="mt-0.5 text-sm font-medium break-words"
                                 title={value}
                             >
                                 {value}
@@ -431,6 +468,11 @@
                                         class="size-4"
                                         aria-hidden="true"
                                     />
+                                {:else if run.status === "stopped"}
+                                    <Stop
+                                        class="size-4"
+                                        aria-hidden="true"
+                                    />
                                 {:else}
                                     <Check
                                         class="size-4"
@@ -448,7 +490,12 @@
                                     class="text-xs leading-5 break-words whitespace-pre-line text-muted-foreground"
                                 >
                                     {#if run.status === "running"}
-                                        Backing up
+                                        Backing up for {elapsed(
+                                            run.startedAt,
+                                            now.getTime(),
+                                        )}
+                                    {:else if run.status === "stopped"}
+                                        Stopped before it finished
                                     {:else if run.error}
                                         {run.error}
                                     {:else if run.finishedAt}
@@ -473,7 +520,33 @@
                             {/if}
                             {#if run.status === "failed"}
                                 <Badge variant="error">Failed</Badge>
-                            {:else if run.status === "completed"}
+                            {:else if run.status === "running"}
+                                <Badge variant="info">Running</Badge>
+                                <Button
+                                    size="sm"
+                                    variant="destructive-outline"
+                                    loading={stopState.isPending}
+                                    onclick={() =>
+                                        stopState.mutate({
+                                            backupId: run.backupId,
+                                            runId: run.id,
+                                        })}
+                                >
+                                    Stop
+                                </Button>
+                            {/if}
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                onclick={() =>
+                                    void view.set({
+                                        dialog: "backup-logs",
+                                        run: run.id,
+                                    })}
+                            >
+                                Logs
+                            </Button>
+                            {#if run.status === "completed"}
                                 <Button
                                     size="sm"
                                     variant="outline"
@@ -524,6 +597,8 @@
             runId={pickedRun?.id ?? null}
             onclose={close}
         />
+    {:else if view.dialog.current === "backup-logs" && loggedRun}
+        <BackupLogDialog run={loggedRun} onclose={close} />
     {:else if view.dialog.current === "recovery-key" && current}
         <RecoveryKeyDialog
             {name}

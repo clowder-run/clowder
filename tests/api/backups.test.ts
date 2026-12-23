@@ -73,7 +73,17 @@ const cluster: {
     plans: Map<string, string>;
     backups: AgentState;
     restores: AgentState;
-} = { volumes: new Map(), deployed: 0, plans: new Map(), backups: {}, restores: {} };
+    next: Record<string, string>;
+    commands: string[][];
+} = {
+    next: {},
+    commands: [],
+    volumes: new Map(),
+    deployed: 0,
+    plans: new Map(),
+    backups: {},
+    restores: {},
+};
 
 const machines = [
     { id: "m1", name: "one", state: "Up" },
@@ -138,10 +148,17 @@ const client = {
             return ok({ exitCode: 0, stdout: "", stderr: "" });
         }
 
+        if (body!.command![1] !== "status") {
+            cluster.commands.push([machine, ...body!.command!.slice(1)]);
+
+            return ok({ exitCode: 0, stdout: "2026-12-23T03:00:00Z Backing up", stderr: "" });
+        }
+
         const plan = cluster.plans.get(machine) ?? "";
 
         const status = {
             plan: createHash("sha256").update(plan).digest("hex"),
+            next: cluster.next,
             backups: cluster.backups,
             restores: cluster.restores,
         };
@@ -159,7 +176,7 @@ vi.spyOn(uncloud, "ucClient").mockReturnValue(
     client as typeof client & ReturnType<typeof uncloud.ucClient>,
 );
 
-vi.spyOn(deployCompose, "deployCompose").mockImplementation(async () => {
+const deploying = vi.spyOn(deployCompose, "deployCompose").mockImplementation(async () => {
     cluster.deployed++;
 });
 
@@ -238,19 +255,24 @@ describe("whether a backup is up to date", () => {
             [run("completed", "2026-12-23T03:00:00Z"), run("running", "2026-12-23T11:59:00Z")],
             null,
         ],
-        ["never made", [], "The last backup is overdue."],
+        [
+            "stopped by someone",
+            [run("completed", "2026-12-22T03:00:00Z"), run("stopped", "2026-12-23T03:00:00Z")],
+            "The last backup is overdue.",
+        ],
+        ["catching up", [run("running", "2026-12-23T11:59:00Z")], null],
     ])("is %s", (_, runs, problem) => {
-        expect(backupProblem({ createdAt, every: "day" }, runs, now)).toBe(problem);
+        const nextAt = new Date(problem?.includes("overdue") ? "2026-12-23T03:00:00Z" : now);
+
+        expect(backupProblem({ createdAt, nextAt }, runs, now)).toBe(problem);
     });
 
-    it("gives weekly backups a week", () => {
-        expect(
-            backupProblem(
-                { createdAt, every: "week" },
-                [run("completed", "2026-12-17T03:00:00Z")],
-                now,
-            ),
-        ).toBeNull();
+    it("gives the first backup a while to start", () => {
+        const first = (created: string) =>
+            backupProblem({ createdAt: new Date(created), nextAt: null }, [], now);
+
+        expect(first("2026-12-23T11:00:00Z")).toBeNull();
+        expect(first("2026-12-23T09:00:00Z")).toBe("The last backup is overdue.");
     });
 });
 
@@ -269,8 +291,7 @@ describe("backups (PostgreSQL)", () => {
     let otherBucketId: string;
 
     const settings = {
-        every: "day" as const,
-        at: "03:00",
+        cron: "0 3 * * *",
         timeZone: "Europe/Bucharest",
         keepDays: 30,
     };
@@ -396,6 +417,8 @@ describe("backups (PostgreSQL)", () => {
         cluster.plans.clear();
         cluster.backups = {};
         cluster.restores = {};
+        cluster.next = {};
+        cluster.commands = [];
         notified.mockClear();
         deployed.mockClear();
     });
@@ -548,6 +571,92 @@ describe("backups (PostgreSQL)", () => {
         ]);
     });
 
+    it("says why the agent doesn't start, and recovers once it does", async () => {
+        const { id } = await save(shop, "data");
+
+        deploying.mockRejectedValueOnce(new Error("pull image backup-agent:test: not found"));
+        await syncBackups(db, signal, clusterId);
+
+        expect(await stored(id)).toMatchObject({
+            problem: expect.stringContaining("pull image backup-agent:test: not found"),
+        });
+        expect(notified).toHaveBeenCalledOnce();
+
+        await syncBackups(db, signal);
+        expect(await stored(id)).toMatchObject({ problem: null });
+    });
+
+    it("follows a running backup's log and stops it, on the machine that makes it", async () => {
+        const { id } = await save(files, "uploads", { keep: { weekly: 4, yearly: 2 } });
+        const nextAt = new Date(Date.now() + 3_600_000);
+
+        await syncBackups(db, signal);
+        expect(plan("m2").backups).toMatchObject([
+            {
+                schedule: { cron: "0 3 * * *", timeZone: "Europe/Bucharest" },
+                keep: { days: 30, weekly: 4, yearly: 2 },
+            },
+        ]);
+
+        cluster.next = { [id]: nextAt.toISOString() };
+        cluster.backups = {
+            [id]: {
+                runs: [
+                    {
+                        id: "RUN",
+                        trigger: "manual",
+                        kind: "snapshot",
+                        status: "running",
+                        startedAt: new Date().toISOString(),
+                        addedBytes: 0,
+                    },
+                ],
+                storedBytes: 0,
+            },
+        };
+        await syncBackups(db, signal);
+
+        const active = () =>
+            call(backupsRouter.active, { projectId, environmentId: projectId }, { context });
+
+        const run = { backupId: id, runId: "RUN" };
+
+        expect(await stored(id)).toMatchObject({ nextAt });
+        expect(await active()).toEqual([
+            { resourceId: files, volume: "uploads", running: true, problem: null },
+        ]);
+        expect(await call(backupsRouter.logs, run, { context })).toContain("Backing up");
+        await call(backupsRouter.stop, run, { context });
+        expect(cluster.commands).toEqual([
+            ["m2", "logs", id, "RUN"],
+            ["m2", "stop", id, "RUN"],
+        ]);
+
+        for (const attempt of [
+            () => call(backupsRouter.logs, run, { context: stranger }),
+            () => call(backupsRouter.stop, run, { context: stranger }),
+        ])
+            await expect(attempt()).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+        expect(
+            await call(
+                backupsRouter.active,
+                { projectId, environmentId: projectId },
+                { context: stranger },
+            ),
+        ).toEqual([]);
+    });
+
+    it("takes any cron schedule that comes round, and nothing else", async () => {
+        for (const cron of ["*/30 * * * *", "0 9-17/2,22 * * 1-5", "0 0 29 2 *", "0 0 * * 7"])
+            await expect(save(files, "uploads", { cron })).resolves.toBeDefined();
+
+        for (const cron of ["", "0 3 * *", "60 3 * * *", "0 3 * * 8", "0 0 31 2 *", "*/0 * * * *"])
+            await expect(save(files, "uploads", { cron })).rejects.toMatchObject({
+                code: "BAD_REQUEST",
+            });
+    });
+
     it("restores a database to a time as a new resource, and a volume as a card", async () => {
         const { id } = await save(shop, "data");
         const { id: filesId } = await save(files, "uploads");
@@ -644,7 +753,7 @@ describe("backups (PostgreSQL)", () => {
     });
 
     it("keeps a deleted resource's backups for as long as they'd have been kept", async () => {
-        const { id } = await save(files, "uploads");
+        const { id } = await save(files, "uploads", { keep: { weekly: 4, monthly: 2 } });
 
         await syncBackups(db, signal);
         expect(plan("m2").backups).toHaveLength(1);
@@ -655,7 +764,8 @@ describe("backups (PostgreSQL)", () => {
         const { enabled, expiresAt } = await stored(id);
 
         expect(enabled).toBe(false);
-        expect(Math.round((expiresAt!.getTime() - Date.now()) / 86_400_000)).toBe(30);
+        // Four weeks and two months of them; the longest rule wins.
+        expect(Math.round((expiresAt!.getTime() - Date.now()) / 86_400_000)).toBe(62);
         expect(plan("m2").backups).toEqual([]);
 
         const { former } = await call(backupsRouter.list, { clusterId }, { context });
