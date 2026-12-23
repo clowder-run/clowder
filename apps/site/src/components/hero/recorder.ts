@@ -6,9 +6,38 @@ import { parse, type Animation, type Operation, type Recording } from "./recordi
 const escape = (text: string) =>
     text.replace(/[&<>]/g, (character) => `&#${character.charCodeAt(0)};`);
 
+const ignoredAttributes = new Set(["inert", "href", "target", "tabindex", "autofocus"]);
+
+/** Strips interactivity and tab stops so the recorded dashboard stays selectable without acting live. */
+function sanitize(element: Element) {
+    for (const item of [element, ...element.querySelectorAll("*")]) {
+        if (item.tagName === "A") {
+            item.removeAttribute("href");
+            item.removeAttribute("target");
+        }
+
+        if (item.tagName === "INPUT" || item.tagName === "TEXTAREA") {
+            item.setAttribute("readonly", "");
+            item.setAttribute("tabindex", "-1");
+        }
+
+        if (item.tagName === "BUTTON" || item.tagName === "SELECT" || item.hasAttribute("tabindex"))
+            item.setAttribute("tabindex", "-1");
+
+        item.removeAttribute("autofocus");
+        item.removeAttribute("inert");
+    }
+}
+
 /** The element's markup without what only the live page needs: Svelte's marker comments and the charts' keys. */
-const markup = (element: Element) =>
-    element.outerHTML.replace(/<!--[\s\S]*?-->/g, "").replace(/ data-ts-key="[^"]*"/g, "");
+function markup(element: Element) {
+    // SAFETY: cloning an Element always returns an Element of the same kind.
+    const clone = element.cloneNode(true) as Element;
+
+    sanitize(clone);
+
+    return clone.outerHTML.replace(/<!--[\s\S]*?-->/g, "").replace(/ data-ts-key="[^"]*"/g, "");
+}
 
 export function record(root: HTMLElement) {
     const recording: Recording = { chapters: [], length: 0, frames: [] };
@@ -137,7 +166,11 @@ export function record(root: HTMLElement) {
 
             if (id === undefined) continue;
 
-            for (const name of names) operations.push([id, name, element.getAttribute(name)]);
+            for (const name of names) {
+                if (ignoredAttributes.has(name)) continue;
+
+                operations.push([id, name, element.getAttribute(name)]);
+            }
         }
 
         // Typing changes an input's value, not its markup.

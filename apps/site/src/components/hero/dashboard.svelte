@@ -28,12 +28,13 @@
     const user = { name: "Ada Lovelace", email: "ada@example.com" };
 </script>
 
-<!-- inert: the story drives it, so its links and controls never take the landing page anywhere.
+<!-- aria-hidden: hero.astro describes the story in sr-only text; keeping the markup out of
+     inert lets visitors select real text inside the preview while recorder.ts strips interactivity.
      data-shards-ui-portal: dialogs, menus and toasts portal here instead of to <body>. -->
 <div
     bind:this={root}
     class="hero-dashboard relative h-[760px] w-[1280px] overflow-hidden"
-    inert
+    aria-hidden="true"
     data-shards-ui-portal
 >
     <!-- The web app's root layout icon defaults (apps/web/src/routes/+layout.svelte). -->
