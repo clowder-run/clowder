@@ -29,6 +29,8 @@ export type BackupPlan = {
         storage: BackupStorage;
         volume: string;
         service?: string;
+        /** The database its bucket has a backup of. */
+        system?: string;
         schedule: { cron: string; timeZone: string };
         keep: BackupKeep & { days: number };
         pitr: boolean;
@@ -83,6 +85,7 @@ const statusSchema = v.object({
                                 owner: v.string(),
                             }),
                         ),
+                        system: v.optional(v.string()),
                         interrupted: v.optional(v.boolean(), false),
                         /** Got too old and left the bucket. */
                         expired: v.optional(v.boolean(), false),
@@ -110,7 +113,8 @@ const statusSchema = v.object({
             status: runStatus,
             finishedAt: v.optional(time),
             error: v.optional(v.string()),
-            occupied: v.optional(v.boolean()),
+            /** Its volume was empty, so what's in it now is the restore's. */
+            checked: v.optional(v.boolean(), false),
         }),
     ),
 });

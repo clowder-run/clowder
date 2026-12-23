@@ -44,7 +44,9 @@ type Backup struct {
 	// Volume is the Docker volume to back up, or the one a Postgres backup's data is in.
 	Volume string `json:"volume,omitempty"`
 	// Service is the Uncloud service of a Postgres backup.
-	Service  string   `json:"service,omitempty"`
+	Service string `json:"service,omitempty"`
+	// System identifies the database the bucket has a backup of, for an agent that doesn't know.
+	System   string   `json:"system,omitempty"`
 	Schedule Schedule `json:"schedule"`
 	Keep     Keep     `json:"keep"`
 	// PITR archives Postgres's write-ahead log all the time, not just during a backup.

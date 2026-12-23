@@ -374,9 +374,13 @@ func (a *agent) runRestore(ctx context.Context, restore Restore) {
 		return
 	}
 
-	err := restore.Storage.reachable(ctx)
+	err := a.checkEmpty(ctx, restore.Volume)
 	if err == nil {
-		err = a.checkEmpty(ctx, restore.Volume)
+		state.Checked = true
+		err = a.store.setRestore(restore.ID, state)
+	}
+	if err == nil {
+		err = restore.Storage.reachable(ctx)
 	}
 	if err == nil && restore.Kind == kindPostgres {
 		err = a.restorePostgres(ctx, restore)
@@ -391,15 +395,12 @@ func (a *agent) runRestore(ctx context.Context, restore Restore) {
 	state.Status, state.FinishedAt = statusCompleted, &finished
 	if err != nil {
 		state.Status, state.Error = statusFailed, err.Error()
-		state.Occupied = errors.Is(err, errOccupied)
 		a.log("Restore %s failed: %v", restore.ID, err)
 	}
 	if err := a.store.setRestore(restore.ID, state); err != nil {
 		a.log("Saving the state failed: %v", err)
 	}
 }
-
-var errOccupied = errors.New("already has data")
 
 // checkEmpty makes sure a restore can never write over data.
 func (a *agent) checkEmpty(ctx context.Context, volume string) error {
@@ -410,7 +411,7 @@ func (a *agent) checkEmpty(ctx context.Context, volume string) error {
 		name: "clowder-backup-check-" + volume, entrypoint: "ls", volumes: []string{volume + ":/data:ro"},
 	}, "-A", "/data")
 	if err == nil && output != "" {
-		err = fmt.Errorf("the volume %s %w", volume, errOccupied)
+		err = fmt.Errorf("the volume %s already has data", volume)
 	}
 	return err
 }
@@ -431,6 +432,8 @@ func (a *agent) stopOldReceivers(ctx context.Context, archived, working map[stri
 		backupID := info.Config.Labels[labelBackup]
 		// A backup without point-in-time recovery streams the log only while it runs.
 		if archived[backupID] || working[backupID] || a.isBusy(backupID) {
+			// The plan may have changed since.
+			streaming[backupID] = true
 			continue
 		}
 		if err := a.stopReceiver(ctx, backupID, info.Config.Labels[labelService]); err != nil {

@@ -226,6 +226,8 @@ export async function refuseShared(
                 sql`(position('external' in ${resources.spec}) > 0 or exists (
                     select 1 from unnest(${sql.param(names)}::text[]) as name
                     where position(name in ${resources.spec}) > 0
+                        -- A resource's own volumes are only prefixed when it's deployed.
+                        or starts_with(name, ${resources.slug} || '-')
                 ))`,
             ),
         );

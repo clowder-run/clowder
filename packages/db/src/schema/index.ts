@@ -873,6 +873,8 @@ export type BackupSource = {
     mount: string;
     data: string;
     owner: string;
+    /** Identifies the database itself, which a new one in its place doesn't share. */
+    system?: string;
 };
 
 /**

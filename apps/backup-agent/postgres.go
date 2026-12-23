@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -217,17 +218,19 @@ func (a *agent) checkSystem(ctx context.Context, backup Backup, db *database) er
 	if err != nil {
 		return err
 	}
-	known := a.store.backup(backup.ID).System
-	if known == system {
+	stored := a.store.backup(backup.ID).System
+	if stored == system {
 		return nil
 	}
+	// The state is gone after a while without backups, but what's in the bucket isn't.
+	known := cmp.Or(stored, backup.System, system)
 	if err := a.store.updateBackup(backup.ID, func(state *BackupState) {
-		if known == "" {
+		if known == system {
 			state.System = system
 		} else {
 			state.Replaced = true
 		}
-	}); err != nil || known == "" {
+	}); err != nil || known == system {
 		return err
 	}
 	return fmt.Errorf("%s has a new database, so its backups start over", backup.Service)
@@ -450,6 +453,7 @@ func (a *agent) backupPostgres(ctx context.Context, backup Backup, state BackupS
 		}
 	}
 	run.Snapshot, run.AddedBytes = latest.Name, latest.Compressed
+	run.System = a.store.backup(backup.ID).System
 	return nil
 }
 

@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ORPCError } from "@orpc/server";
 import { backupAgentImage } from "@clowder/config/env";
+import { parseEnvLines, removeEnvVariable } from "@clowder/config/env-lines";
 import type { Database } from "@clowder/db";
 import {
     backupBuckets,
@@ -29,7 +30,12 @@ import {
     type BackupStatus,
     type BackupStorage,
 } from "@clowder/uncloud/backup-agent";
-import { expandAliases, interpolateCompose, resourceEnv } from "@clowder/uncloud/compose";
+import {
+    expandAliases,
+    interpolateCompose,
+    loadsResourceEnv,
+    resourceEnv,
+} from "@clowder/uncloud/compose";
 import { previewCompose } from "@clowder/uncloud/preview";
 import { queueBackupNotification } from "@clowder/workflows/notifications/send";
 import { queueBackupSync, queueResourceDeployment } from "@clowder/workflows/runtime";
@@ -38,6 +44,7 @@ import {
     asc,
     desc,
     eq,
+    gt,
     inArray,
     isNotNull,
     isNull,
@@ -45,6 +52,7 @@ import {
     lte,
     ne,
     notInArray,
+    type SQL,
     sql,
 } from "drizzle-orm";
 import * as v from "valibot";
@@ -292,7 +300,7 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
         machines.map(({ id }) => [id, { backups: [], restores: [] }]),
     );
 
-    const lastMachines = await lastMachine(
+    const latest = await latestRuns(
         db,
         active.map(({ backup }) => backup.id),
     );
@@ -305,7 +313,7 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
         if (changed.has(backup.id)) continue;
 
         const machineIds = new Set(homes.get(backup.dockerVolume)?.map((item) => item.machineId));
-        const owner = backup.machineId ?? lastMachines.get(backup.id);
+        const owner = backup.machineId ?? latest.machines.get(backup.id);
         // A machine can leave its volumes out of one listing. Its agent would start over without
         // it, and fails the next backup if the volume is really gone.
         const home = [...machineIds][0] ?? owner;
@@ -333,6 +341,7 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
                 storage: storage(backup, bucket, connection),
                 volume: backup.dockerVolume,
                 service: backup.service ?? undefined,
+                system: latest.systems.get(backup.id),
                 schedule: { cron: backup.cron, timeZone: backup.timeZone },
                 keep: { ...backup.keep, days: backup.keepDays },
                 pitr: backup.pitr,
@@ -351,13 +360,16 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
         const machine = machines.find(({ name }) => name === restore.machine);
 
         if (!(machine && agents.get(machine.id)?.running)) {
-            // Longer than any restore may take.
-            if (Date.now() - restore.createdAt.getTime() > RESTORE_LIMIT_MS)
+            if (isStale(restore))
                 await finishRestore(
                     db,
                     uc,
                     { restore, backup },
-                    { status: "failed", error: `The machine ${restore.machine} didn't answer.` },
+                    {
+                        status: "failed",
+                        error: `The machine ${restore.machine} didn't answer.`,
+                        checked: false,
+                    },
                     signal,
                 );
             continue;
@@ -383,7 +395,7 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
             volume: restore.dockerVolume,
             snapshot: from?.snapshot ?? undefined,
             target: restore.target?.toISOString(),
-            source: from?.source ?? undefined,
+            source: from?.source ? { ...from.source, system: undefined } : undefined,
         });
     }
 
@@ -457,15 +469,37 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
             const backup = held.find((row) => row.id === id);
             const state = status.backups[id];
 
-            if (backup && state) await saveRuns(db, backup, machineId, state);
+            if (!backup || !state) continue;
+
+            await saveRuns(db, backup, machineId, state);
+
+            // Clowder may only hear of its oldest backup now. One someone deleted is due already.
+            await db
+                .update(backups)
+                .set({ expiresAt: sql`greatest(${backups.expiresAt}, ${keptUntil})` })
+                .where(and(eq(backups.id, id), gt(backups.expiresAt, new Date())));
         }
 
         for (const { id } of plan.restores) {
             const state = status.restores[id];
             const row = restores.find(({ restore }) => restore.id === id);
 
-            if (row && state && state.status !== "running")
-                await finishRestore(db, uc, row, state, signal);
+            const finished =
+                state ??
+                (row && isStale(row.restore)
+                    ? {
+                          status: "failed" as const,
+                          error: "The backup agent never started it.",
+                          checked: false,
+                      }
+                    : undefined);
+
+            if (row && finished && finished.status !== "running")
+                await finishRestore(db, uc, row, finished, signal).catch((error: Error) => {
+                    // The next pass tries again. Backups don't wait for it.
+                    signal.throwIfAborted();
+                    console.error(`Finishing the restore ${id} failed:`, error);
+                });
         }
 
         if (planned.length)
@@ -474,7 +508,13 @@ async function syncOnce(db: Database, clusterId: string, signal: AbortSignal) {
         const changed = await applyBackupPlan(
             uc,
             agent.id,
-            plan,
+            // An older agent refuses what it doesn't know. It's replaced once nothing runs.
+            agent.image === backupAgentImage()
+                ? plan
+                : {
+                      restores: plan.restores,
+                      backups: plan.backups.map((backup) => ({ ...backup, system: undefined })),
+                  },
             status.plan,
             bounded(signal, 60_000),
         ).catch(silent);
@@ -522,18 +562,34 @@ async function wholeStatus(uc: UcClient, agent: string, ids: string[], signal: A
     return status;
 }
 
-/** The machine that made each backup's latest run. */
-async function lastMachine(db: Database, backupIds: string[]) {
-    const rows = await db
-        .selectDistinctOn([backupRuns.backupId], {
-            backupId: backupRuns.backupId,
-            machineId: backupRuns.machineId,
-        })
-        .from(backupRuns)
-        .where(and(inArray(backupRuns.backupId, backupIds), isNotNull(backupRuns.machineId)))
-        .orderBy(backupRuns.backupId, desc(backupRuns.startedAt));
+/** Whether a restore should have ended long ago: this is longer than any may take. */
+const isStale = ({ createdAt }: typeof backupRestores.$inferSelect) =>
+    Date.now() - createdAt.getTime() > RESTORE_LIMIT_MS;
 
-    return new Map(rows.map(({ backupId, machineId }) => [backupId, machineId]));
+/** The machine that made each backup's latest run, and the database it's a backup of. */
+async function latestRuns(db: Database, backupIds: string[]) {
+    const system = sql<string>`${backupRuns.source} ->> 'system'`;
+
+    const latest = (known: SQL) =>
+        db
+            .selectDistinctOn([backupRuns.backupId], {
+                backupId: backupRuns.backupId,
+                machineId: backupRuns.machineId,
+                system,
+            })
+            .from(backupRuns)
+            .where(and(inArray(backupRuns.backupId, backupIds), known))
+            .orderBy(backupRuns.backupId, desc(backupRuns.startedAt));
+
+    const [machines, systems] = await Promise.all([
+        latest(isNotNull(backupRuns.machineId)),
+        latest(isNotNull(system)),
+    ]);
+
+    return {
+        machines: new Map(machines.map((run) => [run.backupId, run.machineId])),
+        systems: new Map(systems.map((run) => [run.backupId, run.system])),
+    };
 }
 
 /**
@@ -731,7 +787,8 @@ async function refreshResources(db: Database, clusterId: string) {
             // A volume dropped from the Compose file is still on the machine.
             dockerVolume: found?.dockerVolume ?? backup.dockerVolume,
             service: found?.service ?? backup.service,
-            resource: resource.spec ? packResource(resource, inputs) : backup.resource,
+            // And only what still has it can start on its files.
+            resource: found && resource.spec ? packResource(resource, inputs) : backup.resource,
         };
 
         // SAFETY: Object.keys returns exactly the keys of this literal.
@@ -814,7 +871,7 @@ async function resourcesOf(db: Database, backup: Backup, runs: Run[]) {
             JSON.stringify({
                 ...latest,
                 spec: spec ?? latest.spec,
-                settings: { ...latest.settings, env },
+                settings: { ...latest.settings, env: env ?? latest.settings?.env },
             }),
         ]),
     );
@@ -912,7 +969,7 @@ function runColumns(backupId: string, machineId: string, run: Run): typeof backu
         snapshot: run.snapshot ?? null,
         addedBytes: run.addedBytes,
         error: run.error ?? null,
-        source: run.source ?? null,
+        source: run.source ? { ...run.source, system: run.system } : null,
         expired: run.expired,
         machineId,
     };
@@ -999,54 +1056,60 @@ type Restoring = {
     run?: typeof backupRuns.$inferSelect | null;
 };
 
+type RestoredDatabase = v.InferOutput<typeof backupResource>;
+
 /**
  * What a restored database deploys: its own service alone, on the Postgres its files are from, and
- * nothing it could change of the original's.
+ * nothing it could change of the original's. Throws when it isn't clear which service that is.
  */
-function restoredCompose(
-    { spec, settings }: v.InferOutput<typeof backupResource>,
+function restoredDatabase(
+    original: RestoredDatabase,
     volume: string,
     image: string | undefined,
-) {
-    const compose = previewCompose(spec);
-    const doc = YAML.parseDocument(compose);
-
-    if (doc.errors.length || !expandAliases(doc)) return compose;
-
+): RestoredDatabase {
+    const { settings } = original;
+    const spec = previewCompose(original.spec);
+    const doc = YAML.parseDocument(spec);
+    const services = doc.get("services", true);
     const env = resourceEnv({ settings });
 
     const name = backupVolumes({ slug: "", settings, spec }, false, { env, prefix: "" }).find(
         (item) => item.name === volume,
     )?.service;
 
-    const services = doc.get("services", true);
-    const database = name && isMap(services) ? services.get(name, true) : undefined;
+    if (!name || !expandAliases(doc) || !isMap(services))
+        throw new Error(`its Compose file has no Postgres with its data in "${volume}".`);
 
-    if (isMap(services) && isMap(database)) {
-        // The others would run a second time, on the original's volumes and accounts.
-        services.items = services.items.filter(({ value }) => value === database);
+    const database = services.get(name, true);
 
-        for (const key of ["depends_on", "links"]) database.delete(key);
+    if (!isMap(database)) throw new Error(`its Compose file has no service "${name}".`);
 
-        // A tag like `latest` may be a newer version by now.
-        if (image && !database.has("build")) database.set("image", image);
+    // A resource's only service gets all of its Variables. This one didn't, among others.
+    const narrowed = services.items.length > 1 && !loadsResourceEnv(database);
 
-        const mounts = database.get("volumes", true);
+    // The others would run a second time, on the original's volumes and accounts.
+    services.items = services.items.filter(({ value }) => value === database);
 
-        const resolved = YAML.parseDocument(
-            interpolateCompose(compose, env, undefined, "clowder-domain.invalid"),
-        );
+    for (const key of ["depends_on", "links"]) database.delete(key);
 
-        // Files of the machine are the original's too, such as its configuration.
-        if (isSeq(mounts))
-            for (const [index, mount] of mounts.items.entries())
-                if (isMap(mount) && mount.get("type") === "bind") mount.set("read_only", true);
-                else if (
-                    isScalar(mount) &&
-                    /^[/.~]/u.test(String(resolved.getIn(["services", name, "volumes", index])))
-                )
-                    mount.value = readOnly(String(mount.value));
-    }
+    // A tag like `latest` may be a newer version by now.
+    if (image && !database.has("build")) database.set("image", image);
+
+    const mounts = database.get("volumes", true);
+
+    const resolved = YAML.parseDocument(
+        interpolateCompose(spec, env, undefined, "clowder-domain.invalid"),
+    );
+
+    // Files of the machine are the original's too, such as its configuration.
+    if (isSeq(mounts))
+        for (const [index, mount] of mounts.items.entries())
+            if (isMap(mount) && mount.get("type") === "bind") mount.set("read_only", true);
+            else if (
+                isScalar(mount) &&
+                /^[/.~]/u.test(String(resolved.getIn(["services", name, "volumes", index])))
+            )
+                mount.value = readOnly(String(mount.value));
 
     const declared = doc.get("volumes", true);
 
@@ -1057,7 +1120,28 @@ function restoredCompose(
             if (isMap(value))
                 for (const key of ["external", "name", "driver", "driver_opts"]) value.delete(key);
 
-    return doc.toString();
+    const compose = doc.toString();
+
+    return {
+        ...original,
+        spec: compose,
+        settings: { ...settings, env: narrowed ? usedVariables(env, compose) : env },
+    };
+}
+
+/** The Variables a Compose file names, and the ones those are made of. */
+function usedVariables(env: string, compose: string) {
+    const unused = new Map(parseEnvLines(env).map(({ key, value }) => [key, value]));
+
+    for (let texts = [compose]; texts.length;) {
+        const words = new Set(texts.flatMap((text) => text.match(/\w+/gu) ?? []));
+        const found = [...unused].filter(([key]) => words.has(key));
+
+        for (const [key] of found) unused.delete(key);
+        texts = found.map(([, value]) => value);
+    }
+
+    return [...unused.keys()].reduce((text, key) => removeEnvVariable(text, key), env);
 }
 
 /** `./conf:/etc/conf:z` as `./conf:/etc/conf:z,ro`, where `${VAR:-default}` is one piece. */
@@ -1083,8 +1167,9 @@ async function finishRestore(
     const finishedAt = state.finishedAt ?? new Date();
 
     if (state.status === "failed") {
-        // Nothing uses it, and half a restore helps nobody.
-        if (!state.occupied)
+        // Half a restore helps nobody. Unless its agent found the volume empty, what's in it may
+        // be someone else's.
+        if (state.checked)
             await unwrap(
                 uc.DELETE("/api/v1/machines/{machine}/volumes/{volume}", {
                     params: { path: { machine: restore.machine, volume: restore.dockerVolume } },
@@ -1100,8 +1185,23 @@ async function finishRestore(
     }
 
     const { projectId, environmentId } = restore;
+    let original: RestoredDatabase | null = null;
+    let problem: string | null = null;
 
-    if (backup.kind === "volume") {
+    if (backup.kind === "postgres")
+        try {
+            // As it was when the backup was made: a newer Postgres may not open its files.
+            original = restoredDatabase(
+                v.parse(backupResource, JSON.parse(run?.resource ?? backup.resource)),
+                backup.volume,
+                run?.source?.image,
+            );
+        } catch (error) {
+            // Trying again would fail the same way, and its data is back.
+            problem = `Only its volume was restored, without a database on it: ${error instanceof Error ? error.message : "unknown error"}`;
+        }
+
+    if (!original) {
         await db.transaction(async (tx) => {
             const volumeId = randomUUID();
 
@@ -1125,15 +1225,19 @@ async function finishRestore(
 
             await tx
                 .update(backupRestores)
-                .set({ status: "completed", finishedAt, resourceId: card?.resourceId })
+                .set({
+                    status: "completed",
+                    finishedAt,
+                    resourceId: card?.resourceId,
+                    error: problem,
+                })
                 .where(eq(backupRestores.id, restore.id));
         });
 
         return;
     }
 
-    // As it was when the backup was made: a newer Postgres may not open its files.
-    const original = v.parse(backupResource, JSON.parse(run?.resource ?? backup.resource));
+    const { icon, type, spec, settings } = original;
 
     const resource = await db.transaction(async (tx) => {
         const [created] = await tx
@@ -1142,11 +1246,11 @@ async function finishRestore(
                 id: randomUUID(),
                 name: restore.name,
                 slug: restore.slug,
-                icon: original.icon,
-                type: original.type,
-                draftSpec: restoredCompose(original, backup.volume, run?.source?.image),
+                icon,
+                type,
+                draftSpec: spec,
                 // Its volume was restored under the prefixed name.
-                settings: { ...original.settings, prefixNames: true },
+                settings: { ...settings, prefixNames: true },
                 projectId,
                 environmentId,
             })

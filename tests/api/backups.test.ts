@@ -199,6 +199,11 @@ const client = {
             stderr: "",
         });
     },
+    DELETE: async (_path: string, { params }: { params: { path: { volume: string } } }) => {
+        cluster.volumes.delete(params.path.volume);
+
+        return ok({});
+    },
     stream: {
         async *spreadService() {
             cluster.commands.push(["spread"]);
@@ -939,6 +944,184 @@ describe("backups (PostgreSQL)", () => {
         ).toEqual([{ id: "first" }]);
     });
 
+    it("brings back the volume alone when it can't tell what ran on it", async () => {
+        const { id } = await save(shop, "data");
+        const other = await save(files, "uploads");
+        const at = new Date();
+
+        await db.insert(backupRuns).values({
+            id: "odd",
+            backupId: id,
+            trigger: "schedule",
+            kind: "full",
+            status: "completed",
+            startedAt: at,
+            finishedAt: at,
+            snapshot: "base_1",
+            resource: JSON.stringify({
+                icon: null,
+                type: "compose",
+                settings: null,
+                spec: "services: { app: { image: nginx } }",
+            }),
+        });
+
+        const restore = await call(
+            backupsRouter.restore,
+            { backupId: id, runId: "odd", name: "odd" },
+            { context },
+        );
+
+        cluster.restores = { [restore.id]: { status: "completed", checked: true } };
+        await syncBackups(db, signal);
+
+        const [row] = await db
+            .select()
+            .from(backupRestores)
+            .where(eq(backupRestores.id, restore.id));
+
+        expect(row).toMatchObject({
+            status: "completed",
+            error: expect.stringContaining("no Postgres"),
+            resourceId: expect.any(String),
+        });
+        expect(deployed).not.toHaveBeenCalled();
+        // The rest of the cluster went on.
+        expect(plan("m2").backups).toMatchObject([{ id: other.id }]);
+        await db.delete(volumes);
+        await db.delete(resources).where(eq(resources.id, row!.resourceId!));
+    });
+
+    it("only deletes a failed restore's volume when it was found empty", async () => {
+        const { id } = await save(files, "uploads");
+        const at = new Date();
+
+        await db.insert(backupRuns).values({
+            id: "good",
+            backupId: id,
+            trigger: "schedule",
+            kind: "snapshot",
+            status: "completed",
+            startedAt: at,
+            finishedAt: at,
+            snapshot: "abc",
+        });
+
+        for (const checked of [false, true]) {
+            const restore = await call(
+                backupsRouter.restore,
+                { backupId: id, runId: "good", name: `checked ${checked}` },
+                { context },
+            );
+
+            const [row] = await db
+                .select()
+                .from(backupRestores)
+                .where(eq(backupRestores.id, restore.id));
+
+            cluster.restores = { [restore.id]: { status: "failed", error: "no", checked } };
+            await syncBackups(db, signal);
+            expect(cluster.volumes.has(row!.dockerVolume)).toBe(!checked);
+        }
+    });
+
+    it("only tells current agents what older ones refuse, and which database it knows", async () => {
+        const { id } = await save(shop, "data");
+        const at = new Date();
+
+        await db.insert(backupRuns).values({
+            id: "known",
+            backupId: id,
+            trigger: "schedule",
+            kind: "full",
+            status: "completed",
+            startedAt: at,
+            finishedAt: at,
+            snapshot: "base_1",
+            source: { image: "a", mount: "/m", data: "/m/d", owner: "70:70", system: "42" },
+            machineId: "m1",
+        });
+        await syncBackups(db, signal);
+        expect(plan("m1").backups).toMatchObject([{ id, system: "42" }]);
+
+        // The volume left its Compose file. A restore needs the one that had it.
+        const { resource } = await stored(id);
+
+        await db
+            .update(resources)
+            .set({ spec: shopSpec.replaceAll("data", "renamed") })
+            .where(eq(resources.id, shop));
+        await syncBackups(db, signal);
+        expect((await stored(id)).resource).toBe(resource);
+        await db.update(resources).set({ spec: shopSpec }).where(eq(resources.id, shop));
+
+        const running = { ...(await db.select().from(backupRuns))[0]!, id: "now" };
+
+        await db.insert(backupRuns).values({ ...running, status: "running", finishedAt: null });
+        cluster.backups = {
+            [id]: {
+                runs: [
+                    {
+                        id: "now",
+                        trigger: "schedule",
+                        kind: "full",
+                        status: "running",
+                        startedAt: at.toISOString(),
+                        addedBytes: 0,
+                    },
+                ],
+                storedBytes: 0,
+            },
+        };
+        cluster.agents = { m1: "outdated" };
+        await call(backupsRouter.turnOff, { backupId: id }, { context });
+        await save(files, "uploads");
+        await syncBackups(db, signal);
+        expect(plan("m1")).toEqual({ backups: [], restores: [] });
+        // It isn't free to delete before an agent that knows how to say so did.
+        expect(await stored(id)).toMatchObject({ machineId: "m1" });
+    });
+
+    it("keeps a moved backup as long as its oldest one, even one it only hears of now", async () => {
+        const { id } = await save(files, "uploads");
+
+        await syncBackups(db, signal);
+        cluster.volumes.set("files-abc123-uploads", "m1");
+        await syncBackups(db, signal);
+
+        const days = async () =>
+            Math.round(((await stored(id)).expiresAt!.getTime() - Date.now()) / 86_400_000);
+
+        expect(await days()).toBe(30);
+
+        const old = new Date(Date.now() - 90 * 86_400_000).toISOString();
+
+        cluster.backups = {
+            [id]: {
+                runs: [
+                    {
+                        id: "old",
+                        trigger: "schedule",
+                        kind: "snapshot",
+                        status: "completed",
+                        startedAt: old,
+                        finishedAt: old,
+                        snapshot: "abc",
+                        addedBytes: 1,
+                    },
+                ],
+                storedBytes: 0,
+            },
+        };
+        await syncBackups(db, signal);
+        expect(await days()).toBe(90);
+
+        // Unless someone deleted it.
+        await call(backupsRouter.remove, { backupId: id }, { context });
+        await syncBackups(db, signal);
+        expect(await days()).toBeCloseTo(0);
+    });
+
     it("refuses to copy a volume another resource's database runs on", async () => {
         const id = randomUUID();
 
@@ -970,6 +1153,19 @@ volumes:
         }
 
         await expect(save(files, "pinned")).resolves.toBeDefined();
+
+        // The server's own file only has the short name of its volume.
+        try {
+            await db
+                .update(resources)
+                .set({ spec: filesSpec.replace("shared-files", "shop-abc123-data") })
+                .where(eq(resources.id, files));
+            await expect(save(files, "pinned")).rejects.toMatchObject({
+                message: expect.stringContaining("Another resource's database"),
+            });
+        } finally {
+            await db.update(resources).set({ spec: filesSpec }).where(eq(resources.id, files));
+        }
     });
 
     it("keeps what a database ran on when it was backed up, however late it hears of it", async () => {
@@ -1040,6 +1236,7 @@ volumes:
     db:
         image: postgres:latest
         depends_on: [app]
+        environment: { POSTGRES_PASSWORD: "\${POSTGRES_PASSWORD}" }
         volumes:
             - live:/var/lib/postgresql
             - ./conf:/etc/conf:z
@@ -1053,6 +1250,9 @@ volumes:
     logs: { external: true, name: production-logs }
     nfs: { driver: local, driver_opts: { type: nfs, device: ":/production" } }
 `,
+            settings: {
+                env: "PGDATA=/elsewhere\nSECRET=hidden\nPOSTGRES_PASSWORD=${SECRET}\nAPP=1",
+            },
             projectId,
             environmentId: projectId,
         });
@@ -1113,9 +1313,14 @@ volumes:
                 .from(resources)
                 .where(eq(resources.name, "stack-restored"));
 
+            // The others' Variables never reached it, and would as the only service's.
+            expect(restored!.settings).toMatchObject({
+                env: "SECRET=hidden\nPOSTGRES_PASSWORD=${SECRET}",
+            });
             expect(YAML.parse(restored!.draftSpec!)).toEqual({
                 services: {
                     db: {
+                        environment: { POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}" },
                         image: "postgres@sha256:abc",
                         volumes: [
                             "live:/var/lib/postgresql",

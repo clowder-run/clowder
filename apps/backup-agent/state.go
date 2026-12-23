@@ -69,6 +69,8 @@ type Run struct {
 	AddedBytes int64   `json:"addedBytes"`
 	Error      string  `json:"error,omitempty"`
 	Source     *Source `json:"source,omitempty"`
+	// System identifies the database it's a backup of.
+	System string `json:"system,omitempty"`
 	// Expired runs were removed from the bucket when they got too old.
 	Expired bool `json:"expired,omitempty"`
 	// Interrupted runs stopped with the agent, so they're retried right away.
@@ -95,8 +97,8 @@ type RestoreState struct {
 	StartedAt  time.Time  `json:"startedAt"`
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 	Error      string     `json:"error,omitempty"`
-	// Occupied is set when the volume already had data, which isn't the restore's to clean up.
-	Occupied bool `json:"occupied,omitempty"`
+	// Checked is set once the volume was found empty. What's in it from then on is the restore's.
+	Checked bool `json:"checked,omitempty"`
 }
 
 type store struct {

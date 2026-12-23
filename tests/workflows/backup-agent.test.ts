@@ -90,6 +90,7 @@ type State = {
                 snapshot?: string;
                 error?: string;
                 source?: Nested;
+                system?: string;
             }[];
         }
     >;
@@ -574,8 +575,9 @@ describe("the backup agent", () => {
 
         ids.push(first.id);
         await apply({ backups: [first], restores: [] });
-        expect(await finishedRun(first.id, 1)).toMatchObject({ status: "completed" });
+        const { system } = await finishedRun(first.id, 1);
 
+        expect(system).toMatch(/^\d+$/u);
         await docker("rm", "-fv", names.database);
         await docker("volume", "rm", volumes.data);
         await startDatabase();
@@ -587,6 +589,14 @@ describe("the backup agent", () => {
             error: expect.stringContaining("has a new database"),
         });
         expect((await status()).backups[first.id]?.replaced).toBe(true);
+
+        // Neither does an agent that forgot, once Clowder tells it.
+        const later = { ...first, id: randomUUID(), system, pitr: false };
+
+        ids.push(later.id);
+        await apply({ backups: [later], restores: [] });
+        expect(await finishedRun(later.id, 1)).toMatchObject({ status: "failed" });
+        expect((await status()).backups[later.id]?.replaced).toBe(true);
         expect(await slots()).toBe("0");
     }, 120_000);
 });
