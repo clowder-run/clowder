@@ -121,6 +121,11 @@ export const resourceDiscardRouter = {
                         .orderBy(...liveDeploymentFirst)
                         .limit(1);
 
+                    if (last?.env === null)
+                        throw new ORPCError("PRECONDITION_FAILED", {
+                            message: `"${row.name}" can't go back: the Variables it last deployed with can't be decrypted.`,
+                        });
+
                     // Deploys before inputs were recorded only know their Compose; keep the rest.
                     const settings = last
                         ? sql`${settingsWithEnv(row, last.env)} || jsonb_build_object('prefixNames', ${last.prefix !== ""}::boolean)`

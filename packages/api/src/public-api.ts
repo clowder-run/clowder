@@ -19,6 +19,8 @@ import {
     composeSystemVariables,
     resourceComposePrefix,
     resourceEnv,
+    resourceEnvOrEmpty,
+    hasUnreadableEnv,
 } from "@clowder/uncloud/compose";
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import {
@@ -365,7 +367,7 @@ async function ownedResource(
 
 function variablesOf(resource: Resource) {
     return Object.fromEntries(
-        parseEnvLines(resourceEnv(resource)).map(({ key, value }) => [key, value]),
+        parseEnvLines(resourceEnvOrEmpty(resource)).map(({ key, value }) => [key, value]),
     );
 }
 
@@ -458,7 +460,7 @@ async function builtinReferences(
 }
 
 /** What a deployment ran: its Compose, naming prefix (empty when unprefixed) and env. */
-type DeployInputs = { spec: string | null; env: string; prefix: string };
+type DeployInputs = { spec: string | null; env: string | null; prefix: string };
 
 /** Like the dashboard's "variables added by Clowder", from what runs, as references read it. */
 async function builtinVariables(
@@ -485,7 +487,7 @@ async function builtinVariables(
         resourceName: row.name,
     };
 
-    const stored = live ? live.env : resourceEnv(row);
+    const stored = live ? (live.env ?? "") : resourceEnvOrEmpty(row);
     // Public domains are built from Variables.
     const envText = canReadSecrets(access, row) ? stored : hideEnvValues(stored);
     const references = await builtinReferences(db, clusterId, row.id, envText, domain, access);
@@ -1357,21 +1359,25 @@ export const publicRouter = {
 
                 const keepsGit = newGit === undefined && resource.gitSource;
 
+                // `variables` replaces ones that can't be decrypted; any other edit of them fails.
+                const repairing =
+                    !manifests && input.variables !== undefined && hasUnreadableEnv(resource);
+
+                const storedEnv =
+                    repairing || newSpec === undefined
+                        ? resourceEnvOrEmpty(resource)
+                        : resourceEnv(resource);
+
                 const baseEnv =
                     savedSpec !== undefined && !manifests && !keepsGit
-                        ? moveComposeEnvironment(savedSpec, resourceEnv(resource)).env
-                        : resourceEnv(resource);
+                        ? moveComposeEnvironment(savedSpec, storedEnv).env
+                        : storedEnv;
 
                 const env =
                     input.variables &&
                     withVariables(
                         baseEnv,
-                        restoreHiddenValues(
-                            context.access,
-                            resource,
-                            input.variables,
-                            resourceEnv(resource),
-                        ),
+                        restoreHiddenValues(context.access, resource, input.variables, storedEnv),
                     );
 
                 const newEnv = env === baseEnv ? undefined : env;
@@ -1403,6 +1409,18 @@ export const publicRouter = {
                         { context: inner },
                     );
 
+                // Before the spec, whose save reads them, but after Git, which can fail.
+                if (repairing)
+                    resource = await call(
+                        resourcesRouter.updateVariables,
+                        {
+                            projectId: resource.projectId,
+                            resourceId: resource.id,
+                            env: env ?? "",
+                        },
+                        { context: inner },
+                    );
+
                 if (newSpec !== undefined)
                     resource = await call(
                         resourcesRouter.updateComposeSpec,
@@ -1411,7 +1429,12 @@ export const publicRouter = {
                     );
 
                 // Someone else changed them since they were read above.
-                if (newEnv !== undefined && !readable && resourceEnv(resource) !== baseEnv)
+                if (
+                    newEnv !== undefined &&
+                    !readable &&
+                    !repairing &&
+                    resourceEnv(resource) !== baseEnv
+                )
                     throw new ORPCError("CONFLICT", {
                         message: "The resource's Variables changed. Send the request again.",
                     });
@@ -1424,9 +1447,8 @@ export const publicRouter = {
                             resourceId: resource.id,
                             env: newEnv,
                             // Hidden values were restored from these, so they must still be stored.
-                            expectedEnv: canReadSecrets(context.access, resource)
-                                ? undefined
-                                : shownEnv(baseEnv, resource),
+                            expectedEnv:
+                                readable || repairing ? undefined : shownEnv(baseEnv, resource),
                         },
                         { context: inner },
                     );

@@ -5,7 +5,13 @@ import { referencedResourceIds, referenceEnv } from "@clowder/workflows/referenc
 import * as v from "valibot";
 import YAML from "yaml";
 
-import { internalHostname, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
+import {
+    hasUnreadableEnv,
+    internalHostname,
+    resourceComposePrefix,
+    resourceEnv,
+    resourceEnvOrEmpty,
+} from "@clowder/uncloud/compose";
 import { composeConfigs, type GraphConfig } from "@clowder/uncloud/compose-configs";
 import { NAMED_VOLUME, volumeMounts } from "@clowder/uncloud/compose-volumes";
 import { environmentNamespace, WORKLOAD_KINDS } from "@clowder/kubernetes/manifests";
@@ -130,8 +136,11 @@ export type GraphResourceInput = {
      * image or a hostname too.
      */
     visibleSpec?: string | null;
-    /** The `.env` and name prefix of the latest successful deploy; null if it never deployed. */
-    deployed: { env: string; prefix: string } | null;
+    /**
+     * The `.env` and name prefix of the latest successful deploy; null if it never deployed. An
+     * `env` that can't be decrypted is null, which differs from any draft.
+     */
+    deployed: { env: string | null; prefix: string } | null;
     /**
      * The Compose, `.env` and prefix of the latest deploy that was not cancelled, even if it is
      * still running or failed: those changes were already shipped. Null if there is none.
@@ -140,7 +149,7 @@ export type GraphResourceInput = {
      */
     attempted: {
         spec: string;
-        env: string;
+        env: string | null;
         prefix: string;
         /** The Git config files it shipped, edited ones included. */
         configFiles?: Record<string, string>;
@@ -278,15 +287,6 @@ export function templateMatcher(templates: GraphTemplate[]) {
 }
 
 /** Service names of the deployed spec, or undefined when nothing was deployed or it can't be read. */
-// An unreadable `.env` compares as empty; the Variables page reports the error itself.
-function safeEnv(row: GraphResourceInput) {
-    try {
-        return resourceEnv(row);
-    } catch {
-        return "";
-    }
-}
-
 // Configs it can't read are left off the canvas rather than failing the whole resource.
 function safeConfigs(compose: string) {
     try {
@@ -329,13 +329,8 @@ function resolveCompose(compose: string, row: GraphResourceInput) {
 /** Hostnames each service publishes via `x-ports` or `x-caddy`; `.env` fills in `${VAR}` hostnames. */
 function serviceDomains(compose: string, row: GraphResourceInput, clusterDomain?: string) {
     const domains = new Map<string, string[]>();
-    let env = "";
-
-    try {
-        env = resourceEnv(row);
-    } catch {
-        // Without the `.env`, variable hostnames simply stay unresolved.
-    }
+    // Without the `.env`, variable hostnames simply stay unresolved.
+    const env = resourceEnvOrEmpty(row);
 
     let resolved: string | undefined;
 
@@ -597,19 +592,22 @@ export function buildProjectGraph(
                 ([file, text]) => row.attempted?.configFiles?.[file] !== text,
             ) || removedOverride;
 
+        // Null like a deployed copy that can't be decrypted: two unreadable ones aren't a change.
+        const draftEnv = hasUnreadableEnv(row) ? null : resourceEnv(row);
+
         const changed =
             row.pendingDelete ||
             configChanged ||
             (row.attempted
                 ? row.draftSpec !== row.attempted.spec ||
-                  safeEnv(row) !== row.attempted.env ||
+                  draftEnv !== row.attempted.env ||
                   (resourceComposePrefix(row) ?? "") !== row.attempted.prefix ||
                   (row.attempted.failed && removed.length > 0)
                 : draftOnly ||
                   Boolean(
                       row.spec?.trim() && row.draftSpec?.trim() && row.draftSpec !== row.spec,
                   ) ||
-                  (row.deployed !== null && row.deployed.env !== safeEnv(row)) ||
+                  (row.deployed !== null && row.deployed.env !== draftEnv) ||
                   prefixChanged);
 
         return {

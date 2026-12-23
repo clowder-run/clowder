@@ -318,6 +318,23 @@ describe("resource deployment worker", () => {
         );
     });
 
+    it("fails instead of deploying Variables it can't decrypt as empty", async () => {
+        const id = await snapshot();
+
+        await db.$client.query(
+            "UPDATE resource_deployment_inputs SET encrypted_env = 'enc:v1:broken' WHERE deployment_id = $1",
+            [id],
+        );
+        const count = requestCount;
+
+        await queueResourceDeployment(id);
+        const result = await terminal(id);
+
+        expect(result.status).toBe("failed");
+        expect(result.error).toContain("can't be decrypted");
+        expect(requestCount).toBe(count);
+    });
+
     it("stops before deploying when a stale service can't be removed", async () => {
         running = ["project-resource-ghost"];
         failingRemoval = "project-resource-ghost";

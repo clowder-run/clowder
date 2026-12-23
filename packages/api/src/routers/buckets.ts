@@ -13,7 +13,7 @@ import {
     setS3BucketQuota,
     type S3Target,
 } from "@clowder/s3";
-import { referencedResourceIds, referenceEnv } from "@clowder/workflows/references";
+import { referencedIds } from "../resources/variables";
 import { queueBucketReconcile } from "@clowder/workflows/runtime";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
@@ -350,11 +350,7 @@ export const bucketsRouter = {
                 );
 
             for (const other of others) {
-                if (
-                    referencedResourceIds(
-                        referenceEnv(other, other.draftSpec ?? other.spec),
-                    ).includes(row.resource.id)
-                ) {
+                if (referencedIds(other).includes(row.resource.id)) {
                     throw new ORPCError("CONFLICT", {
                         message: `"${other.name}" references "${row.resource.name}". Remove the reference first.`,
                     });

@@ -409,6 +409,10 @@ export function hideSettings<Settings>(settings: Settings, hide: (env: string) =
 
     if (env === undefined || env === null) return settings;
 
+    // Still told apart, so the Variables page can say they can't be decrypted.
+    if (isObject(env) && isString(env.unreadable))
+        return { ...settings, env: { unreadable: HIDDEN_VALUE } };
+
     return { ...settings, env: isString(env) ? hide(env) : HIDDEN_VALUE };
 }
 

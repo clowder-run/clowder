@@ -18,7 +18,7 @@ import * as v from "valibot";
 
 import { clusterUc, organizationProcedure, resourceReadMiddleware } from "../..";
 import { assertEnvironmentAccess, canListReferenceTarget, hasScopeIn, scope } from "../../scopes";
-import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
+import { resourceComposePrefix, resourceEnv, resourceEnvOrEmpty } from "@clowder/uncloud/compose";
 import {
     canReadSecrets,
     HIDDEN_VALUE,
@@ -242,8 +242,8 @@ export const resourceGraphRouter = {
             };
 
             // Images and addresses are drawn with the Variables filled in.
-            const filled = (env: string | null, live?: string | null) =>
-                readable || env === null ? env : hideEnvValues(env, live ?? undefined);
+            const filled = (env: string | null) =>
+                readable || env === null ? env : hideEnvValues(env);
 
             const graph = buildProjectGraph(
                 rows.map(
@@ -273,17 +273,15 @@ export const resourceGraphRouter = {
                         draftSpec: shown(managed ? (row.spec ?? row.draftSpec) : row.draftSpec),
                         branchConfigFiles: branchConfigs.get(row.id),
                         deployed:
-                            deployedEnv === null || deployedPrefix === null
+                            deployedPrefix === null
                                 ? null
-                                : { env: filled(deployedEnv)!, prefix: deployedPrefix },
+                                : { env: filled(deployedEnv), prefix: deployedPrefix },
                         attempted:
-                            attemptedSpec === null ||
-                            attemptedEnv === null ||
-                            attemptedPrefix === null
+                            attemptedSpec === null || attemptedPrefix === null
                                 ? null
                                 : {
                                       spec: shown(attemptedSpec) ?? attemptedSpec,
-                                      env: filled(attemptedEnv)!,
+                                      env: filled(attemptedEnv),
                                       prefix: attemptedPrefix,
                                       configFiles: attemptedConfigFiles ?? {},
                                       configOverrides: attemptedMetadata?.configOverrides ?? [],
@@ -384,13 +382,8 @@ export const resourceGraphRouter = {
                       )
                     : {};
 
-            let env = "";
-
-            try {
-                env = resourceEnv(resource);
-            } catch {
-                // An unreadable `.env` shows as empty; the Variables page reports it.
-            }
+            // An unreadable `.env` shows as empty; the Variables page reports it.
+            const env = resourceEnvOrEmpty(resource);
 
             const readable = canReadSecrets(access, resource);
             const liveSpec = resource.spec ?? "";

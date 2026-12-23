@@ -209,6 +209,86 @@ describe("public API v1 (PostgreSQL)", () => {
         expect((await request(owner, "GET", `/resources/${resourceId}`)).status).toBe(404);
     });
 
+    it("replaces Variables that can't be decrypted along with a new spec", async () => {
+        const project = await request(owner, "POST", "/projects", { name: "Repair", clusterId });
+
+        const created = await request(owner, "POST", `/projects/${project.body.id}/resources`, {
+            name: "api",
+            spec: "services:\n  app:\n    image: nginx\n",
+            variables: { OLD: "1" },
+        });
+
+        const path = `/resources/${created.body.id}`;
+
+        const spec =
+            "services:\n  app:\n    image: nginx:2\n    environment:\n      FROM_SPEC: x\n";
+
+        const damage = () =>
+            db.$client.query(
+                `UPDATE resources SET settings = '{"env": "enc:v1:AAAA.AAAA.AAAA.AAAA"}' WHERE id = $1`,
+                [created.body.id],
+            );
+
+        await damage();
+        expect(await request(owner, "GET", path)).toMatchObject({
+            status: 200,
+            body: { variables: {} },
+        });
+        // The Git source can't be read, so nothing is replaced.
+        expect(
+            (
+                await request(owner, "PATCH", path, {
+                    git: {
+                        repositoryUrl: "https://git.invalid/app.git",
+                        branch: "main",
+                        path: "compose.yaml",
+                    },
+                    variables: { NEW: "2" },
+                })
+            ).status,
+        ).toBe(502);
+
+        const { rows: kept } = await db.$client.query<{ env: string }>(
+            "SELECT settings->>'env' AS env FROM resources WHERE id = $1",
+            [created.body.id],
+        );
+
+        expect(kept[0]?.env).toBe("enc:v1:AAAA.AAAA.AAAA.AAAA");
+        // Without `variables` there is nothing to replace them with.
+        expect((await request(owner, "PATCH", path, { spec })).status).toBe(409);
+
+        expect(
+            await request(owner, "PATCH", path, { spec, variables: { NEW: "2" } }),
+        ).toMatchObject({ status: 200, body: { variables: { NEW: "2" } } });
+
+        await damage();
+        expect((await request(owner, "PATCH", path, { variables: {} })).status).toBe(200);
+
+        const [row] = await db
+            .select({ settings: resources.settings })
+            .from(resources)
+            .where(eq(resources.id, created.body.id));
+
+        expect(row?.settings).toEqual({ env: "" });
+
+        // Values the key can't see are replaced the same way.
+        await damage();
+        expect(
+            (
+                await request(
+                    {
+                        ...owner,
+                        apiKey: { ...owner.apiKey!, permissions: { resources: ["read", "write"] } },
+                    },
+                    "PATCH",
+                    path,
+                    { spec: spec.replace("nginx:2", "nginx:3"), variables: { NEW: "3" } },
+                )
+            ).status,
+        ).toBe(200);
+        expect((await request(owner, "GET", path)).body.variables).toEqual({ NEW: "3" });
+    });
+
     it("deletes a project with the volumes its deleted resources left behind", async () => {
         // A sidecar that has the volume on one machine and records what it is asked to delete.
         const deleted: string[] = [];

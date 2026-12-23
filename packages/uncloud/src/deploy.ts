@@ -64,7 +64,7 @@ export function usesLegacyNames(compose: string) {
 export async function deployToUncloud(
     db: Database,
     attempt: DeploymentAttempt,
-    input: typeof resourceDeploymentInputs.$inferSelect,
+    input: typeof resourceDeploymentInputs.$inferSelect & { env: string },
     identity: ResourceIdentity | undefined,
     references: UncloudReferences,
     checkout: CheckoutSource,

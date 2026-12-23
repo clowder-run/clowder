@@ -11,6 +11,7 @@ import {
     composeVariables,
     resourceComposePrefix,
     resourceEnv,
+    resourceEnvOrEmpty,
     serviceVariable,
     type VariableReferences,
 } from "@clowder/uncloud/compose";
@@ -218,7 +219,6 @@ export function referencedResourceIds(envText: string) {
 export type ReferenceSource = "variables" | "compose" | "clowder";
 
 function readVariables(target: ReferenceTarget, domain?: string, references?: VariableReferences) {
-    const env = resourceEnv(target);
     const prefix = resourceComposePrefix(target);
 
     const identity = {
@@ -228,9 +228,11 @@ function readVariables(target: ReferenceTarget, domain?: string, references?: Va
         resourceName: target.name,
     };
 
+    let env: string;
     let variables: Record<string, string>;
 
     try {
+        env = resourceEnv(target);
         variables = composeVariables(target.spec, env, prefix, domain, references, identity);
     } catch (error) {
         const reason = error instanceof Error ? error.message : "Invalid variables.";
@@ -342,7 +344,7 @@ export function referenceKeys(target: ReferenceTarget) {
         return sortedKeys(keys);
     }
 
-    const own = parseEnv(resourceEnv(target));
+    const own = parseEnv(resourceEnvOrEmpty(target));
 
     for (const spec of specs) {
         let read: ReturnType<typeof readVariables>;

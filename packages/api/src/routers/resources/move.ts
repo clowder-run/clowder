@@ -22,7 +22,7 @@ import {
     serviceConfigFiles,
     type ComposeMove,
 } from "@clowder/uncloud/compose-move";
-import { settingsWithEnv } from "../../resources/variables";
+import { assertReferencesKnown, settingsWithEnv } from "../../resources/variables";
 
 export const resourceMoveRouter = {
     // Drag a service onto another resource on the canvas: both drafts change, nothing deploys.
@@ -219,14 +219,21 @@ export const resourceMoveRouter = {
                 const onCluster = and(
                     eq(projects.clusterId, from.clusterId),
                     notInArray(resources.id, [from.resource.id, to.id]),
+                    sql`${projects.isInternal} is not true`,
                 );
 
                 // Encrypted Variables can't be searched in SQL.
                 const others = await tx
-                    .select({ id: resources.id, settings: resources.settings })
+                    .select({
+                        id: resources.id,
+                        name: resources.name,
+                        settings: resources.settings,
+                    })
                     .from(resources)
                     .innerJoin(projects, eq(resources.projectId, projects.id))
                     .where(onCluster);
+
+                others.forEach(assertReferencesKnown);
 
                 const readerIds = others.flatMap((other) =>
                     resourceEnv(other).toLowerCase().includes(from.resource.id) ? [other.id] : [],

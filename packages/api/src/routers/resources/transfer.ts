@@ -11,7 +11,7 @@ import {
     resources,
 } from "@clowder/db/schema/index";
 import { resourceSlug } from "@clowder/db/slug";
-import { referencedResourceIds, referenceEnv } from "@clowder/workflows/references";
+import { referencedIds } from "../../resources/variables";
 import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import { and, asc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import * as v from "valibot";
@@ -141,15 +141,6 @@ async function lockedGroup(db: Executor, projectId: string, groupId: string) {
     return { group, members };
 }
 
-// An unreadable `.env` or manifest references nothing; the Variables page or a deploy reports it.
-function referencedIds(resource: Pick<Resource, "type" | "settings" | "spec" | "draftSpec">) {
-    try {
-        return referencedResourceIds(referenceEnv(resource, resource.draftSpec ?? resource.spec));
-    } catch {
-        return [];
-    }
-}
-
 /**
  * Why `${{resource.VAR}}` references would break on another cluster, since they only resolve
  * between resources of one cluster: what the resource reads and, for a move, who reads it.
@@ -177,7 +168,13 @@ async function crossClusterIssue(
         })
         .from(resources)
         .innerJoin(projects, eq(resources.projectId, projects.id))
-        .where(and(eq(projects.clusterId, clusterId), notInArray(resources.id, travelling)));
+        .where(
+            and(
+                eq(projects.clusterId, clusterId),
+                notInArray(resources.id, travelling),
+                sql`${projects.isInternal} is not true`,
+            ),
+        );
 
     const reader = others.find((other) => referencedIds(other).includes(resource.id));
 

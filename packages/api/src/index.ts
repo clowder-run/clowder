@@ -1,3 +1,4 @@
+import { UnreadableVariablesError } from "@clowder/uncloud/compose";
 import { ORPCError, os } from "@orpc/server";
 
 import { kubernetesCredentials } from "@clowder/db/clusters";
@@ -104,7 +105,10 @@ export const organizationProcedure = organizationBase
 
         enforceTargetInput(context.access, procedure, input);
 
-        const result = await next();
+        const result = await Promise.resolve(next()).catch((error) => {
+            if (!(error instanceof UnreadableVariablesError)) throw error;
+            throw new ORPCError("CONFLICT", { message: error.message, cause: error });
+        });
 
         // Most edits return the resource they changed, whole.
         return { ...result, output: hideResourceValues(context.access, result.output) };
