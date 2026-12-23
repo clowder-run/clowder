@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -34,6 +35,8 @@ type helper struct {
 	labels      map[string]string
 	env         map[string]string
 	detach      bool
+	// logged puts what it prints in the log of the run it's part of.
+	logged bool
 }
 
 type docker struct {
@@ -73,6 +76,10 @@ func newDocker(ctx context.Context) (*docker, error) {
 
 // run executes the docker CLI. Values in env reach containers by name, never on a command line.
 func (d *docker) run(ctx context.Context, env map[string]string, args ...string) (string, error) {
+	return d.runLogged(ctx, nil, env, args...)
+}
+
+func (d *docker) runLogged(ctx context.Context, log *runLog, env map[string]string, args ...string) (string, error) {
 	command := exec.CommandContext(ctx, "docker", args...)
 	command.Env = os.Environ()
 	for name, value := range env {
@@ -80,6 +87,12 @@ func (d *docker) run(ctx context.Context, env map[string]string, args ...string)
 	}
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
+	if log != nil {
+		out, errs := &lineWriter{log: log}, &lineWriter{log: log}
+		defer out.flush()
+		defer errs.flush()
+		command.Stdout, command.Stderr = io.MultiWriter(&stdout, out), io.MultiWriter(&stderr, errs)
+	}
 	err := command.Run()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -161,7 +174,11 @@ func (d *docker) start(ctx context.Context, h helper, args ...string) (string, e
 
 	// One of the same name can only be left over from an agent that was killed.
 	d.remove(h.name)
-	output, err := d.run(ctx, h.env, append(append(command, d.image), args...)...)
+	var log *runLog
+	if h.logged {
+		log = logOf(ctx)
+	}
+	output, err := d.runLogged(ctx, log, h.env, append(append(command, d.image), args...)...)
 	if err != nil {
 		// Stopping the docker CLI leaves its container running.
 		d.remove(h.name)

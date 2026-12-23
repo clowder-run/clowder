@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -14,6 +15,7 @@ const (
 	statusRunning   = "running"
 	statusCompleted = "completed"
 	statusFailed    = "failed"
+	statusStopped   = "stopped"
 )
 
 // State is what the agent did, kept on disk next to the plan and read by Clowder.
@@ -59,6 +61,18 @@ type Run struct {
 	Expired bool `json:"expired,omitempty"`
 	// Interrupted runs stopped with the agent, so they're retried right away.
 	Interrupted bool `json:"interrupted,omitempty"`
+}
+
+// maxRuns is how many of the latest runs stay listed whatever became of them. Older ones only do
+// while their backup exists, so a schedule that fails every few minutes doesn't pile up.
+const maxRuns = 50
+
+func trimRuns(runs []Run) []Run {
+	old := max(0, len(runs)-maxRuns)
+	kept := slices.DeleteFunc(slices.Clone(runs[:old]), func(run Run) bool {
+		return run.Status != statusCompleted || run.Expired
+	})
+	return append(kept, runs[old:]...)
 }
 
 type RestoreState struct {
@@ -156,7 +170,21 @@ func (s *store) forget(plan Plan) error {
 		}
 	}
 	s.state.Backups, s.state.Restores = backups, restores
-	return s.save()
+	return errors.Join(s.save(), s.forgetLogs())
+}
+
+// forgetLogs removes the logs of backups that left the plan.
+func (s *store) forgetLogs() error {
+	dirs, err := os.ReadDir(filepath.Join(s.dir, "logs"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	for _, dir := range dirs {
+		if _, found := s.state.Backups[dir.Name()]; !found {
+			err = errors.Join(err, os.RemoveAll(filepath.Join(s.dir, "logs", dir.Name())))
+		}
+	}
+	return err
 }
 
 func (s *store) save() error {

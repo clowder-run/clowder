@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -42,21 +43,23 @@ type Backup struct {
 	// Service is the Uncloud service of a Postgres backup.
 	Service  string   `json:"service,omitempty"`
 	Schedule Schedule `json:"schedule"`
-	KeepDays int      `json:"keepDays"`
+	Keep     Keep     `json:"keep"`
 	// PITR archives Postgres's write-ahead log all the time, not just during a backup.
 	PITR bool `json:"pitr,omitempty"`
 	// Request changes when someone asks for a backup right now.
 	Request string `json:"request,omitempty"`
 }
 
-type Schedule struct {
-	// Every is "day" or "week".
-	Every string `json:"every"`
-	// Weekday is 0 (Sunday) to 6, for weekly backups.
-	Weekday int `json:"weekday"`
-	// At is "HH:MM" in TimeZone.
-	At       string `json:"at"`
-	TimeZone string `json:"timeZone"`
+// Keep says which volume backups stay: all of the last Days, and then the newest of so many
+// hours, days, weeks, months and years, like restic's --keep options. Databases only have Days.
+type Keep struct {
+	Days    int `json:"days"`
+	Last    int `json:"last,omitempty"`
+	Hourly  int `json:"hourly,omitempty"`
+	Daily   int `json:"daily,omitempty"`
+	Weekly  int `json:"weekly,omitempty"`
+	Monthly int `json:"monthly,omitempty"`
+	Yearly  int `json:"yearly,omitempty"`
 }
 
 type Restore struct {
@@ -81,29 +84,6 @@ type Source struct {
 	Owner string `json:"owner"`
 }
 
-// lastOccurrence is the latest time at or before now the schedule asked for a backup.
-func (s Schedule) lastOccurrence(now time.Time) (time.Time, error) {
-	location, err := time.LoadLocation(s.TimeZone)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("unknown time zone %q", s.TimeZone)
-	}
-	at, err := time.Parse("15:04", s.At)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("invalid time %q", s.At)
-	}
-
-	local := now.In(location)
-	for back := range 8 {
-		occurrence := time.Date(local.Year(), local.Month(), local.Day()-back,
-			at.Hour(), at.Minute(), 0, 0, location)
-		if occurrence.After(now) || (s.Every == "week" && int(occurrence.Weekday()) != s.Weekday) {
-			continue
-		}
-		return occurrence, nil
-	}
-	return time.Time{}, fmt.Errorf("invalid schedule: every %q on weekday %d", s.Every, s.Weekday)
-}
-
 // retryAfter spaces out attempts at a backup that keeps failing.
 const retryAfter = time.Hour
 
@@ -113,29 +93,45 @@ func due(backup Backup, state BackupState, now time.Time) (string, bool, error) 
 		return "manual", true, nil
 	}
 	if state.NeedsBackup {
-		return "schedule", !recentlyFailed(state, now), nil
+		return "schedule", !waits(state, now), nil
 	}
 
 	occurrence, err := backup.Schedule.lastOccurrence(now)
 	if err != nil {
 		return "", false, err
 	}
-	for _, run := range state.Runs {
-		if run.Status == statusCompleted && !run.StartedAt.Before(occurrence) {
-			return "", false, nil
-		}
+	since := slices.DeleteFunc(slices.Clone(state.Runs), func(run Run) bool { return run.StartedAt.Before(occurrence) })
+	if slices.ContainsFunc(since, Run.settles) {
+		return "", false, nil
 	}
 
 	// The first backup never waits for the schedule: nothing covers any occurrence yet.
-	return "schedule", !recentlyFailed(state, now), nil
+	return "schedule", !waits(BackupState{Runs: since}, now), nil
 }
 
-func recentlyFailed(state BackupState, now time.Time) bool {
+// waits says whether the last attempt is too recent for another one.
+func waits(state BackupState, now time.Time) bool {
 	if len(state.Runs) == 0 {
 		return false
 	}
 	last := state.Runs[len(state.Runs)-1]
-	return last.Status == statusFailed && !last.Interrupted && now.Before(last.FinishedAt.Add(retryAfter))
+	return (last.Status == statusFailed || last.Status == statusStopped) && !last.Interrupted &&
+		now.Before(last.FinishedAt.Add(retryAfter))
+}
+
+// settles says whether the schedule is satisfied: one someone stopped isn't started over.
+func (r Run) settles() bool { return r.Status == statusCompleted || r.Status == statusStopped }
+
+// nextBackup is when the schedule wants the first backup after the last one, which is in the past
+// when that is overdue. Zero before the first.
+func nextBackup(backup Backup, state BackupState) time.Time {
+	for _, run := range slices.Backward(state.Runs) {
+		if run.settles() {
+			next, _ := backup.Schedule.next(run.StartedAt)
+			return next
+		}
+	}
+	return time.Time{}
 }
 
 // reachable fails fast when the bucket's server doesn't answer: WAL-G would retry for hours.
@@ -156,9 +152,11 @@ func (s Storage) reachable(ctx context.Context) error {
 
 func (s Storage) resticEnv() map[string]string {
 	return map[string]string{
-		"RESTIC_REPOSITORY":     "s3:" + strings.TrimSuffix(s.Endpoint, "/") + "/" + s.Bucket + "/" + s.Prefix + "/restic",
-		"RESTIC_PASSWORD":       s.Key,
-		"RESTIC_CACHE_DIR":      "/cache",
+		"RESTIC_REPOSITORY": "s3:" + strings.TrimSuffix(s.Endpoint, "/") + "/" + s.Bucket + "/" + s.Prefix + "/restic",
+		"RESTIC_PASSWORD":   s.Key,
+		"RESTIC_CACHE_DIR":  "/cache",
+		// How often it reports its progress: every five seconds.
+		"RESTIC_PROGRESS_FPS":   "0.2",
 		"AWS_ACCESS_KEY_ID":     s.AccessKey,
 		"AWS_SECRET_ACCESS_KEY": s.SecretKey,
 		"AWS_DEFAULT_REGION":    s.Region,

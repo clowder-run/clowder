@@ -94,7 +94,7 @@ func (a *agent) query(ctx context.Context, db *database, sql string) (string, er
 // walg runs a WAL-G command that only needs the bucket.
 func (a *agent) walg(ctx context.Context, id string, storage Storage, args ...string) (string, error) {
 	return a.docker.start(ctx, helper{
-		name: "clowder-backup-" + id, entrypoint: "wal-g", env: storage.walgEnv(),
+		name: "clowder-backup-" + id, entrypoint: "wal-g", env: storage.walgEnv(), logged: args[0] == "delete",
 	}, args...)
 }
 
@@ -335,6 +335,8 @@ func (a *agent) backupPostgres(ctx context.Context, backup Backup, state BackupS
 	if err := a.ensureReceiver(ctx, backup, db); err != nil {
 		return err
 	}
+	// The first backup starts the log itself, and must count as made after the log began.
+	run.StartedAt = time.Now().UTC()
 	if !backup.PITR {
 		// A backup is only usable with the log written while it ran, so it's archived meanwhile.
 		defer func() {
@@ -355,11 +357,14 @@ func (a *agent) backupPostgres(ctx context.Context, backup Backup, state BackupS
 	}
 
 	storage := backup.Storage
-	h := helper{name: "clowder-backup-" + backup.ID, entrypoint: "wal-g", env: storage.walgEnv()}
+	h := helper{name: "clowder-backup-" + backup.ID, entrypoint: "wal-g", env: storage.walgEnv(), logged: true}
 	h.beside(db)
 	h.env["WALG_DELTA_MAX_STEPS"] = "1000"
 	if _, err := a.docker.start(ctx, h, args...); err != nil {
 		return err
+	}
+	if log := logOf(ctx); log != nil {
+		log.printf("Waiting for the write-ahead log to reach the bucket")
 	}
 	if err := a.waitArchived(ctx, backup, db); err != nil {
 		return err
@@ -383,18 +388,29 @@ func (a *agent) backupPostgres(ctx context.Context, backup Backup, state BackupS
 }
 
 func (a *agent) expirePostgres(ctx context.Context, backup Backup) (map[string]bool, int64, error) {
-	before := time.Now().UTC().AddDate(0, 0, -backup.KeepDays).Format(time.RFC3339)
+	before := time.Now().UTC().AddDate(0, 0, -backup.Keep.Days)
 	backups, err := a.walgBackups(ctx, backup.ID, backup.Storage)
 	if err != nil {
 		return nil, 0, err
 	}
+	latest := time.Time{}
+	for _, found := range backups {
+		if found.FinishTime.After(latest) {
+			latest = found.FinishTime
+		}
+	}
+	// WAL-G deletes nothing unless a backup is left after that time.
+	if before.After(latest) {
+		before = latest
+	}
 	old := false
 	for _, found := range backups {
-		old = old || found.FinishTime.Format(time.RFC3339) < before
+		old = old || found.FinishTime.Before(before)
 	}
 	if old {
 		// Keeps the full backup the oldest one still wanted builds on.
-		if _, err := a.walg(ctx, backup.ID, backup.Storage, "delete", "before", "FIND_FULL", before, "--confirm"); err != nil {
+		if _, err := a.walg(ctx, backup.ID, backup.Storage, "delete", "before", "FIND_FULL",
+			before.Format(time.RFC3339), "--confirm"); err != nil {
 			return nil, 0, err
 		}
 		if backups, err = a.walgBackups(ctx, backup.ID, backup.Storage); err != nil {

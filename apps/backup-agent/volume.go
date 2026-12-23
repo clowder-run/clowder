@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -19,6 +20,7 @@ func (a *agent) restic(ctx context.Context, id string, storage Storage, volumes 
 		entrypoint: "restic",
 		volumes:    append([]string{cacheVolume + ":/cache"}, volumes...),
 		env:        storage.resticEnv(),
+		logged:     slices.Contains([]string{"backup", "forget"}, args[0]),
 	}, storage.resticArgs(args...)...)
 }
 
@@ -80,11 +82,24 @@ func resticSummary(output string) (resticResult, error) {
 	return resticResult{}, fmt.Errorf("restic saved no snapshot")
 }
 
+func (k Keep) resticArgs() []string {
+	args := []string{"--keep-within", fmt.Sprintf("%dd", k.Days)}
+	for _, rule := range []struct {
+		name  string
+		count int
+	}{{"last", k.Last}, {"hourly", k.Hourly}, {"daily", k.Daily}, {"weekly", k.Weekly}, {"monthly", k.Monthly}, {"yearly", k.Yearly}} {
+		if rule.count > 0 {
+			args = append(args, "--keep-"+rule.name, fmt.Sprint(rule.count))
+		}
+	}
+	return args
+}
+
 // expireVolume removes snapshots older than the backup keeps, and says what is left.
 func (a *agent) expireVolume(ctx context.Context, backup Backup) (map[string]bool, int64, error) {
 	// Counts back from the latest snapshot, so the last one always stays.
-	if _, err := a.restic(ctx, backup.ID, backup.Storage, nil, "forget", "--host", resticHost,
-		"--keep-within", fmt.Sprintf("%dd", backup.KeepDays), "--prune"); err != nil {
+	if _, err := a.restic(ctx, backup.ID, backup.Storage, nil,
+		append([]string{"forget", "--host", resticHost, "--prune"}, backup.Keep.resticArgs()...)...); err != nil {
 		return nil, 0, err
 	}
 

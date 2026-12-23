@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -184,15 +185,28 @@ func (a *agent) clearPending(id string) {
 func (a *agent) runBackup(ctx context.Context, backup Backup, trigger string) {
 	run := Run{ID: rand.Text(), Trigger: trigger, Kind: "snapshot", Status: statusRunning, StartedAt: time.Now().UTC()}
 	state := a.store.backup(backup.ID)
+	log, err := openLog(a.dir, backup.ID, run.ID)
+	if err != nil {
+		a.log("Opening the log of a run failed: %v", err)
+		return
+	}
+	defer log.file.Close()
 	if err := a.store.updateBackup(backup.ID, func(state *BackupState) {
 		state.Request = backup.Request
-		state.Runs = append(state.Runs, run)
+		state.Runs = trimRuns(append(state.Runs, run))
 	}); err != nil {
 		a.log("Saving the state failed: %v", err)
 		return
 	}
 
-	err := backup.Storage.reachable(ctx)
+	// Only the backup itself can be stopped, not removing old ones after it.
+	outer := withLog(ctx, log)
+	ctx, cancel := context.WithCancelCause(outer)
+	defer cancel(nil)
+	go a.watchStop(ctx, cancel, backup.ID, run.ID)
+	log.printf("Backing up %s", cmp.Or(backup.Service, backup.Volume))
+
+	err = backup.Storage.reachable(ctx)
 	if err != nil {
 		// Reported below.
 	} else if backup.Kind == kindPostgres {
@@ -200,16 +214,24 @@ func (a *agent) runBackup(ctx context.Context, backup Backup, trigger string) {
 	} else {
 		err = a.backupVolume(ctx, backup, &run)
 	}
-	if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	stopped := errors.Is(context.Cause(ctx), errStopped)
+	if ctx.Err() != nil && !stopped && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		// The agent is stopping. The next one marks the run as interrupted and retries it.
 		return
 	}
 
 	finished := time.Now().UTC()
 	run.Status, run.FinishedAt = statusCompleted, &finished
-	if err != nil {
+	switch {
+	case err != nil && stopped:
+		run.Status = statusStopped
+		log.printf("Stopped")
+	case err != nil:
 		run.Status, run.Error = statusFailed, err.Error()
 		a.log("Backup %s failed: %v", backup.ID, err)
+		log.printf("ERROR: %v", err)
+	default:
+		log.printf("Backup finished, %s added", size(run.AddedBytes))
 	}
 	if err := a.store.updateBackup(backup.ID, func(state *BackupState) {
 		for i := range state.Runs {
@@ -226,7 +248,9 @@ func (a *agent) runBackup(ctx context.Context, backup Backup, trigger string) {
 		a.log("Saving the state failed: %v", err)
 	}
 	if err == nil {
-		a.expire(ctx, backup)
+		log.printf("Removing backups that got too old")
+		a.expire(outer, backup)
+		log.printf("Done")
 	}
 }
 
@@ -239,6 +263,9 @@ func (a *agent) expire(ctx context.Context, backup Backup) {
 	kept, stored, err := remove(ctx, backup)
 	if err != nil {
 		a.log("Removing old backups of %s failed: %v", backup.ID, err)
+		if log := logOf(ctx); log != nil {
+			log.printf("ERROR: %v", err)
+		}
 		return
 	}
 	if err := a.store.updateBackup(backup.ID, func(state *BackupState) {

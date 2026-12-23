@@ -1,5 +1,5 @@
 // Command clowder-backup runs backups on one machine of a cluster, and keeps running them while
-// Clowder is down. Clowder controls it by running `apply` and `status` in its container.
+// Clowder is down. Clowder controls it by running its other commands in its container.
 package main
 
 import (
@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 	_ "time/tzdata"
 )
 
@@ -51,10 +52,14 @@ func command(ctx context.Context, args []string) error {
 		return apply(os.Stdin, dir)
 	case len(args) == 1 && args[0] == "status":
 		return status(os.Stdout, dir)
+	case len(args) == 3 && args[0] == "logs":
+		return printLog(os.Stdout, dir, args[1], args[2])
+	case len(args) == 3 && args[0] == "stop":
+		return stop(ctx, dir, args[1], args[2])
 	case len(args) == 2 && args[0] == "serve-wal":
 		return serveWAL(ctx, args[1])
 	default:
-		return errors.New("usage: clowder-backup run | apply | status | serve-wal <directory>")
+		return errors.New("usage: clowder-backup run | apply | status | logs <backup> <run> | stop <backup> <run> | serve-wal <directory>")
 	}
 }
 
@@ -84,10 +89,16 @@ func status(output io.Writer, dir string) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	next, err := nextBackups(dir, state)
+	if err != nil {
+		return err
+	}
 	data, err := json.Marshal(struct {
 		Plan string `json:"plan"`
+		// Next is when the schedule wants each backup to run again.
+		Next map[string]time.Time `json:"next"`
 		State
-	}{fmt.Sprintf("%x", sha256.Sum256(plan)), state})
+	}{fmt.Sprintf("%x", sha256.Sum256(plan)), next, state})
 	if err != nil {
 		return err
 	}
@@ -102,4 +113,29 @@ func status(output io.Writer, dir string) error {
 	}
 	_, err = io.WriteString(output, base64.StdEncoding.EncodeToString(packed.Bytes()))
 	return err
+}
+
+func nextBackups(dir string, state State) (map[string]time.Time, error) {
+	next := map[string]time.Time{}
+	info, err := os.Stat(planPath(dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return next, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var plan Plan
+	if err := readJSON(planPath(dir), &plan); err != nil {
+		return nil, err
+	}
+	for _, backup := range plan.Backups {
+		if at := nextBackup(backup, state.Backups[backup.ID]); !at.IsZero() {
+			// A new schedule can't have been missed before it was set.
+			if at.Before(info.ModTime()) {
+				at = info.ModTime()
+			}
+			next[backup.ID] = at.UTC()
+		}
+	}
+	return next, nil
 }
