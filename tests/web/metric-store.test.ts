@@ -9,6 +9,7 @@ import {
 } from "../../apps/web/src/lib/observability/http";
 import {
     mergeWindow,
+    sliceWindow,
     type StoredSeries,
 } from "../../apps/web/src/lib/observability/metric-store.svelte";
 import type { PackedMetricSeries } from "../../packages/api/src/observability";
@@ -46,6 +47,42 @@ it("folds a fetched tail into the stored window, pruning what fell out of it", (
     // Once nothing of it is left in the window, or a full fetch leaves it out, it is deleted.
     expect(mergeWindow([gone], "w", 60, [], false).deletes).toEqual(["w|gone"]);
     expect(mergeWindow([gone], "w", 0, [], true).deletes).toEqual(["w|gone"]);
+});
+
+it("slices a zoomed range out of a stored window that covers it", () => {
+    const source = { window: "1h", start: 0, end: 3610, step: 30, status: "ok" as const };
+    const values = Array.from({ length: 121 }, (_, index) => index);
+
+    const { upserts } = mergeWindow(
+        [],
+        "1h",
+        0,
+        [
+            { ...packed({ step: 30 }, 0, values), latest: [3610, 121] },
+            packed({ machineId: "m2", step: 30 }, 0, [1]),
+        ],
+        true,
+    );
+
+    const slice = (from: number, to: number) => sliceWindow("zoom", { from, to }, source, upserts);
+
+    const middle = slice(610, 910);
+    expect(middle?.state).toEqual({ ...source, window: "zoom", start: 600, end: 900 });
+    // A series without samples in the range is left out.
+    expect(middle?.rows).toHaveLength(1);
+    expect(middle?.rows[0]?.window).toBe("zoom");
+    expect(middle?.rows[0]?.points.map((point) => point.value)).toEqual([
+        20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+    ]);
+    // The newest scrape, past the grid, stays when the range reaches it.
+    expect(slice(3300, 3610)?.state.end).toBe(3610);
+    expect(slice(3300, 3610)?.rows[0]?.points.at(-1)?.value).toBe(121);
+
+    // Reaching outside the stored window, or holding under 8 samples, needs a fetch.
+    expect(slice(-30, 900)).toBeNull();
+    expect(slice(600, 3611)).toBeNull();
+    expect(slice(600, 809)).toBeNull();
+    expect(slice(600, 810)).not.toBeNull();
 });
 
 it("sums raw host series per service and takes quantiles over all of a service's hosts", () => {

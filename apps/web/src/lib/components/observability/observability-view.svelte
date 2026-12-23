@@ -250,12 +250,18 @@
         ),
     }));
 
+    // The services table only shows latest values. Keep it on one window, so zooming its charts
+    // neither refetches it nor changes which services they show.
+    const tableRange = $derived(
+        view === "services" ? ("1h" as const) : range.value,
+    );
+
     const metricRequests = $derived(
         monitoredSelection.flatMap((cluster) =>
             machineMetricNames.map((name): MetricRequest => ({
                 clusterId: cluster.id,
                 name,
-                range: range.value,
+                range: tableRange,
             })),
         ),
     );
@@ -557,6 +563,16 @@
 
         return heldChartData;
     });
+
+    // The charts' own window, held together with their lines while another range loads.
+    const chartStart = $derived(
+        Math.min(...chartData.map((cluster) => cluster.start), end),
+    );
+
+    const chartEnd = $derived(
+        Math.max(...chartData.map((cluster) => cluster.end), 0) ||
+            end,
+    );
 
     const nextServiceCharts: ServiceChart[] = $derived([
         {
@@ -918,8 +934,8 @@
                 {services}
                 charts={serviceCharts}
                 loading={showServiceSkeleton}
-                {start}
-                {end}
+                start={chartStart}
+                end={chartEnd}
                 bind:search={
                     () => filters.q.current,
                     (value) => (filters.q.current = value)
