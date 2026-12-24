@@ -15,7 +15,7 @@ Clowder updates the stack by itself when a new version needs it. Services whose 
 
 ## Stored metrics
 
-By default, Clowder stores every host and container metric, so you can connect your own Grafana and query any of them. If you only use Clowder's charts, pick **Only what Clowder charts** in the setup wizard or in the **Monitoring** card on the cluster's page. That stores about a tenth of the data.
+By default, a new cluster stores only the host and container metrics Clowder charts, about a tenth of them all. To query the rest from your own Grafana, pick **All metrics** in the setup wizard or in the **Monitoring** card on the cluster's page. Clusters set up before this became the default keep storing every metric.
 
 The choice only applies from then on: existing data stays, and metrics you left out have a gap if you turn them back on. Everything from your own `-metrics` services is stored either way.
 

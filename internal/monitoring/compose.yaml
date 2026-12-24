@@ -28,8 +28,9 @@ services:
             # deployment. Keep the credentials out of the checked-in template.
             GREPTIMEDB_STANDALONE__USER_PROVIDER: "static_user_provider:cmd:${GREPTIME_USERNAME:?rendered by InitializeCluster}=${GREPTIME_PASSWORD:?rendered by InitializeCluster}"
             # Return freed memory to the OS: jemalloc otherwise holds on to hundreds of MB. Also
-            # replaces the image's default, which turns heap profiling on.
-            MALLOC_CONF: "background_thread:true,dirty_decay_ms:1000,narenas:4"
+            # replaces the image's default, which turns heap profiling on. Huge pages stay in memory
+            # while any part of them is used, about 50 MB more on hosts that always use them.
+            MALLOC_CONF: "background_thread:true,dirty_decay_ms:1000,narenas:2,thp:never"
 
         volumes:
             - type: volume
@@ -80,8 +81,8 @@ services:
             RETENTION_DAYS: "${RETENTION_DAYS:-14}"
             SCRAPE_INTERVAL: "${SCRAPE_INTERVAL:-30s}"
             STORED_METRICS: "${STORED_METRICS:-.*}"
-            # Collect garbage at 1.5x the live heap instead of 2x: less memory for a little CPU.
-            GOGC: "50"
+            # Collect garbage at 1.25x the live heap instead of 2x: less memory for a little CPU.
+            GOGC: "25"
             # The systemd and logind collectors talk to the host's D-Bus through the rootfs mount.
             DBUS_SYSTEM_BUS_ADDRESS: "unix:path=/rootfs/run/dbus/system_bus_socket"
 
@@ -277,7 +278,7 @@ configs:
             }
 
 
-            // Every metric by default, or only what Clowder charts (packages/uncloud/src/stored-metrics.ts).
+            // Every metric, or only what Clowder charts (packages/uncloud/src/stored-metrics.ts).
             // Exporters users add are always stored whole.
             prometheus.relabel "stored" {
               rule {
