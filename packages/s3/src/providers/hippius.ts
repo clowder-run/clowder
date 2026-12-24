@@ -7,13 +7,21 @@ export const hippiusRegion = "decentralized";
 
 const API = "https://api.hippius.com/api";
 
-function hippiusErrorMessage(status: number) {
+const errorBody = v.object({ detail: v.string() });
+
+async function hippiusErrorMessage(response: Response) {
+    const { status } = response;
+
     if (status === 401 || status === 403)
         return "The Hippius API token was rejected or lacks storage access.";
 
     if (status === 402) return "The Hippius account balance cannot cover this request.";
 
-    return `Hippius API request failed with status ${status}.`;
+    const body = v.safeParse(errorBody, await response.json().catch(() => null));
+
+    return body.success
+        ? `Hippius refused the request: ${body.output.detail}`
+        : `Hippius API request failed with status ${status}.`;
 }
 
 async function hippiusRequest(token: string, path: string, init: RequestInit = {}) {
@@ -29,7 +37,7 @@ async function hippiusRequest(token: string, path: string, init: RequestInit = {
         signal: init.signal ?? AbortSignal.timeout(10_000),
     });
 
-    if (!response.ok) throw new Error(hippiusErrorMessage(response.status));
+    if (!response.ok) throw new Error(await hippiusErrorMessage(response));
 
     return response;
 }
@@ -47,6 +55,16 @@ export async function verifyHippiusApiToken(token: string, signal?: AbortSignal)
 
     if (result.scopes && !result.scopes.includes("storage"))
         throw new Error("The Hippius API token lacks storage access.");
+}
+
+// Through the API, not S3: it takes minutes to learn of a bucket made over S3, and makes no key for it until then.
+export async function createHippiusBucket(token: string, bucket: string) {
+    const response = await hippiusRequest(token, "/objectstore/buckets/", {
+        method: "POST",
+        body: JSON.stringify({ name: bucket }),
+    });
+
+    await response.text();
 }
 
 const createdToken = v.object({

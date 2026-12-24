@@ -230,6 +230,55 @@ describe("S3 secrets and input", () => {
         }
     });
 
+    it("creates a Hippius bucket through its API, which makes no key for one created over S3", async () => {
+        const send = vi.spyOn(S3Client.prototype, "send").mockImplementation(async () => ({}));
+
+        const fetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+            Response.json({ valid: true, scopes: ["storage"] }),
+        );
+
+        vi.stubGlobal("fetch", fetch);
+
+        try {
+            const columns = await resolveS3Connection(
+                {
+                    provider: "hippius",
+                    accessKey: "hip_access",
+                    secretKey: "hip_secret",
+                    apiToken: "hipc_pat_token",
+                },
+                "org",
+                "connection",
+            );
+
+            const connection = { ...columns, id: "connection", organizationId: "org" };
+
+            await s3.createS3Bucket(connection, "uploads");
+
+            const [url, init] = fetch.mock.calls.at(-1)!;
+
+            expect(String(url)).toBe("https://api.hippius.com/api/objectstore/buckets/");
+            expect(init).toMatchObject({ method: "POST", body: '{"name":"uploads"}' });
+            expect(send).not.toHaveBeenCalled();
+
+            fetch.mockImplementation(async () =>
+                Response.json({ detail: "Bucket already exists" }, { status: 400 }),
+            );
+
+            // A retry finds its own bucket; one it can't reach is someone else's.
+            await s3.createS3Bucket(connection, "uploads");
+            send.mockImplementation(async () => {
+                throw new Error("Access Denied");
+            });
+            await expect(s3.createS3Bucket(connection, "uploads")).rejects.toThrow(
+                "Bucket already exists",
+            );
+        } finally {
+            send.mockRestore();
+            vi.unstubAllGlobals();
+        }
+    });
+
     it("refuses partial Hippius credentials on edit", async () => {
         await expect(
             resolveS3Connection({ provider: "hippius", apiToken: "hipc_pat_token" }, "org", "conn"),
