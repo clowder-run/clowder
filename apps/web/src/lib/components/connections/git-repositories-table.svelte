@@ -1,5 +1,6 @@
 <!-- The repositories a connection reaches, each one step from being deployed. -->
 <script lang="ts">
+    import { newProjectHref } from "$lib/api/hrefs";
     import { orpc } from "$lib/api/orpc";
     import {
         Alert,
@@ -131,17 +132,19 @@
             : [{ label: "Updated", icon: Clock, class: wide }]),
     ]);
 
-    function createHref(
-        projectId: string,
-        repository: { url: string; defaultBranch: string },
-    ) {
-        const source = new URLSearchParams({
+    /** The form under a project's `create` that deploys a repository. */
+    function createForm({
+        url,
+        defaultBranch,
+    }: {
+        url: string;
+        defaultBranch: string;
+    }) {
+        return `git?${new URLSearchParams({
             connectionId,
-            repositoryUrl: repository.url,
-            branch: repository.defaultBranch,
-        });
-
-        return `/projects/${projectId}/create/git?${source}`;
+            repositoryUrl: url,
+            branch: defaultBranch,
+        })}`;
     }
 </script>
 
@@ -239,6 +242,7 @@
             <TableBody>
                 {#each shown as repository (repository.url)}
                     {@const href = repositoryHref(repository.url)}
+                    {@const form = createForm(repository)}
                     {@const slash =
                         repository.name.lastIndexOf("/") + 1}
                     {@const owner = repository.name.slice(0, slash)}
@@ -332,10 +336,7 @@
                                             </MenuGroupLabel>
                                             {#each projectsQuery.data as project (project.id)}
                                                 <MenuLinkItem
-                                                    href={createHref(
-                                                        project.id,
-                                                        repository,
-                                                    )}
+                                                    href="/projects/{project.id}/create/{form}"
                                                 >
                                                     <span
                                                         class="max-w-56 truncate"
@@ -348,7 +349,7 @@
                                         <MenuSeparator />
                                     {/if}
                                     <MenuLinkItem
-                                        href="/projects?dialog=create-project"
+                                        href={newProjectHref(form)}
                                     >
                                         New project
                                     </MenuLinkItem>

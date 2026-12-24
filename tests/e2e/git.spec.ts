@@ -181,6 +181,20 @@ test("a resource is created from a repository's Compose file", async ({ page }) 
     await expect(page.getByRole("row", { name: new RegExp(name, "u") })).toContainText("By hand");
 });
 
+test("a repository goes along into a new project", async ({ page }) => {
+    const { id } = await connection(page);
+    await page.goto(`/git/${id}`);
+    await page.getByRole("button", { name: "Deploy app" }).click();
+    await page.getByRole("menuitem", { name: "New project" }).click();
+
+    await dialog(page).getByLabel("Name").fill(unique("From Git"));
+    await dialog(page).getByRole("button", { name: "Create project" }).click();
+
+    await expect(page).toHaveURL(/\/projects\/[\w-]+\/create\/git\?/u);
+    await expect(page.getByRole("combobox", { name: /Repository/u })).toContainText("app");
+    await expect(page.getByLabel("Branch")).toHaveValue("main");
+});
+
 test("pulling replaces the draft with what was pushed elsewhere", async ({ page }) => {
     const target = await gitResource(page);
     commitOnServer("compose.yaml", "services:\n  web:\n    image: caddy:2\n", "Switch to Caddy");

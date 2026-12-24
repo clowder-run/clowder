@@ -173,9 +173,19 @@
         if (failed)
             return { value: `${failed} failed`, variant: "error" };
 
-        return statuses.some(isActiveDeploymentStatus)
-            ? { value: "Starting", variant: "info" }
-            : { value: `${list.length} ready`, variant: "success" };
+        if (statuses.some(isActiveDeploymentStatus))
+            return { value: "Starting", variant: "info" };
+
+        const ready = statuses.filter(
+            (status) => status === "ready",
+        ).length;
+
+        return ready === list.length
+            ? { value: `${ready} ready`, variant: "success" }
+            : {
+                  value: `${ready} of ${list.length} ready`,
+                  variant: "warning",
+              };
     });
 
     const backups = $derived.by((): State => {

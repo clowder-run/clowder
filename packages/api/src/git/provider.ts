@@ -348,6 +348,10 @@ export async function gitProviderRequest(
         body: options.body,
     });
 
+    // A refusal, unlike a server that fails or is too busy to answer.
+    if (response.status >= 400 && response.status < 500 && response.status !== 429)
+        throw new ORPCError("BAD_REQUEST", { message: "The Git provider refused the request." });
+
     if (
         !response.ok ||
         !/^application\/(?:[\w.-]+\+)?json(?:\s*;|$)/iu.test(

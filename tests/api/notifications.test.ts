@@ -5,6 +5,8 @@ import {
     clusters,
     deployments,
     environments,
+    member as members,
+    memberGrants,
     notificationChannels,
     projects,
     resources,
@@ -13,7 +15,7 @@ import { deploymentNotice, loadSettledDeployment } from "@clowder/workflows/noti
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { randomUUID } from "node:crypto";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
 import { resolve } from "node:path";
@@ -28,6 +30,7 @@ describe("notifications API", () => {
     let db: ReturnType<typeof createDb>;
     let member: Context;
     let outsider: Context;
+    let organizationId: string;
 
     function sessionContext(userId: string, organizationId: string) {
         // SAFETY: these procedures read only the session identity and active organization.
@@ -45,10 +48,13 @@ describe("notifications API", () => {
         db = createDb({ DATABASE_URL: url.toString() });
         await migrate(db, { migrationsFolder: resolve("packages/db/src/migrations") });
 
-        member = sessionContext(
+        organizationId = await insertUserWithOrganization(
+            db,
             "notify-member",
-            await insertUserWithOrganization(db, "notify-member", "Member", "m@example.test"),
+            "Member",
+            "m@example.test",
         );
+        member = sessionContext("notify-member", organizationId);
         outsider = sessionContext(
             "notify-outsider",
             await insertUserWithOrganization(db, "notify-outsider", "Outsider", "o@example.test"),
@@ -62,6 +68,54 @@ describe("notifications API", () => {
     });
 
     const webhookUrl = "https://discord.com/api/webhooks/123/secret-token";
+
+    const lastDelivery = async (channelId: string, context = member) =>
+        (await call(notificationsRouter.list, undefined, { context })).find(
+            ({ id }) => id === channelId,
+        )!.lastDelivery;
+
+    const storedConfig = async (channelId: string) => {
+        const [row] = await db
+            .select()
+            .from(notificationChannels)
+            .where(eq(notificationChannels.id, channelId));
+
+        return JSON.parse(row!.config);
+    };
+
+    /** Runs `use` with a channel whose messages `receive` answers. */
+    async function withReceiver(
+        receive: (response: ServerResponse) => void | Promise<void>,
+        use: (channelId: string) => Promise<void>,
+    ) {
+        // Loopback is refused, so it listens on an address of the machine's own.
+        const host = Object.values(networkInterfaces())
+            .flat()
+            .find((address) => address?.family === "IPv4" && !isBlockedAddress(address.address));
+
+        const receiver = createServer((_request, response) => void receive(response));
+        await new Promise<void>((done) => receiver.listen(0, "0.0.0.0", done));
+
+        try {
+            // SAFETY: a listening TCP server's address is an object with its port.
+            const { port } = receiver.address() as AddressInfo;
+
+            const { id } = await call(
+                notificationsRouter.create,
+                {
+                    name: "Hooks",
+                    events: ["deployment.failed"],
+                    config: { type: "webhook", url: `http://${host!.address}:${port}/` },
+                },
+                { context: member },
+            );
+
+            await use(id);
+        } finally {
+            receiver.closeAllConnections();
+            receiver.close();
+        }
+    }
 
     it("creates, lists without the destination, pauses and removes a channel", async () => {
         const created = await call(
@@ -144,15 +198,6 @@ describe("notifications API", () => {
             { context: member },
         );
 
-        const stored = async () => {
-            const [row] = await db
-                .select()
-                .from(notificationChannels)
-                .where(eq(notificationChannels.id, created.id));
-
-            return { ...row!, config: JSON.parse(row!.config) };
-        };
-
         const change = (
             input: Partial<{ events: ["backup.failed"]; destination: Record<string, string> }>,
             context = member,
@@ -166,7 +211,12 @@ describe("notifications API", () => {
         await db
             .update(notificationChannels)
             .set({
-                lastDelivery: { title: "Test", at: new Date().toISOString(), error: "HTTP 404" },
+                lastDelivery: {
+                    event: "test",
+                    title: "Test",
+                    at: new Date().toISOString(),
+                    error: "HTTP 404",
+                },
             })
             .where(eq(notificationChannels.id, created.id));
 
@@ -176,16 +226,29 @@ describe("notifications API", () => {
             events: ["backup.failed"],
             lastDelivery: { error: "HTTP 404" },
         });
-        expect((await stored()).config).toMatchObject({ botToken: "123:abc", chatId: "-100" });
+        expect(await storedConfig(created.id)).toMatchObject({
+            botToken: "123:abc",
+            chatId: "-100",
+        });
 
         // A new destination starts over, and can't turn the channel into another kind.
         const moved = await change({ destination: { chatId: "@acme_ops", type: "webhook" } });
         expect(moved.lastDelivery).toBeNull();
         expect(JSON.stringify(moved)).not.toContain("acme_ops");
-        expect((await stored()).config).toEqual({
+        expect(await storedConfig(created.id)).toEqual({
             type: "telegram",
             botToken: "123:abc",
             chatId: "@acme_ops",
+        });
+
+        // Two people replacing different fields at once both get theirs.
+        await Promise.all([
+            change({ destination: { chatId: "-200" } }),
+            change({ destination: { botToken: "456:def" } }),
+        ]);
+        expect(await storedConfig(created.id)).toMatchObject({
+            botToken: "456:def",
+            chatId: "-200",
         });
 
         await expect(change({ destination: { chatId: "not a chat" } })).rejects.toMatchObject({
@@ -195,54 +258,203 @@ describe("notifications API", () => {
         await expect(change({}, outsider)).rejects.toMatchObject({ code: "NOT_FOUND" });
     });
 
-    it("remembers whether a channel's last message arrived", async () => {
-        const channel = (url: string) =>
-            call(
+    it("never hands a saved token or signing secret to another server", async () => {
+        const moveTo = async (
+            config:
+                | { type: "ntfy"; serverUrl: string; topic: string; token: string }
+                | {
+                      type: "webhook";
+                      url: string;
+                      secret: string;
+                  },
+            destination: Record<string, string>,
+        ) => {
+            const { id: channelId } = await call(
                 notificationsRouter.create,
-                { name: "Hooks", events: ["deployment.failed"], config: { type: "webhook", url } },
+                { name: "Phone", events: ["deployment.failed"], config },
                 { context: member },
             );
 
-        const last = async (channelId: string) =>
-            (await call(notificationsRouter.list, undefined, { context: member })).find(
-                ({ id }) => id === channelId,
-            )!.lastDelivery;
+            await call(
+                notificationsRouter.update,
+                { channelId, name: "Phone", events: ["deployment.failed"], destination },
+                { context: member },
+            );
 
-        const refused = await channel("http://127.0.0.1:9/");
+            return storedConfig(channelId);
+        };
+
+        const phone = {
+            type: "ntfy" as const,
+            serverUrl: "https://ntfy.acme.dev",
+            topic: "ops",
+            token: "tk_secret",
+        };
+
+        await expect(moveTo(phone, { topic: "on-call" })).resolves.toEqual({
+            ...phone,
+            topic: "on-call",
+        });
+
+        const elsewhere = "https://elsewhere.example.com";
+
+        await expect(moveTo(phone, { serverUrl: elsewhere })).resolves.toEqual({
+            type: "ntfy",
+            serverUrl: elsewhere,
+            topic: "ops",
+        });
+        await expect(moveTo(phone, { serverUrl: elsewhere, token: "tk_new" })).resolves.toEqual({
+            ...phone,
+            serverUrl: elsewhere,
+            token: "tk_new",
+        });
+        await expect(
+            moveTo(
+                { type: "webhook", url: "https://hooks.acme.dev", secret: "signing" },
+                { url: elsewhere },
+            ),
+        ).resolves.toEqual({ type: "webhook", url: elsewhere });
+    });
+
+    it("remembers whether a channel's last message arrived", async () => {
+        const refused = await call(
+            notificationsRouter.create,
+            {
+                name: "Hooks",
+                events: ["deployment.failed"],
+                config: { type: "webhook", url: "http://127.0.0.1:9/" },
+            },
+            { context: member },
+        );
+
         await expect(
             call(notificationsRouter.test, { channelId: refused.id }, { context: member }),
         ).rejects.toMatchObject({ code: "BAD_GATEWAY" });
-        expect(await last(refused.id)).toMatchObject({
+        expect(await lastDelivery(refused.id)).toMatchObject({
             title: "Test notification",
             error: "127.0.0.1 is an address Clowder won't call.",
         });
 
-        // Loopback is refused, so the receiver listens on an address of the machine's own.
-        const host = Object.values(networkInterfaces())
-            .flat()
-            .find((address) => address?.family === "IPv4" && !isBlockedAddress(address.address));
-
         let status = 404;
-        const receiver = createServer((_request, response) => response.writeHead(status).end());
-        await new Promise<void>((done) => receiver.listen(0, "0.0.0.0", done));
 
-        try {
-            // SAFETY: a listening TCP server's address is an object with its port.
-            const { port } = receiver.address() as AddressInfo;
-            const hook = await channel(`http://${host!.address}:${port}/`);
+        await withReceiver(
+            (response) => void response.writeHead(status).end(),
+            async (channelId) => {
+                const send = () =>
+                    call(notificationsRouter.test, { channelId }, { context: member });
 
-            const send = () =>
-                call(notificationsRouter.test, { channelId: hook.id }, { context: member });
+                await expect(send()).rejects.toThrow(/HTTP 404/u);
+                expect(await lastDelivery(channelId)).toMatchObject({
+                    error: expect.stringContaining("404"),
+                });
 
-            await expect(send()).rejects.toThrow(/HTTP 404/u);
-            expect(await last(hook.id)).toMatchObject({ error: expect.stringContaining("404") });
+                status = 204;
+                await send();
+                expect(await lastDelivery(channelId)).toMatchObject({
+                    title: "Test notification",
+                    error: null,
+                });
+            },
+        );
+    });
 
-            status = 204;
-            await send();
-            expect(await last(hook.id)).toMatchObject({ title: "Test notification", error: null });
-        } finally {
-            receiver.close();
-        }
+    it("doesn't blame a new destination, or one that was cut short, for an old message", async () => {
+        const send = (channelId: string, signal?: AbortSignal) =>
+            call(notificationsRouter.test, { channelId }, { context: member, signal });
+
+        let replaced = "";
+
+        await withReceiver(
+            async (response) => {
+                // Someone replaces the destination while this message is on its way to the old one.
+                await call(
+                    notificationsRouter.update,
+                    {
+                        channelId: replaced,
+                        name: "Hooks",
+                        events: ["deployment.failed"],
+                        destination: { url: "https://hooks.example.com" },
+                    },
+                    { context: member },
+                );
+                response.writeHead(500).end();
+            },
+            async (channelId) => {
+                replaced = channelId;
+                await expect(send(channelId)).rejects.toThrow(/HTTP 500/u);
+                expect(await lastDelivery(channelId)).toBeNull();
+            },
+        );
+
+        await withReceiver(
+            () => {},
+            async (channelId) => {
+                await expect(send(channelId, AbortSignal.timeout(100))).rejects.toThrow();
+                expect(await lastDelivery(channelId)).toBeNull();
+            },
+        );
+    });
+
+    it("names what a last message was about only to who may read everything", async () => {
+        const { id: channelId } = await call(
+            notificationsRouter.create,
+            {
+                name: "Deploys",
+                events: ["deployment.failed"],
+                config: { type: "discord", webhookUrl },
+            },
+            { context: member },
+        );
+
+        const sent = {
+            event: "deployment.failed" as const,
+            title: "secret-project failed to deploy",
+            at: "2026-12-24T09:30:00.000Z",
+            error: "getaddrinfo ENOTFOUND hooks.lan",
+        };
+
+        await db
+            .update(notificationChannels)
+            .set({ lastDelivery: sent })
+            .where(eq(notificationChannels.id, channelId));
+
+        await db.$client.query(
+            `INSERT INTO "user" (id, name, email) VALUES ('notify-limited', 'Limited', 'l@example.test')`,
+        );
+        await db.insert(members).values({
+            id: "notify-limited",
+            organizationId,
+            userId: "notify-limited",
+            role: "member",
+            createdAt: new Date(),
+        });
+        await db
+            .update(memberGrants)
+            .set({ permissions: { notifications: ["read", "write"], resources: ["read"] } })
+            .where(eq(memberGrants.memberId, "notify-limited"));
+
+        const limited = sessionContext("notify-limited", organizationId);
+
+        expect(await lastDelivery(channelId)).toEqual(sent);
+        expect(await lastDelivery(channelId, limited)).toEqual({ ...sent, title: null });
+
+        const paused = await call(
+            notificationsRouter.setEnabled,
+            { channelId, enabled: false },
+            { context: limited },
+        );
+
+        expect(paused.lastDelivery!.title).toBeNull();
+
+        await db
+            .update(memberGrants)
+            .set({ permissions: { notifications: ["read"] } })
+            .where(eq(memberGrants.memberId, "notify-limited"));
+        expect(await lastDelivery(channelId, limited)).toEqual({
+            ...sent,
+            title: null,
+            error: "(hidden)",
+        });
     });
 
     it("names the environment a deployment ran in", async () => {

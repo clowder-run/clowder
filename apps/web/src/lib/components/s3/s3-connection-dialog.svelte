@@ -25,7 +25,6 @@
     import {
         s3ConnectionInput,
         s3Draft,
-        savedS3Connection,
         s3DraftComplete,
         type S3ConnectionDraft,
     } from "$lib/s3";
@@ -38,7 +37,7 @@
     import { parseAsStringLiteral, useQueryState } from "nuqs-svelte";
     import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
     import { watch } from "runed";
-    import { tick } from "svelte";
+    import { onDestroy, tick } from "svelte";
     import type { S3Connection } from "./s3";
     import { testS3Connection } from "./s3-test";
 
@@ -63,6 +62,13 @@
     // What it opened with, kept while it closes.
     let saved = $state.raw<typeof connection>(null);
 
+    // Changes whenever the form opens or closes, so a save that ends later leaves what's there alone.
+    let opening = {};
+
+    onDestroy(() => {
+        opening = {};
+    });
+
     let provider = $state<S3ProviderId | null>(null);
 
     let name = $state("");
@@ -73,6 +79,8 @@
     watch(
         () => open,
         (isOpen, wasOpen) => {
+            opening = {};
+
             // The next one starts with picking a provider again.
             if (!isOpen && wasOpen) void picked.set(null);
 
@@ -117,11 +125,7 @@
 
     const saveState = $derived(saved ? updateState : createState);
 
-    const testState = createMutation(() =>
-        orpc.s3.test.mutationOptions(),
-    );
-
-    const verifyState = createMutation(testS3Connection);
+    const testState = createMutation(testS3Connection);
 
     const pending = $derived(
         saveState.isPending || testState.isPending,
@@ -145,9 +149,10 @@
         testState.reset();
 
         const fields = { name: name.trim(), connection: input };
+        const own = opening;
 
         try {
-            const stored = saved
+            const { id } = saved
                 ? await updateState.mutateAsync({
                       ...fields,
                       connectionId: saved.id,
@@ -155,15 +160,11 @@
                   })
                 : await createState.mutateAsync(fields);
 
-            // Shows right away whether it works as it was saved.
-            verifyState.mutate(savedS3Connection(stored));
-
-            if (saved) open = false;
-            // Replaced, so Back doesn't return to the finished form.
-            else
-                await goto(`/s3/${stored.id}`, {
-                    replaceState: true,
-                });
+            if (own === opening) {
+                if (saved) open = false;
+                // Replaced, so Back doesn't return to the finished form.
+                else await goto(`/s3/${id}`, { replaceState: true });
+            }
         } catch {
             // The form shows it.
             return;
@@ -188,7 +189,15 @@
     }
 </script>
 
-<Dialog bind:open>
+<!-- Stays while it saves, so an error has somewhere to show. -->
+<Dialog
+    bind:open={
+        () => open,
+        (next) => {
+            if (next || !saveState.isPending) open = next;
+        }
+    }
+>
     <DialogContent class={provider ? "" : "max-w-xl"}>
         {#if !provider}
             <DialogHeader>

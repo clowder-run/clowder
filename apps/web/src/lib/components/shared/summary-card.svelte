@@ -48,7 +48,8 @@
     </FrameHeader>
     <FramePanel class="overflow-hidden p-0">
         <ul class="divide-y text-sm">
-            {#each rows as { label, value, variant, mono, href, action } (label)}
+            <!-- By position: a label may tell the time, and a new row would take the focus off its button. -->
+            {#each rows as { label, value, variant, mono, href, action }, index (index)}
                 <li>
                     <svelte:element
                         this={href ? "a" : "div"}

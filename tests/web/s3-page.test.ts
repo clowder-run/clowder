@@ -22,6 +22,7 @@ const bucket: S3Bucket = {
     usage: { size: 40 * GiB, objects: 12, measuredAt: "2026-12-24T09:30:00.000Z" },
     quota: null,
     backupCluster: null,
+    readable: true,
 };
 
 const connection: S3Connection = {
@@ -87,6 +88,12 @@ describe("problems", () => {
             action: { label: "Change limit", href: "?limit=uploads" },
         });
     });
+});
+
+it("offers no way to a bucket the viewer can't see", () => {
+    const [failed] = problems({ buckets: [{ ...bucket, status: "failed", readable: false }] });
+
+    expect(failed).toMatchObject({ title: "shop-uploads failed", action: undefined });
 });
 
 it("opens a bucket of backups at its cluster, since its own project is hidden", () => {

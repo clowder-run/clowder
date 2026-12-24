@@ -6,6 +6,7 @@ import { s3Providers } from "@clowder/s3/providers";
 
 export type S3Connection = Awaited<ReturnType<AppRouterClient["s3"]["get"]>>;
 
+/** One that isn't `readable` is in a project or cluster the viewer can't see, so only its name is known. */
 export type S3Bucket = S3Connection["buckets"][number];
 
 /** Where a bucket is managed: on the canvas, or by the cluster whose backups it keeps. */
@@ -42,7 +43,7 @@ export function s3Problems(
                 level: "error",
                 title: `${bucket.name} failed`,
                 detail: bucket.error ?? undefined,
-                action: { label: "Open", href: bucketHref(bucket) },
+                action: bucket.readable ? { label: "Open", href: bucketHref(bucket) } : undefined,
             });
 
         const fill = bucketFill(bucket);

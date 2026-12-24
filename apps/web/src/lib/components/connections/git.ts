@@ -77,14 +77,21 @@ export function gitProblems(
     return items;
 }
 
-/** Deployments per repository on each of the last seven days, in the viewer's time zone. */
+/**
+ * Deployments per repository on each of the last seven days, in the viewer's time zone: the ones in
+ * use, and any other that was deployed.
+ */
 export function deployDays(repositoryUrls: string[], deploys: GitDeploys, now: Date) {
     const days = Array.from(
         { length: 7 },
         (_, index) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6 + index),
     );
 
-    const rows = [...new Set(repositoryUrls)].map((url) => {
+    const deployed = deploys
+        .filter(({ at }) => at >= days[0]!)
+        .map(({ repositoryUrl }) => repositoryUrl);
+
+    const rows = [...new Set([...repositoryUrls, ...deployed])].map((url) => {
         const own = deploys.filter(({ repositoryUrl }) => repositoryUrl === url);
 
         const cells = days.map((day) => {

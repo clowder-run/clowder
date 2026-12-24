@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { call, ORPCError } from "@orpc/server";
 import { createDb } from "@clowder/db";
-import { memberScopeCatalog } from "@clowder/db/api-key-scopes";
+import { memberScopeCatalog, type MemberPermissions } from "@clowder/db/api-key-scopes";
 import { relations } from "@clowder/db/relations";
 import {
     clusters,
@@ -231,6 +231,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
     // Only the remote Git and provider calls are faked; validation, credential encryption,
     // authorization, and database I/O stay real. Every spy gets its behavior in beforeEach.
     const inspect = vi.spyOn(git, "inspectGitRemote");
+    const reach = vi.spyOn(git, "reachGitRemote");
     const account = vi.spyOn(gitProvider, "getGitAccount");
     const discover = vi.spyOn(gitProvider, "listGitRepositories");
     const oauthProviders = vi.spyOn(gitOAuth, "getOrganizationGitOAuthProviders");
@@ -374,6 +375,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
 
     beforeEach(async () => {
         inspect.mockReset().mockResolvedValue({ defaultBranch: "main" });
+        reach.mockReset().mockResolvedValue();
         account
             .mockReset()
             .mockResolvedValue({ id: "123", login: "test-account", name: "Test Account" });
@@ -532,6 +534,13 @@ describe("Git connections/resources (PostgreSQL)", () => {
                     source: "git",
                     trigger,
                     commit: { sha: revision, message: `Deployed by ${trigger}` },
+                    git: {
+                        connectionId,
+                        repositoryUrl,
+                        branch: "release",
+                        path: "deploy/compose.yaml",
+                        revision,
+                    },
                 },
                 createdAt,
                 ...values,
@@ -543,17 +552,52 @@ describe("Git connections/resources (PostgreSQL)", () => {
                 ({ id }) => id === resourceId,
             );
 
+        /** Runs `use` while every member has only these permissions. */
+        async function withPermissions(permissions: MemberPermissions, use: () => Promise<void>) {
+            const all = await db.select().from(memberGrants);
+
+            try {
+                await db.update(memberGrants).set({ permissions });
+                await use();
+            } finally {
+                for (const { id, permissions } of all)
+                    await db
+                        .update(memberGrants)
+                        .set({ permissions })
+                        .where(eq(memberGrants.id, id));
+            }
+        }
+
         it("tells a refused sign-in from a server that doesn't answer", async () => {
             const check = (context = memberContext) =>
                 call(connectionsRouter.check, { connectionId }, { context });
 
             await expect(check()).resolves.toEqual({ status: "works" });
-            expect(inspect).toHaveBeenLastCalledWith({ url: repositoryUrl, credentials });
+            expect(reach).toHaveBeenLastCalledWith({ url: repositoryUrl, credentials });
             // Listing every repository is what this is meant to save.
             expect(discover).not.toHaveBeenCalled();
 
-            inspect.mockRejectedValueOnce(new ORPCError("BAD_GATEWAY"));
+            reach.mockRejectedValueOnce(new ORPCError("BAD_GATEWAY"));
             await expect(check()).resolves.toEqual({ status: "unreachable" });
+
+            // A repository that was deleted says nothing about the others.
+            const [{ repositories }] = (await db
+                .select({ repositories: gitConnections.repositories })
+                .from(gitConnections)
+                .where(eq(gitConnections.id, connectionId))) as [
+                Pick<typeof gitConnections.$inferSelect, "repositories">,
+            ];
+
+            const other = repositoryUrl.replace(/[^/]+$/u, "other.git");
+            await db
+                .update(gitConnections)
+                .set({
+                    repositories: [...repositories, { ...repositories[0]!, url: other }],
+                })
+                .where(eq(gitConnections.id, connectionId));
+            reach.mockRejectedValueOnce(new ORPCError("BAD_GATEWAY"));
+            await expect(check()).resolves.toEqual({ status: "works" });
+            expect(reach).toHaveBeenLastCalledWith({ url: other, credentials });
 
             await db
                 .update(gitConnections)
@@ -564,9 +608,47 @@ describe("Git connections/resources (PostgreSQL)", () => {
             await expect(check()).resolves.toEqual({ status: "refused" });
 
             await expect(check(foreignContext)).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+            // Renewing an OAuth token fails with the same error for both, so what caused it counts.
+            const provider = {
+                id: "app",
+                name: "Forgejo",
+                provider: "forgejo" as const,
+                serverUrl: new URL(repositoryUrl).origin,
+                clientId: "client",
+                clientSecret: "secret",
+            };
+
+            oauthProviders.mockResolvedValue([provider]);
+            await db
+                .update(gitConnections)
+                .set({
+                    authType: "oauth",
+                    serverUrl: provider.serverUrl,
+                    encryptedCredentials: encryptGitCredentials(
+                        { password: "old", oauthProviderId: "app", refreshToken: "refresh" },
+                        { organizationId, connectionId },
+                    ),
+                })
+                .where(eq(gitConnections.id, connectionId));
+
+            for (const [code, status] of [
+                ["BAD_GATEWAY", "unreachable"],
+                ["BAD_REQUEST", "refused"],
+            ] as const) {
+                refresh.mockRejectedValueOnce(
+                    new gitOAuth.GitOAuthError("token_exchange_failed", undefined, {
+                        cause: new ORPCError(code),
+                    }),
+                );
+                await expect(check()).resolves.toEqual({ status });
+            }
+
+            refresh.mockRejectedValueOnce(new gitOAuth.GitOAuthError("invalid_token"));
+            await expect(check()).resolves.toEqual({ status: "refused" });
         });
 
-        it("lists what deploys from it and how pushes arrive", async () => {
+        it("lists what deploys from it", async () => {
             await expect(listed(ownerContext)).resolves.toMatchObject({
                 name: "Compose",
                 connectionId,
@@ -574,7 +656,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
                 repositoryUrl,
                 branch: "release",
                 path: "deploy/compose.yaml",
-                deploys: "manual",
+                autoDeploy: false,
                 lastDeploy: null,
             });
 
@@ -586,27 +668,23 @@ describe("Git connections/resources (PostgreSQL)", () => {
             await deploy("webhook", minutesAgo(50), { status: "failed", error: "TOKEN=hunter2" });
 
             await expect(listed(ownerContext)).resolves.toMatchObject({
-                deploys: "webhook",
+                autoDeploy: true,
                 lastDeploy: { status: "failed", error: "TOKEN=hunter2", commit: { sha: revision } },
             });
 
-            const all = await db.select().from(memberGrants);
             const { resources: actions, ...rest } = memberScopeCatalog;
 
-            try {
-                // The error may quote a value.
-                await db.update(memberGrants).set({
-                    permissions: {
-                        ...rest,
-                        resources: actions.filter((action) => action !== "secrets"),
-                    },
-                });
-                await expect(listed(memberContext)).resolves.toMatchObject({
-                    lastDeploy: { status: "failed", error: "(hidden)" },
-                });
+            // The error may quote a value.
+            await withPermissions(
+                { ...rest, resources: actions.filter((action) => action !== "secrets") },
+                () =>
+                    expect(listed(memberContext)).resolves.toMatchObject({
+                        lastDeploy: { status: "failed", error: "(hidden)" },
+                    }),
+            );
 
-                // Seeing the connection isn't seeing the projects that use it.
-                await db.update(memberGrants).set({ permissions: rest });
+            // Seeing the connection isn't seeing the projects that use it, only that something does.
+            await withPermissions(rest, async () => {
                 await expect(listed(memberContext)).resolves.toBeUndefined();
                 await expect(
                     call(
@@ -615,22 +693,18 @@ describe("Git connections/resources (PostgreSQL)", () => {
                         { context: memberContext },
                     ),
                 ).resolves.toMatchObject({ deploys: [] });
-            } finally {
-                for (const { id, permissions } of all)
-                    await db
-                        .update(memberGrants)
-                        .set({ permissions })
-                        .where(eq(memberGrants.id, id));
-            }
 
-            // One push the minutely check saw first doesn't mean the webhook is gone; three do.
-            await deploy("poll", minutesAgo(40));
-            await deploy("manual", minutesAgo(35));
-            await expect(listed(ownerContext)).resolves.toMatchObject({ deploys: "webhook" });
-            await deploy("poll", minutesAgo(30));
+                const { connections } = await call(connectionsRouter.list, undefined, {
+                    context: memberContext,
+                });
+
+                expect(connections.find(({ id }) => id === connectionId)).toMatchObject({
+                    resources: 1,
+                });
+            });
+
             await deploy("poll", minutesAgo(20));
             await expect(listed(ownerContext)).resolves.toMatchObject({
-                deploys: "poll",
                 lastDeploy: { status: "ready", commit: { message: "Deployed by poll" } },
             });
 
@@ -666,6 +740,19 @@ describe("Git connections/resources (PostgreSQL)", () => {
             });
             await expect(activity()).resolves.toMatchObject({ previews: 1 });
             await expect(activity(foreignContext)).resolves.toEqual({ deploys: [], previews: 0 });
+
+            const { environments: _environments, ...rest } = memberScopeCatalog;
+
+            await withPermissions(rest, () =>
+                expect(activity(memberContext)).resolves.toMatchObject({ previews: 0 }),
+            );
+
+            // They stay with the repository they were deployed from, even once it's detached.
+            await db
+                .update(resources)
+                .set({ gitConnectionId: null, gitSource: null })
+                .where(eq(resources.id, resourceId));
+            await expect(activity()).resolves.toMatchObject({ deploys });
         });
     });
 
@@ -992,7 +1079,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
                 context: memberContext,
             });
 
-            expect(listed.connections).toContainEqual(created);
+            expect(listed.connections).toContainEqual({ ...created, resources: 0 });
             expectNoCredentials({ created, tested, listed }, stored!.encryptedCredentials);
             expect(account).toHaveBeenLastCalledWith({
                 provider,

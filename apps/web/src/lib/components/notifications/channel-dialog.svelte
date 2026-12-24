@@ -29,7 +29,7 @@
     import { parseAsStringLiteral, useQueryState } from "nuqs-svelte";
     import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
     import { watch } from "runed";
-    import { tick } from "svelte";
+    import { onDestroy, tick } from "svelte";
     import { testChannel } from "./channel-test";
     import {
         allEvents,
@@ -61,6 +61,13 @@
 
     // What it opened with, kept while it closes.
     let saved = $state.raw<Channel | null>(null);
+
+    // Changes whenever the form opens or closes, so a save that ends later leaves what's there alone.
+    let opening = {};
+
+    onDestroy(() => {
+        opening = {};
+    });
 
     let type = $state<NotificationChannelType | null>(null);
 
@@ -102,6 +109,8 @@
     watch(
         () => open,
         (isOpen, wasOpen) => {
+            opening = {};
+
             // The next one starts with picking a service again.
             if (!isOpen && wasOpen) void picked.set(null);
 
@@ -141,6 +150,22 @@
 
     const moved = $derived(Object.keys(entered).length > 0);
 
+    // A new server never gets the token or secret of the old one, so those start over with it.
+    const newAddress = $derived(
+        Boolean(entered.serverUrl ?? entered.url),
+    );
+
+    function placeholder({
+        placeholder,
+        optional,
+    }: (typeof fields)[number]) {
+        if (!saved) return placeholder;
+
+        return newAddress && optional
+            ? "Enter it again, or leave blank for none"
+            : "Leave blank to keep the saved value";
+    }
+
     const valid = $derived(
         name.trim() !== "" &&
             events.length > 0 &&
@@ -156,13 +181,16 @@
 
         if (!type || !valid || saveState.isPending) return;
 
+        const own = opening;
+        const destination = moved ? entered : undefined;
+
         try {
             const { id: channelId } = saved
                 ? await updateState.mutateAsync({
                       channelId: saved.id,
                       name: name.trim(),
                       events,
-                      destination: moved ? entered : undefined,
+                      destination,
                   })
                 : await createState.mutateAsync({
                       name: name.trim(),
@@ -174,20 +202,29 @@
                       } as NotificationChannelConfig,
                   });
 
-            open = false;
+            if (own === opening) open = false;
+
             await queryClient.invalidateQueries({
                 queryKey: orpc.notifications.list.key(),
             });
 
             // Shows right away whether a new destination works.
-            if (moved) testState.mutate({ channelId });
+            if (destination) testState.mutate({ channelId });
         } catch {
             // The form shows it.
         }
     }
 </script>
 
-<Dialog bind:open>
+<!-- Stays while it saves, so an error has somewhere to show. -->
+<Dialog
+    bind:open={
+        () => open,
+        (next) => {
+            if (next || !saveState.isPending) open = next;
+        }
+    }
+>
     <DialogContent>
         {#if !type}
             <DialogHeader>
@@ -259,9 +296,7 @@
                                     ? "password"
                                     : "text"}
                                 class="font-mono"
-                                placeholder={saved
-                                    ? "Leave blank to keep the saved value"
-                                    : field.placeholder}
+                                placeholder={placeholder(field)}
                                 autocomplete="off"
                                 maxlength={2048}
                                 disabled={saveState.isPending}

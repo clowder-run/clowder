@@ -23,6 +23,7 @@ import {
     listGitFiles,
     pushGitFile,
     readGitFile,
+    reachGitRemote,
     validateGitBranch,
     validateGitUrl,
 } from "../../git";
@@ -284,12 +285,27 @@ async function repositoriesFor(
     });
 }
 
+// A server that answers settles a repository in well under a second; one that doesn't takes ten.
+const GENERIC_CHECK_MS = 15_000;
+
 /** Asks the server for as little as shows that the saved credentials work. */
 async function checkAccount(connection: Connection, credentials: GitCredentials) {
     if (connection.provider === "generic") {
-        const [known] = knownRepositories(connection.serverUrl, connection.repositories);
+        const deadline = Date.now() + GENERIC_CHECK_MS;
+        let failure: unknown;
 
-        if (known) await inspectGitRemote({ url: known.url, credentials });
+        // The first repository may have been deleted while the others still deploy.
+        for (const { url } of knownRepositories(connection.serverUrl, connection.repositories)) {
+            try {
+                return await reachGitRemote({ url, credentials });
+            } catch (error) {
+                failure = error;
+            }
+
+            if (Date.now() > deadline) break;
+        }
+
+        if (failure) throw failure;
 
         return;
     }
@@ -304,11 +320,10 @@ async function checkAccount(connection: Connection, credentials: GitCredentials)
     });
 }
 
-/** The resources of an organization's Git connections `access` reaches, previews left out. */
-function connectedResources(access: Access, organizationId: string) {
+/** The organization's resources that `access` reaches, previews left out. */
+function readableResources(access: Access, organizationId: string) {
     return and(
         eq(clusters.organizationId, organizationId),
-        isNotNull(resources.gitConnectionId),
         isNull(environments.pullRequest),
         allowedEnvironmentColumns(
             accessFor(access.grants, { domain: "resources", action: "read" }),
@@ -484,11 +499,22 @@ export const connectionsRouter = {
             organizationId,
             connections: (
                 await db
-                    .select()
+                    .select({
+                        connection: gitConnections,
+                        // Whatever uses it keeps it from being deleted, so this counts previews
+                        // and what the caller can't see too.
+                        resources: db.$count(
+                            resources,
+                            eq(resources.gitConnectionId, gitConnections.id),
+                        ),
+                    })
                     .from(gitConnections)
                     .where(eq(gitConnections.organizationId, organizationId))
                     .orderBy(asc(gitConnections.name))
-            ).map(publicConnection),
+            ).map(({ connection, resources }) => ({
+                ...publicConnection(connection),
+                resources,
+            })),
             oauthProviders: await getPublicOrganizationGitOAuthProviders(db, organizationId),
         })),
     testConnection: organizationProcedure
@@ -658,10 +684,16 @@ export const connectionsRouter = {
             } catch (error) {
                 if (error instanceof ORPCError && error.code === "NOT_FOUND") throw error;
 
+                // Renewing an OAuth token fails both when it's refused and when nobody answers.
+                const cause =
+                    error instanceof GitOAuthError && error.code === "token_exchange_failed"
+                        ? error.cause
+                        : error;
+
                 // Signing in again fixes these; anything else is the server not answering.
                 const refused =
-                    error instanceof GitOAuthError ||
-                    (error instanceof ORPCError && error.code === "BAD_REQUEST");
+                    cause instanceof GitOAuthError ||
+                    (cause instanceof ORPCError && cause.code === "BAD_REQUEST");
 
                 return { status: refused ? ("refused" as const) : ("unreachable" as const) };
             }
@@ -675,26 +707,24 @@ export const connectionsRouter = {
                     id: resources.id,
                     name: resources.name,
                     type: resources.type,
-                    // SAFETY: `connectedResources` only matches resources with a connection.
+                    // SAFETY: only resources with a connection are listed.
                     connectionId: sql<string>`${resources.gitConnectionId}`,
                     source: resources.gitSource,
                     projectId: projects.id,
                     projectName: projects.name,
                     environmentId: environments.id,
                     environmentName: environments.name,
-                    // The few last automatic deployments, since a poll can beat a webhook to a push.
-                    hooked: sql<boolean>`coalesce((select bool_or(recent.trigger = 'webhook') from (
-                        select ${deployments.metadata}->>'trigger' as trigger from ${deployments}
-                        where ${deployments.resourceId} = ${resources.id}
-                            and ${deployments.metadata}->>'trigger' <> 'manual'
-                        order by ${deployments.createdAt} desc limit 3
-                    ) as recent), false)`,
                 })
                 .from(resources)
                 .innerJoin(projects, eq(projects.id, resources.projectId))
                 .innerJoin(clusters, eq(clusters.id, projects.clusterId))
                 .innerJoin(environments, eq(environments.id, resources.environmentId))
-                .where(connectedResources(access, organizationId))
+                .where(
+                    and(
+                        readableResources(access, organizationId),
+                        isNotNull(resources.gitConnectionId),
+                    ),
+                )
                 .orderBy(asc(resources.name));
 
             if (!rows.length) return [];
@@ -722,7 +752,7 @@ export const connectionsRouter = {
 
             const lastDeploys = new Map(latest.map((row) => [row.resourceId, row]));
 
-            return rows.map(({ source, hooked, ...row }) => {
+            return rows.map(({ source, ...row }) => {
                 const last = lastDeploys.get(row.id);
 
                 return {
@@ -730,12 +760,7 @@ export const connectionsRouter = {
                     repositoryUrl: source?.repositoryUrl ?? "",
                     branch: source?.branch ?? "",
                     path: source?.path ?? "",
-                    /** How a push gets deployed: right away, by the minutely check, or not at all. */
-                    deploys: source?.autoDeploy
-                        ? hooked
-                            ? ("webhook" as const)
-                            : ("poll" as const)
-                        : ("manual" as const),
+                    autoDeploy: source?.autoDeploy ?? false,
                     lastDeploy: last
                         ? {
                               id: last.id,
@@ -756,7 +781,9 @@ export const connectionsRouter = {
         .meta(scope("git_connections", "read"))
         .input(v.object({ connectionId: id }))
         .handler(async ({ context: { access, db, organizationId }, input }) => {
-            const repositoryUrl = sql<string>`${resources.gitSource}->>'repositoryUrl'`;
+            // As it was deployed: the resource may have moved to another repository since.
+            const git = sql`${deployments.metadata}->'git'`;
+            const repositoryUrl = sql<string>`${git}->>'repositoryUrl'`;
 
             // Quarters of an hour, which every time zone's days start on, so the browser can add
             // them up to its own days.
@@ -781,8 +808,8 @@ export const connectionsRouter = {
                 .innerJoin(environments, eq(environments.id, resources.environmentId))
                 .where(
                     and(
-                        connectedResources(access, organizationId),
-                        eq(resources.gitConnectionId, input.connectionId),
+                        readableResources(access, organizationId),
+                        sql`${git}->>'connectionId' = ${input.connectionId}`,
                         eq(deployments.name, "DeployResource"),
                         ne(deployments.status, "cancelled"),
                         gte(deployments.createdAt, sql`now() - interval '8 days'`),
@@ -799,6 +826,11 @@ export const connectionsRouter = {
                     and(
                         eq(clusters.organizationId, organizationId),
                         sql`${environments.pullRequest}->>'connectionId' = ${input.connectionId}`,
+                        allowedEnvironmentColumns(
+                            accessFor(access.grants, { domain: "environments", action: "read" }),
+                            environments.projectId,
+                            environments.id,
+                        ),
                     ),
                 );
 

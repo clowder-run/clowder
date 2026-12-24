@@ -282,12 +282,16 @@ function r2ApiToken(connection: S3ConnectionRecord) {
 }
 
 // Checks that an existing bucket is reachable and listable by these credentials.
-export async function verifyS3Bucket(connection: S3ConnectionRecord, bucket: string) {
+export async function verifyS3Bucket(
+    connection: S3ConnectionRecord,
+    bucket: string,
+    signal = AbortSignal.timeout(10_000),
+) {
     const client = createS3Client(s3ConnectionTarget(connection));
 
     try {
         await client.send(new ListObjectsV2Command({ Bucket: bucket, MaxKeys: 1 }), {
-            abortSignal: AbortSignal.timeout(10_000),
+            abortSignal: signal,
         });
     } finally {
         client.destroy();
@@ -295,9 +299,12 @@ export async function verifyS3Bucket(connection: S3ConnectionRecord, bucket: str
 }
 
 // Lists buckets for account-level keys, or checks object access when scoped to one bucket.
-export async function testS3Connection(connection: S3ConnectionRecord) {
+export async function testS3Connection(connection: S3ConnectionRecord, stop?: AbortSignal) {
+    const timeout = AbortSignal.timeout(10_000);
+    const signal = stop ? AbortSignal.any([stop, timeout]) : timeout;
+
     if (connection.bucket) {
-        await verifyS3Bucket(connection, connection.bucket);
+        await verifyS3Bucket(connection, connection.bucket, signal);
 
         return;
     }
@@ -305,10 +312,14 @@ export async function testS3Connection(connection: S3ConnectionRecord) {
     const client = createS3Client(s3ConnectionTarget(connection));
 
     try {
-        await client.send(new ListBucketsCommand({}), { abortSignal: AbortSignal.timeout(10_000) });
+        await client.send(new ListBucketsCommand({}), { abortSignal: signal });
     } finally {
         client.destroy();
     }
+
+    // Its keys outlive the API token, which is what makes and revokes the buckets' own keys.
+    if (connection.provider === "hippius")
+        await verifyHippiusApiToken(apiToken(connection), signal);
 }
 
 export async function createS3Bucket(connection: S3ConnectionRecord, bucket: string) {

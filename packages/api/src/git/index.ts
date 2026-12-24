@@ -514,6 +514,17 @@ async function withRepository<T>(
     }
 }
 
+/** Asks a remote for as little as shows that it can be read, even while its HEAD points nowhere. */
+export function reachGitRemote(repo: Omit<GitRepository, "branch">): Promise<void> {
+    return withRepository(
+        repo,
+        async (run, _revision, url) => {
+            await run(["ls-remote", url, "HEAD"], undefined, 16 * 1024);
+        },
+        false,
+    );
+}
+
 export async function inspectGitRemote(
     repo: Omit<GitRepository, "branch">,
 ): Promise<{ defaultBranch: string }> {

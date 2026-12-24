@@ -17,13 +17,14 @@ import {
     testS3Connection,
     type S3ConnectionInput,
 } from "@clowder/s3";
-import { and, asc, count, eq, ne, or, sql } from "drizzle-orm";
+import { queueS3ConnectionTest } from "@clowder/workflows/runtime";
+import { and, asc, count, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 
 import { audit } from "../audit";
 import { organizationProcedure } from "..";
-import { scope } from "../scopes";
+import { accessFor, allowedEnvironmentColumns, hasScope, scope, type Access } from "../scopes";
 
 const id = v.pipe(v.string(), v.uuid());
 
@@ -66,6 +67,26 @@ async function getConnection(db: Database, organizationId: string, connectionId:
     if (!connection) throw new ORPCError("NOT_FOUND", { message: "S3 connection not found." });
 
     return connection;
+}
+
+/**
+ * Whether the caller may see how a bucket is doing: one that keeps backups belongs to its cluster,
+ * any other to its project. For queries that join `resources` and `backupBuckets`.
+ */
+function readableBucket({ grants }: Access) {
+    return or(
+        and(
+            isNull(backupBuckets.resourceId),
+            allowedEnvironmentColumns(
+                accessFor(grants, { domain: "buckets", action: "read" }),
+                resources.projectId,
+                resources.environmentId,
+            ),
+        ),
+        hasScope(grants, { domain: "clusters", action: "read" })
+            ? isNotNull(backupBuckets.resourceId)
+            : undefined,
+    );
 }
 
 function conflict() {
@@ -124,19 +145,23 @@ async function draftColumns(
 export const s3Router = {
     list: organizationProcedure
         .meta(scope("s3_connections", "read"))
-        .handler(async ({ context: { db, organizationId } }) => {
+        .handler(async ({ context: { access, db, organizationId } }) => {
+            const size = sql`(${s3Buckets.metadata}->>'size')::numeric`;
+
             const rows = await db
                 .select({
                     connection: s3Connections,
                     buckets: count(s3Buckets.resourceId),
                     // Measured every hour; a bucket that wasn't yet counts as empty.
                     storedBytes:
-                        sql`coalesce(sum((${s3Buckets.metadata}->>'size')::numeric), 0)`.mapWith(
+                        sql`coalesce(sum(${size}) filter (where ${readableBucket(access)}), 0)`.mapWith(
                             Number,
                         ),
                 })
                 .from(s3Connections)
                 .leftJoin(s3Buckets, eq(s3Buckets.connectionId, s3Connections.id))
+                .leftJoin(resources, eq(resources.id, s3Buckets.resourceId))
+                .leftJoin(backupBuckets, eq(backupBuckets.resourceId, s3Buckets.resourceId))
                 .where(eq(s3Connections.organizationId, organizationId))
                 .groupBy(s3Connections.id)
                 .orderBy(asc(s3Connections.name));
@@ -150,7 +175,7 @@ export const s3Router = {
     get: organizationProcedure
         .meta(scope("s3_connections", "read"))
         .input(v.object({ connectionId: id }))
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
             const connection = await getConnection(db, organizationId, input.connectionId);
 
             const buckets = await db
@@ -168,6 +193,7 @@ export const s3Router = {
                     environmentId: resources.environmentId,
                     // The cluster whose backups it keeps; its project is one nobody sees.
                     backupCluster: { id: clusters.id, name: clusters.name },
+                    readable: sql<boolean>`${readableBucket(access)}`,
                 })
                 .from(s3Buckets)
                 .innerJoin(resources, eq(s3Buckets.resourceId, resources.id))
@@ -177,7 +203,14 @@ export const s3Router = {
                 .where(eq(s3Buckets.connectionId, connection.id))
                 .orderBy(asc(s3Buckets.name));
 
-            return { ...publicConnection(connection), buckets };
+            return {
+                ...publicConnection(connection),
+                buckets: buckets.map((bucket) =>
+                    bucket.readable
+                        ? bucket
+                        : { ...bucket, error: null, usage: null, quota: null, backupCluster: null },
+                ),
+            };
         }),
     create: organizationProcedure
         .meta(scope("s3_connections", "write"))
@@ -206,6 +239,8 @@ export const s3Router = {
                 throw new ORPCError("CONFLICT", {
                     message: "A connection with this name already exists.",
                 });
+
+            await queueS3ConnectionTest(connection.id);
 
             return publicConnection(connection);
         }),
@@ -304,6 +339,8 @@ export const s3Router = {
 
                 return row;
             });
+
+            await queueS3ConnectionTest(updated.id);
 
             return publicConnection(updated);
         }),

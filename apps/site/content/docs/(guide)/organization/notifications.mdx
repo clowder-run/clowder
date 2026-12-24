@@ -12,7 +12,7 @@ Clowder can also send notifications elsewhere: when a deployment fails or succee
 
 Members need the **Notifications** permission to add one. Services: **Discord** and **Google Chat** (a webhook URL from the channel's settings), **Slack** (the URL of an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/)), **Telegram** (a bot token and chat ID), **ntfy** (server URL, topic and an optional access token) and a generic **Webhook**. Each one picks its events, and Clowder sends a test message right after you add it.
 
-Click a channel to change its name, events or destination; a field you leave blank keeps its saved value. The list shows each channel's last message and whether it arrived: **Failing** means the last one didn't. **Send test** sends another sample message.
+Click a channel to change its name, events or destination; a field you leave blank keeps its saved value. A new server URL starts over, though: enter its access token or signing secret again, or leave it blank to have none. The list shows each channel's last message and whether it arrived: **Failing** means the last one didn't. **Send test** sends another sample message.
 
 Messages link to the deployment's or cluster's page. Clowder won't call URLs that resolve to loopback, link-local or cloud metadata addresses, such as `localhost`; private LAN addresses work.
 

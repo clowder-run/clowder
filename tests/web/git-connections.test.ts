@@ -18,6 +18,7 @@ const connection: GitConnection = {
     account: { id: "1", login: "deploy-bot", name: null },
     repositories: [],
     hasCredentials: true,
+    resources: 0,
     createdAt: new Date(0),
     updatedAt: new Date(0),
 };
@@ -38,7 +39,7 @@ function resource(
         repositoryUrl: "https://git.acme.dev/acme/shop.git",
         branch: "main",
         path: "compose.yaml",
-        deploys: "webhook",
+        autoDeploy: true,
         lastDeploy: lastDeploy && {
             id: `${name}-deploy`,
             status: "ready",
@@ -96,7 +97,10 @@ describe("problems", () => {
 
 it("adds deployments up to the viewer's own days, busiest repository first", () => {
     const now = new Date(2026, 11, 24, 9, 30);
-    const [shop, docs] = ["https://github.com/acme/shop.git", "https://github.com/acme/docs.git"];
+
+    const [shop, docs, old] = ["shop", "docs", "old"].map(
+        (name) => `https://github.com/acme/${name}.git`,
+    );
 
     const deploy = (repositoryUrl: string, at: Date, count = 1, failed = 0) => ({
         repositoryUrl,
@@ -113,15 +117,18 @@ it("adds deployments up to the viewer's own days, busiest repository first", () 
             deploy(shop!, new Date(2026, 11, 24, 9, 15)),
             // A quarter of an hour before midnight is still the day before.
             deploy(shop!, new Date(2026, 11, 23, 23, 45)),
+            // A repository its resource has left since still counts, while it's in these days.
+            deploy(old!, new Date(2026, 11, 20, 12, 0), 2),
             // The server sends a little more than seven days.
             deploy(shop!, new Date(2026, 11, 17, 23, 45), 9),
+            deploy("https://github.com/acme/older.git", new Date(2026, 11, 17, 12, 0)),
         ],
         now,
     );
 
     expect(days.map((day) => day.getDate())).toEqual([18, 19, 20, 21, 22, 23, 24]);
-    expect(rows.map(({ name }) => name)).toEqual(["acme/shop", "acme/docs"]);
+    expect(rows.map(({ name }) => name)).toEqual(["acme/shop", "acme/old", "acme/docs"]);
     expect(rows[0]!.cells.map(({ count }) => count)).toEqual([0, 0, 0, 0, 0, 1, 3]);
     expect(rows[0]!.cells.at(-1)!.failed).toBe(1);
-    expect(total).toBe(4);
+    expect(total).toBe(6);
 });

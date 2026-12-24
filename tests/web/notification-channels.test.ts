@@ -2,6 +2,7 @@ import { expect, it } from "vite-plus/test";
 import {
     allEvents,
     channelStatus,
+    deliveryTitle,
     eventSummary,
     type Channel,
 } from "../../apps/web/src/lib/components/notifications/channels";
@@ -15,7 +16,12 @@ const channel: Channel = {
     lastDelivery: null,
 };
 
-const delivery = { title: "api deployed", at: "2026-12-24T09:30:00.000Z", error: null };
+const delivery = {
+    event: "deployment.succeeded" as const,
+    title: "api deployed",
+    at: "2026-12-24T09:30:00.000Z",
+    error: null,
+};
 
 it("sums up the events a channel gets, group by group", () => {
     expect(eventSummary(["backup.failed", "deployment.succeeded", "deployment.failed"])).toEqual([
@@ -34,4 +40,12 @@ it("tells from the last message whether a channel works", () => {
 
     expect(label({ lastDelivery: failed })).toBe("Failing");
     expect(label({ lastDelivery: failed, enabled: false })).toBe("Paused");
+});
+
+it("says what kind a last message was when its title is withheld", () => {
+    expect(deliveryTitle(delivery)).toBe("api deployed");
+    expect(deliveryTitle({ ...delivery, title: null })).toBe("Deployments succeeded");
+    expect(deliveryTitle({ ...delivery, event: "test", title: "Test notification" })).toBe(
+        "Test notification",
+    );
 });

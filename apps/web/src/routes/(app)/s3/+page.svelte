@@ -52,7 +52,7 @@
         TableRow,
     } from "$lib/components/ui/table";
     import { bytes } from "$lib/observability";
-    import { savedS3Connection } from "$lib/s3";
+    import { s3TestPollInterval, savedS3Connection } from "$lib/s3";
     import { s3Providers } from "@clowder/s3/providers";
     import {
         createMutation,
@@ -85,7 +85,15 @@
         { shallow: true, scroll: false },
     );
 
-    const listQuery = createQuery(() => orpc.s3.list.queryOptions());
+    const listQuery = createQuery(() => ({
+        ...orpc.s3.list.queryOptions(),
+        refetchInterval: ({ state: { data } }) =>
+            data
+                ?.map(({ lastTestedAt }) =>
+                    s3TestPollInterval(lastTestedAt),
+                )
+                .find(Boolean) ?? false,
+    }));
 
     const testState = createMutation(testS3Connection);
 
@@ -252,7 +260,10 @@
                                                         .provider
                                                 ].name}, {new URL(
                                                     connection.endpoint,
-                                                ).host}
+                                                )
+                                                    .host}{connection.bucket
+                                                    ? `/${connection.bucket}`
+                                                    : ""}
                                             </span>
                                         </span>
                                     </span>

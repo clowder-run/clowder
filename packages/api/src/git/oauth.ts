@@ -56,8 +56,9 @@ export class GitOAuthError extends Error {
     constructor(
         public readonly code: ErrorCode,
         message: string = code,
+        options?: ErrorOptions,
     ) {
-        super(message);
+        super(message, options);
         this.name = "GitOAuthError";
     }
 }
@@ -598,8 +599,8 @@ async function requestToken(provider: GitOAuthProvider, parameters: Record<strin
                 }).toString(),
             },
         );
-    } catch {
-        throw new GitOAuthError("token_exchange_failed");
+    } catch (cause) {
+        throw new GitOAuthError("token_exchange_failed", undefined, { cause });
     }
 
     const parsed = v.safeParse(tokenSchema, response);

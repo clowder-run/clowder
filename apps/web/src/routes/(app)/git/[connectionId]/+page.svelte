@@ -318,7 +318,7 @@
                             </span>
                         {/snippet}
                     </SummaryCard>
-                    {#if resources.length && activityQuery.data}
+                    {#if activityQuery.data && (resources.length || activityQuery.data.deploys.length)}
                         <GitDeployDays
                             repositoryUrls={resources.map(
                                 ({ repositoryUrl }) => repositoryUrl,

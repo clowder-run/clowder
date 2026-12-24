@@ -113,16 +113,31 @@ export function readChannelConfig(stored: string): NotificationChannelConfig {
 
 /** Sends a notice to a channel and keeps what became of it, which is what the dashboard shows. */
 export async function deliverNotice(
-    db: Pick<Database, "update">,
+    db: Pick<Database, "transaction">,
     channel: Pick<typeof notificationChannels.$inferSelect, "id" | "name" | "config">,
     notice: Notice,
     signal?: AbortSignal,
 ) {
+    const { event, title } = notice;
+    const isChannel = eq(notificationChannels.id, channel.id);
+
     const keep = (error: string | null) =>
         db
-            .update(notificationChannels)
-            .set({ lastDelivery: { title: notice.title, at: new Date().toISOString(), error } })
-            .where(eq(notificationChannels.id, channel.id))
+            .transaction(async (tx) => {
+                const [current] = await tx
+                    .select({ config: notificationChannels.config })
+                    .from(notificationChannels)
+                    .where(isChannel)
+                    .for("update");
+
+                // It went to a destination that was replaced meanwhile.
+                if (current?.config !== channel.config) return;
+
+                await tx
+                    .update(notificationChannels)
+                    .set({ lastDelivery: { event, title, at: new Date().toISOString(), error } })
+                    .where(isChannel);
+            })
             // A message that arrived must not be sent again because this wasn't saved.
             .catch((cause) =>
                 console.error(`[notifications] Could not save a delivery to ${channel.id}:`, cause),
@@ -130,8 +145,15 @@ export async function deliverNotice(
 
     try {
         await sendNotice(readChannelConfig(channel.config), channel.name, notice, signal);
-    } catch (error) {
-        await keep(error instanceof Error ? error.message : "Unknown error");
+    } catch (cause) {
+        // Node leaves the message empty when none of a host's addresses answer.
+        const error =
+            cause instanceof Error && cause.message
+                ? cause
+                : new Error("The channel can't be reached.", { cause });
+
+        // Cut short is not refused.
+        if (!signal?.aborted) await keep(error.message);
         throw error;
     }
 

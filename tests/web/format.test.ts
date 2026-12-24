@@ -1,10 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+    ago,
     deploymentDuration,
     elapsed,
     formatDurationMs,
     toLocalDateInput,
 } from "../../apps/web/src/lib/format";
+
+it("never puts what just happened in the future", () => {
+    const now = Date.parse("2026-12-24T10:00:00.000Z");
+
+    expect(ago("2026-12-24T09:55:00.000Z", now)).toBe("5 min. ago");
+    // The page has been open since `now`.
+    expect(ago("2026-12-24T10:05:00.000Z", now)).toBe("just now");
+});
 
 describe("formatDurationMs", () => {
     it.each([

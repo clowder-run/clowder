@@ -5,6 +5,7 @@
     import {
         channelStatus,
         channelTypes,
+        deliveryTitle,
         eventSummary,
     } from "$lib/components/notifications/channels";
     import ServiceIcon from "$lib/components/notifications/service-icon.svelte";
@@ -306,14 +307,18 @@
                                     class="min-w-44 whitespace-normal {wide}"
                                 >
                                     {#if lastDelivery}
+                                        {@const title =
+                                            deliveryTitle(
+                                                lastDelivery,
+                                            )}
                                         <span
                                             class={[
                                                 "line-clamp-1 leading-5 wrap-anywhere",
                                                 faded,
                                             ]}
-                                            title={lastDelivery.title}
+                                            {title}
                                         >
-                                            {lastDelivery.title}
+                                            {title}
                                         </span>
                                         <span
                                             class={[

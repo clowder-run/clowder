@@ -156,6 +156,15 @@ export function eventSummary(events: NotificationEvent[]) {
     });
 }
 
+/** What a channel's last message was about: its title, or only its kind when that names what the viewer can't see. */
+export function deliveryTitle({ event, title }: NonNullable<Channel["lastDelivery"]>) {
+    if (title !== null || event === "test") return title ?? "Test notification";
+
+    const [kind] = eventSummary([event]);
+
+    return kind ? `${kind.label} ${kind.names}` : "Notification";
+}
+
 /** Whether messages reach a channel, as far as its last one tells. */
 export function channelStatus({ enabled, lastDelivery }: Channel) {
     if (!enabled) return { label: "Paused", variant: "secondary" } as const;

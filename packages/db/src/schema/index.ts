@@ -1138,6 +1138,7 @@ export type NotificationChannelType = NotificationChannelConfig["type"];
 
 /** What became of the last message sent to a channel. */
 export type NotificationDelivery = {
+    event: NotificationEvent | "test";
     title: string;
     /** When it was sent, in ISO 8601. */
     at: string;

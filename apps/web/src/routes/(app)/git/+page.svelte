@@ -352,12 +352,19 @@
                                 <TableCell
                                     class="text-muted-foreground {wide}"
                                 >
-                                    {connection.deployedAt
-                                        ? ago(
-                                              connection.deployedAt,
-                                              now,
-                                          )
-                                        : "Never"}
+                                    <Skeleton
+                                        loading={resourcesQuery.isPending}
+                                        label="Loading {connection.name}'s last deploy"
+                                    >
+                                        {connection.deployedAt
+                                            ? ago(
+                                                  connection.deployedAt,
+                                                  now,
+                                              )
+                                            : resourcesQuery.isError
+                                              ? "–"
+                                              : "Never"}
+                                    </Skeleton>
                                 </TableCell>
                                 <TableCell>
                                     <GitStatusBadge

@@ -51,16 +51,11 @@
         { label: "Deploys", icon: Rocket, class: wide },
     ];
 
-    const speeds = {
-        webhook: {
-            label: "Right away",
+    const modes = {
+        push: {
+            label: "On push",
             variant: "success",
-            title: "A webhook tells Clowder about every push",
-        },
-        poll: {
-            label: "Within a minute",
-            variant: "secondary",
-            title: "Clowder checks the branch every minute",
+            title: "Auto deploy is on",
         },
         manual: {
             label: "By hand",
@@ -104,11 +99,13 @@
             <TableBody>
                 {#each resources as resource (resource.id)}
                     {@const { lastDeploy } = resource}
-                    {@const speed =
-                        speeds[
-                            stopped && resource.deploys !== "manual"
-                                ? "stopped"
-                                : resource.deploys
+                    {@const mode =
+                        modes[
+                            !resource.autoDeploy
+                                ? "manual"
+                                : stopped
+                                  ? "stopped"
+                                  : "push"
                         ]}
                     <TableRow>
                         <!-- Every name gives way a little before the table has to scroll. -->
@@ -213,10 +210,10 @@
                         </TableCell>
                         <TableCell class={wide}>
                             <Badge
-                                variant={speed.variant}
-                                title={speed.title}
+                                variant={mode.variant}
+                                title={mode.title}
                             >
-                                {speed.label}
+                                {mode.label}
                             </Badge>
                         </TableCell>
                     </TableRow>

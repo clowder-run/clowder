@@ -7,7 +7,7 @@ import { s3Connections } from "@clowder/db/schema/index";
 import { checkCluster } from "@clowder/kubernetes/check";
 import { kubernetesClient } from "@clowder/kubernetes/client";
 import { getS3BucketUsage, s3FailureMessage, testS3Connection } from "@clowder/s3";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 // Like the cluster page's check: one slow API server mustn't hold up the others.
 const CLUSTER_CHECK_TIMEOUT_MS = 10_000;
@@ -58,22 +58,27 @@ async function inTurns<T>(items: T[], signal: AbortSignal, handle: (item: T) => 
     await Promise.all(Array.from({ length: Math.min(S3_CONCURRENCY, items.length) }, worker));
 }
 
-/** Whether each S3 connection still works, so a key that expired shows before a bucket needs it. */
-async function testS3Connections(db: Database, signal: AbortSignal) {
+/**
+ * Whether each S3 connection still works, so a key that expired shows before a bucket needs it. With
+ * a connection it tests only that one, which was just saved.
+ */
+export async function testS3Connections(db: Database, signal: AbortSignal, connectionId?: string) {
     const connections = await db
         .select()
         .from(s3Connections)
+        .where(connectionId ? eq(s3Connections.id, connectionId) : undefined)
         .orderBy(sql`${s3Connections.lastTestedAt} asc nulls first`);
 
     const phaseSignal = AbortSignal.any([signal, AbortSignal.timeout(S3_TEST_PHASE_TIMEOUT_MS)]);
 
     await inTurns(connections, phaseSignal, async (connection) => {
-        const error = await testS3Connection(connection).then(
+        const error = await testS3Connection(connection, phaseSignal).then(
             () => null,
             (cause: Error) => s3FailureMessage(cause),
         );
 
-        await setS3ConnectionTest(db, connection, error);
+        // Out of time says nothing about the connection.
+        if (!phaseSignal.aborted) await setS3ConnectionTest(db, connection, error);
     });
     signal.throwIfAborted();
 }

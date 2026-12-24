@@ -16,3 +16,8 @@ export function resourceHref(projectId: string, resourceId: string, environmentI
 export function clusterServiceHref(clusterId: string, resourceId: string) {
     return `/clusters/${clusterId}/services/${resourceId}`;
 }
+
+/** Where a project is created that goes on with one of its create forms, like `git?branch=main`. */
+export function newProjectHref(then: string) {
+    return `/projects?${new URLSearchParams({ dialog: "create-project", then })}`;
+}

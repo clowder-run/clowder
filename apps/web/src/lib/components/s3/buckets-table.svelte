@@ -2,6 +2,7 @@
 <script lang="ts">
     import BucketIcon from "$lib/components/shared/bucket-icon.svelte";
     import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
+    import { newProjectHref } from "$lib/api/hrefs";
     import { orpc } from "$lib/api/orpc";
     import { Badge } from "$lib/components/ui/badge";
     import { buttonVariants } from "$lib/components/ui/button";
@@ -143,7 +144,9 @@
                         <MenuSeparator />
                     {/if}
                     <MenuLinkItem
-                        href="/projects?dialog=create-project"
+                        href={newProjectHref(
+                            `bucket?connectionId=${connection.id}`,
+                        )}
                     >
                         New project
                     </MenuLinkItem>
@@ -190,13 +193,22 @@
                                 <span
                                     class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5"
                                 >
-                                    <a
-                                        {href}
-                                        class="truncate leading-5 font-medium hover:underline"
+                                    <svelte:element
+                                        this={bucket.readable
+                                            ? "a"
+                                            : "span"}
+                                        href={bucket.readable
+                                            ? href
+                                            : undefined}
+                                        class={[
+                                            "truncate leading-5 font-medium",
+                                            bucket.readable &&
+                                                "hover:underline",
+                                        ]}
                                         title={bucket.name}
                                     >
                                         {bucket.name}
-                                    </a>
+                                    </svelte:element>
                                     {#if backupCluster}
                                         <Badge variant="info">
                                             Backups
@@ -248,7 +260,9 @@
                                     {#if !bucket.usage}
                                         <span
                                             class="text-muted-foreground"
-                                            title="Buckets are measured every hour"
+                                            title={bucket.readable
+                                                ? "Buckets are measured every hour"
+                                                : "You don't have access to this bucket"}
                                         >
                                             –
                                         </span>
@@ -294,46 +308,50 @@
                                 : "–"}
                         </TableCell>
                         <TableCell class="text-end">
-                            <Menu>
-                                <MenuTrigger
-                                    class={[
-                                        buttonVariants({
-                                            variant: "ghost",
-                                            size: "icon-sm",
-                                        }),
-                                        "text-muted-foreground",
-                                    ]}
-                                    aria-label="Actions for {bucket.name}"
-                                >
-                                    <Ellipsis aria-hidden="true" />
-                                </MenuTrigger>
-                                <MenuPopup align="end">
-                                    {#if backupCluster}
-                                        <MenuLinkItem {href}>
-                                            Open backups
-                                        </MenuLinkItem>
-                                    {:else}
-                                        <MenuLinkItem {href}>
-                                            Open files
-                                        </MenuLinkItem>
-                                        <MenuItem
-                                            disabled={bucket.status !==
-                                                "ready"}
-                                            onclick={() =>
-                                                onlimit(bucket)}
-                                        >
-                                            {bucket.quota
-                                                ? "Change limit"
-                                                : "Set a limit"}
-                                        </MenuItem>
-                                        <MenuLinkItem
-                                            href="{href}&tab=settings"
-                                        >
-                                            Open settings
-                                        </MenuLinkItem>
-                                    {/if}
-                                </MenuPopup>
-                            </Menu>
+                            {#if bucket.readable}
+                                <Menu>
+                                    <MenuTrigger
+                                        class={[
+                                            buttonVariants({
+                                                variant: "ghost",
+                                                size: "icon-sm",
+                                            }),
+                                            "text-muted-foreground",
+                                        ]}
+                                        aria-label="Actions for {bucket.name}"
+                                    >
+                                        <Ellipsis
+                                            aria-hidden="true"
+                                        />
+                                    </MenuTrigger>
+                                    <MenuPopup align="end">
+                                        {#if backupCluster}
+                                            <MenuLinkItem {href}>
+                                                Open backups
+                                            </MenuLinkItem>
+                                        {:else}
+                                            <MenuLinkItem {href}>
+                                                Open files
+                                            </MenuLinkItem>
+                                            <MenuItem
+                                                disabled={bucket.status !==
+                                                    "ready"}
+                                                onclick={() =>
+                                                    onlimit(bucket)}
+                                            >
+                                                {bucket.quota
+                                                    ? "Change limit"
+                                                    : "Set a limit"}
+                                            </MenuItem>
+                                            <MenuLinkItem
+                                                href="{href}&tab=settings"
+                                            >
+                                                Open settings
+                                            </MenuLinkItem>
+                                        {/if}
+                                    </MenuPopup>
+                                </Menu>
+                            {/if}
                         </TableCell>
                     </TableRow>
                 {/each}

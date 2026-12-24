@@ -3,8 +3,9 @@ const relative = new Intl.RelativeTimeFormat(undefined, {
     style: "short",
 });
 
+/** `now` may be a little behind what just happened, which never makes it the future. */
 export function ago(value: Date | string, now: number) {
-    const seconds = Math.round((new Date(value).getTime() - now) / 1000);
+    const seconds = Math.min(0, Math.round((new Date(value).getTime() - now) / 1000));
 
     const units: [Intl.RelativeTimeFormatUnit, number][] = [
         ["year", 31_536_000],

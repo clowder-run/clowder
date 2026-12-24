@@ -726,7 +726,8 @@
                 connectionId = created.id;
             }
 
-            void queryClient.invalidateQueries({
+            // Awaited, so the page of a new connection finds it.
+            await queryClient.invalidateQueries({
                 queryKey: orpc.connections.list.queryKey(),
             });
             void queryClient.invalidateQueries({
@@ -753,6 +754,12 @@
                 error = message;
         } finally {
             pending = "";
+
+            // The page behind the form shows whether the saved sign-in works too.
+            if (action === "test" && initial)
+                void queryClient.invalidateQueries({
+                    queryKey: orpc.connections.check.key(),
+                });
         }
     }
 </script>

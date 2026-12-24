@@ -394,10 +394,12 @@ describe("Pinned HTTPS JSON transport", () => {
                 "https://git.example.com/user?code=secret-token",
             ).catch((error: Error) => error);
 
-            expect(error).toMatchObject({
-                code: "BAD_GATEWAY",
-                message: "Git provider request failed",
-            });
+            // A refusal needs signing in again; the others are worth another try.
+            expect(error).toMatchObject(
+                status >= 400 && status < 500 && status !== 429
+                    ? { code: "BAD_REQUEST", message: "The Git provider refused the request." }
+                    : { code: "BAD_GATEWAY", message: "Git provider request failed" },
+            );
             assert(error instanceof Error);
             expect(error.cause).toBeUndefined();
             expect(JSON.stringify(error)).not.toContain("secret-token");

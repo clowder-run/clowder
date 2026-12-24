@@ -44,6 +44,7 @@
     import { ago } from "$lib/format";
     import {
         bucketJobPollInterval,
+        s3TestPollInterval,
         savedS3Connection,
     } from "$lib/s3";
     import { s3Providers } from "@clowder/s3/providers";
@@ -70,9 +71,15 @@
             enabled: Boolean(connectionId),
         }),
         refetchInterval: ({ state: { data } }) =>
-            data?.buckets
-                .map(({ status }) => bucketJobPollInterval(status))
-                .find(Boolean) ?? false,
+            data
+                ? s3TestPollInterval(data.lastTestedAt) ||
+                  (data.buckets
+                      .map(({ status }) =>
+                          bucketJobPollInterval(status),
+                      )
+                      .find(Boolean) ??
+                      false)
+                : false,
     }));
 
     const connection = $derived(connectionQuery.data);
@@ -147,7 +154,7 @@
             },
             {
                 label: lastTestedAt
-                    ? `Tested ${ago(lastTestedAt, Math.max(now, lastTestedAt.getTime()))}`
+                    ? `Tested ${ago(lastTestedAt, now)}`
                     : "Not tested yet",
                 ...(lastTestStatus && tests[lastTestStatus]),
                 action: {

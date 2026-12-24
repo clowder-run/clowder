@@ -12,19 +12,22 @@
 
     const quietly = { noScroll: true, keepFocus: true };
 
+    // `page.url` misses what shallow updates changed, like the search above the repositories.
+    const here = () => new URL(location.href);
+
     export function openGitDialog(
         dialog: DialogName,
         connectionId: string | null = null,
     ) {
         return goto(
-            connectionDialogUrl(page.url, dialog, connectionId),
+            connectionDialogUrl(here(), dialog, connectionId),
             quietly,
         );
     }
 
     /** Opens the form past its first step, for a provider picked on the page. */
     export function addGitConnection(provider: GitProvider) {
-        const url = new URL(page.url);
+        const url = here();
 
         url.searchParams.set("provider", provider);
         url.searchParams.set("name", gitProviderLabels[provider]);
@@ -68,10 +71,6 @@
         orpc.connections.list.queryOptions(),
     );
 
-    const resourcesQuery = createQuery(() =>
-        orpc.connections.listResources.queryOptions(),
-    );
-
     const connection = $derived(
         connectionsQuery.data?.connections.find(
             ({ id }) => id === params.edit.current,
@@ -96,12 +95,7 @@
             !connection,
     );
 
-    // Those that keep it from being deleted, as far as the viewer may see them.
-    const attached = $derived(
-        resourcesQuery.data?.filter(
-            ({ connectionId }) => connectionId === connection?.id,
-        ).length ?? 0,
-    );
+    const attached = $derived(connection?.resources ?? 0);
 
     onNavigate((navigation) => {
         leaving = navigation.to?.route.id !== routeId;
@@ -116,7 +110,7 @@
 
         // goto keeps the mounted form's navigation guard alive until navigation is approved.
         // The guard may cancel it, which leaves the URL and the form intact.
-        await goto(connectionDialogUrl(page.url, null, null, saved), {
+        await goto(connectionDialogUrl(here(), null, null, saved), {
             ...quietly,
             replaceState: true,
         }).catch(() => {});
@@ -194,7 +188,7 @@
     }
     title="Delete {connection?.name ?? 'connection'}?"
     description={attached
-        ? `${attached} ${attached === 1 ? "resource deploys" : "resources deploy"} from it. Disconnect ${attached === 1 ? "it" : "them"} from Git first.`
+        ? `${attached} ${attached === 1 ? "resource uses" : "resources use"} it, counting previews. Disconnect ${attached === 1 ? "it" : "them"} from Git first.`
         : "Clowder forgets its credentials. Nothing changes on the Git server."}
     confirmLabel="Delete connection"
     disabled={attached > 0}
