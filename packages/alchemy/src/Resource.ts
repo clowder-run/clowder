@@ -3,6 +3,8 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Clowder from "@distilled.cloud/clowder";
 import * as Effect from "effect/Effect";
+import * as Record from "effect/Record";
+import * as Redacted from "effect/Redacted";
 import type { Providers } from "./Providers";
 import { ClowderApiError, environmentOf, orUndefined, revealed, waitUntil } from "./Client";
 import { composeSpec, containerKeys, type ContainerProps } from "./Container";
@@ -167,6 +169,8 @@ const body = Effect.fn(function* (props: ResourceProps, service: string) {
             message: `Resource ${service}: ${unused} only applies to an image resource.`,
         });
 
+    const variables = props.variables ?? (props.image === undefined ? undefined : {});
+
     return {
         name: props.name,
         description: props.description,
@@ -176,7 +180,8 @@ const body = Effect.fn(function* (props: ResourceProps, service: string) {
                 : composeSpec(service, { ...props, image: props.image }),
         git: props.git,
         // An image resource has no Compose `environment` to keep, so a removed prop clears its Variables.
-        variables: props.image === undefined ? props.variables : (props.variables ?? {}),
+        // The SDK takes them `Redacted`, and reveals them only on the wire.
+        variables: variables && Record.map(variables, (value) => Redacted.make(value)),
     };
 });
 
