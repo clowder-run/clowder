@@ -18,7 +18,13 @@ const nodeListSchema = v.object({
                         v.array(v.object({ type: v.string(), status: v.string() })),
                         [],
                     ),
-                    nodeInfo: v.optional(v.object({ kubeletVersion: v.string() })),
+                    nodeInfo: v.optional(
+                        v.object({
+                            kubeletVersion: v.string(),
+                            osImage: v.optional(v.string()),
+                            architecture: v.optional(v.string()),
+                        }),
+                    ),
                 }),
                 {},
             ),
@@ -208,6 +214,8 @@ export async function clusterNodes(
                 label.startsWith(ROLE_LABEL) ? [label.slice(ROLE_LABEL.length)] : [],
             ),
             kubeletVersion: status.nodeInfo?.kubeletVersion ?? null,
+            os: status.nodeInfo?.osImage || null,
+            arch: status.nodeInfo?.architecture || null,
             cpu: usage("cpu"),
             memory: usage("memory"),
             pods: own?.length ?? null,

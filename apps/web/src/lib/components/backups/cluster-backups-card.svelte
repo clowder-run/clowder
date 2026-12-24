@@ -1,4 +1,4 @@
-<!-- A cluster's backup buckets, and which of its volumes and databases are backed up to them. -->
+<!-- Which of a cluster's volumes and databases are backed up, and the buckets they go to. -->
 <script lang="ts">
     import { resourceHref } from "$lib/api/hrefs";
     import { orpc, queryClient } from "$lib/api/orpc";
@@ -144,184 +144,6 @@
         <AlertDescription>{error.message}</AlertDescription>
     </Alert>
 {/if}
-
-<Frame class="min-w-0">
-    <FrameHeader
-        class="flex-row items-center justify-between gap-3 px-2.5 py-3"
-    >
-        <FrameTitle>Backup buckets</FrameTitle>
-        {#if canManage}
-            <Button
-                size="sm"
-                variant="outline"
-                onclick={() =>
-                    void view.set({ dialog: "add-backup-bucket" })}
-            >
-                <Plus class="size-4" aria-hidden="true" />
-                Add bucket
-            </Button>
-        {/if}
-    </FrameHeader>
-    {#if query.isPending}
-        <FramePanel class="p-0">
-            <Skeleton loading label="Loading backup buckets">
-                <p class="flex h-11 items-center px-4 text-sm">
-                    clowder-backups
-                </p>
-            </Skeleton>
-        </FramePanel>
-    {:else if !buckets.length}
-        <FramePanel>
-            <Empty class="p-4 md:py-4">
-                <EmptyHeader>
-                    <EmptyDescription>
-                        Add a bucket to back up this cluster's volumes
-                        and databases.
-                    </EmptyDescription>
-                </EmptyHeader>
-            </Empty>
-        </FramePanel>
-    {:else}
-        <Table variant="card">
-            <TableHeader>
-                <TableRow>
-                    <TableHead>
-                        <span
-                            class="inline-flex items-center gap-1.5"
-                        >
-                            <BucketIcon
-                                class="size-3.5 opacity-70"
-                                aria-hidden="true"
-                            />
-                            Bucket
-                        </span>
-                    </TableHead>
-                    <TableHead>S3 connection</TableHead>
-                    <TableHead class="text-end">Used by</TableHead>
-                    <TableHead class="text-end">Stored</TableHead>
-                    <TableHead class="w-10">
-                        <span class="sr-only">Actions</span>
-                    </TableHead>
-                </TableRow>
-            </TableHeader>
-            <TableBody>
-                {#each buckets as bucket (bucket.id)}
-                    <TableRow>
-                        <TableCell class="min-w-40">
-                            <span class="flex items-center gap-2.5">
-                                <BucketIcon
-                                    class="size-4 shrink-0 text-muted-foreground"
-                                    aria-hidden="true"
-                                />
-                                <span class="truncate font-medium">
-                                    {bucket.name}
-                                </span>
-                                {#if bucket.isDefault}
-                                    <Badge variant="secondary">
-                                        Default
-                                    </Badge>
-                                {/if}
-                                {#if bucket.status === "failed"}
-                                    <Badge
-                                        variant="error"
-                                        title={bucket.error}
-                                    >
-                                        Failed
-                                    </Badge>
-                                {:else if bucket.status !== "ready"}
-                                    <Badge variant="info">
-                                        {bucket.status === "deleting"
-                                            ? "Removing"
-                                            : "Setting up"}
-                                    </Badge>
-                                {/if}
-                            </span>
-                            {#if bucket.error}
-                                <span
-                                    class="mt-1 block text-xs text-destructive-foreground"
-                                >
-                                    {bucket.error}
-                                </span>
-                            {/if}
-                        </TableCell>
-                        <TableCell>{bucket.connection}</TableCell>
-                        <TableCell class="text-end tabular-nums">
-                            {bucket.usedBy}
-                        </TableCell>
-                        <TableCell class="text-end tabular-nums">
-                            {bucket.storedBytes
-                                ? formatImageSize(bucket.storedBytes)
-                                : "–"}
-                        </TableCell>
-                        <TableCell class="text-end">
-                            {#if canManage}
-                                <Menu>
-                                    <MenuTrigger
-                                        class={cn(
-                                            buttonVariants({
-                                                variant: "ghost",
-                                                size: "icon-sm",
-                                            }),
-                                            "text-muted-foreground hover:text-foreground",
-                                        )}
-                                        aria-label={`Actions for ${bucket.name}`}
-                                    >
-                                        <Ellipsis
-                                            class="size-4"
-                                            aria-hidden="true"
-                                        />
-                                    </MenuTrigger>
-                                    <MenuPopup align="end">
-                                        {#if bucket.status === "failed"}
-                                            <MenuItem
-                                                onclick={() =>
-                                                    retryState.mutate(
-                                                        {
-                                                            clusterId,
-                                                            bucketId:
-                                                                bucket.id,
-                                                        },
-                                                    )}
-                                            >
-                                                Retry
-                                            </MenuItem>
-                                        {/if}
-                                        {#if !bucket.isDefault}
-                                            <MenuItem
-                                                onclick={() =>
-                                                    defaultState.mutate(
-                                                        {
-                                                            clusterId,
-                                                            bucketId:
-                                                                bucket.id,
-                                                        },
-                                                    )}
-                                            >
-                                                Make default
-                                            </MenuItem>
-                                        {/if}
-                                        <MenuItem
-                                            variant="destructive"
-                                            onclick={() => {
-                                                removeState.reset();
-                                                void view.set({
-                                                    dialog: "remove-backup-bucket",
-                                                    bucket: bucket.id,
-                                                });
-                                            }}
-                                        >
-                                            Remove
-                                        </MenuItem>
-                                    </MenuPopup>
-                                </Menu>
-                            {/if}
-                        </TableCell>
-                    </TableRow>
-                {/each}
-            </TableBody>
-        </Table>
-    {/if}
-</Frame>
 
 {#if volumes.length || former.length}
     <Frame class="min-w-0">
@@ -506,6 +328,184 @@
         </Table>
     </Frame>
 {/if}
+
+<Frame class="min-w-0">
+    <FrameHeader
+        class="flex-row items-center justify-between gap-3 px-2.5 py-3"
+    >
+        <FrameTitle>Backup buckets</FrameTitle>
+        {#if canManage}
+            <Button
+                size="sm"
+                variant="outline"
+                onclick={() =>
+                    void view.set({ dialog: "add-backup-bucket" })}
+            >
+                <Plus class="size-4" aria-hidden="true" />
+                Add bucket
+            </Button>
+        {/if}
+    </FrameHeader>
+    {#if query.isPending}
+        <FramePanel class="p-0">
+            <Skeleton loading label="Loading backup buckets">
+                <p class="flex h-11 items-center px-4 text-sm">
+                    clowder-backups
+                </p>
+            </Skeleton>
+        </FramePanel>
+    {:else if !buckets.length}
+        <FramePanel>
+            <Empty class="p-4 md:py-4">
+                <EmptyHeader>
+                    <EmptyDescription>
+                        Add a bucket to back up this cluster's volumes
+                        and databases.
+                    </EmptyDescription>
+                </EmptyHeader>
+            </Empty>
+        </FramePanel>
+    {:else}
+        <Table variant="card">
+            <TableHeader>
+                <TableRow>
+                    <TableHead>
+                        <span
+                            class="inline-flex items-center gap-1.5"
+                        >
+                            <BucketIcon
+                                class="size-3.5 opacity-70"
+                                aria-hidden="true"
+                            />
+                            Bucket
+                        </span>
+                    </TableHead>
+                    <TableHead>S3 connection</TableHead>
+                    <TableHead class="text-end">Used by</TableHead>
+                    <TableHead class="text-end">Stored</TableHead>
+                    <TableHead class="w-10">
+                        <span class="sr-only">Actions</span>
+                    </TableHead>
+                </TableRow>
+            </TableHeader>
+            <TableBody>
+                {#each buckets as bucket (bucket.id)}
+                    <TableRow>
+                        <TableCell class="min-w-40">
+                            <span class="flex items-center gap-2.5">
+                                <BucketIcon
+                                    class="size-4 shrink-0 text-muted-foreground"
+                                    aria-hidden="true"
+                                />
+                                <span class="truncate font-medium">
+                                    {bucket.name}
+                                </span>
+                                {#if bucket.isDefault}
+                                    <Badge variant="secondary">
+                                        Default
+                                    </Badge>
+                                {/if}
+                                {#if bucket.status === "failed"}
+                                    <Badge
+                                        variant="error"
+                                        title={bucket.error}
+                                    >
+                                        Failed
+                                    </Badge>
+                                {:else if bucket.status !== "ready"}
+                                    <Badge variant="info">
+                                        {bucket.status === "deleting"
+                                            ? "Removing"
+                                            : "Setting up"}
+                                    </Badge>
+                                {/if}
+                            </span>
+                            {#if bucket.error}
+                                <span
+                                    class="mt-1 block text-xs text-destructive-foreground"
+                                >
+                                    {bucket.error}
+                                </span>
+                            {/if}
+                        </TableCell>
+                        <TableCell>{bucket.connection}</TableCell>
+                        <TableCell class="text-end tabular-nums">
+                            {bucket.usedBy}
+                        </TableCell>
+                        <TableCell class="text-end tabular-nums">
+                            {bucket.storedBytes
+                                ? formatImageSize(bucket.storedBytes)
+                                : "–"}
+                        </TableCell>
+                        <TableCell class="text-end">
+                            {#if canManage}
+                                <Menu>
+                                    <MenuTrigger
+                                        class={cn(
+                                            buttonVariants({
+                                                variant: "ghost",
+                                                size: "icon-sm",
+                                            }),
+                                            "text-muted-foreground hover:text-foreground",
+                                        )}
+                                        aria-label={`Actions for ${bucket.name}`}
+                                    >
+                                        <Ellipsis
+                                            class="size-4"
+                                            aria-hidden="true"
+                                        />
+                                    </MenuTrigger>
+                                    <MenuPopup align="end">
+                                        {#if bucket.status === "failed"}
+                                            <MenuItem
+                                                onclick={() =>
+                                                    retryState.mutate(
+                                                        {
+                                                            clusterId,
+                                                            bucketId:
+                                                                bucket.id,
+                                                        },
+                                                    )}
+                                            >
+                                                Retry
+                                            </MenuItem>
+                                        {/if}
+                                        {#if !bucket.isDefault}
+                                            <MenuItem
+                                                onclick={() =>
+                                                    defaultState.mutate(
+                                                        {
+                                                            clusterId,
+                                                            bucketId:
+                                                                bucket.id,
+                                                        },
+                                                    )}
+                                            >
+                                                Make default
+                                            </MenuItem>
+                                        {/if}
+                                        <MenuItem
+                                            variant="destructive"
+                                            onclick={() => {
+                                                removeState.reset();
+                                                void view.set({
+                                                    dialog: "remove-backup-bucket",
+                                                    bucket: bucket.id,
+                                                });
+                                            }}
+                                        >
+                                            Remove
+                                        </MenuItem>
+                                    </MenuPopup>
+                                </Menu>
+                            {/if}
+                        </TableCell>
+                    </TableRow>
+                {/each}
+            </TableBody>
+        </Table>
+    {/if}
+</Frame>
 
 {#if canManage && view.dialog.current === "add-backup-bucket"}
     <AddBucketDialog {clusterId} onclose={close} />

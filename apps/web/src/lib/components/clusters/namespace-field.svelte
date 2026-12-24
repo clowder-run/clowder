@@ -104,7 +104,7 @@
             <FieldError>
                 Every namespace is in use. Add one on the <a
                     class="underline"
-                    href="/clusters/{clusterId}?dialog=namespaces"
+                    href="/clusters/{clusterId}?tab=settings&dialog=namespaces"
                 >
                     cluster's page
                 </a>

@@ -835,6 +835,19 @@ export function usageText(
         : `${format(usage.used)} / ${format(usage.total)}`;
 }
 
+/** What is used of the whole, with the unit once when both share it: `6.6 / 8 GiB`. */
+export function usedOfTotal(
+    used: number | null,
+    total: number | null,
+    format: (value: number | null) => string,
+    separator = "/",
+) {
+    const [part, whole] = [format(used), format(total)];
+    const { number, unit } = splitUnit(part);
+
+    return `${unit === splitUnit(whole).unit ? number : part} ${separator} ${whole}`;
+}
+
 const usageLimits = {
     cpu: [65, 90],
     memory: [90, 97],

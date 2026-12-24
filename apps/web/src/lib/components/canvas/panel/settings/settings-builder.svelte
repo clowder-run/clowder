@@ -91,7 +91,7 @@
         {#if buildersQuery.isSuccess && builders.length === 0}
             <a
                 class="text-sm underline underline-offset-2"
-                href={`/clusters/${clusterId}?dialog=add-builder`}
+                href={`/clusters/${clusterId}?tab=settings&dialog=add-builder`}
             >
                 Add a builder
             </a>

@@ -26,12 +26,14 @@
         TableRow,
     } from "$lib/components/ui/table";
     import { ago } from "$lib/format";
-    import { bytes } from "$lib/observability";
+    import { bytes, usedOfTotal } from "$lib/observability";
     import clusterReads from "@clowder/kubernetes/cluster-reads.yaml?raw";
     import serviceAccount from "@clowder/kubernetes/service-account.yaml?raw";
     import type { AppRouterClient } from "@clowder/api/routers/index";
     import ConnectionField from "./connection-field.svelte";
     import CopyServiceAccountButton from "./copy-service-account-button.svelte";
+    import OsLogo from "./os-logo.svelte";
+    import { machineSystem } from "./os";
 
     type Inventory = Awaited<
         ReturnType<
@@ -59,10 +61,10 @@
     allocatable: number,
     text: string,
 )}
-    <div class="flex items-center gap-2">
+    <div class="min-w-20 space-y-1.5">
+        <span class="block tabular-nums">{text}</span>
         {#if requested !== null && allocatable > 0}
             <Meter
-                class="w-16"
                 value={Math.min(100, (requested / allocatable) * 100)}
                 aria-label="Requested"
             >
@@ -71,13 +73,19 @@
                 </MeterTrack>
             </Meter>
         {/if}
-        <span class="tabular-nums">{text}</span>
     </div>
 {/snippet}
 
 <Frame class="min-w-0">
     <FrameHeader class="px-2.5 py-3">
-        <FrameTitle>Nodes</FrameTitle>
+        <FrameTitle class="flex items-center gap-2">
+            Nodes
+            {#if inventory.nodes}
+                <Badge variant="secondary">
+                    {inventory.nodes.length}
+                </Badge>
+            {/if}
+        </FrameTitle>
     </FrameHeader>
     {#if inventory.nodes === null}
         <div class="space-y-3 p-4 text-sm text-muted-foreground">
@@ -115,42 +123,69 @@
         <Table variant="card">
             <TableHeader>
                 <TableRow>
-                    <TableHead>
-                        Node
-                        <Badge variant="secondary">
-                            {inventory.nodes.length}
-                        </Badge>
-                    </TableHead>
+                    <TableHead>Node</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead>Roles</TableHead>
                     <TableHead>CPU</TableHead>
                     <TableHead>Memory</TableHead>
                     <TableHead class="text-right">Pods</TableHead>
-                    <TableHead>Kubelet</TableHead>
                 </TableRow>
             </TableHeader>
             <TableBody>
                 {#each inventory.nodes as node (node.name)}
                     <TableRow>
-                        <TableCell class="font-mono text-xs">
-                            {node.name}
+                        <TableCell
+                            class="min-w-52 whitespace-normal wrap-anywhere"
+                        >
+                            <span class="flex items-center gap-2.5">
+                                <OsLogo os={node.os} />
+                                <span class="min-w-0">
+                                    <span
+                                        class="flex flex-wrap items-center gap-x-2 leading-5 font-medium"
+                                    >
+                                        {node.name}
+                                        {#each node.roles as role (role)}
+                                            <Badge
+                                                variant="secondary"
+                                            >
+                                                {role}
+                                            </Badge>
+                                        {/each}
+                                    </span>
+                                    <span
+                                        class="block text-xs leading-4 text-muted-foreground"
+                                        title={node.os}
+                                    >
+                                        {[
+                                            node.os &&
+                                                machineSystem(
+                                                    node.os,
+                                                    node.arch,
+                                                ),
+                                            node.kubeletVersion,
+                                        ]
+                                            .filter(Boolean)
+                                            .join(", ")}
+                                    </span>
+                                </span>
+                            </span>
                         </TableCell>
                         <TableCell>
-                            <Badge
-                                variant={node.ready
-                                    ? "success"
-                                    : "error"}
-                            >
-                                {node.ready ? "Ready" : "Not ready"}
-                            </Badge>
-                            {#if !node.schedulable}
-                                <Badge variant="warning">
-                                    Cordoned
+                            <span class="flex flex-wrap gap-1">
+                                <Badge
+                                    variant={node.ready
+                                        ? "success"
+                                        : "error"}
+                                >
+                                    {node.ready
+                                        ? "Ready"
+                                        : "Not ready"}
                                 </Badge>
-                            {/if}
-                        </TableCell>
-                        <TableCell class="text-muted-foreground">
-                            {node.roles.join(", ") || "worker"}
+                                {#if !node.schedulable}
+                                    <Badge variant="warning">
+                                        Cordoned
+                                    </Badge>
+                                {/if}
+                            </span>
                         </TableCell>
                         <TableCell>
                             {@render usage(
@@ -167,14 +202,15 @@
                                 node.memory.allocatable,
                                 node.memory.requested === null
                                     ? bytes(node.memory.allocatable)
-                                    : `${bytes(node.memory.requested)} / ${bytes(node.memory.allocatable)}`,
+                                    : usedOfTotal(
+                                          node.memory.requested,
+                                          node.memory.allocatable,
+                                          bytes,
+                                      ),
                             )}
                         </TableCell>
                         <TableCell class="text-right tabular-nums">
                             {node.pods ?? "—"}
-                        </TableCell>
-                        <TableCell class="text-muted-foreground">
-                            {node.kubeletVersion ?? "—"}
                         </TableCell>
                     </TableRow>
                 {/each}
@@ -208,7 +244,9 @@
             <TableBody>
                 {#each inventory.namespaces as namespace (namespace.name)}
                     <TableRow>
-                        <TableCell class="font-mono text-xs">
+                        <TableCell
+                            class="min-w-44 font-mono text-xs leading-4 whitespace-normal wrap-anywhere"
+                        >
                             {namespace.name}
                         </TableCell>
                         <TableCell>
@@ -264,7 +302,6 @@
             <TableHeader>
                 <TableRow>
                     <TableHead>Pod</TableHead>
-                    <TableHead>Namespace</TableHead>
                     <TableHead>Reason</TableHead>
                     <TableHead class="text-right">Restarts</TableHead>
                     <TableHead>Started</TableHead>
@@ -273,19 +310,21 @@
             <TableBody>
                 {#each inventory.problems as pod (`${pod.namespace}/${pod.name}`)}
                     <TableRow>
-                        <TableCell class="font-mono text-xs">
+                        <TableCell
+                            class="min-w-44 font-mono text-xs leading-4 whitespace-normal wrap-anywhere"
+                        >
                             {pod.name}
+                            <span class="block text-muted-foreground">
+                                {pod.namespace}
+                            </span>
                         </TableCell>
-                        <TableCell
-                            class="font-mono text-xs text-muted-foreground"
-                        >
-                            {pod.namespace}
-                        </TableCell>
-                        <TableCell
-                            class="max-w-md truncate"
-                            title={pod.reason}
-                        >
-                            {pod.reason}
+                        <TableCell class="min-w-44 whitespace-normal">
+                            <span
+                                class="line-clamp-2 leading-5 wrap-anywhere"
+                                title={pod.reason}
+                            >
+                                {pod.reason}
+                            </span>
                         </TableCell>
                         <TableCell class="text-right tabular-nums">
                             {pod.restarts}

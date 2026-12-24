@@ -330,7 +330,7 @@
                     New volumes need a default StorageClass this
                     cluster doesn't offer.
                     <a
-                        href={`/clusters/${cluster.id}`}
+                        href={`/clusters/${cluster.id}?tab=settings`}
                         class="underline"
                     >
                         The cluster's page

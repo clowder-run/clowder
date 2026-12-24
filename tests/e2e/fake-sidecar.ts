@@ -22,7 +22,13 @@ import { parse } from "yaml";
 
 export const SIDECAR_DOMAIN = "apps.e2e.test";
 
-export const MACHINE: Machine = { id: "e2e-machine-1", name: "e2e-1", state: "Up" };
+export const MACHINE: Machine = {
+    id: "e2e-machine-1",
+    name: "e2e-1",
+    state: "Up",
+    osPrettyName: "Debian GNU/Linux 13 (trixie)",
+    arch: "amd64",
+};
 
 /** Images that make a deploy fail or never finish, so specs can drive those paths. */
 export const FAILING_IMAGE = "e2e/fail";

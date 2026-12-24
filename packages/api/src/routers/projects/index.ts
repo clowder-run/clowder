@@ -459,6 +459,7 @@ export const projectsRouter = {
                             status: item.bucketStatus
                                 ? bucketDeploymentStatus[item.bucketStatus]
                                 : deploymentStatus,
+                            deployedAt: item.deployedAt,
                         };
                     }),
                 };

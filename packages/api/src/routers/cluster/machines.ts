@@ -122,6 +122,27 @@ function removalError(error: Error) {
 }
 
 export const machinesRouter = {
+    // What each machine is, for the cluster page: diagnostics only say how it's doing.
+    listMachines: organizationProcedure
+        .meta(scope("clusters", "read"))
+        .input(clusterInput)
+        .use(uncloudMiddleware)
+        .handler(async ({ context: { uc } }) => {
+            const { items } = await unwrap(
+                uc.GET("/api/v1/machines", { signal: AbortSignal.timeout(30_000) }),
+            );
+
+            // Machines on an older Uncloud, or that never answered, report only some of these.
+            return items.map(({ id, osPrettyName, arch, kernelVersion, publicIp, network }) => ({
+                id,
+                os: osPrettyName || null,
+                arch: arch || null,
+                kernel: kernelVersion || null,
+                publicIp: publicIp || null,
+                subnet: network?.subnet || null,
+            }));
+        }),
+
     // Saves the server to add with a new single-use key; adding it starts once the key is authorized.
     prepareMachine: organizationProcedure
         .meta(scope("clusters", "write"))
