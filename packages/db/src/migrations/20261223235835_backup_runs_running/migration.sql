@@ -1,0 +1,1 @@
+CREATE INDEX "backup_runs_running_idx" ON "backup_runs" ("backup_id") WHERE "status" = 'running';

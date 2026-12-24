@@ -28,10 +28,10 @@ type Resource = Pick<typeof resources.$inferSelect, "slug" | "settings" | "spec"
 /** What a resource's running deployment was made with, whatever was edited since. */
 export type Deployed = { env: string | null; prefix: string };
 
-export async function deployedInputs(db: Pick<Database, "selectDistinctOn">, ids: string[]) {
-    const rows = await db
-        .selectDistinctOn([deployments.resourceId], {
-            resourceId: deployments.resourceId,
+export async function deployedInputs(db: Pick<Database, "select">, ids: string[]) {
+    // One index lookup per resource: `distinct on` would read every deployment it ever had.
+    const latest = db
+        .select({
             env: resourceDeploymentInputs.env,
             prefix: resourceDeploymentInputs.prefix,
         })
@@ -44,10 +44,18 @@ export async function deployedInputs(db: Pick<Database, "selectDistinctOn">, ids
             and(
                 eq(deployments.name, "DeployResource"),
                 eq(deployments.status, "ready"),
-                inArray(deployments.resourceId, ids),
+                eq(deployments.resourceId, resources.id),
             ),
         )
-        .orderBy(deployments.resourceId, ...liveDeploymentFirst);
+        .orderBy(...liveDeploymentFirst)
+        .limit(1)
+        .as("latest");
+
+    const rows = await db
+        .select({ resourceId: resources.id, env: latest.env, prefix: latest.prefix })
+        .from(resources)
+        .innerJoinLateral(latest, sql`true`)
+        .where(inArray(resources.id, ids));
 
     return new Map<string | null, Deployed>(rows.map((row) => [row.resourceId, row]));
 }
