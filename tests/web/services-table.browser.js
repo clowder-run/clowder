@@ -45,7 +45,7 @@ function checkServicesTableWidth() {
                 Math.abs(rect.left - headings[index].left) > 2 ||
                 Math.abs(rect.width - headings[index].width) > 2
             )
-                throw new Error("Header and virtual row columns must align");
+                throw new Error("Header and row columns must align");
         });
     }
 

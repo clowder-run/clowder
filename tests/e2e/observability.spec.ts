@@ -159,6 +159,55 @@ test.describe("with monitoring", () => {
         }
     });
 
+    test("the services table keeps every row while sorting, filtering and scrolling", async ({
+        page,
+    }) => {
+        const clusterId = await monitoredCluster(page);
+        const names = Array.from({ length: 60 }, (_, index) => `table-${index}`);
+        const compose = `services:\n${names.map((name) => `  ${name}:\n    image: nginx\n`).join("")}`;
+
+        const deployed = await fetch(
+            `${process.env.E2E_SIDECAR_URL}/api/v1/services/deploy/compose`,
+            {
+                method: "POST",
+                body: JSON.stringify({ compose: Buffer.from(compose).toString("base64") }),
+            },
+        );
+
+        await deployed.text();
+        await fetch(`${process.env.E2E_SIDECAR_URL}/__metrics`, {
+            method: "POST",
+            body: "table-30",
+        });
+
+        const errors: string[] = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        // Short enough that the charts would squeeze the table away.
+        await page.setViewportSize({ width: 1440, height: 600 });
+        await page.goto(`/observability/services?clusters=${clusterId}`);
+
+        const table = page.getByRole("region", { name: "Services usage table" });
+        const rows = table.locator("tbody tr");
+        const filter = page.getByPlaceholder("Filter services…");
+
+        await expect(rows.filter({ hasText: "table-" })).toHaveCount(names.length);
+        expect((await table.boundingBox())!.height).toBeGreaterThan(300);
+
+        // Monitoring's own services link to their resource, the others don't.
+        for (const column of ["Service", "Memory", "CPU"]) {
+            await table.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+            await table.getByRole("button", { name: column, exact: true }).click();
+            await filter.fill("table-3");
+            await expect(rows).toHaveCount(11);
+            await filter.fill("");
+            await expect(rows.filter({ hasText: "table-" })).toHaveCount(names.length);
+        }
+
+        await table.getByRole("button", { name: "Show containers of table-30" }).click();
+        await expect(rows.filter({ hasText: "table-30-e2e" })).toBeVisible();
+        expect(errors).toEqual([]);
+    });
+
     test("a stack that stops answering is reported without breaking the page", async ({ page }) => {
         const clusterId = await monitoredCluster(page);
         await sql("UPDATE clusters SET sidecar_url = 'http://127.0.0.1:9' WHERE id = $1", [

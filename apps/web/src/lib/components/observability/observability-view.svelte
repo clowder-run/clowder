@@ -934,6 +934,8 @@
                 {services}
                 charts={serviceCharts}
                 loading={showServiceSkeleton}
+                tableLoading={!services.length &&
+                    serviceQueries.some((query) => query.isPending)}
                 start={chartStart}
                 end={chartEnd}
                 bind:search={

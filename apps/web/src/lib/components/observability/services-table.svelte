@@ -61,9 +61,8 @@
         type ColumnDef,
         type SortingState,
     } from "@tanstack/table-core";
-    import { createVirtualizer } from "@tanstack/svelte-virtual";
     import { createParser, useQueryState } from "nuqs-svelte";
-    import { untrack } from "svelte";
+    import { onDestroy } from "svelte";
     import { SvelteSet } from "svelte/reactivity";
 
     let {
@@ -296,38 +295,12 @@
         ]),
     );
 
-    const rowHeight = 56;
-
-    // Share flexible tracks across the header and virtual rows, preserving readable minimums.
+    // Share flexible tracks across the header and rows, preserving readable minimums.
     const tableGrid = $derived(
         showCluster
             ? "grid-cols-[minmax(18rem,3fr)_minmax(6.5rem,0.8fr)_minmax(7rem,1fr)_minmax(8rem,1fr)_minmax(10rem,1fr)_minmax(12rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]"
             : "grid-cols-[minmax(18rem,3fr)_minmax(6.5rem,0.8fr)_minmax(8rem,1fr)_minmax(10rem,1fr)_minmax(12rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]",
     );
-
-    const virtualizer = createVirtualizer<
-        HTMLDivElement,
-        HTMLTableRowElement
-    >({
-        count: 0,
-        getScrollElement: () => viewport ?? null,
-        estimateSize: () => rowHeight,
-        overscan: 12,
-    });
-
-    $effect(() => {
-        // Synchronize the external virtualizer with the derived row model and mounted viewport.
-        const current = lines;
-        void viewport;
-        untrack(() =>
-            $virtualizer.setOptions({
-                count: current.length,
-                getItemKey: (index) => current[index]!.key,
-            }),
-        );
-    });
-
-    const items = $derived($virtualizer.getVirtualItems());
 
     const missingMetrics = $derived(
         data.length > 0 &&
@@ -340,6 +313,17 @@
         if (toggled.has(key)) toggled.delete(key);
         else toggled.add(key);
     }
+
+    let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+
+    // Highlighting redraws every chart, so wait until the pointer rests instead of
+    // redrawing for each row that scrolls past it.
+    function hover(key: string) {
+        clearTimeout(hoverTimer);
+        hoverTimer = setTimeout(() => (hovered = key), 100);
+    }
+
+    onDestroy(() => clearTimeout(hoverTimer));
 
     const reasonColors = {
         ok: "text-muted-foreground",
@@ -583,7 +567,7 @@
 {/snippet}
 
 <TooltipProvider delay={100}>
-    <Frame class="xl:min-h-0 xl:flex-1">
+    <Frame class="xl:min-h-0 xl:flex-[1_0_28rem]">
         <FrameHeader
             class="flex-row flex-wrap items-center justify-between gap-3"
         >
@@ -650,7 +634,7 @@
                     </table>
                 </Skeleton>
             {:else}
-                <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to scroll the virtualized viewport.) -->
+                <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to scroll the viewport.) -->
                 <div
                     bind:this={viewport}
                     class="max-h-[60vh] overflow-auto xl:max-h-none xl:min-h-0 xl:flex-1"
@@ -658,23 +642,16 @@
                     role="region"
                     aria-label="Services usage table"
                 >
-                    <table
-                        class="grid w-full min-w-[76rem] text-sm"
-                        aria-rowcount={lines.length + 1}
-                    >
+                    <table class="grid w-full min-w-[76rem] text-sm">
                         <caption class="sr-only">
                             Current usage per service, problems first,
                             expandable to its containers. CPU 100%
                             equals one core.
                         </caption>
                         {@render tableHeader()}
-                        <TableBody
-                            class="relative block"
-                            style={`height: ${$virtualizer.getTotalSize()}px`}
-                        >
-                            {#each items as item (item.key)}
-                                {@const line = lines[item.index]}
-                                {#if line?.container}
+                        <TableBody class="block">
+                            {#each lines as line (line.key)}
+                                {#if line.container}
                                     {@const container =
                                         line.container}
                                     {@const health = containerHealth(
@@ -682,10 +659,8 @@
                                         Date.now(),
                                     )}
                                     <TableRow
-                                        aria-rowindex={item.index + 2}
                                         aria-level={2}
-                                        class="absolute inset-x-0 top-0 grid h-14 {tableGrid} bg-muted/30"
-                                        style={`transform: translateY(${item.start}px)`}
+                                        class="grid h-14 {tableGrid} bg-muted/30"
                                     >
                                         <TableCell
                                             class="flex min-w-0 items-center gap-2.5 px-3.5 py-0"
@@ -743,21 +718,19 @@
                                         </TableCell>
                                         {@render usage(container)}
                                     </TableRow>
-                                {:else if line}
+                                {:else}
                                     {@const row = line.service}
                                     {@const health = healthOf(row)}
                                     <TableRow
-                                        aria-rowindex={item.index + 2}
                                         aria-level={1}
-                                        class="absolute inset-x-0 top-0 grid h-14 {tableGrid} {row
+                                        class="grid h-14 {tableGrid} {row
                                             .containers.length
                                             ? 'cursor-pointer'
                                             : ''}"
-                                        style={`transform: translateY(${item.start}px)`}
                                         onpointerenter={() =>
-                                            (hovered = row.key)}
+                                            hover(row.key)}
                                         onpointerleave={() =>
-                                            (hovered = "")}
+                                            hover("")}
                                         onclick={() => {
                                             if (row.containers.length)
                                                 toggle(row.key);
@@ -886,8 +859,7 @@
                                         {@render usage(row)}
                                     </TableRow>
                                 {/if}
-                            {/each}
-                            {#if !lines.length}<TableRow
+                            {:else}<TableRow
                                     class="grid h-32 {tableGrid}"
                                 >
                                     <TableCell
@@ -898,7 +870,7 @@
                                             ? "No services match your search."
                                             : "No services for the selected clusters and machines."}
                                     </TableCell>
-                                </TableRow>{/if}
+                                </TableRow>{/each}
                         </TableBody>
                     </table>
                 </div>
