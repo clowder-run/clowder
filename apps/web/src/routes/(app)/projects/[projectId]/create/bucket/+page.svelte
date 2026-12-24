@@ -54,7 +54,9 @@
     const projectId = $derived(page.params.projectId ?? "");
 
     // The canvas only lands here from its Add palette, so Back returns to the canvas.
-    const backHref = $derived(projectHref(projectId));
+    const backHref = $derived(
+        projectHref(projectId, environment.current ?? undefined),
+    );
 
     const projectQuery = createQuery(() =>
         orpc.projects.getProject.queryOptions({
@@ -112,7 +114,13 @@
                         input: { projectId },
                     }),
                 });
-                await goto(resourceHref(projectId, resource.id));
+                await goto(
+                    resourceHref(
+                        projectId,
+                        resource.id,
+                        environment.current ?? undefined,
+                    ),
+                );
             },
         }),
     );

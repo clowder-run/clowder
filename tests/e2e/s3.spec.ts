@@ -249,18 +249,36 @@ test.describe("buckets", () => {
         expect(await bucketExists(bucket)).toBe(true);
     });
 
-    test("an existing bucket is imported from the canvas", async ({ page }) => {
+    test("an existing bucket is imported into the canvas's environment", async ({ page }) => {
         const { id, name } = await connection(page);
-        await page.goto(`/projects/${ids.shop}/canvas?add=bucket`);
+
+        const { id: projectId } = await rpc(page, "projects/createProject", {
+            name: unique("Import"),
+            clusterId: ids.mainCluster,
+        });
+
+        const { id: environmentId } = await rpc(page, "environments/createEnvironment", {
+            projectId,
+            name: "staging",
+        });
+
+        await page.goto(`/projects/${projectId}/canvas?env=${environmentId}&add=bucket`);
         await page.getByRole("option", { name }).click();
         await page.getByRole("link", { name: "Import an existing bucket instead" }).click();
 
         await expect(page).toHaveURL(new RegExp(`connectionId=${id}`, "u"));
         await page.locator("#bucket-name").fill(unique("assets"));
         await page.getByLabel("Bucket name").fill("assets");
+        await expect(page.getByRole("link", { name: "Cancel" })).toHaveAttribute(
+            "href",
+            `/projects/${projectId}/canvas?env=${environmentId}`,
+        );
         await page.getByRole("button", { name: "Import bucket" }).click();
 
-        const resourceId = await openCreatedResource(page, ids.shop);
+        await page.waitForURL(
+            (url) => url.searchParams.has("node") && url.searchParams.get("env") === environmentId,
+        );
+        const resourceId = new URL(page.url()).searchParams.get("node")!;
         await expect.poll(() => bucketStatus(resourceId)).toBe("ready");
         expect(
             await sql("SELECT managed FROM s3_buckets WHERE resource_id = $1", [resourceId]),
