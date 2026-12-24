@@ -694,19 +694,24 @@ const bounded = (signal: AbortSignal, ms: number) =>
 
 /** Whether a backup or restore is running on the cluster, and whether a first backup is to come. */
 async function activity(db: Database, clusterId: string) {
+    // `limit 1` looks up each backup's runs in the index; a join would read all of them.
     const backup = (condition: SQL) => sql`exists (
         select 1 from ${backups}
-        left join ${backupRuns} on ${backupRuns.backupId} = ${backups.id}
         where ${backups.clusterId} = ${clusterId} and ${backups.enabled}
             and ${backups.problem} is null and ${condition}
     )`;
 
+    const run = (condition: SQL) => sql`(
+        select ${backupRuns.id} from ${backupRuns}
+        where ${backupRuns.backupId} = ${backups.id} and ${condition} limit 1
+    )`;
+
     const { rows } = await db.execute<{ working: boolean; waiting: boolean }>(sql`
-        select ${backup(eq(backupRuns.status, "running"))} or exists (
+        select ${backup(sql`${run(sql`${backupRuns.status} = 'running'`)} is not null`)} or exists (
             select 1 from ${backupRestores}
             join ${backups} on ${backups.id} = ${backupRestores.backupId}
             where ${backups.clusterId} = ${clusterId} and ${backupRestores.status} = 'running'
-        ) as working, ${backup(isNull(backupRuns.id))} as waiting`);
+        ) as working, ${backup(sql`${run(sql`true`)} is null`)} as waiting`);
 
     return rows[0] ?? { working: false, waiting: false };
 }
