@@ -197,6 +197,7 @@ describe("Git validation", () => {
             "manifestFiles",
             "pinnedAddress",
             "pushGitFile",
+            "reachGitRemote",
             "readGitFile",
             "readGitFileResults",
             "readGitFiles",
