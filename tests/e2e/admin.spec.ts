@@ -14,6 +14,14 @@ test("the overview shows trouble and whether the worker runs", async ({ page }) 
     await expect(trouble.getByText("Failed")).toBeVisible();
     await expect(trouble.getByRole("link")).toHaveAttribute("href", /^\/deployments\//u);
     await expect(page.getByText("Running", { exact: true })).toBeVisible();
+
+    const chart = (days: number) =>
+        page.getByLabel(`Deployments per day, last ${days} days: 0% succeeded`);
+
+    await expect(chart(30)).toBeVisible();
+    await page.getByRole("button", { name: "Last 7 days" }).click();
+    await expect(chart(7)).toBeVisible();
+    await expect(page).toHaveURL(/[?&]days=7/u);
     await sql("DELETE FROM deployments WHERE name = 'DeployCaddy'");
 
     await page.getByRole("link", { name: /^Organizations \d+$/u }).click();

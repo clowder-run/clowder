@@ -1,9 +1,11 @@
 import {
     and,
     count,
+    countDistinct,
     desc,
     eq,
     gt,
+    gte,
     ilike,
     inArray,
     isNotNull,
@@ -27,7 +29,9 @@ import {
     organization,
     projects,
     resources,
+    session,
     user,
+    type ClusterHealthProblem,
 } from "./schema";
 
 // What instance admins see: everything on the install, across organizations. Names and statuses
@@ -46,6 +50,113 @@ export async function countInstance(db: Database) {
     ]);
 
     return { users, organizations, clusters: clusterCount, resources: resourceCount };
+}
+
+/** What happened on each of the last `days` days, today included. Days are in UTC. */
+export async function instanceActivity(db: Database, days: number) {
+    const since = new Date();
+    since.setUTCHours(0, 0, 0, 0);
+    since.setUTCDate(since.getUTCDate() - days + 1);
+
+    const dayOf = (column: typeof deployments.createdAt | typeof auditLogs.createdAt) =>
+        sql<string>`(${column} at time zone 'UTC')::date::text`;
+
+    const deploymentDay = dayOf(deployments.createdAt);
+    const auditDay = dayOf(auditLogs.createdAt);
+    // Better Auth's timestamps have no time zone and are already in UTC.
+    const signupDay = sql<string>`${user.createdAt}::date::text`;
+
+    const ready = sql<number>`count(*) filter (where ${deployments.status} = 'ready')`.mapWith(
+        Number,
+    );
+
+    const failed = sql<number>`count(*) filter (where ${deployments.status} = 'failed')`.mapWith(
+        Number,
+    );
+
+    const settled = and(
+        inArray(deployments.status, ["ready", "failed"]),
+        gte(deployments.createdAt, since),
+    );
+
+    const [deployed, signups, people, busiest, [duration]] = await Promise.all([
+        db
+            .select({ day: deploymentDay, ready, failed })
+            .from(deployments)
+            .where(settled)
+            .groupBy(deploymentDay),
+        db
+            .select({ day: signupDay, count: count() })
+            .from(user)
+            .where(gte(user.createdAt, since))
+            .groupBy(signupDay),
+        db
+            .select({ day: auditDay, count: countDistinct(auditLogs.actorId) })
+            .from(auditLogs)
+            .where(and(eq(auditLogs.actorType, "user"), gte(auditLogs.createdAt, since)))
+            .groupBy(auditDay),
+        db
+            .select({ id: organization.id, name: organization.name, deployments: count(), failed })
+            .from(deployments)
+            .innerJoin(clusters, eq(clusters.id, deployments.clusterId))
+            .innerJoin(organization, eq(organization.id, clusters.organizationId))
+            .where(settled)
+            .groupBy(organization.id)
+            .orderBy(desc(count()), organization.name)
+            .limit(5),
+        db
+            .select({
+                median: sql<
+                    number | null
+                >`percentile_cont(0.5) within group (order by extract(epoch from ${deployments.finishedAt} - ${deployments.createdAt}) * 1000)`,
+            })
+            .from(deployments)
+            .where(
+                and(
+                    eq(deployments.name, "DeployResource"),
+                    eq(deployments.status, "ready"),
+                    gte(deployments.createdAt, since),
+                ),
+            ),
+    ]);
+
+    const deployedOn = new Map(deployed.map((row) => [row.day, row]));
+    const signupsOn = new Map(signups.map((row) => [row.day, row.count]));
+    const peopleOn = new Map(people.map((row) => [row.day, row.count]));
+
+    return {
+        daily: Array.from({ length: days }, (_, index) => {
+            const day = new Date(since.getTime() + index * 86_400_000).toISOString().slice(0, 10);
+
+            return {
+                day,
+                ready: deployedOn.get(day)?.ready ?? 0,
+                failed: deployedOn.get(day)?.failed ?? 0,
+                signups: signupsOn.get(day) ?? 0,
+                activePeople: peopleOn.get(day) ?? 0,
+            };
+        }),
+        busiest,
+        medianDeployMs: duration?.median ?? null,
+    };
+}
+
+/** Clusters whose last check found a problem. */
+export function listTroubledClusters(db: Database, limit: number) {
+    return db
+        .select({
+            id: clusters.id,
+            name: clusters.name,
+            problem: sql<ClusterHealthProblem>`${clusters.health}->>'problem'`,
+            at: sql<string>`${clusters.health}->>'at'`,
+            organizationId: organization.id,
+            organizationName: organization.name,
+        })
+        .from(clusters)
+        .innerJoin(organization, eq(organization.id, clusters.organizationId))
+        .where(sql`${clusters.health}->>'problem' is not null`)
+        .orderBy(clusters.createdAt)
+        .limit(limit);
 }
 
 /** Deployments that failed, or never left the queue, and that nothing newer has replaced. */
@@ -129,18 +240,23 @@ export async function listInstanceUsers(
         db.$count(user, where),
     ]);
 
-    const memberships = await db
-        .select({ userId: member.userId, name: organization.name })
-        .from(member)
-        .innerJoin(organization, eq(organization.id, member.organizationId))
-        .where(
-            inArray(
-                member.userId,
-                users.map(({ id }) => id),
-            ),
-        )
-        .orderBy(organization.name);
+    const ids = users.map(({ id }) => id);
 
+    const [memberships, sessions] = await Promise.all([
+        db
+            .select({ userId: member.userId, name: organization.name })
+            .from(member)
+            .innerJoin(organization, eq(organization.id, member.organizationId))
+            .where(inArray(member.userId, ids))
+            .orderBy(organization.name),
+        db
+            .select({ userId: session.userId, at: max(session.updatedAt) })
+            .from(session)
+            .where(and(inArray(session.userId, ids), gt(session.expiresAt, new Date())))
+            .groupBy(session.userId),
+    ]);
+
+    const lastSeen = new Map(sessions.map((row) => [row.userId, row.at]));
     const byUser = Map.groupBy(memberships, ({ userId }) => userId);
 
     return {
@@ -149,6 +265,8 @@ export async function listInstanceUsers(
             isAdmin: role === "admin",
             isBanned: banned === true,
             organizations: (byUser.get(account.id) ?? []).map(({ name }) => name),
+            // Better Auth renews a session at most once a day. Null when signed out everywhere.
+            lastSeenAt: lastSeen.get(account.id) ?? null,
         })),
         total,
     };

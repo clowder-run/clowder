@@ -345,7 +345,14 @@ describe("instance admin (PostgreSQL)", () => {
 
         expect(users).toMatchObject({
             total: 1,
-            items: [{ email: person.email, isAdmin: false, organizations: ["counted"] }],
+            items: [
+                {
+                    email: person.email,
+                    isAdmin: false,
+                    organizations: ["counted"],
+                    lastSeenAt: expect.any(Date),
+                },
+            ],
         });
 
         const organizations = await call(
@@ -395,7 +402,8 @@ describe("instance admin (PostgreSQL)", () => {
         // No worker runs here, so nothing has ever scheduled the minutely job.
         expect(overview.workerRunning).toBe(false);
         expect(overview.cache).toBe("unused");
-        expect(overview.postgres).toMatch(/^18/u);
+        expect(overview.postgres.version).toMatch(/^18/u);
+        expect(overview.postgres.bytes).toBeGreaterThan(0);
 
         const schedule = (nextRunAt: string) =>
             db.$client.query(
@@ -413,6 +421,109 @@ describe("instance admin (PostgreSQL)", () => {
         expect(await running()).toBe(true);
         await schedule("-5 minutes");
         expect(await running()).toBe(false);
+    });
+
+    it("counts deployments, sign-ups and active people per UTC day", async () => {
+        const read = () => call(appRouter.admin.activity, { days: 7 }, { context: boss.context });
+
+        const before = await read();
+        const organizationId = await createOrganization(boss, "busy");
+        const clusterId = randomUUID();
+        await db.insert(clusters).values({ id: clusterId, name: "busy", organizationId });
+
+        const midnight = new Date().setUTCHours(0, 0, 0, 0);
+        const day = 86_400_000;
+
+        const deployment = (status: string, createdAt: number) => ({
+            id: randomUUID(),
+            clusterId,
+            name: "DeployResource",
+            status,
+            jobId: randomUUID(),
+            createdAt: new Date(createdAt),
+            finishedAt: new Date(createdAt + 42_000),
+        });
+
+        await db.insert(deployments).values([
+            // The first and last moments of the window's first day, and the moment before it.
+            ...Array.from({ length: 9 }, () => deployment("ready", midnight - 6 * day)),
+            deployment("failed", midnight - 5 * day - 1),
+            deployment("ready", midnight - 6 * day - 1),
+            deployment("cancelled", midnight),
+        ]);
+        await db.insert(user).values({
+            id: "early",
+            name: "Early",
+            email: "early@example.test",
+            createdAt: new Date(midnight - 6 * day),
+        });
+
+        const entry = (actorId: string, actorType: "user" | "api_key") => ({
+            organizationId,
+            actorId,
+            actorType,
+            action: "project.create" as const,
+            targetType: "project" as const,
+            createdAt: new Date(midnight - 6 * day),
+        });
+
+        await db
+            .insert(auditLogs)
+            .values([
+                entry("a", "user"),
+                entry("a", "user"),
+                entry("b", "user"),
+                entry("key", "api_key"),
+            ]);
+
+        const after = await read();
+
+        expect(after.daily).toHaveLength(7);
+        expect(after.daily[0]).toEqual({
+            day: new Date(midnight - 6 * day).toISOString().slice(0, 10),
+            ready: 9,
+            failed: 1,
+            signups: 1,
+            activePeople: 2,
+        });
+        expect(after.daily.at(-1)).toEqual(before.daily.at(-1));
+        expect(after.busiest[0]).toEqual({
+            id: organizationId,
+            name: "busy",
+            deployments: 10,
+            failed: 1,
+        });
+        expect(after.medianDeployMs).toBe(42_000);
+    });
+
+    it("reports clusters whose last check found a problem", async () => {
+        const organizationId = await createOrganization(boss, "down");
+        const id = randomUUID();
+        const at = new Date().toISOString();
+
+        const cluster = (id: string, problem: "unreachable" | null) => ({
+            id,
+            name: "down",
+            organizationId,
+            health: { problem, issues: ["secret detail"], at },
+        });
+
+        await db.insert(clusters).values([cluster(id, "unreachable"), cluster(randomUUID(), null)]);
+
+        const { troubledClusters } = await call(appRouter.admin.overview, undefined, {
+            context: boss.context,
+        });
+
+        expect(troubledClusters).toEqual([
+            {
+                id,
+                name: "down",
+                problem: "unreachable",
+                at,
+                organizationId,
+                organizationName: "down",
+            },
+        ]);
     });
 
     it("records a settings change in the install's own log", async () => {

@@ -39,7 +39,7 @@
         TableHead,
         TableRow,
     } from "$lib/components/ui/table";
-    import { formatDate } from "$lib/format";
+    import { ago, formatDate } from "$lib/format";
     import {
         listPageSize,
         pageParser,
@@ -56,6 +56,7 @@
     } from "nuqs-svelte";
     import Buildings from "phosphor-svelte/lib/BuildingsIcon";
     import Calendar from "phosphor-svelte/lib/CalendarBlankIcon";
+    import Clock from "phosphor-svelte/lib/ClockIcon";
     import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
     import Key from "phosphor-svelte/lib/KeyIcon";
     import Prohibit from "phosphor-svelte/lib/ProhibitIcon";
@@ -122,6 +123,7 @@
         isBanned: false,
         organizations: ["Organization"],
         createdAt: new Date(),
+        lastSeenAt: new Date(),
     };
 
     const actions = {
@@ -326,6 +328,11 @@
         <TableCell class="whitespace-nowrap text-muted-foreground">
             {formatDate(account.createdAt)}
         </TableCell>
+        <TableCell class="whitespace-nowrap text-muted-foreground">
+            {account.lastSeenAt
+                ? ago(account.lastSeenAt, Date.now())
+                : "Signed out"}
+        </TableCell>
         <TableCell class="w-10 text-right">
             <!-- Your own account is managed from Settings. -->
             {#if !isSelf}
@@ -404,7 +411,7 @@
             title="Users"
             meta={usersQuery.data && `${total} total`}
             loading={usersQuery.isPending}
-            colSpan={4}
+            colSpan={5}
             isEmpty={items.length === 0}
             emptyTitle="No matching users"
             emptyDescription="No users match your search."
@@ -424,6 +431,7 @@
                     {@render heading("Name", User)}
                     {@render heading("Organizations", Buildings)}
                     {@render heading("Joined", Calendar)}
+                    {@render heading("Last seen", Clock)}
                     <TableHead class="w-10">
                         <span class="sr-only">Actions</span>
                     </TableHead>
