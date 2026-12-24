@@ -27,6 +27,7 @@ import { liveGrants } from "../grants";
 import {
     accessFor,
     assertEnvironmentAccess,
+    assertVolumeDeletion,
     assertWholeProjectAccess,
     canAccessEnvironment,
     canAccessProject,
@@ -723,8 +724,13 @@ export const environmentsRouter = {
                 deleteVolumes: v.optional(v.boolean()),
             }),
         )
-        .handler(async ({ context: { db, organizationId }, input }) =>
-            db.transaction(async (tx) => {
+        .handler(async ({ context, input }) => {
+            const { db, organizationId } = context;
+
+            if (input.deleteVolumes)
+                assertVolumeDeletion(context, input.projectId, input.environmentId);
+
+            return db.transaction(async (tx) => {
                 const environment = await editableEnvironment(
                     tx,
                     organizationId,
@@ -748,6 +754,6 @@ export const environmentsRouter = {
                 await tx.delete(environments).where(eq(environments.id, environment.id));
 
                 return { id: environment.id };
-            }),
-        ),
+            });
+        }),
 };

@@ -11,6 +11,7 @@ import { and, eq, inArray, or, sql, type AnyColumn, type SQL } from "drizzle-orm
 import * as v from "valibot";
 
 import { declaredFields } from "./audit";
+import type { Context } from "./context";
 
 export type ScopeMeta = {
     domain: ScopeDomain;
@@ -169,6 +170,30 @@ export function assertEnvironmentAccess(
     if (!canAccessEnvironment(access, projectId, environmentId))
         throw new ORPCError("FORBIDDEN", {
             message: "You don't have access to this environment.",
+        });
+}
+
+/**
+ * For deleting a project, or one environment of it, with its volumes: a member also needs the
+ * permission deleting a single volume takes. API keys don't, since ones made before this rule
+ * delete projects without it.
+ */
+export function assertVolumeDeletion(
+    { access, apiKey }: Pick<Context, "apiKey"> & { access: Access },
+    projectId: string,
+    environmentId?: string,
+): void {
+    if (apiKey) return;
+
+    const volumes = accessFor(access.grants, { domain: "volumes", action: "write" });
+
+    const allowed = environmentId
+        ? canAccessEnvironment(volumes, projectId, environmentId)
+        : canAccessWholeProject(volumes, projectId);
+
+    if (!allowed)
+        throw new ORPCError("FORBIDDEN", {
+            message: "Deleting its volumes and their data needs the volumes:write permission.",
         });
 }
 

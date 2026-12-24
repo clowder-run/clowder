@@ -178,6 +178,52 @@ describe("member grants", () => {
         await admin?.$client.end();
     });
 
+    it("deletes a project's or environment's volumes only with permission to delete volumes", async () => {
+        const projectId = randomUUID();
+        const environmentId = randomUUID();
+
+        await db.insert(projects).values({ id: projectId, name: "Old", clusterId });
+        await db.insert(environments).values({ id: environmentId, projectId, name: "qa" });
+        await grant({ projects: ["write"], environments: ["write"] }, projectId);
+
+        const deleteEnvironment = (as: Context) =>
+            call(
+                appRouter.environments.deleteEnvironment,
+                { projectId, environmentId, deleteVolumes: true },
+                { context: as },
+            );
+
+        const deleteProject = (as: Context) =>
+            call(
+                appRouter.projects.deleteProject,
+                { projectId, deleteVolumes: true },
+                { context: as },
+            );
+
+        await expect(deleteEnvironment(context)).rejects.toMatchObject(forbidden);
+        await expect(deleteProject(context)).rejects.toMatchObject(forbidden);
+
+        // One environment's volumes aren't the whole project's.
+        await grant({ volumes: ["write"] }, projectId, environmentId);
+        await expect(deleteProject(context)).rejects.toMatchObject(forbidden);
+        await expect(deleteEnvironment(context)).resolves.toEqual({ id: environmentId });
+
+        // API keys made before this rule keep deleting projects.
+        const apiKey: Context = {
+            db,
+            session: null,
+            apiKey: {
+                id: "key",
+                name: "ci",
+                organizationId,
+                permissions: { projects: ["write"] },
+                targets: { scope: "all" },
+            },
+        };
+
+        await expect(deleteProject(apiKey)).resolves.toEqual({ id: projectId });
+    });
+
     it("refuses a member without grants on every procedure", async () => {
         // Not of an organization, or answering for a shell its own caller opened.
         const others = new Set(["healthCheck", "terminal.send"]);

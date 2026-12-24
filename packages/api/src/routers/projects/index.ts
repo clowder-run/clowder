@@ -24,6 +24,7 @@ import { organizationProcedure } from "../..";
 import {
     allowedEnvironmentColumns,
     allowedProjectsCondition,
+    assertVolumeDeletion,
     assertWholeProjectAccess,
     canAccessEnvironment,
     scope,
@@ -678,8 +679,12 @@ export const projectsRouter = {
                 deleteVolumes: v.optional(v.boolean()),
             }),
         )
-        .handler(async ({ context: { access, db, organizationId }, input }) => {
+        .handler(async ({ context, input }) => {
+            const { access, db, organizationId } = context;
+
             assertWholeProjectAccess(access, input.projectId);
+
+            if (input.deleteVolumes) assertVolumeDeletion(context, input.projectId);
 
             return db.transaction(async (tx) => {
                 const [project] = await tx
