@@ -219,6 +219,8 @@ test.describe("with monitoring", () => {
             // The header stays on screen above the last rows.
             await expect(table.locator("thead")).toBeInViewport({ ratio: 1 });
             await table.getByRole("button", { name: column, exact: true }).click();
+            // Sorting from the bottom of the list shows its new top.
+            await expect(rows.first()).toBeInViewport({ ratio: 1 });
             await expect(table.getByRole("button", { name: "Net out" })).toBeInViewport({
                 ratio: 1,
             });

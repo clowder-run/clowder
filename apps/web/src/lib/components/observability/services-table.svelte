@@ -159,6 +159,20 @@
 
     let viewport = $state<HTMLDivElement>();
 
+    function scrollToFirstRow() {
+        viewport?.scrollTo({ top: 0 });
+        const header = viewport?.querySelector("thead");
+
+        // A header below the table's own top is stuck to the page, which then holds the scroll.
+        if (
+            viewport &&
+            header &&
+            header.getBoundingClientRect().top >
+                viewport.getBoundingClientRect().top + 1
+        )
+            viewport.scrollIntoView({ block: "start" });
+    }
+
     // Keys whose expansion differs from the default, so `expandAll` needs no per-row setup.
     const toggled = new SvelteSet<string>();
 
@@ -234,7 +248,7 @@
             renderFallbackValue: "—",
             onSortingChange: (update) => {
                 void sortParam.set(functionalUpdate(update, sorting));
-                viewport?.scrollTo({ top: 0 });
+                scrollToFirstRow();
             },
             getCoreRowModel: getCoreRowModel(),
             getSortedRowModel: getSortedRowModel(),
@@ -619,7 +633,7 @@
                 value={search}
                 oninput={(event) => {
                     search = event.currentTarget.value;
-                    viewport?.scrollTo({ top: 0 });
+                    scrollToFirstRow();
                 }}
                 class="max-w-64"
             />
