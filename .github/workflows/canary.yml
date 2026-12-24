@@ -18,7 +18,6 @@ jobs:
             packages: ${{ steps.detect.outputs.packages }}
             has_releases: ${{ steps.detect.outputs.has_releases }}
             canary_version: ${{ steps.calc_version.outputs.version }}
-            root_version: ${{ steps.calc_version.outputs.root_version }}
         steps:
             - name: Checkout Repo
               uses: actions/checkout@v4
@@ -35,18 +34,17 @@ jobs:
                   # Get current version from root package.json as the source of truth
                   CURRENT_VERSION=$(jq -er '.version' package.json)
                   echo "Current base version: $CURRENT_VERSION"
-                  echo "root_version=$CURRENT_VERSION" >> $GITHUB_OUTPUT
 
                   # Clean existing suffix if any
                   CLEAN_VERSION=$(echo $CURRENT_VERSION | cut -d- -f1)
 
-                  # Bump patch version
-                  IFS='.' read -r -a parts <<< "$CLEAN_VERSION"
-                  MAJOR=${parts[0]}
-                  MINOR=${parts[1]}
-                  PATCH=${parts[2]}
-                  NEXT_PATCH=$((PATCH + 1))
-                  NEXT_VERSION="$MAJOR.$MINOR.$NEXT_PATCH"
+                  # A version that isn't released yet is what this canary leads up to; else the next patch
+                  if git rev-parse -q --verify "refs/tags/v$CLEAN_VERSION" > /dev/null; then
+                    IFS='.' read -r MAJOR MINOR PATCH <<< "$CLEAN_VERSION"
+                    NEXT_VERSION="$MAJOR.$MINOR.$((PATCH + 1))"
+                  else
+                    NEXT_VERSION="$CLEAN_VERSION"
+                  fi
 
                   echo "Target canary base: $NEXT_VERSION"
 
@@ -231,7 +229,6 @@ jobs:
               with:
                   images: ${{ matrix.package.image }}
                   tags: |
-                      type=raw,value=${{ needs.canary-release.outputs.root_version }}
                       type=raw,value=${{ needs.canary-release.outputs.canary_version }}
                       type=raw,value=canary
 
