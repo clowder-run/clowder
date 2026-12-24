@@ -61,9 +61,8 @@
         type ColumnDef,
         type SortingState,
     } from "@tanstack/table-core";
-    import { createVirtualizer } from "@tanstack/svelte-virtual";
     import { createParser, useQueryState } from "nuqs-svelte";
-    import { untrack } from "svelte";
+    import { onDestroy } from "svelte";
     import { SvelteSet } from "svelte/reactivity";
 
     let {
@@ -160,6 +159,20 @@
 
     let viewport = $state<HTMLDivElement>();
 
+    function scrollToFirstRow() {
+        viewport?.scrollTo({ top: 0 });
+        const header = viewport?.querySelector("thead");
+
+        // A header below the table's own top is stuck to the page, which then holds the scroll.
+        if (
+            viewport &&
+            header &&
+            header.getBoundingClientRect().top >
+                viewport.getBoundingClientRect().top + 1
+        )
+            viewport.scrollIntoView({ block: "start" });
+    }
+
     // Keys whose expansion differs from the default, so `expandAll` needs no per-row setup.
     const toggled = new SvelteSet<string>();
 
@@ -235,7 +248,7 @@
             renderFallbackValue: "—",
             onSortingChange: (update) => {
                 void sortParam.set(functionalUpdate(update, sorting));
-                viewport?.scrollTo({ top: 0 });
+                scrollToFirstRow();
             },
             getCoreRowModel: getCoreRowModel(),
             getSortedRowModel: getSortedRowModel(),
@@ -296,38 +309,25 @@
         ]),
     );
 
-    const rowHeight = 56;
-
-    // Share flexible tracks across the header and virtual rows, preserving readable minimums.
+    // Share flexible tracks across the header and rows, preserving readable minimums.
     const tableGrid = $derived(
         showCluster
-            ? "grid-cols-[minmax(18rem,3fr)_minmax(6.5rem,0.8fr)_minmax(7rem,1fr)_minmax(8rem,1fr)_minmax(10rem,1fr)_minmax(12rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]"
-            : "grid-cols-[minmax(18rem,3fr)_minmax(6.5rem,0.8fr)_minmax(8rem,1fr)_minmax(10rem,1fr)_minmax(12rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]",
+            ? "grid-cols-[minmax(12rem,3fr)_minmax(6.5rem,0.8fr)_minmax(6rem,1fr)_minmax(6rem,1fr)_minmax(9rem,1fr)_minmax(10.5rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]"
+            : "grid-cols-[minmax(13rem,3fr)_minmax(6.5rem,0.8fr)_minmax(6rem,1fr)_minmax(9rem,1fr)_minmax(10.5rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]",
     );
 
-    const virtualizer = createVirtualizer<
-        HTMLDivElement,
-        HTMLTableRowElement
-    >({
-        count: 0,
-        getScrollElement: () => viewport ?? null,
-        estimateSize: () => rowHeight,
-        overscan: 12,
-    });
+    // The sum of the tracks' minimums.
+    const tableWidth = $derived(
+        showCluster ? "min-w-[64rem]" : "min-w-[59rem]",
+    );
 
-    $effect(() => {
-        // Synchronize the external virtualizer with the derived row model and mounted viewport.
-        const current = lines;
-        void viewport;
-        untrack(() =>
-            $virtualizer.setOptions({
-                count: current.length,
-                getItemKey: (index) => current[index]!.key,
-            }),
-        );
-    });
-
-    const items = $derived($virtualizer.getVirtualItems());
+    // When the page scrolls and the table fits, it is no scroll container of its own, so its
+    // header sticks to the page.
+    const pageScroll = $derived(
+        showCluster
+            ? "xl:[@media(height<56rem)]:@min-[64rem]:max-h-none xl:[@media(height<56rem)]:@min-[64rem]:overflow-visible"
+            : "xl:[@media(height<56rem)]:@min-[59rem]:max-h-none xl:[@media(height<56rem)]:@min-[59rem]:overflow-visible",
+    );
 
     const missingMetrics = $derived(
         data.length > 0 &&
@@ -340,6 +340,17 @@
         if (toggled.has(key)) toggled.delete(key);
         else toggled.add(key);
     }
+
+    let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+
+    // Highlighting redraws every chart, so wait until the pointer rests instead of
+    // redrawing for each row that scrolls past it.
+    function hover(key: string) {
+        clearTimeout(hoverTimer);
+        hoverTimer = setTimeout(() => (hovered = key), 100);
+    }
+
+    onDestroy(() => clearTimeout(hoverTimer));
 
     const reasonColors = {
         ok: "text-muted-foreground",
@@ -583,7 +594,10 @@
 {/snippet}
 
 <TooltipProvider delay={100}>
-    <Frame class="xl:min-h-0 xl:flex-1">
+    <!-- Scrolls inside only when the window is tall enough to fit it below the charts; otherwise the page does. -->
+    <Frame
+        class="xl:shrink-0 xl:[@media(min-height:56rem)]:min-h-0 xl:[@media(min-height:56rem)]:flex-[1_0_28rem]"
+    >
         <FrameHeader
             class="flex-row flex-wrap items-center justify-between gap-3"
         >
@@ -619,13 +633,13 @@
                 value={search}
                 oninput={(event) => {
                     search = event.currentTarget.value;
-                    viewport?.scrollTo({ top: 0 });
+                    scrollToFirstRow();
                 }}
                 class="max-w-64"
             />
         </FrameHeader>
         <FramePanel
-            class="overflow-hidden bg-card p-0 xl:flex xl:min-h-0 xl:flex-1 xl:flex-col"
+            class="@container overflow-clip bg-card p-0 xl:flex xl:flex-col xl:[@media(min-height:56rem)]:min-h-0 xl:[@media(min-height:56rem)]:flex-1"
         >
             {#if missingMetrics}<p
                     class="border-b px-4 py-3 text-sm text-muted-foreground"
@@ -638,7 +652,7 @@
                 <Skeleton
                     loading
                     label="Loading services"
-                    class="min-w-[76rem]"
+                    class={tableWidth}
                 >
                     <table class="grid w-full text-sm">
                         {@render tableHeader()}
@@ -650,31 +664,24 @@
                     </table>
                 </Skeleton>
             {:else}
-                <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to scroll the virtualized viewport.) -->
+                <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to scroll the viewport.) -->
                 <div
                     bind:this={viewport}
-                    class="max-h-[60vh] overflow-auto xl:max-h-none xl:min-h-0 xl:flex-1"
+                    class="{pageScroll} max-h-[60vh] overflow-auto xl:[@media(min-height:56rem)]:max-h-none xl:[@media(min-height:56rem)]:min-h-0 xl:[@media(min-height:56rem)]:flex-1"
                     tabindex="0"
                     role="region"
                     aria-label="Services usage table"
                 >
-                    <table
-                        class="grid w-full min-w-[76rem] text-sm"
-                        aria-rowcount={lines.length + 1}
-                    >
+                    <table class="grid w-full {tableWidth} text-sm">
                         <caption class="sr-only">
                             Current usage per service, problems first,
                             expandable to its containers. CPU 100%
                             equals one core.
                         </caption>
                         {@render tableHeader()}
-                        <TableBody
-                            class="relative block"
-                            style={`height: ${$virtualizer.getTotalSize()}px`}
-                        >
-                            {#each items as item (item.key)}
-                                {@const line = lines[item.index]}
-                                {#if line?.container}
+                        <TableBody class="block">
+                            {#each lines as line (line.key)}
+                                {#if line.container}
                                     {@const container =
                                         line.container}
                                     {@const health = containerHealth(
@@ -682,10 +689,8 @@
                                         Date.now(),
                                     )}
                                     <TableRow
-                                        aria-rowindex={item.index + 2}
                                         aria-level={2}
-                                        class="absolute inset-x-0 top-0 grid h-14 {tableGrid} bg-muted/30"
-                                        style={`transform: translateY(${item.start}px)`}
+                                        class="grid h-14 {tableGrid} bg-muted/30"
                                     >
                                         <TableCell
                                             class="flex min-w-0 items-center gap-2.5 px-3.5 py-0"
@@ -743,21 +748,19 @@
                                         </TableCell>
                                         {@render usage(container)}
                                     </TableRow>
-                                {:else if line}
+                                {:else}
                                     {@const row = line.service}
                                     {@const health = healthOf(row)}
                                     <TableRow
-                                        aria-rowindex={item.index + 2}
                                         aria-level={1}
-                                        class="absolute inset-x-0 top-0 grid h-14 {tableGrid} {row
+                                        class="grid h-14 {tableGrid} {row
                                             .containers.length
                                             ? 'cursor-pointer'
                                             : ''}"
-                                        style={`transform: translateY(${item.start}px)`}
                                         onpointerenter={() =>
-                                            (hovered = row.key)}
+                                            hover(row.key)}
                                         onpointerleave={() =>
-                                            (hovered = "")}
+                                            hover("")}
                                         onclick={() => {
                                             if (row.containers.length)
                                                 toggle(row.key);
@@ -886,8 +889,7 @@
                                         {@render usage(row)}
                                     </TableRow>
                                 {/if}
-                            {/each}
-                            {#if !lines.length}<TableRow
+                            {:else}<TableRow
                                     class="grid h-32 {tableGrid}"
                                 >
                                     <TableCell
@@ -898,7 +900,7 @@
                                             ? "No services match your search."
                                             : "No services for the selected clusters and machines."}
                                     </TableCell>
-                                </TableRow>{/if}
+                                </TableRow>{/each}
                         </TableBody>
                     </table>
                 </div>

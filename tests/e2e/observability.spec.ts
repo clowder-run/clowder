@@ -159,6 +159,82 @@ test.describe("with monitoring", () => {
         }
     });
 
+    test("the services table keeps every row while sorting, filtering and scrolling", async ({
+        page,
+    }) => {
+        const clusterId = await monitoredCluster(page);
+        const names = Array.from({ length: 60 }, (_, index) => `table-${index}`);
+        const compose = `services:\n${names.map((name) => `  ${name}:\n    image: nginx\n`).join("")}`;
+
+        const deployed = await fetch(
+            `${process.env.E2E_SIDECAR_URL}/api/v1/services/deploy/compose`,
+            {
+                method: "POST",
+                body: JSON.stringify({ compose: Buffer.from(compose).toString("base64") }),
+            },
+        );
+
+        await deployed.text();
+        await fetch(`${process.env.E2E_SIDECAR_URL}/__metrics`, {
+            method: "POST",
+            body: "table-30",
+        });
+
+        const errors: string[] = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        // Too short to fit the table below the charts.
+        await page.setViewportSize({ width: 1280, height: 600 });
+        await page.goto(`/observability/services?clusters=${clusterId}`);
+
+        const table = page.getByRole("region", { name: "Services usage table" });
+        const rows = table.locator("tbody tr");
+        const filter = page.getByPlaceholder("Filter services…");
+
+        await expect(rows.filter({ hasText: "table-" })).toHaveCount(names.length);
+
+        // The wheel must move the page, not rows inside a table that is mostly off screen.
+        await rows.first().hover();
+        await page.mouse.wheel(0, 500);
+        await expect
+            .poll(() =>
+                rows.evaluateAll(
+                    (all) =>
+                        all.filter((row) => {
+                            const box = row.getBoundingClientRect();
+
+                            const hit = document.elementFromPoint(
+                                box.left + 20,
+                                box.top + box.height / 2,
+                            );
+
+                            return hit !== null && row.contains(hit);
+                        }).length,
+                ),
+            )
+            .toBeGreaterThan(6);
+
+        // Monitoring's own services link to their resource, the others don't.
+        for (const column of ["Service", "Memory", "CPU"]) {
+            await rows.last().scrollIntoViewIfNeeded();
+            // The header stays on screen above the last rows.
+            await expect(table.locator("thead")).toBeInViewport({ ratio: 1 });
+            await table.getByRole("button", { name: column, exact: true }).click();
+            // Sorting from the bottom of the list shows its new top.
+            await expect(rows.first()).toBeInViewport({ ratio: 1 });
+            await expect(table.getByRole("button", { name: "Net out" })).toBeInViewport({
+                ratio: 1,
+            });
+            await filter.fill("table-3");
+            await expect(rows).toHaveCount(11);
+            await filter.fill("");
+            await expect(rows.filter({ hasText: "table-" })).toHaveCount(names.length);
+        }
+
+        await table.getByRole("button", { name: "Show containers of table-30" }).click();
+        await expect(rows.filter({ hasText: "table-30-e2e" })).toBeVisible();
+        expect(errors).toEqual([]);
+    });
+
     test("a stack that stops answering is reported without breaking the page", async ({ page }) => {
         const clusterId = await monitoredCluster(page);
         await sql("UPDATE clusters SET sidecar_url = 'http://127.0.0.1:9' WHERE id = $1", [

@@ -23,7 +23,7 @@ function checkServicesTableWidth() {
             throw new Error("Sortable and non-sortable headings must use the same text size");
     }
 
-    const minimumWidth = 76 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const minimumWidth = parseFloat(getComputedStyle(table).minWidth);
 
     if (Math.abs(bounds.width - Math.max(viewport.clientWidth, minimumWidth)) > 2)
         throw new Error("Table must fill its viewport or scroll at its minimum width");
@@ -45,7 +45,7 @@ function checkServicesTableWidth() {
                 Math.abs(rect.left - headings[index].left) > 2 ||
                 Math.abs(rect.width - headings[index].width) > 2
             )
-                throw new Error("Header and virtual row columns must align");
+                throw new Error("Header and row columns must align");
         });
     }
 
