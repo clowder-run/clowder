@@ -4,8 +4,10 @@ import { sharedCacheStatus, swr } from "@clowder/cache";
 import { listAuditLogs } from "@clowder/db/audit";
 import {
     countInstance,
+    instanceActivity,
     listInstanceOrganizations,
     listInstanceUsers,
+    listTroubledClusters,
     listTroubledDeployments,
 } from "@clowder/db/instance";
 import { getSignupsEnabled, setSignupsEnabled } from "@clowder/db/settings";
@@ -52,11 +54,16 @@ async function isWorkerRunning(db: Context["db"]) {
     return rows.some(({ running }) => running);
 }
 
-async function postgresVersion(db: Context["db"]) {
-    const { rows } = await db.execute<{ server_version: string }>(sql`SHOW server_version`);
+async function postgresStatus(db: Context["db"]) {
+    const { rows } = await db.execute<{ version: string; size: string }>(
+        sql`SELECT current_setting('server_version') AS version,
+                pg_database_size(current_database()) AS size`,
+    );
+
+    const { version, size } = rows[0]!;
 
     // Distributions append their own build, as in "18.1 (Debian 18.1-1.pgdg13+2)".
-    return rows[0]!.server_version.split(" ")[0]!;
+    return { version: version.split(" ")[0]!, bytes: Number(size) };
 }
 
 const release = v.object({
@@ -84,16 +91,22 @@ async function fetchLatestRelease() {
 
 export const adminRouter = {
     overview: instanceAdminProcedure.handler(async ({ context: { db } }) => {
-        const [counts, troubled, workerRunning, cache, postgres] = await Promise.all([
-            countInstance(db),
-            listTroubledDeployments(db, TROUBLED_LIMIT),
-            isWorkerRunning(db),
-            sharedCacheStatus(),
-            postgresVersion(db),
-        ]);
+        const [counts, troubled, troubledClusters, workerRunning, cache, postgres] =
+            await Promise.all([
+                countInstance(db),
+                listTroubledDeployments(db, TROUBLED_LIMIT),
+                listTroubledClusters(db, TROUBLED_LIMIT),
+                isWorkerRunning(db),
+                sharedCacheStatus(),
+                postgresStatus(db),
+            ]);
 
-        return { counts, troubled, workerRunning, cache, postgres };
+        return { counts, troubled, troubledClusters, workerRunning, cache, postgres };
     }),
+    activity: instanceAdminProcedure
+        // Deployments are deleted after 90 days, so a longer window would show a false drop.
+        .input(v.object({ days: v.picklist([7, 30, 90]) }))
+        .handler(({ context: { db }, input }) => instanceActivity(db, input.days)),
     // Apart from the overview, so a slow GitHub never holds it up.
     latestRelease: instanceAdminProcedure.handler(() =>
         // The cache keeps entries for 10 minutes, so this asks GitHub at most that often.

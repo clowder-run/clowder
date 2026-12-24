@@ -10,13 +10,20 @@ Open **Admin** in the sidebar.
 
 ## Overview
 
-Shows what needs attention across every organization: deployments whose latest attempt failed, and ones stuck in the queue for more than 10 minutes. You only see names and statuses, and can open a deployment only in your active organization.
+Shows what needs attention across every organization: clusters that are degraded or unreachable, deployments whose latest attempt failed, and ones stuck in the queue for more than 10 minutes. You only see names and statuses, and can open a cluster or deployment only in your active organization.
 
-It also shows whether the worker and Dragonfly are running, and whether a newer Clowder release is out. For that, your server asks GitHub for the latest release while an admin has the page open, at most every 10 minutes.
+Charts cover the last 7, 30 or 90 days, one bar per day in UTC:
+
+- **Deployments** that succeeded and failed, and how long one usually takes. Deployments deleted since, for example with their resource, aren't counted.
+- **Busiest organizations** by number of deployments.
+- **New users** who joined and still have an account.
+- **Active users** who changed something, going by the audit logs. People who only looked around aren't counted; people whose account was deleted since still are.
+
+It also shows whether the worker and Dragonfly are running, how big the database is, and whether a newer Clowder release is out. For that, your server asks GitHub for the latest release while an admin has the page open, at most every 10 minutes.
 
 ## Users
 
-Search everyone with an account, and from a user's menu:
+Search everyone with an account and see when they were last signed in, to within a day. From a user's menu:
 
 - **Set password**: for someone who forgot theirs, since Clowder sends no reset emails. It also signs them out everywhere.
 - **Sign out everywhere**: ends all their sessions.
