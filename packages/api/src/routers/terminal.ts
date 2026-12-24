@@ -14,7 +14,7 @@ import { prefixName } from "@clowder/uncloud/compose";
 import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import type { Duplex } from "node:stream";
-import { Client, type ClientChannel } from "ssh2";
+import type { ClientChannel } from "ssh2";
 import * as v from "valibot";
 
 import { audit } from "../audit";
@@ -286,6 +286,8 @@ async function sandboxShell(db: Database, resourceId: string, cols: number, rows
     if (sandbox.status !== "running" || !sandbox.sshHost || !sandbox.sshPort)
         throw new ORPCError("PRECONDITION_FAILED", { message: "The sandbox isn't running." });
 
+    // Only sandboxes need it, so it is not loaded at startup.
+    const { Client } = await import("ssh2");
     const client = new Client();
 
     // Without a listener a late error would crash the server; a dropped connection closes the
