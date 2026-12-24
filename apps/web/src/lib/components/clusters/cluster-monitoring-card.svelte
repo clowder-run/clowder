@@ -40,6 +40,7 @@
                 | "monitoring"
                 | "retention"
                 | "scrape-interval"
+                | "stored-metrics"
                 | "reinitialize",
         ) => void;
     } = $props();
@@ -166,6 +167,35 @@
                                     onclick={() =>
                                         onopendialog(
                                             "scrape-interval",
+                                        )}
+                                >
+                                    <PencilSimple
+                                        aria-hidden="true"
+                                    />
+                                </Button>
+                            {/if}
+                        </dd>
+                    </div>
+                {/if}
+                {#if cluster.storedMetrics !== null}
+                    <div
+                        class="flex h-11 items-center justify-between gap-4 px-4"
+                    >
+                        <dt class="text-muted-foreground">
+                            Stored metrics
+                        </dt>
+                        <dd class="flex items-center gap-1.5">
+                            {cluster.storedMetrics === "charted"
+                                ? "Only what Clowder charts"
+                                : "All metrics"}
+                            {#if cluster.canInitialize}
+                                <Button
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    aria-label="Edit stored metrics"
+                                    onclick={() =>
+                                        onopendialog(
+                                            "stored-metrics",
                                         )}
                                 >
                                     <PencilSimple

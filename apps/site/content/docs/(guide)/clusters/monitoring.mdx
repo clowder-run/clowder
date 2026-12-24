@@ -13,6 +13,12 @@ Set it up in the setup wizard or from the cluster's page by picking GreptimeDB's
 
 Clowder updates the stack by itself when a new version needs it. Services whose name ends in `-metrics` are scraped as Prometheus exporters, which is how the database templates report their metrics.
 
+## Stored metrics
+
+By default, Clowder stores every host and container metric, so you can connect your own Grafana and query any of them. If you only use Clowder's charts, pick **Only what Clowder charts** in the setup wizard or in the **Monitoring** card on the cluster's page. That stores about a tenth of the data.
+
+The choice only applies from then on: existing data stays, and metrics you left out have a gap if you turn them back on. Everything from your own `-metrics` services is stored either way.
+
 Without monitoring, resources still show live logs, but no metrics and no log history.
 
 For Kubernetes clusters, see [Kubernetes monitoring](/docs/clusters/kubernetes#monitoring).

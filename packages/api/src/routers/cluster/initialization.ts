@@ -1,5 +1,6 @@
 import { appSecret } from "@clowder/config/env";
 import { ORPCError } from "@orpc/server";
+import type { Database } from "@clowder/db";
 import { createDeployment } from "@clowder/db/deployments";
 import { clusterMonitoring, clusters, resources } from "@clowder/db/schema/index";
 import { unwrap } from "@clowder/uncloud";
@@ -9,6 +10,7 @@ import {
     MONITORING_VERSION,
 } from "@clowder/uncloud/monitoring-compose";
 import { scrapeIntervals } from "@clowder/uncloud/scrape-interval";
+import { storedMetrics } from "@clowder/uncloud/stored-metrics";
 import { sidecarTransport, sql } from "@clowder/uncloud/greptime";
 import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { queueClusterInitialization } from "@clowder/workflows/runtime";
@@ -55,6 +57,7 @@ export const initializationConfigurationInput = v.pipe(
         alloyStorage: v.optional(storageInput),
         retentionDays: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(365)),
         scrapeIntervalSeconds: v.optional(v.picklist(scrapeIntervals)),
+        storedMetrics: v.optional(v.picklist(storedMetrics)),
     }),
     v.check(
         (config) =>
@@ -399,73 +402,106 @@ export const initializationRouter = {
             }),
         )
         .handler(async ({ context: { db, organizationId }, input }) => {
-            const [cluster] = await db
-                .select({
-                    id: clusters.id,
-                    configuration: clusters.initializationConfiguration,
-                    resourceId: clusterMonitoring.resourceId,
-                })
-                .from(clusters)
-                .leftJoin(clusterMonitoring, eq(clusterMonitoring.clusterId, clusters.id))
-                .where(
-                    and(
-                        eq(clusters.id, input.clusterId),
-                        eq(clusters.organizationId, organizationId),
-                    ),
-                )
-                .limit(1);
+            const { clusterId, scrapeIntervalSeconds } = input;
 
-            if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+            await updateCollector(
+                db,
+                organizationId,
+                clusterId,
+                "scrapeIntervalSeconds",
+                scrapeIntervalSeconds,
+            );
 
-            const { configuration, resourceId } = cluster;
+            return { scrapeIntervalSeconds };
+        }),
+    updateStoredMetrics: organizationProcedure
+        .meta(scope("clusters", "write"))
+        .meta(audit("cluster.update_stored_metrics", "cluster", ["storedMetrics"]))
+        .input(
+            v.object({
+                clusterId: v.pipe(v.string(), v.uuid()),
+                storedMetrics: v.picklist(storedMetrics),
+            }),
+        )
+        .handler(async ({ context: { db, organizationId }, input }) => {
+            await updateCollector(
+                db,
+                organizationId,
+                input.clusterId,
+                "storedMetrics",
+                input.storedMetrics,
+            );
 
-            if (!configuration || !resourceId)
-                throw new ORPCError("CONFLICT", {
-                    message: "Initialize monitoring before changing the scrape interval.",
-                });
-
-            if (configuration.scrapeIntervalSeconds === input.scrapeIntervalSeconds)
-                return { scrapeIntervalSeconds: input.scrapeIntervalSeconds };
-
-            await db.transaction(async (tx) => {
-                const [saved] = await tx
-                    .update(clusters)
-                    .set({
-                        initializationConfiguration: withConfigurationKey(
-                            "scrapeIntervalSeconds",
-                            input.scrapeIntervalSeconds,
-                        ),
-                    })
-                    .where(eq(clusters.id, cluster.id))
-                    .returning({ configuration: clusters.initializationConfiguration });
-
-                await tx
-                    .update(resources)
-                    .set({ settings: saved?.configuration, updatedAt: new Date() })
-                    .where(eq(resources.id, resourceId));
-
-                // Alloy only picks up a new interval when redeployed. One version behind makes the
-                // worker's next sweep roll the stack out again from this configuration, and unlike
-                // re-running initialization the cluster stays monitored meanwhile.
-                await tx
-                    .update(clusterMonitoring)
-                    .set({
-                        // Never raise it: a cluster that is further behind keeps its own catch-up.
-                        templateVersion: drizzleSql`least(coalesce(${clusterMonitoring.templateVersion}, 0), ${MONITORING_VERSION - 1})`,
-                    })
-                    .where(eq(clusterMonitoring.clusterId, cluster.id));
-            });
-
-            return { scrapeIntervalSeconds: input.scrapeIntervalSeconds };
+            return { storedMetrics: input.storedMetrics };
         }),
 };
 
+/** Saves a setting of the cluster's Alloy and has the worker redeploy it. */
+async function updateCollector(
+    db: Database,
+    organizationId: string,
+    clusterId: string,
+    key: "scrapeIntervalSeconds" | "storedMetrics",
+    value: number | string,
+) {
+    const [cluster] = await db
+        .select({
+            id: clusters.id,
+            configuration: clusters.initializationConfiguration,
+            resourceId: clusterMonitoring.resourceId,
+        })
+        .from(clusters)
+        .leftJoin(clusterMonitoring, eq(clusterMonitoring.clusterId, clusters.id))
+        .where(and(eq(clusters.id, clusterId), eq(clusters.organizationId, organizationId)))
+        .limit(1);
+
+    if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
+
+    const { configuration, resourceId } = cluster;
+
+    if (!configuration || !resourceId)
+        throw new ORPCError("CONFLICT", {
+            message: "Initialize monitoring before changing its settings.",
+        });
+
+    if (configuration[key] === value) return;
+
+    await db.transaction(async (tx) => {
+        const [saved] = await tx
+            .update(clusters)
+            .set({
+                initializationConfiguration: withConfigurationKey(key, value),
+            })
+            .where(eq(clusters.id, cluster.id))
+            .returning({ configuration: clusters.initializationConfiguration });
+
+        await tx
+            .update(resources)
+            .set({ settings: saved?.configuration, updatedAt: new Date() })
+            .where(eq(resources.id, resourceId));
+
+        // Alloy only picks up new settings when redeployed. One version behind makes the
+        // worker's next sweep roll the stack out again from this configuration, and unlike
+        // re-running initialization the cluster stays monitored meanwhile.
+        await tx
+            .update(clusterMonitoring)
+            .set({
+                // Never raise it: a cluster that is further behind keeps its own catch-up.
+                templateVersion: drizzleSql`least(coalesce(${clusterMonitoring.templateVersion}, 0), ${MONITORING_VERSION - 1})`,
+            })
+            .where(eq(clusterMonitoring.clusterId, cluster.id));
+    });
+}
+
 /**
- * One key of a cluster's monitoring configuration, set in place: retention and the scrape interval
- * are saved separately, and writing back a whole stale copy would undo a concurrent save.
+ * One key of a cluster's monitoring configuration, set in place: retention and the collector's
+ * settings are saved separately, and writing back a whole stale copy would undo a concurrent save.
  */
-function withConfigurationKey(key: "retentionDays" | "scrapeIntervalSeconds", value: number) {
-    return drizzleSql`jsonb_set(${clusters.initializationConfiguration}, ${`{${key}}`}::text[], to_jsonb(${value}::int))`;
+function withConfigurationKey(
+    key: "retentionDays" | "scrapeIntervalSeconds" | "storedMetrics",
+    value: number | string,
+) {
+    return drizzleSql`jsonb_set(${clusters.initializationConfiguration}, ${`{${key}}`}::text[], ${JSON.stringify(value)}::jsonb)`;
 }
 
 const monitoringFallbackHttpUrl = "http://clowder-monitoring-greptimedb.internal:4000";

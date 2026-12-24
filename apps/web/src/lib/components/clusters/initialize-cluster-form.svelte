@@ -37,6 +37,12 @@
         scrapeIntervalOf,
         type ScrapeInterval,
     } from "@clowder/uncloud/scrape-interval";
+    import StoredMetricsSelect from "./stored-metrics-select.svelte";
+    import {
+        DEFAULT_STORED_METRICS,
+        storedMetricsOf,
+        type StoredMetrics,
+    } from "@clowder/uncloud/stored-metrics";
 
     // The submit button lives with the caller and targets this form through `formId`.
     // `ready` turns true once the sidecar listed at least one machine, so the caller knows
@@ -69,6 +75,8 @@
     let scrapeInterval = $state<ScrapeInterval>(
         DEFAULT_SCRAPE_INTERVAL,
     );
+
+    let storedMetrics = $state<StoredMetrics>(DEFAULT_STORED_METRICS);
 
     let hydrated = $state(false);
 
@@ -136,6 +144,7 @@
                 "";
             retentionDays = data.configuration?.retentionDays ?? 14;
             scrapeInterval = scrapeIntervalOf(data.configuration);
+            storedMetrics = storedMetricsOf(data.configuration);
             hydrated = true;
         },
     );
@@ -174,6 +183,7 @@
                 machine,
                 retentionDays: retentionDaysValue,
                 scrapeIntervalSeconds: scrapeInterval,
+                storedMetrics,
             },
         });
     }
@@ -317,6 +327,20 @@
             />
             <FieldDescription>
                 How often every machine's metrics are collected.
+            </FieldDescription>
+        </Field>
+
+        <Field>
+            <Label for="stored-metrics" required>
+                Stored metrics
+            </Label>
+            <StoredMetricsSelect
+                id="stored-metrics"
+                bind:value={storedMetrics}
+            />
+            <FieldDescription>
+                Applies to host and container metrics. Your own
+                exporters are always stored whole.
             </FieldDescription>
         </Field>
 

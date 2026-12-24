@@ -65,6 +65,8 @@ export type ClusterInitializationConfiguration = {
     retentionDays: number;
     /** Seconds between scrapes; absent on clusters set up before it was configurable (30s). */
     scrapeIntervalSeconds?: number;
+    /** Which metrics are kept, "all" or "charted"; absent keeps all. */
+    storedMetrics?: string;
     /** Fixed managed volumes; omitted in new requests and defaulted server-side. */
     greptimeStorage?: MonitoringStorage;
     alloyStorage?: MonitoringStorage;

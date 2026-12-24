@@ -50,6 +50,7 @@ import { observabilityRouter } from "./observability";
 import { provisioningRouter, provisioningStatus } from "./provisioning";
 import { workloadsRouter } from "./workloads";
 import { scrapeIntervalOf } from "@clowder/uncloud/scrape-interval";
+import { storedMetricsOf } from "@clowder/uncloud/stored-metrics";
 
 const clusterInput = v.object({
     clusterId: v.pipe(v.string(), v.uuid()),
@@ -547,6 +548,9 @@ export const clusterRouter = {
                 retentionDays: initializationConfiguration?.retentionDays ?? null,
                 scrapeIntervalSeconds: initializationConfiguration
                     ? scrapeIntervalOf(initializationConfiguration)
+                    : null,
+                storedMetrics: initializationConfiguration
+                    ? storedMetricsOf(initializationConfiguration)
                     : null,
                 diagnostics,
                 diagnosticsError: sidecarCheck?.error ?? null,

@@ -11,6 +11,7 @@ import {
     MONITORING_VERSION,
     renderMonitoringCompose,
 } from "../../packages/uncloud/src/monitoring-compose";
+import { storedMetricsPattern } from "../../packages/uncloud/src/stored-metrics";
 
 const config: ClusterInitializationConfiguration = {
     machine: "machine-1",
@@ -30,6 +31,7 @@ it("pins the monitoring template to its MONITORING_VERSION", () => {
         5: "7a388e90d306bf596825c90e88a192c66389d0fca9e49779104027f14d43f5ff",
         6: "64203c6c7b8766e33bb94c044758358c6a37e20d71ccf3a5b8bc1765a8a5a530",
         7: "4590fa546a8d94d6e28208aa8c737d679673099aec6bf43b4c69d95c4bbcdc0f",
+        8: "06b8b62da7e8d2ad29a72fe3c3698a9728f0730ee02c929c4d2ecea5a80e2d62",
     };
 
     expect(createHash("sha256").update(template).digest("hex")).toBe(versions[MONITORING_VERSION]);
@@ -63,6 +65,39 @@ it("drops postgres-exporter's per-table series, never a metric the charts query"
     for (const metric of [...postgresMetricTables, "mysql_global_status_queries", "up"]) {
         expect(metric).not.toMatch(dropped);
     }
+});
+
+it("stores every metric unless the cluster chose only the charted ones", () => {
+    const storedFor = (settings: ClusterInitializationConfiguration) =>
+        parse(renderMonitoringCompose(template, settings, "password", "cluster-1", "sidecar-token"))
+            .services[ALLOY_SERVICE].environment.STORED_METRICS;
+
+    expect(storedFor(config)).toBe(".*");
+    expect(storedFor({ ...config, storedMetrics: "all" })).toBe(".*");
+    expect(storedFor({ ...config, storedMetrics: "charted" })).toBe(storedMetricsPattern.charted);
+});
+
+it("keeps every host and container metric Clowder queries among the charted ones", () => {
+    // Prometheus anchors relabel patterns at both ends.
+    const kept = new RegExp(`^(?:${storedMetricsPattern.charted})$`);
+
+    expect("node_zoneinfo_nr_free_pages").not.toMatch(kept);
+
+    const sources = Object.values(
+        import.meta.glob<string>("../../packages/{api,uncloud,workflows}/src/**/*.ts", {
+            eager: true,
+            query: "?raw",
+            import: "default",
+        }),
+    ).join("\n");
+
+    const queried = new Set(
+        sources.match(/\b(?:node|container)_\w+_(?:bytes|total)\b|\bnode_load1\b/g),
+    );
+
+    expect(queried.size).toBeGreaterThan(15);
+
+    for (const metric of queried) expect(metric).toMatch(kept);
 });
 
 it("returns SQL rows from all result sets in order, including nullable cells", () => {

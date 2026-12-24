@@ -53,6 +53,11 @@
     const updateMutationState = createMutation(() =>
         orpc.cluster.updateScrapeInterval.mutationOptions({
             onSuccess: (_data, variables) => {
+                // Removed, since the form that initializes again fills in cached ones for good.
+                queryClient.removeQueries({
+                    queryKey:
+                        orpc.cluster.getInitializationOptions.key(),
+                });
                 void queryClient.invalidateQueries({
                     queryKey: orpc.cluster.getCluster.queryKey({
                         input: { clusterId: variables.clusterId },
