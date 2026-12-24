@@ -252,9 +252,16 @@ test.describe("buckets", () => {
     test("an existing bucket is imported into the canvas's environment", async ({ page }) => {
         const { id, name } = await connection(page);
 
+        // A cluster of its own: other specs list every project on the main one.
+        const cluster = await rpc(page, "cluster/createCluster", {
+            name: unique("Import cluster"),
+            sidecarUrl: process.env.E2E_SIDECAR_URL!,
+            sidecarToken: "e2e-token",
+        });
+
         const { id: projectId } = await rpc(page, "projects/createProject", {
             name: unique("Import"),
-            clusterId: ids.mainCluster,
+            clusterId: cluster.id,
         });
 
         const { id: environmentId } = await rpc(page, "environments/createEnvironment", {
