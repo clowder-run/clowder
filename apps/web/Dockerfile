@@ -34,7 +34,9 @@ RUN --mount=type=secret,id=web_env,target=/app/apps/web/.env.local,required=fals
     export NODE_ENV=production APP_SECRET=build-only-secret-that-is-not-used-at-runtime APP_URL=http://localhost:3001 DATABASE_URL=postgresql://build:build@localhost:5432/build \
     && pnpm install --prod=false --offline --frozen-lockfile --store-dir /pnpm/store \
     && pnpm --filter @clowder/clowder build \
-    && pnpm deploy --filter @clowder/clowder --prod /app/runtime --legacy
+    && pnpm --config.allow-unused-patches=true deploy --filter @clowder/clowder --prod /app/runtime --legacy \
+    && find apps/web/build -name '*.map' -delete \
+    && find packages/db/src/migrations -name snapshot.json -delete
 
 # The Uncloud CLI that ProvisionCluster uses to create clusters over SSH. Keep the version in sync
 # with github.com/psviderski/uncloud in apps/sidecar/go.mod, and the hashes with its checksums.txt.
@@ -52,11 +54,13 @@ RUN apk --no-cache add curl \
     && echo "${sha}  /tmp/uc.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/uc.tar.gz -C /usr/local/bin uc
 
-FROM node:24-alpine AS runtime
+# Node 24, same as the worker image. The user keeps the name and id it had in the node image.
+FROM alpine:3.24 AS runtime
 
 # Git operations use both HTTPS and SSH at runtime.
-RUN apk add --no-cache ca-certificates git openssh-client \
-    && npm install --global pnpm@12.4.2
+RUN apk add --no-cache nodejs ca-certificates git openssh-client \
+    && addgroup -g 1000 node \
+    && adduser -u 1000 -G node -s /bin/sh -D node
 
 COPY --from=uc /usr/local/bin/uc /usr/local/bin/uc
 # Talks to the builders, which run the same release (packages/uncloud/src/builder.ts).
@@ -72,21 +76,21 @@ ENV NODE_ENV=production \
 ARG APP_VERSION
 ENV APP_VERSION=$APP_VERSION
 
-COPY --from=build --chown=node:node /app/runtime ./
+# The build bundles every package except the `dependencies` in package.json.
+COPY --from=build --chown=node:node /app/runtime/package.json /app/runtime/.env.schema ./
+COPY --from=build --chown=node:node /app/runtime/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/apps/web/build ./build
 COPY --from=build --chown=node:node /app/apps/web/server.js ./server.js
+# varlock uses its generated environment types at startup.
 COPY --from=build --chown=node:node /app/apps/web/src/generated-env.ts ./src/generated-env.ts
-COPY --from=build --chown=node:node /app/apps/web/drizzle.config.ts ./drizzle.config.ts
-
-# adapter-node's build is self-contained; static assets are already in build.
-# Keep src because varlock uses its generated environment types at startup.
-# drizzle-kit reads tsconfig.json when loading its config, and this one extends the unshipped .svelte-kit.
-RUN rm -rf static tsconfig.json
+# Not drizzle-kit anymore, but the pre-deploy hook of every installed compose.yml runs this path.
+COPY --from=build --chown=node:node /app/apps/web/dist/bin.cjs ./node_modules/drizzle-kit/bin.cjs
+COPY --from=build --chown=node:node /app/packages/db/src/migrations ./migrations
 
 USER node
 EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD ["node", "-e", "fetch('http://127.0.0.1:3001/', { headers: { [process.env.ADDRESS_HEADER || 'x-forwarded-for']: Array(Number(process.env.XFF_DEPTH || 1)).fill('127.0.0.1').join(', ') } }).then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
+    CMD wget -q -Y off -T 4 -O /dev/null --header "${ADDRESS_HEADER:-x-forwarded-for}: $(yes 127.0.0.1 | head -n "${XFF_DEPTH:-1}" | paste -sd, -)" http://127.0.0.1:3001/
 # adapter-node assumes https unless ORIGIN is set, which breaks Better Auth on a plain
 # http APP_URL. APP_URL is the public URL, so it is the right default origin.
 CMD ["sh", "-c", "export ORIGIN=\"${ORIGIN:-$APP_URL}\" && exec node server.js"]

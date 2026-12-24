@@ -1,6 +1,8 @@
 import type { Database } from "@clowder/db";
 import * as schema from "@clowder/db/schema/auth";
-import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth";
+import type { BetterAuthOptions, BetterAuthPlugin } from "better-auth";
+// Without Kysely, which only its own database adapters use.
+import { betterAuth } from "better-auth/minimal";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import { getSignupsEnabled } from "@clowder/db/settings";

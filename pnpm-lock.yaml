@@ -427,12 +427,22 @@ importers:
 
   apps/web:
     dependencies:
+      ssh2:
+        specifier: ^1.17.0
+        version: 1.17.0
+      varlock:
+        specifier: 'catalog:'
+        version: 1.18.0
+    devDependencies:
       '@clowder/api':
         specifier: workspace:*
         version: link:../../packages/api
       '@clowder/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@clowder/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@clowder/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -499,18 +509,39 @@ importers:
       '@shardsui/svelte':
         specifier: 0.1.0-beta.0
         version: 0.1.0-beta.0(svelte@5.61.1)
+      '@sveltejs/adapter-node':
+        specifier: ^5.5.7
+        version: 5.5.8(@sveltejs/kit@2.70.4(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@7.3.3(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1)(typescript@6.0.3))
+      '@sveltejs/kit':
+        specifier: ^2.70.3
+        version: 2.70.4(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@7.3.3(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1)(typescript@6.0.3)
+      '@sveltejs/vite-plugin-svelte':
+        specifier: ^7.3.0
+        version: 7.3.3(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1)
+      '@tailwindcss/vite':
+        specifier: ^4.3.3
+        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))
       '@tanstack/charts':
         specifier: ^1.0.0
         version: 1.5.1(preact@11.0.0-beta.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(solid-js@1.9.21)(svelte@5.61.1)(vue@3.5.47(typescript@6.0.3))
       '@tanstack/svelte-query':
         specifier: ^6.1.48
         version: 6.4.10(svelte@5.61.1)
+      '@tanstack/svelte-query-devtools':
+        specifier: ^6.1.48
+        version: 6.4.10(@tanstack/svelte-query@6.4.10(svelte@5.61.1))(svelte@5.61.1)
       '@tanstack/svelte-virtual':
         specifier: ^3.13.39
         version: 3.14.3(svelte@5.61.1)
       '@tanstack/table-core':
         specifier: ^8.21.3
         version: 8.21.3
+      '@types/d3-shape':
+        specifier: 3.2.0
+        version: 3.2.0
+      '@types/geojson':
+        specifier: ^7946.0.16
+        version: 7946.0.16
       '@varlock/vite-integration':
         specifier: 1.5.1
         version: 1.5.1(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(varlock@1.18.0)
@@ -529,6 +560,9 @@ importers:
       better-auth:
         specifier: 'catalog:'
         version: 1.7.15(@opentelemetry/api@1.9.1)(@sveltejs/kit@2.70.4(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@7.3.3(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1)(typescript@6.0.3))(drizzle-kit@1.0.0-rc.5-5935859)(drizzle-orm@1.0.0-rc.5-5935859(@effect/sql-pg@4.2.1(effect@4.2.1))(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(effect@4.2.1)(pg@8.23.1)(valibot@1.6.0(typescript@6.0.3))(zod@4.6.7))(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(solid-js@1.9.21)(svelte@5.61.1)(vitest@5.1.2)(vue@3.5.47(typescript@6.0.3))
+      clsx:
+        specifier: ^2.1.1
+        version: 2.1.1
       codemirror:
         specifier: ^6.0.2
         version: 6.0.2
@@ -538,9 +572,6 @@ importers:
       d3-shape:
         specifier: 3.2.0
         version: 3.2.0
-      drizzle-kit:
-        specifier: 1.0.0-rc.5-5935859
-        version: 1.0.0-rc.5-5935859
       effect:
         specifier: 4.2.1
         version: 4.2.1
@@ -550,6 +581,9 @@ importers:
       geojson:
         specifier: ^0.5.0
         version: 0.5.0
+      jsrepo:
+        specifier: ^3.8.1
+        version: 3.8.5(svelte@5.61.1)(vue@3.5.47(typescript@6.0.3))
       maplibre-gl:
         specifier: ^6.10.0
         version: 6.22.0(@types/react@19.3.4)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))
@@ -562,64 +596,21 @@ importers:
       runed:
         specifier: 0.37.1
         version: 0.37.1(@sveltejs/kit@2.70.4(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@7.3.3(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1)(typescript@6.0.3))(svelte@5.61.1)(zod@4.6.7)
-      skullet:
-        specifier: ^0.0.3
-        version: 0.0.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(svelte@5.61.1)(vue@3.5.47(typescript@6.0.3))
-      ssh2:
-        specifier: ^1.17.0
-        version: 1.17.0
-      svelte-toolbelt:
-        specifier: ^0.10.6
-        version: 0.10.7(@sveltejs/kit@2.70.4(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@7.3.3(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1)(typescript@6.0.3))(svelte@5.61.1)
-      valibot:
-        specifier: 'catalog:'
-        version: 1.6.0(typescript@6.0.3)
-      varlock:
-        specifier: 'catalog:'
-        version: 1.18.0
-      yaml:
-        specifier: 'catalog:'
-        version: 2.9.1
-    devDependencies:
-      '@clowder/config':
-        specifier: workspace:*
-        version: link:../../packages/config
-      '@sveltejs/adapter-node':
-        specifier: ^5.5.7
-        version: 5.5.8(@sveltejs/kit@2.70.4(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@7.3.3(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1)(typescript@6.0.3))
-      '@sveltejs/kit':
-        specifier: ^2.70.3
-        version: 2.70.4(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@7.3.3(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1)(typescript@6.0.3)
-      '@sveltejs/vite-plugin-svelte':
-        specifier: ^7.3.0
-        version: 7.3.3(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1)
-      '@tailwindcss/vite':
-        specifier: ^4.3.3
-        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))
-      '@tanstack/svelte-query-devtools':
-        specifier: ^6.1.48
-        version: 6.4.10(@tanstack/svelte-query@6.4.10(svelte@5.61.1))(svelte@5.61.1)
-      '@types/d3-shape':
-        specifier: 3.2.0
-        version: 3.2.0
-      '@types/geojson':
-        specifier: ^7946.0.16
-        version: 7946.0.16
-      clsx:
-        specifier: ^2.1.1
-        version: 2.1.1
-      jsrepo:
-        specifier: ^3.8.1
-        version: 3.8.5(svelte@5.61.1)(vue@3.5.47(typescript@6.0.3))
       shadcn-svelte:
         specifier: ^1.6.1
         version: 1.8.2(svelte@5.61.1)
+      skullet:
+        specifier: ^0.0.3
+        version: 0.0.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(svelte@5.61.1)(vue@3.5.47(typescript@6.0.3))
       svelte:
         specifier: ^5.58.0
         version: 5.61.1
       svelte-check:
         specifier: ^4.7.6
         version: 4.8.1(picomatch@4.0.7)(svelte@5.61.1)(typescript@6.0.3)
+      svelte-toolbelt:
+        specifier: ^0.10.6
+        version: 0.10.7(@sveltejs/kit@2.70.4(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@7.3.3(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1)(typescript@6.0.3))(svelte@5.61.1)
       tailwind-merge:
         specifier: ^3.6.0
         version: 3.7.3
@@ -635,9 +626,15 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
+      valibot:
+        specifier: 'catalog:'
+        version: 1.6.0(typescript@6.0.3)
       vite:
         specifier: 'catalog:'
         version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1)'
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
 
   apps/worker:
     dependencies:
