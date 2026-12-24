@@ -24,7 +24,6 @@
         useQueryStates,
     } from "nuqs-svelte";
     import AuditLogList from "./audit-log-list.svelte";
-    import SettingsSection from "./settings-section.svelte";
 
     const filters = useQueryStates(
         {
@@ -73,13 +72,14 @@
     value: string | null,
     onchange: (value: string | null) => void,
 )}
-    <div class="min-w-48 flex-1">
+    <div class="w-52 max-w-full">
         <ComboboxPrimitive.Root
             {items}
             itemToStringLabel={nameOf}
             bind:value={() => value, (next) => onchange(next ?? null)}
         >
             <ComboboxInput
+                size="sm"
                 aria-label={label}
                 placeholder={label}
                 showClear={value !== null}
@@ -103,11 +103,14 @@
     </div>
 {/snippet}
 
-<SettingsSection
-    title="Audit log"
-    description="Who changed what in this organization, for the past year."
+<AuditLogList
+    {log}
+    {entries}
+    emptyTitle={filters.actor.current || filters.action.current
+        ? "No matching entries"
+        : "Nothing recorded yet"}
 >
-    <div class="flex flex-wrap gap-2">
+    {#snippet actions()}
         {@render filter(
             "Filter by person or key",
             [...actorNames.keys()],
@@ -127,12 +130,5 @@
                     action: action as AuditAction | null,
                 }),
         )}
-    </div>
-    <AuditLogList
-        {log}
-        {entries}
-        emptyTitle={filters.actor.current || filters.action.current
-            ? "No matching entries"
-            : "Nothing recorded yet"}
-    />
-</SettingsSection>
+    {/snippet}
+</AuditLogList>

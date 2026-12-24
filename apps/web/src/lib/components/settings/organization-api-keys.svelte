@@ -1,30 +1,24 @@
 <script lang="ts">
     import { orpc, queryClient } from "$lib/api/orpc";
-    import {
-        Alert,
-        AlertDescription,
-    } from "$lib/components/ui/alert";
     import { Badge } from "$lib/components/ui/badge";
     import {
         Button,
         buttonVariants,
     } from "$lib/components/ui/button";
-    import { Card, CardPanel } from "$lib/components/ui/card";
-    import {
-        Empty,
-        EmptyDescription,
-        EmptyHeader,
-        EmptyMedia,
-        EmptyTitle,
-    } from "$lib/components/ui/empty";
     import {
         Menu,
         MenuItem,
         MenuPopup,
         MenuTrigger,
     } from "$lib/components/ui/menu";
-    import { Separator } from "$lib/components/ui/separator";
-    import { Skeleton } from "$lib/components/ui/skeleton";
+    import {
+        Table,
+        TableBody,
+        TableCell,
+        TableHead,
+        TableHeader,
+        TableRow,
+    } from "$lib/components/ui/table";
     import { ago, formatDate } from "$lib/format";
     import {
         apiKeyPresets,
@@ -36,15 +30,20 @@
         createQuery,
     } from "@tanstack/svelte-query";
     import { parseAsBoolean, useQueryState } from "nuqs-svelte";
+    import Calendar from "phosphor-svelte/lib/CalendarBlankIcon";
+    import Clock from "phosphor-svelte/lib/ClockCounterClockwiseIcon";
     import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
+    import Hourglass from "phosphor-svelte/lib/HourglassIcon";
     import KeyRound from "phosphor-svelte/lib/KeyIcon";
     import PencilSimple from "phosphor-svelte/lib/PencilSimpleIcon";
     import Plus from "phosphor-svelte/lib/PlusIcon";
+    import Shield from "phosphor-svelte/lib/ShieldIcon";
     import Trash2 from "phosphor-svelte/lib/TrashIcon";
     import { onMount } from "svelte";
     import ApiKeyDialog, {
         type ListedApiKey,
     } from "./api-key-dialog.svelte";
+    import ColumnHead from "./column-head.svelte";
     import ConfirmDialog from "./confirm-dialog.svelte";
     import SettingsSection from "./settings-section.svelte";
 
@@ -55,6 +54,11 @@
     const keysQuery = createQuery(() =>
         orpc.apiKeys.list.queryOptions(),
     );
+
+    // Which key it is and when it stops working stays on a phone; the rest needs room.
+    const wide = "@max-xl:hidden";
+
+    const widest = "@max-3xl:hidden";
 
     const createOpen = useQueryState(
         "createKey",
@@ -163,209 +167,177 @@
 
         return `${key.targets.length} projects`;
     }
-
-    function expiryLabel(key: ListedApiKey, currentNow: number) {
-        if (!key.expiresAt) return "Never expires";
-
-        return isExpired(key, currentNow)
-            ? `Expired ${formatDate(key.expiresAt)}`
-            : `Expires ${formatDate(key.expiresAt)}`;
-    }
 </script>
 
 <SettingsSection
     title="API keys"
-    description="Keys let scripts, CI, and MCP clients call the Clowder API for {organization.name}."
-    count={keysQuery.data
-        ? `${keysQuery.data.length} ${keysQuery.data.length === 1 ? "key" : "keys"}`
-        : undefined}
+    count={keysQuery.data?.length}
+    error={keysQuery.error?.message}
+    loading={keysQuery.isPending}
+    empty={keysQuery.data?.length === 0 && "No API keys yet"}
 >
     {#snippet actions()}
         <Button
-            variant="outline"
+            size="sm"
+            variant="ghost"
             href="/api-reference"
             target="_blank"
             rel="noreferrer"
         >
             API docs
         </Button>
-        <Button onclick={openCreate}>
-            <Plus class="size-4" aria-hidden="true" />
+        <Button size="sm" variant="outline" onclick={openCreate}>
+            <Plus aria-hidden="true" />
             Create key
         </Button>
     {/snippet}
-    {#if keysQuery.isError}
-        <Alert variant="error">
-            <AlertDescription>
-                {keysQuery.error.message}
-            </AlertDescription>
-        </Alert>
-    {/if}
-    {#if keysQuery.isSuccess && keysQuery.data.length === 0}
-        <Empty framed>
-            <EmptyHeader>
-                <EmptyMedia variant="icon">
-                    <KeyRound aria-hidden="true" />
-                </EmptyMedia>
-                <EmptyTitle>No API keys yet</EmptyTitle>
-                <EmptyDescription>
-                    Create a key to call the Clowder API from scripts
-                    and CI.
-                </EmptyDescription>
-            </EmptyHeader>
-        </Empty>
-    {:else if keysQuery.isPending || keysQuery.data?.length}
-        <Card>
-            <CardPanel class="p-0">
-                {#if keysQuery.isPending}
-                    <Skeleton
-                        loading
-                        count={2}
-                        gap={1}
-                        label="Loading API keys"
-                    >
-                        <div
-                            class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 p-3"
+    {#if keysQuery.data}
+        <Table variant="card">
+            <TableHeader>
+                <TableRow>
+                    <ColumnHead icon={KeyRound} label="Key" />
+                    <ColumnHead
+                        icon={Shield}
+                        label="Access"
+                        class={wide}
+                    />
+                    <ColumnHead
+                        icon={Clock}
+                        label="Last used"
+                        class={wide}
+                    />
+                    <ColumnHead
+                        icon={Calendar}
+                        label="Created"
+                        class={widest}
+                    />
+                    <ColumnHead icon={Hourglass} label="Expires" />
+                    <TableHead class="w-10">
+                        <span class="sr-only">Actions</span>
+                    </TableHead>
+                </TableRow>
+            </TableHeader>
+            <TableBody>
+                {#each keysQuery.data as key (key.id)}
+                    {@const name = key.name ?? "Unnamed key"}
+                    {@const expired = isExpired(key, now)}
+                    {@const faded = expired && "opacity-64"}
+                    <TableRow>
+                        <TableCell
+                            class={[
+                                "min-w-24 whitespace-normal",
+                                faded,
+                            ]}
                         >
                             <span
-                                class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
+                                class="line-clamp-1 leading-5 font-medium wrap-anywhere"
+                                title={name}
                             >
-                                <KeyRound
-                                    class="size-5"
-                                    aria-hidden="true"
-                                />
+                                {name}
                             </span>
-                            <div class="min-w-0">
-                                <h3
-                                    class="truncate text-sm font-medium leading-5"
+                            <span
+                                class="block font-mono text-xs leading-4 text-muted-foreground"
+                            >
+                                {key.start}…
+                            </span>
+                        </TableCell>
+                        <TableCell
+                            class={[
+                                "min-w-28 whitespace-normal",
+                                wide,
+                                faded,
+                            ]}
+                        >
+                            <span class="block leading-5">
+                                {scopeSummary(key)}
+                            </span>
+                            <span
+                                class="line-clamp-1 text-xs leading-4 wrap-anywhere text-muted-foreground"
+                                title={targetSummary(key)}
+                            >
+                                {targetSummary(key)}
+                            </span>
+                        </TableCell>
+                        <TableCell
+                            class={[
+                                "text-muted-foreground",
+                                wide,
+                                faded,
+                            ]}
+                        >
+                            {key.lastRequest
+                                ? ago(key.lastRequest, now)
+                                : "Never"}
+                        </TableCell>
+                        <TableCell
+                            class={[
+                                "text-muted-foreground tabular-nums",
+                                widest,
+                                faded,
+                            ]}
+                        >
+                            {formatDate(key.createdAt)}
+                        </TableCell>
+                        <TableCell class="tabular-nums">
+                            {#if !key.expiresAt}
+                                <span class="text-muted-foreground">
+                                    Never
+                                </span>
+                            {:else if expired}
+                                <Badge variant="error">
+                                    Expired {formatDate(
+                                        key.expiresAt,
+                                    )}
+                                </Badge>
+                            {:else if isExpiringSoon(key, now)}
+                                <Badge variant="warning">
+                                    {formatDate(key.expiresAt)}
+                                </Badge>
+                            {:else}
+                                <span class="text-muted-foreground">
+                                    {formatDate(key.expiresAt)}
+                                </span>
+                            {/if}
+                        </TableCell>
+                        <TableCell class="text-end">
+                            <Menu>
+                                <MenuTrigger
+                                    class={[
+                                        buttonVariants({
+                                            variant: "ghost",
+                                            size: "icon-sm",
+                                        }),
+                                        "text-muted-foreground",
+                                    ]}
+                                    aria-label="Actions for {key.name ??
+                                        'unnamed key'}"
                                 >
-                                    CI deploys
-                                </h3>
-                                <p
-                                    class="mt-1 truncate text-xs leading-5 text-muted-foreground"
-                                >
-                                    clowder_abc… &middot; Full access
-                                    &middot; Created 1/1/2026
-                                </p>
-                            </div>
-                            <span class="size-8 sm:size-7"></span>
-                        </div>
-                    </Skeleton>
-                {:else if keysQuery.data}
-                    <ul>
-                        {#each keysQuery.data as key, index (key.id)}
-                            {@const expired = isExpired(key, now)}
-                            <li class="min-w-0">
-                                {#if index > 0}<Separator />{/if}
-                                <div
-                                    class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 p-3"
-                                    class:opacity-64={expired}
-                                >
-                                    <span
-                                        class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
+                                    <Ellipsis aria-hidden="true" />
+                                </MenuTrigger>
+                                <MenuPopup align="end">
+                                    <MenuItem
+                                        onclick={() => openEdit(key)}
                                     >
-                                        <KeyRound
-                                            class="size-5"
+                                        <PencilSimple
                                             aria-hidden="true"
                                         />
-                                    </span>
-                                    <div class="min-w-0">
-                                        <h3
-                                            class="flex min-w-0 items-center gap-2 text-sm font-medium leading-5"
-                                            title={key.name ??
-                                                "Unnamed key"}
-                                        >
-                                            <span class="truncate">
-                                                {key.name ??
-                                                    "Unnamed key"}
-                                            </span>
-                                            {#if expired}
-                                                <Badge
-                                                    variant="error"
-                                                >
-                                                    Expired
-                                                </Badge>
-                                            {:else if isExpiringSoon(key, now)}
-                                                <Badge
-                                                    variant="warning"
-                                                >
-                                                    Expires soon
-                                                </Badge>
-                                            {/if}
-                                        </h3>
-                                        <p
-                                            class="mt-1 truncate text-xs leading-5 text-muted-foreground"
-                                        >
-                                            <span class="font-mono">
-                                                {key.start}…
-                                            </span>
-                                            &middot; {scopeSummary(
-                                                key,
-                                            )}
-                                            &middot; {targetSummary(
-                                                key,
-                                            )}
-                                        </p>
-                                        <p
-                                            class="truncate text-xs leading-5 text-muted-foreground"
-                                        >
-                                            {expiryLabel(key, now)}
-                                            &middot;
-                                            {#if key.lastRequest}
-                                                Last used {ago(
-                                                    key.lastRequest,
-                                                    now,
-                                                )}
-                                            {:else}
-                                                Never used
-                                            {/if}
-                                            &middot; Created {formatDate(
-                                                key.createdAt,
-                                            )}
-                                        </p>
-                                    </div>
-                                    <Menu>
-                                        <MenuTrigger
-                                            class={buttonVariants({
-                                                variant: "ghost",
-                                                size: "icon-sm",
-                                            })}
-                                            aria-label={`Actions for ${key.name ?? "unnamed key"}`}
-                                        >
-                                            <Ellipsis
-                                                class="size-4"
-                                                aria-hidden="true"
-                                            />
-                                        </MenuTrigger>
-                                        <MenuPopup align="end">
-                                            <MenuItem
-                                                onclick={() =>
-                                                    openEdit(key)}
-                                            >
-                                                <PencilSimple
-                                                    aria-hidden="true"
-                                                />
-                                                Edit
-                                            </MenuItem>
-                                            <MenuItem
-                                                variant="destructive"
-                                                onclick={() =>
-                                                    askDelete(key.id)}
-                                            >
-                                                <Trash2
-                                                    aria-hidden="true"
-                                                />
-                                                Delete
-                                            </MenuItem>
-                                        </MenuPopup>
-                                    </Menu>
-                                </div>
-                            </li>
-                        {/each}
-                    </ul>
-                {/if}
-            </CardPanel>
-        </Card>
+                                        Edit
+                                    </MenuItem>
+                                    <MenuItem
+                                        variant="destructive"
+                                        onclick={() =>
+                                            askDelete(key.id)}
+                                    >
+                                        <Trash2 aria-hidden="true" />
+                                        Delete
+                                    </MenuItem>
+                                </MenuPopup>
+                            </Menu>
+                        </TableCell>
+                    </TableRow>
+                {/each}
+            </TableBody>
+        </Table>
     {/if}
 </SettingsSection>
 

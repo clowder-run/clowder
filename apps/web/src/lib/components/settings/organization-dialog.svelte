@@ -1,5 +1,4 @@
 <script lang="ts">
-    import { Card, CardPanel } from "$lib/components/ui/card";
     import { invalidateAll } from "$app/navigation";
     import { authClient } from "$lib/api/auth-client";
     import {
@@ -7,37 +6,35 @@
         AlertDescription,
     } from "$lib/components/ui/alert";
     import { Button } from "$lib/components/ui/button";
+    import {
+        Dialog,
+        DialogContent,
+        DialogFooter,
+        DialogHeader,
+        DialogPanel,
+        DialogTitle,
+    } from "$lib/components/ui/dialog";
     import { Field } from "$lib/components/ui/field";
     import { Input } from "$lib/components/ui/input";
     import { Label } from "$lib/components/ui/label";
-    import { onMount } from "svelte";
-    import SettingsSection from "./settings-section.svelte";
+    import { toastManager } from "$lib/components/ui/toast";
+    import { untrack } from "svelte";
 
     let {
         organization,
-        canManage,
+        onclose,
     }: {
         organization: { id: string; name: string; slug: string };
-        canManage: boolean;
+        onclose: () => void;
     } = $props();
 
-    let name = $state("");
+    let name = $state(untrack(() => organization.name));
 
-    let slug = $state("");
-
-    let ready = $state(false);
+    let slug = $state(untrack(() => organization.slug));
 
     let pending = $state(false);
 
     let error = $state("");
-
-    let saved = $state(false);
-
-    onMount(() => {
-        name = organization.name;
-        slug = organization.slug;
-        ready = true;
-    });
 
     const unchanged = $derived(
         name.trim() === organization.name &&
@@ -50,7 +47,6 @@
         if (pending) return;
         pending = true;
         error = "";
-        saved = false;
 
         try {
             const result = await authClient.organization.update({
@@ -67,7 +63,11 @@
             }
 
             await invalidateAll();
-            saved = true;
+            toastManager.add({
+                type: "success",
+                title: "Organization updated",
+            });
+            onclose();
         } catch {
             error = "Unable to save the organization. Try again.";
         } finally {
@@ -76,17 +76,20 @@
     }
 </script>
 
-<SettingsSection
-    title="General"
-    description="The name and slug identify this organization."
+<Dialog
+    bind:open={
+        () => true,
+        (open) => {
+            if (!open && !pending) onclose();
+        }
+    }
 >
-    <Card>
-        <CardPanel class="p-5 sm:p-6">
-            <form
-                onsubmit={save}
-                class="space-y-4"
-                aria-busy={pending}
-            >
+    <DialogContent class="sm:max-w-md">
+        <DialogHeader>
+            <DialogTitle>Edit organization</DialogTitle>
+        </DialogHeader>
+        <form class="contents" onsubmit={save} aria-busy={pending}>
+            <DialogPanel class="space-y-4">
                 <Field>
                     <Label for="organization-name">Name</Label>
                     <Input
@@ -95,7 +98,7 @@
                         required
                         maxlength={100}
                         pattern=".*\S.*"
-                        disabled={!ready || pending || !canManage}
+                        disabled={pending}
                     />
                 </Field>
                 <Field>
@@ -107,7 +110,8 @@
                         maxlength={64}
                         pattern="[a-z0-9]+(-[a-z0-9]+)*"
                         title="Lowercase letters, numbers and dashes"
-                        disabled={!ready || pending || !canManage}
+                        class="font-mono"
+                        disabled={pending}
                     />
                 </Field>
                 {#if error}
@@ -115,27 +119,16 @@
                         <AlertDescription>{error}</AlertDescription>
                     </Alert>
                 {/if}
-                {#if saved}
-                    <Alert variant="success" role="status">
-                        <AlertDescription>
-                            Organization updated.
-                        </AlertDescription>
-                    </Alert>
-                {/if}
-                {#if !canManage}
-                    <p class="text-xs text-muted-foreground">
-                        Only owners can change these settings.
-                    </p>
-                {:else}
-                    <Button
-                        type="submit"
-                        disabled={!ready || unchanged}
-                        loading={pending}
-                    >
-                        Save changes
-                    </Button>
-                {/if}
-            </form>
-        </CardPanel>
-    </Card>
-</SettingsSection>
+            </DialogPanel>
+            <DialogFooter>
+                <Button
+                    type="submit"
+                    disabled={unchanged}
+                    loading={pending}
+                >
+                    Save changes
+                </Button>
+            </DialogFooter>
+        </form>
+    </DialogContent>
+</Dialog>

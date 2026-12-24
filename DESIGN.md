@@ -212,7 +212,7 @@ Navigation follows this order: organization switcher with the notifications bell
 
 The user trigger is a 48px sidebar button with a 32px rounded avatar (24px when collapsed), a two-line name/email block, and up/down chevrons. The popup repeats the identity, separates Settings from a destructive Log out action, aligns to the trigger's end, and uses its width with a 224px minimum and viewport-safe maximum. Allow the menu primitive to flip placement at viewport edges. Menu popups close on selection, on Escape, and on route change, since SPA navigation keeps the layout and its portals mounted. The header sidebar trigger stays disabled until hydration completes, matching other client-only actions. Keep errors visible in the footer and prevent duplicate logout requests. Do not duplicate the account controls in the page header.
 
-Content has 16px horizontal padding and 24px bottom padding. Normal pages use a centered `max-w-7xl`; resource overview and Variables enable `fullWidth` and `fullHeight`, removing that width cap and filling the viewport at `xl`. Settings forms may use a centered `max-w-2xl` column. Keep long organization names truncated in navigation without pushing actions outside the viewport.
+Content has 16px horizontal padding and 24px bottom padding. Normal pages use a centered `max-w-7xl`; resource overview and Variables enable `fullWidth` and `fullHeight`, removing that width cap and filling the viewport at `xl`. Keep long organization names truncated in navigation without pushing actions outside the viewport.
 
 ### Resource overview
 

@@ -20,6 +20,6 @@
 
 <svelte:head><title>Admin audit log / Clowder</title></svelte:head>
 
-<div class="mx-auto w-full max-w-4xl space-y-4 pt-6">
+<div class="w-full pt-6">
     <AuditLogList {log} {entries} emptyTitle="Nothing recorded yet" />
 </div>

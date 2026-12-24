@@ -1,12 +1,12 @@
 <script lang="ts">
     import { page } from "$app/state";
     import { authClient } from "$lib/api/auth-client";
+    import PersonAvatar from "$lib/components/shared/person-avatar.svelte";
     import {
         Alert,
         AlertDescription,
     } from "$lib/components/ui/alert";
     import { Badge } from "$lib/components/ui/badge";
-    import { Card, CardPanel } from "$lib/components/ui/card";
     import {
         Button,
         buttonVariants,
@@ -27,12 +27,22 @@
         MenuPopup,
         MenuTrigger,
     } from "$lib/components/ui/menu";
-    import { Separator } from "$lib/components/ui/separator";
-    import { Skeleton } from "$lib/components/ui/skeleton";
+    import {
+        Table,
+        TableBody,
+        TableCell,
+        TableHead,
+        TableHeader,
+        TableRow,
+    } from "$lib/components/ui/table";
+    import { toastManager } from "$lib/components/ui/toast";
+    import { formatDate } from "$lib/format";
+    import Calendar from "phosphor-svelte/lib/CalendarBlankIcon";
     import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
     import Link from "phosphor-svelte/lib/LinkIcon";
     import Mail from "phosphor-svelte/lib/EnvelopeIcon";
     import Plus from "phosphor-svelte/lib/PlusIcon";
+    import Shield from "phosphor-svelte/lib/ShieldIcon";
     import User from "phosphor-svelte/lib/UserIcon";
     import UserMinus from "phosphor-svelte/lib/UserMinusIcon";
     import X from "phosphor-svelte/lib/XIcon";
@@ -46,6 +56,8 @@
         DialogPanel,
         DialogTitle,
     } from "$lib/components/ui/dialog";
+    import type { Snippet } from "svelte";
+    import ColumnHead from "./column-head.svelte";
     import ConfirmDialog from "./confirm-dialog.svelte";
     import SettingsSection from "./settings-section.svelte";
 
@@ -100,6 +112,16 @@
         },
         enabled: canManage,
     }));
+
+    // Read together: a query only reports changes to what was read from it before, so invitations read once the
+    // members are in would miss their own arrival.
+    const people = $derived({
+        members: membersQuery.data,
+        invitations: invitationsQuery.data,
+    });
+
+    // Who it is and what they may do stays on a phone; the rest needs room.
+    const wide = "@max-xl:hidden";
 
     let inviteOpen = $state(false);
 
@@ -233,241 +255,197 @@
     }
 </script>
 
+{#snippet menu(label: string, items: Snippet)}
+    <Menu>
+        <MenuTrigger
+            class={[
+                buttonVariants({ variant: "ghost", size: "icon-sm" }),
+                "text-muted-foreground",
+            ]}
+            aria-label={label}
+        >
+            <Ellipsis aria-hidden="true" />
+        </MenuTrigger>
+        <MenuPopup align="end">{@render items()}</MenuPopup>
+    </Menu>
+{/snippet}
+
 <SettingsSection
     title="Members"
-    description="People with access to this organization."
-    count={membersQuery.data
-        ? `${membersQuery.data.length} ${membersQuery.data.length === 1 ? "member" : "members"}`
-        : undefined}
+    count={people.members?.length}
+    {error}
+    loading={membersQuery.isPending}
 >
     {#snippet actions()}
         {#if canManage}
-            <Button onclick={openInvite}>
-                <Plus class="size-4" aria-hidden="true" />
+            <Button size="sm" onclick={openInvite}>
+                <Plus aria-hidden="true" />
                 Invite member
             </Button>
         {/if}
     {/snippet}
-    {#if error}
-        <Alert variant="error">
-            <AlertDescription>{error}</AlertDescription>
-        </Alert>
-    {/if}
-    {#if membersQuery.isPending || membersQuery.data}
-        <Card>
-            <CardPanel class="p-0">
-                {#if membersQuery.isPending}
-                    <Skeleton
-                        loading
-                        count={2}
-                        gap={1}
-                        label="Loading members"
-                    >
-                        <div
-                            class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 p-3"
+    {#if people.members}
+        <Table variant="card">
+            <TableHeader>
+                <TableRow>
+                    <ColumnHead icon={User} label="Member" />
+                    <ColumnHead icon={Shield} label="Role" />
+                    <ColumnHead
+                        icon={Calendar}
+                        label="Joined"
+                        class={wide}
+                    />
+                    {#if canManage}
+                        <TableHead class="w-10">
+                            <span class="sr-only">Actions</span>
+                        </TableHead>
+                    {/if}
+                </TableRow>
+            </TableHeader>
+            <TableBody>
+                {#each people.members as member (member.id)}
+                    {@const you =
+                        member.user.email === currentUserEmail}
+                    {#snippet items()}
+                        <MenuItem
+                            variant="destructive"
+                            onclick={() => askRemove(member)}
                         >
-                            <span
-                                class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
-                            >
-                                <User
-                                    class="size-5"
-                                    aria-hidden="true"
+                            <UserMinus aria-hidden="true" />
+                            Remove member
+                        </MenuItem>
+                    {/snippet}
+                    <TableRow>
+                        <TableCell class="min-w-40 whitespace-normal">
+                            <span class="flex items-center gap-3">
+                                <PersonAvatar
+                                    name={member.user.name}
+                                    image={member.user.image}
                                 />
-                            </span>
-                            <div class="min-w-0">
-                                <h3
-                                    class="truncate text-sm font-medium leading-5"
-                                >
-                                    Member name
-                                </h3>
-                                <p
-                                    class="mt-1 truncate text-xs leading-5 text-muted-foreground"
-                                >
-                                    member@example.com
-                                </p>
-                            </div>
-                            <Badge variant="secondary">Member</Badge>
-                        </div>
-                    </Skeleton>
-                {:else if membersQuery.data}
-                    <ul>
-                        {#each invitationsQuery.data ?? [] as invitation, index (invitation.id)}
-                            <li class="min-w-0">
-                                {#if index > 0}<Separator />{/if}
-                                <div
-                                    class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 p-3"
-                                >
+                                <span class="min-w-0">
                                     <span
-                                        class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
+                                        class="line-clamp-1 leading-5 font-medium wrap-anywhere"
+                                        title={member.user.name}
                                     >
-                                        <Mail
-                                            class="size-5"
-                                            aria-hidden="true"
-                                        />
-                                    </span>
-                                    <div class="min-w-0">
-                                        <h3
-                                            class="truncate text-sm font-medium leading-5"
-                                            title={invitation.email}
-                                        >
-                                            {invitation.email}
-                                        </h3>
-                                        <p
-                                            class="mt-1 truncate text-xs leading-5 text-muted-foreground"
-                                            aria-live="polite"
-                                        >
-                                            {copiedId ===
-                                            invitation.id
-                                                ? "Invite link copied"
-                                                : `Invited as ${invitation.role} · expires ${new Date(
-                                                      invitation.expiresAt,
-                                                  ).toLocaleDateString()}`}
-                                        </p>
-                                    </div>
-                                    <div
-                                        class="flex items-center gap-2"
-                                    >
-                                        <Badge variant="warning">
-                                            Pending
-                                        </Badge>
-                                        <Menu>
-                                            <MenuTrigger
-                                                class={buttonVariants(
-                                                    {
-                                                        variant:
-                                                            "ghost",
-                                                        size: "icon-sm",
-                                                    },
-                                                )}
-                                                aria-label={`Actions for invitation to ${invitation.email}`}
-                                            >
-                                                <Ellipsis
-                                                    class="size-4"
-                                                    aria-hidden="true"
-                                                />
-                                            </MenuTrigger>
-                                            <MenuPopup align="end">
-                                                <MenuItem
-                                                    onclick={() =>
-                                                        copyLink(
-                                                            invitation.id,
-                                                        )}
-                                                >
-                                                    <Link
-                                                        aria-hidden="true"
-                                                    />
-                                                    Copy invite link
-                                                </MenuItem>
-                                                <MenuItem
-                                                    variant="destructive"
-                                                    onclick={() =>
-                                                        cancelInvitation(
-                                                            invitation.id,
-                                                        )}
-                                                >
-                                                    <X
-                                                        aria-hidden="true"
-                                                    />
-                                                    Cancel invitation
-                                                </MenuItem>
-                                            </MenuPopup>
-                                        </Menu>
-                                    </div>
-                                </div>
-                            </li>
-                        {/each}
-                        {#each membersQuery.data as member, index (member.id)}
-                            <li class="min-w-0">
-                                {#if index > 0 || invitationsQuery.data?.length}<Separator
-                                    />{/if}
-                                <div
-                                    class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 p-3"
-                                >
-                                    <span
-                                        class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
-                                    >
-                                        <User
-                                            class="size-5"
-                                            aria-hidden="true"
-                                        />
-                                    </span>
-                                    <div class="min-w-0">
-                                        <h3
-                                            class="truncate text-sm font-medium leading-5"
-                                            title={member.user.name}
-                                        >
-                                            {member.user.name}
-                                            {#if member.user.email === currentUserEmail}
-                                                <span
-                                                    class="font-normal text-muted-foreground"
-                                                >
-                                                    (you)
-                                                </span>
-                                            {/if}
-                                        </h3>
-                                        <p
-                                            class="mt-1 truncate text-xs leading-5 text-muted-foreground"
-                                            title={member.user.email}
-                                        >
-                                            {member.user.email}
-                                        </p>
-                                    </div>
-                                    <div
-                                        class="flex items-center gap-2"
-                                    >
-                                        <Badge
-                                            variant="secondary"
-                                            class="capitalize"
-                                        >
-                                            {member.role}
-                                        </Badge>
-                                        {#if canManage && member.user.email !== currentUserEmail}
-                                            <Menu>
-                                                <MenuTrigger
-                                                    class={buttonVariants(
-                                                        {
-                                                            variant:
-                                                                "ghost",
-                                                            size: "icon-sm",
-                                                        },
-                                                    )}
-                                                    aria-label={`Actions for ${member.user.name}`}
-                                                >
-                                                    <Ellipsis
-                                                        class="size-4"
-                                                        aria-hidden="true"
-                                                    />
-                                                </MenuTrigger>
-                                                <MenuPopup
-                                                    align="end"
-                                                >
-                                                    <MenuItem
-                                                        variant="destructive"
-                                                        onclick={() =>
-                                                            askRemove(
-                                                                member,
-                                                            )}
-                                                    >
-                                                        <UserMinus
-                                                            aria-hidden="true"
-                                                        />
-                                                        Remove member
-                                                    </MenuItem>
-                                                </MenuPopup>
-                                            </Menu>
-                                        {:else if canManage}
+                                        {member.user.name}
+                                        {#if you}
                                             <span
-                                                class="size-8 sm:size-7"
-                                            ></span>
+                                                class="font-normal text-muted-foreground"
+                                            >
+                                                (you)
+                                            </span>
                                         {/if}
-                                    </div>
-                                </div>
-                            </li>
-                        {/each}
-                    </ul>
-                {/if}
-            </CardPanel>
-        </Card>
+                                    </span>
+                                    <span
+                                        class="line-clamp-1 text-xs leading-4 wrap-anywhere text-muted-foreground"
+                                        title={member.user.email}
+                                    >
+                                        {member.user.email}
+                                    </span>
+                                </span>
+                            </span>
+                        </TableCell>
+                        <TableCell>
+                            <Badge
+                                variant="secondary"
+                                class="capitalize"
+                            >
+                                {member.role}
+                            </Badge>
+                        </TableCell>
+                        <TableCell
+                            class="text-muted-foreground tabular-nums {wide}"
+                        >
+                            {formatDate(member.createdAt)}
+                        </TableCell>
+                        {#if canManage}
+                            <TableCell class="text-end">
+                                {#if !you}
+                                    {@render menu(
+                                        `Actions for ${member.user.name}`,
+                                        items,
+                                    )}
+                                {/if}
+                            </TableCell>
+                        {/if}
+                    </TableRow>
+                {/each}
+                {#each people.invitations ?? [] as invitation (invitation.id)}
+                    {@const until = `until ${formatDate(invitation.expiresAt)}`}
+                    {#snippet items()}
+                        <MenuItem
+                            onclick={async () => {
+                                await copyLink(invitation.id);
+                                toastManager.add({
+                                    type: "success",
+                                    title: "Invite link copied",
+                                });
+                            }}
+                        >
+                            <Link aria-hidden="true" />
+                            Copy invite link
+                        </MenuItem>
+                        <MenuItem
+                            variant="destructive"
+                            onclick={() =>
+                                cancelInvitation(invitation.id)}
+                        >
+                            <X aria-hidden="true" />
+                            Cancel invitation
+                        </MenuItem>
+                    {/snippet}
+                    <TableRow>
+                        <TableCell class="min-w-40 whitespace-normal">
+                            <span class="flex items-center gap-3">
+                                <span
+                                    class="flex size-8 shrink-0 items-center justify-center rounded-full border border-dashed text-muted-foreground"
+                                >
+                                    <Mail
+                                        class="size-4"
+                                        aria-hidden="true"
+                                    />
+                                </span>
+                                <span class="min-w-0">
+                                    <span
+                                        class="line-clamp-1 leading-5 font-medium wrap-anywhere"
+                                        title={invitation.email}
+                                    >
+                                        {invitation.email}
+                                    </span>
+                                    <span
+                                        class="block text-xs leading-4 text-muted-foreground @xl:hidden"
+                                    >
+                                        Invited {until}
+                                    </span>
+                                </span>
+                            </span>
+                        </TableCell>
+                        <TableCell>
+                            <Badge
+                                variant="secondary"
+                                class="capitalize"
+                            >
+                                {invitation.role}
+                            </Badge>
+                        </TableCell>
+                        <TableCell class={wide}>
+                            <Badge variant="warning">Invited</Badge>
+                            <span
+                                class="ms-1 text-xs text-muted-foreground tabular-nums"
+                            >
+                                {until}
+                            </span>
+                        </TableCell>
+                        <TableCell class="text-end">
+                            {@render menu(
+                                `Actions for invitation to ${invitation.email}`,
+                                items,
+                            )}
+                        </TableCell>
+                    </TableRow>
+                {/each}
+            </TableBody>
+        </Table>
     {/if}
 </SettingsSection>
 

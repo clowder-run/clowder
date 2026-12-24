@@ -1,19 +1,30 @@
 <script lang="ts">
     import { authClient } from "$lib/api/auth-client";
-    import {
-        Alert,
-        AlertDescription,
-    } from "$lib/components/ui/alert";
     import { Badge } from "$lib/components/ui/badge";
     import { Button } from "$lib/components/ui/button";
-    import { Card, CardPanel } from "$lib/components/ui/card";
-    import { Separator } from "$lib/components/ui/separator";
-    import { Skeleton } from "$lib/components/ui/skeleton";
+    import {
+        Table,
+        TableBody,
+        TableCell,
+        TableHead,
+        TableHeader,
+        TableRow,
+    } from "$lib/components/ui/table";
     import { ago } from "$lib/format";
     import { describeUserAgent } from "$lib/user-agent";
+    import Clock from "phosphor-svelte/lib/ClockCounterClockwiseIcon";
+    import Globe from "phosphor-svelte/lib/GlobeSimpleIcon";
     import Monitor from "phosphor-svelte/lib/MonitorIcon";
     import { createQuery } from "@tanstack/svelte-query";
+    import { parseAsString, useQueryState } from "nuqs-svelte";
+    import ColumnHead from "./column-head.svelte";
+    import PasswordDialog from "./password-dialog.svelte";
     import SettingsSection from "./settings-section.svelte";
+
+    const dialog = useQueryState("dialog", parseAsString);
+
+    // Beside the device and when it signed in, a phone has no room for the address.
+    const wide = "@max-xl:hidden";
 
     const sessionsQuery = createQuery(() => ({
         queryKey: ["sessions"],
@@ -84,135 +95,97 @@
 
 <SettingsSection
     title="Sessions"
-    description="Devices signed in to your account."
-    count={sessionsQuery.data
-        ? `${sessionsQuery.data.length} active`
-        : undefined}
+    count={sessionsQuery.data?.length}
+    {error}
+    loading={sessionsQuery.isPending}
 >
     {#snippet actions()}
+        <Button
+            size="sm"
+            variant="outline"
+            onclick={() => void dialog.set("change-password")}
+        >
+            Change password
+        </Button>
         {#if others > 0}
             <Button
+                size="sm"
                 variant="outline"
                 loading={pendingToken === "others"}
                 disabled={Boolean(pendingToken)}
                 onclick={() => revoke(null)}
             >
-                Sign out other sessions
+                Sign out the others
             </Button>
         {/if}
     {/snippet}
-    {#if error}
-        <Alert variant="error">
-            <AlertDescription>{error}</AlertDescription>
-        </Alert>
-    {/if}
-    {#if sessionsQuery.isPending || sessionsQuery.data}
-        <Card>
-            <CardPanel class="p-0">
-                {#if sessionsQuery.isPending}
-                    <Skeleton
-                        loading
-                        count={2}
-                        gap={1}
-                        label="Loading sessions"
-                    >
-                        <div
-                            class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 p-3"
+    {#if sessionsQuery.data}
+        <Table variant="card">
+            <TableHeader>
+                <TableRow>
+                    <ColumnHead icon={Monitor} label="Device" />
+                    <ColumnHead
+                        icon={Globe}
+                        label="IP address"
+                        class={wide}
+                    />
+                    <ColumnHead icon={Clock} label="Signed in" />
+                    <TableHead class="w-10">
+                        <span class="sr-only">Actions</span>
+                    </TableHead>
+                </TableRow>
+            </TableHeader>
+            <TableBody>
+                {#each sessionsQuery.data as session (session.id)}
+                    <TableRow>
+                        <TableCell
+                            class="font-medium"
+                            title={session.userAgent}
                         >
-                            <span
-                                class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
-                            >
-                                <Monitor
-                                    class="size-5"
-                                    aria-hidden="true"
-                                />
-                            </span>
-                            <div class="min-w-0">
-                                <h3
-                                    class="truncate text-sm font-medium leading-5"
+                            {describeUserAgent(session.userAgent)}
+                        </TableCell>
+                        <TableCell
+                            class="font-mono text-[13px] text-muted-foreground {wide}"
+                        >
+                            {session.ipAddress || "Unknown"}
+                        </TableCell>
+                        <TableCell
+                            class="text-muted-foreground"
+                            title={new Date(
+                                session.createdAt,
+                            ).toLocaleString()}
+                        >
+                            {ago(session.createdAt, Date.now())}
+                        </TableCell>
+                        <TableCell class="text-end">
+                            {#if session.current}
+                                <Badge variant="secondary">
+                                    This device
+                                </Badge>
+                            {:else}
+                                <Button
+                                    variant="outline"
+                                    size="xs"
+                                    loading={pendingToken ===
+                                        session.token}
+                                    disabled={Boolean(pendingToken)}
+                                    onclick={() =>
+                                        revoke(session.token)}
                                 >
-                                    Firefox on Linux
-                                </h3>
-                                <p
-                                    class="mt-1 truncate text-xs leading-5 text-muted-foreground"
-                                >
-                                    127.0.0.1 &middot; Signed in just
-                                    now
-                                </p>
-                            </div>
-                            <Badge variant="secondary">
-                                This device
-                            </Badge>
-                        </div>
-                    </Skeleton>
-                {:else if sessionsQuery.data}
-                    <ul>
-                        {#each sessionsQuery.data as session, index (session.id)}
-                            <li class="min-w-0">
-                                {#if index > 0}<Separator />{/if}
-                                <div
-                                    class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 p-3"
-                                >
-                                    <span
-                                        class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
-                                    >
-                                        <Monitor
-                                            class="size-5"
-                                            aria-hidden="true"
-                                        />
-                                    </span>
-                                    <div class="min-w-0">
-                                        <h3
-                                            class="truncate text-sm font-medium leading-5"
-                                            title={session.userAgent ??
-                                                undefined}
-                                        >
-                                            {describeUserAgent(
-                                                session.userAgent,
-                                            )}
-                                        </h3>
-                                        <p
-                                            class="mt-1 truncate text-xs leading-5 text-muted-foreground"
-                                        >
-                                            {#if session.ipAddress}
-                                                <span
-                                                    class="font-mono"
-                                                >
-                                                    {session.ipAddress}
-                                                </span>
-                                                &middot;
-                                            {/if}
-                                            Signed in {ago(
-                                                session.createdAt,
-                                                Date.now(),
-                                            )}
-                                        </p>
-                                    </div>
-                                    {#if session.current}
-                                        <Badge variant="secondary">
-                                            This device
-                                        </Badge>
-                                    {:else}
-                                        <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            loading={pendingToken ===
-                                                session.token}
-                                            disabled={Boolean(
-                                                pendingToken,
-                                            )}
-                                            onclick={() =>
-                                                revoke(session.token)}
-                                        >
-                                            Sign out
-                                        </Button>
-                                    {/if}
-                                </div>
-                            </li>
-                        {/each}
-                    </ul>
-                {/if}
-            </CardPanel>
-        </Card>
+                                    Sign out
+                                </Button>
+                            {/if}
+                        </TableCell>
+                    </TableRow>
+                {/each}
+            </TableBody>
+        </Table>
     {/if}
 </SettingsSection>
+
+{#if dialog.current === "change-password"}
+    <PasswordDialog
+        onclose={() => void dialog.set(null)}
+        onchanged={() => void sessionsQuery.refetch()}
+    />
+{/if}

@@ -1,9 +1,8 @@
 <script lang="ts">
-    import { Card, CardPanel } from "$lib/components/ui/card";
     import { authClient } from "$lib/api/auth-client";
     import { Button } from "$lib/components/ui/button";
+    import { Frame, FramePanel } from "$lib/components/ui/frame";
     import ConfirmDialog from "./confirm-dialog.svelte";
-    import SettingsSection from "./settings-section.svelte";
 
     let {
         organization,
@@ -42,37 +41,28 @@
     }
 </script>
 
-<SettingsSection
-    title="Danger zone"
-    description="Irreversible actions for {organization.name}."
->
-    <Card>
-        <CardPanel class="p-5 sm:p-6">
-            <div
-                class="flex flex-wrap items-center justify-between gap-4"
-            >
-                <div class="min-w-0 space-y-1">
-                    <h3 class="text-sm font-medium">
-                        Delete organization
-                    </h3>
-                    <p class="text-sm text-muted-foreground">
-                        Permanently delete this organization with its
-                        projects and clusters.
-                    </p>
-                </div>
-                <Button
-                    variant="destructive"
-                    onclick={() => {
-                        error = "";
-                        open = true;
-                    }}
-                >
-                    Delete organization
-                </Button>
-            </div>
-        </CardPanel>
-    </Card>
-</SettingsSection>
+<Frame>
+    <FramePanel
+        class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
+    >
+        <div class="min-w-0">
+            <h2 class="font-medium">Delete organization</h2>
+            <p class="text-muted-foreground">
+                Its projects and clusters are deleted with it.
+            </p>
+        </div>
+        <Button
+            variant="destructive-outline"
+            size="sm"
+            onclick={() => {
+                error = "";
+                open = true;
+            }}
+        >
+            Delete organization
+        </Button>
+    </FramePanel>
+</Frame>
 
 <ConfirmDialog
     bind:open

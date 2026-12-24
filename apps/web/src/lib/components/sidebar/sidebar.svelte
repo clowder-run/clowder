@@ -18,7 +18,6 @@
     import Notifications from "./notifications.svelte";
     import OrgSwitcher from "./org-switcher.svelte";
     import ObservabilityNav from "./observability-nav.svelte";
-    import SettingsNav from "./settings-nav.svelte";
     import SidebarAppFooter from "./sidebar-footer.svelte";
     import SidebarNavLink from "./sidebar-nav-link.svelte";
     import SearchButton from "$lib/components/search/search-button.svelte";
@@ -68,13 +67,6 @@
     const pathname = $derived(page.url.pathname);
 
     const isAdmin = $derived(user.role === "admin");
-
-    const activeOrganization = $derived(
-        organizations.find(
-            (organization) =>
-                organization.id === activeOrganizationId,
-        ),
-    );
 </script>
 
 <Sidebar {variant} collapsible="icon">
@@ -145,11 +137,6 @@
                             {link.title}
                         </SidebarNavLink>
                     {/each}
-                    <SettingsNav
-                        organization={activeOrganization}
-                        instanceAdmin={isAdmin}
-                        onNavigate={closeNavigation}
-                    />
                 </SidebarMenu>
             </SidebarGroupContent>
         </SidebarGroup>

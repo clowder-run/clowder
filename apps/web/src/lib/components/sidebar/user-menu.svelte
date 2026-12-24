@@ -145,7 +145,7 @@
             <MenuLinkItem
                 closeOnClick
                 onclick={closeMenu}
-                href="/settings"
+                href="/settings?tab=account"
             >
                 <UserIcon aria-hidden="true" />Settings
             </MenuLinkItem>
