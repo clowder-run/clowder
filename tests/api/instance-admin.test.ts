@@ -458,6 +458,7 @@ describe("instance admin (PostgreSQL)", () => {
             createdAt: new Date(midnight - 6 * day),
         });
 
+        // "a" and "b" have no account anymore, and still count as active on that day.
         const entry = (actorId: string, actorType: "user" | "api_key") => ({
             organizationId,
             actorId,

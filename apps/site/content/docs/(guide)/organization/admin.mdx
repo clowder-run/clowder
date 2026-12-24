@@ -17,7 +17,7 @@ Charts cover the last 7, 30 or 90 days, one bar per day in UTC:
 - **Deployments** that succeeded and failed, and how long one usually takes. Deployments deleted since, for example with their resource, aren't counted.
 - **Busiest organizations** by number of deployments.
 - **New users** who joined and still have an account.
-- **Active users** who changed something, going by the audit logs. People who only looked around aren't counted.
+- **Active users** who changed something, going by the audit logs. People who only looked around aren't counted; people whose account was deleted since still are.
 
 It also shows whether the worker and Dragonfly are running, how big the database is, and whether a newer Clowder release is out. For that, your server asks GitHub for the latest release while an admin has the page open, at most every 10 minutes.
 

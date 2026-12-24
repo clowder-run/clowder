@@ -91,6 +91,7 @@ export async function instanceActivity(db: Database, days: number) {
             .where(gte(user.createdAt, since))
             .groupBy(signupDay),
         db
+            // Includes accounts deleted since: they were active that day, and history must not change.
             .select({ day: auditDay, count: countDistinct(auditLogs.actorId) })
             .from(auditLogs)
             .where(and(eq(auditLogs.actorType, "user"), gte(auditLogs.createdAt, since)))
