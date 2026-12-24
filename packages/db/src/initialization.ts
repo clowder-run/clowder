@@ -121,15 +121,25 @@ export async function setMonitoringVersion(
     version: number,
     deployed: ClusterInitializationConfiguration,
 ) {
-    await db
-        .update(clusterMonitoring)
-        .set({ templateVersion: version })
-        .where(
-            and(
-                eq(clusterMonitoring.clusterId, clusterId),
-                sql`exists (select 1 from ${clusters} where ${clusters.id} = ${clusterId} and ${clusters.initializationConfiguration} = ${JSON.stringify(deployed)}::jsonb)`,
-            ),
-        );
+    await db.transaction(async (tx) => {
+        // Locked, so a change of settings saved meanwhile is either seen here or marks it outdated after.
+        const [current] = await tx
+            .select({ id: clusters.id })
+            .from(clusters)
+            .where(
+                and(
+                    eq(clusters.id, clusterId),
+                    sql`${clusters.initializationConfiguration} = ${JSON.stringify(deployed)}::jsonb`,
+                ),
+            )
+            .for("update");
+
+        if (current)
+            await tx
+                .update(clusterMonitoring)
+                .set({ templateVersion: version })
+                .where(eq(clusterMonitoring.clusterId, clusterId));
+    });
 }
 
 /** Initialized clusters whose monitoring is older than `version`. Never lists newer ones. */

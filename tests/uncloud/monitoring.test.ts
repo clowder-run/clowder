@@ -31,7 +31,7 @@ it("pins the monitoring template to its MONITORING_VERSION", () => {
         5: "7a388e90d306bf596825c90e88a192c66389d0fca9e49779104027f14d43f5ff",
         6: "64203c6c7b8766e33bb94c044758358c6a37e20d71ccf3a5b8bc1765a8a5a530",
         7: "4590fa546a8d94d6e28208aa8c737d679673099aec6bf43b4c69d95c4bbcdc0f",
-        8: "7c18ae533957690183e0e26b4fdb3146e787d184a6c44f39070e9536d6cb9e6c",
+        8: "06b8b62da7e8d2ad29a72fe3c3698a9728f0730ee02c929c4d2ecea5a80e2d62",
     };
 
     expect(createHash("sha256").update(template).digest("hex")).toBe(versions[MONITORING_VERSION]);

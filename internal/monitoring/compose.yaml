@@ -239,8 +239,9 @@ configs:
               docker_host = "unix:///var/run/docker.sock"
               docker_only = true
 
-              // How often containers are read, every second by default. Scrapes are 15s apart at least.
-              housekeeping_interval = "15s"
+              // How often containers are read, every second by default. cAdvisor waits up to twice as
+              // long, which has to stay under the shortest scrape interval, 15s.
+              housekeeping_interval = "5s"
 
               // Docker's overlayfs snapshotter requires containerd for container metadata.
               // Reach its socket through the existing host mount, like /rootfs/proc.
@@ -601,10 +602,11 @@ configs:
                 }
 
                 // Uncloud's catch-all site answers these for any Host header, so anyone could add a
-                // series per made-up host.
+                // series per made-up host. Caddy ignores case and extra slashes in paths.
+                // shortcut: percent-encoded letters still get through; decode the path if that is abused.
                 stage.drop {
                   source     = "uri"
-                  expression = "^/\\.uncloud-verify"
+                  expression = "(?i)^[^?]*(\\.|%2e)uncloud-verify"
                 }
 
                 // Drop the port and case so the host matches the service's ingress hostname.
