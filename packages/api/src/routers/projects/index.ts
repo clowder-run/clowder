@@ -31,6 +31,7 @@ import {
 import { canReadSecrets, hideSpecValues } from "../../secrets";
 import { resourceEnv } from "@clowder/uncloud/compose";
 import { composeServices, templateMatcher } from "../../project-graph";
+import { remember } from "../../remember";
 import { templates } from "../../templates";
 import { databaseExporterEngine, databaseServerEngine } from "../../observability";
 import { assertNamespaceFree, namespaceInput, removeAllResources } from "../../environments";
@@ -43,29 +44,22 @@ function resourceIconUrl(resourceId: string, version: string) {
 // Overviews refetch every minute per open tab and specs rarely change, so parse each one once.
 const serviceImageCache = new Map<string, (string | undefined)[]>();
 
-/** Each service's image, or none for an empty or unreadable spec. */
-function serviceImages(compose: string | null) {
+/**
+ * Each service's image, or none for an empty or unreadable spec. Without `readable`, as someone
+ * its values are hidden from sees them.
+ */
+function serviceImages(compose: string | null, readable = true) {
     if (!compose?.trim()) return [];
 
-    const cached = serviceImageCache.get(compose);
-
-    if (cached) return cached;
-
-    let images: (string | undefined)[];
-
-    try {
-        images = composeServices(compose).map((service) => service.image);
-    } catch {
-        images = [];
-    }
-
-    // Bounded: drop the oldest entry once full, which keeps the hot specs in practice.
-    if (serviceImageCache.size >= 1000)
-        serviceImageCache.delete(serviceImageCache.keys().next().value!);
-
-    serviceImageCache.set(compose, images);
-
-    return images;
+    return remember(serviceImageCache, `${readable}:${compose}`, 1000, () => {
+        try {
+            return composeServices(readable ? compose : hideSpecValues(compose)).map(
+                (service) => service.image,
+            );
+        } catch {
+            return [];
+        }
+    });
 }
 
 type SummaryResource = {
@@ -441,10 +435,7 @@ export const projectsRouter = {
                         const saved = item.draftSpec ?? item.spec;
 
                         // An anchor may use a hidden value as an image too.
-                        const visible =
-                            saved && !canReadSecrets(access, item) ? hideSpecValues(saved) : saved;
-
-                        const image = serviceImages(visible)[0] ?? null;
+                        const image = serviceImages(saved, canReadSecrets(access, item))[0] ?? null;
 
                         // The canvas shows it as a tray on its database's card, so it gets no tile.
                         if (foldsIntoDatabase(item, items)) return [];

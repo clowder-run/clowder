@@ -66,8 +66,22 @@ function getJobStoreRuntime(): JobStoreRuntime {
     return jobStoreRuntime;
 }
 
-export function runWithJobStore<A, E>(effect: Effect.Effect<A, E, JobStore.JobStore>): Promise<A> {
-    return getJobStoreRuntime().runPromise(effect);
+export async function runWithJobStore<A, E>(
+    effect: Effect.Effect<A, E, JobStore.JobStore>,
+    signal?: AbortSignal,
+): Promise<A> {
+    const runtime = getJobStoreRuntime();
+
+    try {
+        await runtime.context();
+    } catch (error) {
+        // A runtime never retries a failed start, say while Postgres is down, so the next call
+        // needs a new one.
+        if (jobStoreRuntime === runtime) await disposeJobStoreRuntime();
+        throw error;
+    }
+
+    return runtime.runPromise(effect, { signal });
 }
 
 export async function disposeJobStoreRuntime(): Promise<void> {

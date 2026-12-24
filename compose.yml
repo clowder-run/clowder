@@ -11,6 +11,7 @@ services:
         # (code 1001) unless stream_close_delay keeps them open across it.
         x-caddy: |
             ${APP_URL:-clowder.example.com} {
+                encode zstd gzip
                 reverse_proxy {{upstreams 3001}} {
                     fail_duration 0
                     stream_close_delay 1h
@@ -39,17 +40,19 @@ services:
             clowder-db:
                 condition: service_healthy
         healthcheck:
+            # wget, since starting Node for each check costs more than the idle server does.
             test:
-                [
-                    "CMD",
-                    "node",
-                    "-e",
-                    "fetch('http://localhost:3001/', { headers: { [process.env.ADDRESS_HEADER || 'x-forwarded-for']: Array(Number(process.env.XFF_DEPTH || 1)).fill('127.0.0.1').join(', ') } }).then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
-                ]
-            interval: 10s
+                - CMD-SHELL
+                - >-
+                    wget -q -Y off -T 4 -O /dev/null
+                    --header "$${ADDRESS_HEADER:-x-forwarded-for}: $$(yes 127.0.0.1 | head -n "$${XFF_DEPTH:-1}" | paste -sd, -)"
+                    http://127.0.0.1:3001/
+            interval: 30s
             timeout: 5s
-            retries: 5
-            start_period: 10s
+            retries: 3
+            # Checks more often until it's up, so deploys don't wait for the interval.
+            start_period: 60s
+            start_interval: 2s
         restart: unless-stopped
 
     # Optional: run background jobs in their own container. Uncomment and set
@@ -79,15 +82,21 @@ services:
         volumes:
             - clowder_db_data:/var/lib/postgresql
         healthcheck:
-            test: ["CMD-SHELL", "pg_isready -U postgres"]
-            interval: 10s
+            # Over TCP, which the temporary server that sets up a new volume doesn't listen on.
+            test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
+            interval: 30s
             timeout: 5s
-            retries: 5
+            retries: 3
+            start_period: 60s
+            start_interval: 2s
         restart: unless-stopped
 
     # Optional but recommended. Without a Redis-compatible cache, Clowder caches in memory.
     clowder-cache:
         image: docker.dragonflydb.io/dragonflydb/dragonfly:latest
+        # By default it starts a thread per core and needs 256 MB for each, so it doesn't start on
+        # small servers.
+        command: ["dragonfly", "--logtostderr", "--proactor_threads=1"]
         environment:
             # Keeps other containers on the cluster out of the login sessions it holds. Empty means
             # no password. A REDIS_URL set in .env must carry it: redis://:<password>@...

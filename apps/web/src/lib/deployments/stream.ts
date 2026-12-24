@@ -5,6 +5,12 @@ const BASE_RETRY_DELAY_MS = 1000;
 
 const MAX_RETRY_DELAY_MS = 30_000;
 
+/** A stream the server ends sooner has nothing to follow yet, like logs before a deploy. */
+const SHORT_STREAM_MS = 10_000;
+
+/** Caps the backoff of those at 4 seconds: `streamErrorToast` takes 5 without a stream for an outage. */
+const MAX_SHORT_STREAM_ATTEMPT = 2;
+
 /** Equal jitter over [50%, 100%] of the capped exponential backoff ceiling. */
 function retryDelayMs(attempt: number): number {
     const ceiling = Math.min(MAX_RETRY_DELAY_MS, BASE_RETRY_DELAY_MS * 2 ** attempt);
@@ -67,6 +73,8 @@ export function subscribeToStream<T>(
     async function run() {
         if (controller.signal.aborted) return;
         let delivering = false;
+        const startedAt = Date.now();
+        const previousAttempt = attempt;
 
         try {
             const stream = await connect(controller.signal);
@@ -78,6 +86,9 @@ export function subscribeToStream<T>(
                 onEvent(event);
                 delivering = false;
             }
+
+            if (Date.now() - startedAt < SHORT_STREAM_MS)
+                attempt = Math.min(previousAttempt, MAX_SHORT_STREAM_ATTEMPT);
 
             if (!controller.signal.aborted && !isComplete())
                 throw new Error("Live stream ended unexpectedly.");

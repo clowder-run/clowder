@@ -153,7 +153,36 @@
 
     const watchToast = streamErrorToast();
 
+    // A deploy anywhere in the organization sends an event per step, each reloading the canvas.
+    const REFRESH_INTERVAL_MS = 1000;
+
     onMount(() => {
+        let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+        const refresh = () => {
+            refreshTimer = undefined;
+
+            if (!projectId) return;
+
+            // Whichever environment is open by now: the others reload once they're opened again.
+            for (const queryKey of [
+                orpc.resources.listResources.key({
+                    input: { projectId },
+                }),
+                orpc.resources.getProjectGraph.key({
+                    input: { projectId },
+                }),
+                orpc.cluster.listAllDeployments.key(),
+            ])
+                void queryClient.invalidateQueries({ queryKey });
+
+            void queryClient.invalidateQueries({
+                queryKey: orpc.projects.listActivity.key({
+                    input: { projectId },
+                }),
+            });
+        };
+
         // A finished deployment can change both status and the deployed Compose services.
         const stop = subscribeToStream(
             (signal) =>
@@ -164,42 +193,10 @@
                 ),
             () => {
                 watchToast.clear();
-
-                if (!projectId) return;
-
-                void queryClient.invalidateQueries({
-                    queryKey: orpc.resources.listResources.queryKey({
-                        input: { projectId, environmentId },
-                    }),
-                });
-                void queryClient.invalidateQueries({
-                    queryKey: orpc.resources.getProjectGraph.queryKey(
-                        {
-                            input: { projectId, environmentId },
-                        },
-                    ),
-                });
-                void queryClient.invalidateQueries({
-                    queryKey: orpc.cluster.listAllDeployments.key({
-                        input: { projectId },
-                    }),
-                });
-
-                for (const resource of resourcesQuery.data ?? []) {
-                    void queryClient.invalidateQueries({
-                        queryKey: orpc.cluster.listAllDeployments.key(
-                            {
-                                input: { resourceId: resource.id },
-                            },
-                        ),
-                    });
-                }
-
-                void queryClient.invalidateQueries({
-                    queryKey: orpc.projects.listActivity.key({
-                        input: { projectId },
-                    }),
-                });
+                refreshTimer ??= setTimeout(
+                    refresh,
+                    REFRESH_INTERVAL_MS,
+                );
             },
             (streamError, reconnecting) =>
                 watchToast.show(streamError, reconnecting),
@@ -207,6 +204,7 @@
 
         return () => {
             stop();
+            clearTimeout(refreshTimer);
             watchToast.clear();
         };
     });

@@ -6,7 +6,7 @@ import { appSecret, databaseUrl } from "@clowder/config/env";
 import { encryptLegacySidecarTokens } from "@clowder/db/clusters";
 import { encryptLegacyVariables } from "@clowder/db/legacy-variables";
 import { monitoringWorkerLive, pollInitializationOutbox } from "@clowder/workflows/runtime";
-import { JobStoreLive } from "@clowder/workflows/store";
+import { runWithJobStore } from "@clowder/workflows/store";
 import { Effect, Layer } from "effect";
 import type { Database } from "@clowder/db";
 
@@ -46,6 +46,6 @@ export function startMonitoringWorker(db: Database) {
         Layer.launch(
             monitoringWorkerLive({ watchGitSources, checkout: checkoutSource, syncBackups }),
         ),
-        pollInitializationOutbox(db).pipe(Effect.provide(JobStoreLive)),
+        Effect.promise((signal) => runWithJobStore(pollInitializationOutbox(db), signal)),
     );
 }
