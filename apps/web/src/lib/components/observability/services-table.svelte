@@ -298,8 +298,21 @@
     // Share flexible tracks across the header and rows, preserving readable minimums.
     const tableGrid = $derived(
         showCluster
-            ? "grid-cols-[minmax(18rem,3fr)_minmax(6.5rem,0.8fr)_minmax(7rem,1fr)_minmax(8rem,1fr)_minmax(10rem,1fr)_minmax(12rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]"
-            : "grid-cols-[minmax(18rem,3fr)_minmax(6.5rem,0.8fr)_minmax(8rem,1fr)_minmax(10rem,1fr)_minmax(12rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]",
+            ? "grid-cols-[minmax(12rem,3fr)_minmax(6.5rem,0.8fr)_minmax(6rem,1fr)_minmax(6rem,1fr)_minmax(9rem,1fr)_minmax(10.5rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]"
+            : "grid-cols-[minmax(13rem,3fr)_minmax(6.5rem,0.8fr)_minmax(6rem,1fr)_minmax(9rem,1fr)_minmax(10.5rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]",
+    );
+
+    // The sum of the tracks' minimums.
+    const tableWidth = $derived(
+        showCluster ? "min-w-[64rem]" : "min-w-[59rem]",
+    );
+
+    // When the page scrolls and the table fits, it is no scroll container of its own, so its
+    // header sticks to the page.
+    const pageScroll = $derived(
+        showCluster
+            ? "xl:[@media(height<56rem)]:@min-[64rem]:max-h-none xl:[@media(height<56rem)]:@min-[64rem]:overflow-visible"
+            : "xl:[@media(height<56rem)]:@min-[59rem]:max-h-none xl:[@media(height<56rem)]:@min-[59rem]:overflow-visible",
     );
 
     const missingMetrics = $derived(
@@ -612,7 +625,7 @@
             />
         </FrameHeader>
         <FramePanel
-            class="overflow-hidden bg-card p-0 xl:flex xl:flex-col xl:[@media(min-height:56rem)]:min-h-0 xl:[@media(min-height:56rem)]:flex-1"
+            class="@container overflow-clip bg-card p-0 xl:flex xl:flex-col xl:[@media(min-height:56rem)]:min-h-0 xl:[@media(min-height:56rem)]:flex-1"
         >
             {#if missingMetrics}<p
                     class="border-b px-4 py-3 text-sm text-muted-foreground"
@@ -625,7 +638,7 @@
                 <Skeleton
                     loading
                     label="Loading services"
-                    class="min-w-[76rem]"
+                    class={tableWidth}
                 >
                     <table class="grid w-full text-sm">
                         {@render tableHeader()}
@@ -640,12 +653,12 @@
                 <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to scroll the viewport.) -->
                 <div
                     bind:this={viewport}
-                    class="max-h-[60vh] overflow-auto xl:max-h-none xl:[@media(min-height:56rem)]:min-h-0 xl:[@media(min-height:56rem)]:flex-1"
+                    class="{pageScroll} max-h-[60vh] overflow-auto xl:[@media(min-height:56rem)]:max-h-none xl:[@media(min-height:56rem)]:min-h-0 xl:[@media(min-height:56rem)]:flex-1"
                     tabindex="0"
                     role="region"
                     aria-label="Services usage table"
                 >
-                    <table class="grid w-full min-w-[76rem] text-sm">
+                    <table class="grid w-full {tableWidth} text-sm">
                         <caption class="sr-only">
                             Current usage per service, problems first,
                             expandable to its containers. CPU 100%

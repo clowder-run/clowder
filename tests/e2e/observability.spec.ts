@@ -183,7 +183,7 @@ test.describe("with monitoring", () => {
         const errors: string[] = [];
         page.on("pageerror", (error) => errors.push(error.message));
         // Too short to fit the table below the charts.
-        await page.setViewportSize({ width: 1440, height: 600 });
+        await page.setViewportSize({ width: 1280, height: 600 });
         await page.goto(`/observability/services?clusters=${clusterId}`);
 
         const table = page.getByRole("region", { name: "Services usage table" });
@@ -216,7 +216,12 @@ test.describe("with monitoring", () => {
         // Monitoring's own services link to their resource, the others don't.
         for (const column of ["Service", "Memory", "CPU"]) {
             await rows.last().scrollIntoViewIfNeeded();
+            // The header stays on screen above the last rows.
+            await expect(table.locator("thead")).toBeInViewport({ ratio: 1 });
             await table.getByRole("button", { name: column, exact: true }).click();
+            await expect(table.getByRole("button", { name: "Net out" })).toBeInViewport({
+                ratio: 1,
+            });
             await filter.fill("table-3");
             await expect(rows).toHaveCount(11);
             await filter.fill("");
