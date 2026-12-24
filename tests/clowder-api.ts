@@ -15,7 +15,7 @@ import { insertUserWithOrganization } from "./users";
 export const apiKey = "clowder-test-key";
 
 // SAFETY: every server here listens on a TCP port.
-export const port = (server: Server) => (server.address() as AddressInfo).port;
+export const port = (server: Pick<Server, "address">) => (server.address() as AddressInfo).port;
 
 export async function listen(server: Server) {
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));

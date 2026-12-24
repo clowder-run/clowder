@@ -328,12 +328,12 @@ it("backs off from a stream that answers but keeps ending, and starts over once 
 
     const stop = subscribeToStream(connect, vi.fn(), vi.fn());
 
-    // After 1, 2, 4, 8 and 8 seconds.
-    await vi.advanceTimersByTimeAsync(23_500);
+    // After 1, 2, 4, 4 and 4 seconds.
+    await vi.advanceTimersByTimeAsync(15_500);
     expect(connect).toHaveBeenCalledTimes(6);
 
     lasts = 10_000;
-    await vi.advanceTimersByTimeAsync(8_000);
+    await vi.advanceTimersByTimeAsync(4_000);
     expect(connect).toHaveBeenCalledTimes(7);
     await vi.advanceTimersByTimeAsync(11_000);
     expect(connect).toHaveBeenCalledTimes(8);

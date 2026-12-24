@@ -5,7 +5,7 @@ import { getRequestEvent } from "$app/server";
 import { svelteKitHandler, sveltekitCookies } from "better-auth/svelte-kit";
 
 import "./lib/server/orpc";
-import "./lib/server/rpc-socket";
+import { finishCalls } from "./lib/server/rpc-socket";
 import { identifyUser } from "evlog/better-auth";
 import { createFsDrain } from "evlog/fs";
 import { createEvlogHooks } from "evlog/sveltekit";
@@ -39,10 +39,13 @@ if (!building && env.USE_INTERNAL_WORKER !== false) {
     startMonitoringWorker(getDb());
 }
 
-// adapter-node emits this once every request is done, but idle database connections would keep the
-// process alive until it's killed.
+// adapter-node emits this once every HTTP request is done, but idle database connections would keep
+// the process alive until it's killed.
 if (!building)
-    process.once("sveltekit:shutdown", () => void stopWorker().finally(() => process.exit(0)));
+    process.once(
+        "sveltekit:shutdown",
+        () => void Promise.allSettled([finishCalls(), stopWorker()]).then(() => process.exit(0)),
+    );
 
 const { handle: evlogHandle, handleError } = createEvlogHooks({
     drain: dev ? createFsDrain() : undefined,

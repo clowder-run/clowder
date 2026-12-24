@@ -27,13 +27,16 @@ export function startWorker(
         Effect.forever,
     );
 
-    const running = {
-        stop: async () => {
-            controller.abort();
-            await done;
-            await globalThis.__clowderJobStoreDispose?.();
-        },
+    const stop = async () => {
+        controller.abort();
+        await done;
+        await globalThis.__clowderJobStoreDispose?.();
     };
+
+    let stopping: Promise<void> | undefined;
+
+    // Everyone who stops it waits for the same cleanup, all of it.
+    const running = { stop: () => (stopping ??= stop()) };
 
     globalThis.__clowderWorker = running;
     process.on("sveltekit:shutdown", running.stop);

@@ -44,7 +44,7 @@ services:
             test:
                 - CMD-SHELL
                 - >-
-                    wget -q -T 4 -O /dev/null
+                    wget -q -Y off -T 4 -O /dev/null
                     --header "$${ADDRESS_HEADER:-x-forwarded-for}: $$(yes 127.0.0.1 | head -n "$${XFF_DEPTH:-1}" | paste -sd, -)"
                     http://127.0.0.1:3001/
             interval: 30s
@@ -82,7 +82,8 @@ services:
         volumes:
             - clowder_db_data:/var/lib/postgresql
         healthcheck:
-            test: ["CMD-SHELL", "pg_isready -U postgres"]
+            # Over TCP, which the temporary server that sets up a new volume doesn't listen on.
+            test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
             interval: 30s
             timeout: 5s
             retries: 3

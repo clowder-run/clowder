@@ -164,29 +164,17 @@
 
             if (!projectId) return;
 
-            void queryClient.invalidateQueries({
-                queryKey: orpc.resources.listResources.queryKey({
-                    input: { projectId, environmentId },
-                }),
-            });
-            void queryClient.invalidateQueries({
-                queryKey: orpc.resources.getProjectGraph.queryKey({
-                    input: { projectId, environmentId },
-                }),
-            });
-            void queryClient.invalidateQueries({
-                queryKey: orpc.cluster.listAllDeployments.key({
+            // Whichever environment is open by now: the others reload once they're opened again.
+            for (const queryKey of [
+                orpc.resources.listResources.key({
                     input: { projectId },
                 }),
-            });
-
-            for (const resource of resourcesQuery.data ?? []) {
-                void queryClient.invalidateQueries({
-                    queryKey: orpc.cluster.listAllDeployments.key({
-                        input: { resourceId: resource.id },
-                    }),
-                });
-            }
+                orpc.resources.getProjectGraph.key({
+                    input: { projectId },
+                }),
+                orpc.cluster.listAllDeployments.key(),
+            ])
+                void queryClient.invalidateQueries({ queryKey });
 
             void queryClient.invalidateQueries({
                 queryKey: orpc.projects.listActivity.key({

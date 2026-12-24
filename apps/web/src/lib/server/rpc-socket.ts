@@ -43,6 +43,13 @@ function readSession(peer: Peer) {
     return read;
 }
 
+const calls = new Set<Promise<unknown>>();
+
+/** Waits for calls still running after their socket closed, so a shutdown doesn't cut a change in half. */
+export async function finishCalls() {
+    await Promise.allSettled(calls);
+}
+
 const sockets = crossws({
     // Replaces the response compression the HTTP RPC handler had. Small frames are not worth it.
     // maxPayload: ws defaults to 100 MB, even before login; 8 MiB matches the sidecar's body limit.
@@ -60,7 +67,7 @@ const sockets = crossws({
             peer.send = (data, options) => send(data, { compress: true, ...options });
         },
         message(peer, message) {
-            void handler.message(peer, message, {
+            const call = handler.message(peer, message, {
                 context: async () => ({
                     db: getDb(),
                     session: await readSession(peer),
@@ -70,6 +77,9 @@ const sockets = crossws({
                     }),
                 }),
             });
+
+            calls.add(call);
+            void call.finally(() => calls.delete(call));
         },
         close(peer) {
             // Aborts the streams this socket still had open.

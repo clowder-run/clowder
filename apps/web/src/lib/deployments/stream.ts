@@ -8,8 +8,8 @@ const MAX_RETRY_DELAY_MS = 30_000;
 /** A stream the server ends sooner has nothing to follow yet, like logs before a deploy. */
 const SHORT_STREAM_MS = 10_000;
 
-/** Caps the backoff of those at 8 seconds, so they still notice soon when that changes. */
-const MAX_SHORT_STREAM_ATTEMPT = 3;
+/** Caps the backoff of those at 4 seconds: `streamErrorToast` takes 5 without a stream for an outage. */
+const MAX_SHORT_STREAM_ATTEMPT = 2;
 
 /** Equal jitter over [50%, 100%] of the capped exponential backoff ceiling. */
 function retryDelayMs(attempt: number): number {

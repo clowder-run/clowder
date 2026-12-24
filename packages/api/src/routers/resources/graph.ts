@@ -38,7 +38,11 @@ import { environmentIdInput } from "../../environments";
 import { isPreview } from "../../environment-kind";
 import { previewCompose } from "@clowder/uncloud/preview";
 
-const graphCache = new Map<string, ReturnType<typeof buildProjectGraph>>();
+// Only the latest graph per environment, since it holds the content of its configs.
+const graphCache = new Map<
+    string,
+    { digest: string; graph: ReturnType<typeof buildProjectGraph> }
+>();
 
 // Reading a target's keys resolves its whole Compose file, and the picker lists every target.
 const referenceKeyCache = new Map<string, ReturnType<typeof referenceKeys>>();
@@ -297,9 +301,15 @@ export const resourceGraphRouter = {
 
             // Every open canvas asks again on each deployment event, mostly for the same rows. The rows
             // say which values this caller may see, so callers who see less never share an entry.
-            const graph = remember(graphCache, digestKey({ rows: drawnRows, domain }), 100, () =>
-                buildProjectGraph(drawnRows, templates, domain),
-            );
+            const digest = digestKey({ rows: drawnRows, domain });
+            const cacheKey = `${place.environmentId}:${readable}`;
+
+            if (graphCache.get(cacheKey)?.digest !== digest) graphCache.delete(cacheKey);
+
+            const { graph } = remember(graphCache, cacheKey, 100, () => ({
+                digest,
+                graph: buildProjectGraph(drawnRows, templates, domain),
+            }));
 
             return {
                 ...graph,
