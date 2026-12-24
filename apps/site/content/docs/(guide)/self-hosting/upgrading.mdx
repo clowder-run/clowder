@@ -12,13 +12,13 @@ uc deploy
 
 The deploy runs the database migrations before the new version starts. [Back up](/docs/self-hosting/backups) the database first.
 
-Clowder sets [built-in variables](/docs/deploy/configs#built-in-variables) in every service's environment since this release, so each resource's first deploy after upgrading recreates its containers.
+Clowder sets [built-in variables](/docs/deploy/configs#built-in-variables) in every service's environment since 1.5.1. Upgrading from an older version, each resource's first deploy recreates its containers.
 
 After the upgrade, Clowder updates the [monitoring stack](/docs/clusters/monitoring) on your clusters by itself when the new version needs it.
 
 ## Encrypted Variables
 
-Clowder now encrypts [Variables](/docs/deploy/configs#storage) with `APP_SECRET`, including the ones already saved, when the new version starts.
+Since 1.6.0, Clowder encrypts [Variables](/docs/deploy/configs#storage) with `APP_SECRET`. Upgrading from an older version also encrypts the ones already saved, when the new version starts.
 
 - Upgrade an [external worker](/docs/self-hosting/external-worker) together with Clowder. Until both run the new version, deployments can fail and the dashboard can show errors. Redeploy whatever failed once the upgrade is done.
 - Don't change, deploy or delete resources until the upgrade is done. The old version can't read encrypted Variables, so it doesn't see which resources reference each other.
