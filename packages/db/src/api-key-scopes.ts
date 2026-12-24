@@ -40,8 +40,6 @@ export type MemberPermissions = {
     [D in ScopeDomain]?: readonly MemberScopeAction<D>[];
 };
 
-export type ApiKeyTargetScope = "all" | "selected";
-
 export const scopeDomains =
     // SAFETY: Object.keys returns the exact keys of this literal.
     Object.keys(apiKeyScopeCatalog) as readonly ScopeDomain[];

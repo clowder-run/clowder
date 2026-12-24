@@ -174,8 +174,8 @@ settings:
 catalogs:
   default:
     '@distilled.cloud/clowder':
-      specifier: https://pkg.alchemy.run/@distilled.cloud/clowder/-/ab27adc91df966dc356a55d3a787401dd0d7f9120c7553708c5c1537ef5c144d.tgz
-      version: https://pkg.alchemy.run/@distilled.cloud/clowder/-/ab27adc91df966dc356a55d3a787401dd0d7f9120c7553708c5c1537ef5c144d.tgz
+      specifier: 1.0.0-rc.24
+      version: 1.0.0-rc.24
     '@orpc/client':
       specifier: 2.0.0-beta.55
       version: 2.0.0-beta.55
@@ -223,7 +223,6 @@ overrides:
   vite@*: npm:@voidzero-dev/vite-plus-core@8.4.2000
   '@esbuild-kit/core-utils>esbuild': ^0.28.2
   '@sveltejs/kit>cookie': ^0.7.2
-  '@distilled.cloud/clowder>@distilled.cloud/core': 1.0.0-rc.23
   drizzle-kit: 1.0.0-rc.5-5935859
   vitest@*: 5.1.2
 
@@ -263,7 +262,7 @@ importers:
         version: link:packages/workflows
       '@distilled.cloud/clowder':
         specifier: 'catalog:'
-        version: https://pkg.alchemy.run/@distilled.cloud/clowder/-/ab27adc91df966dc356a55d3a787401dd0d7f9120c7553708c5c1537ef5c144d.tgz(effect@4.2.1)
+        version: 1.0.0-rc.24(effect@4.2.1)
       '@effect/platform-node':
         specifier: 4.2.1
         version: 4.2.1(effect@4.2.1)(redis@6.4.0(@opentelemetry/api@1.9.1))
@@ -578,9 +577,6 @@ importers:
       evlog:
         specifier: ^2.28.1
         version: 2.40.1(@orpc/server@2.0.0-beta.55(crossws@0.3.5))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(ai@7.1.5(zod@4.6.7))(effect@4.2.1)(h3@1.15.11)(ofetch@1.5.1)(react@19.3.1)
-      geojson:
-        specifier: ^0.5.0
-        version: 0.5.0
       jsrepo:
         specifier: ^3.8.1
         version: 3.8.5(svelte@5.61.1)(vue@3.5.47(typescript@6.0.3))
@@ -668,7 +664,7 @@ importers:
     dependencies:
       '@distilled.cloud/clowder':
         specifier: 'catalog:'
-        version: https://pkg.alchemy.run/@distilled.cloud/clowder/-/ab27adc91df966dc356a55d3a787401dd0d7f9120c7553708c5c1537ef5c144d.tgz(effect@4.2.1)
+        version: 1.0.0-rc.24(effect@4.2.1)
       yaml:
         specifier: 'catalog:'
         version: 2.9.1
@@ -1565,16 +1561,15 @@ packages:
     resolution: {integrity: sha512-gdkFe/Z4KU1q8Y5S3GYScXGcOnO56dgWwIs5+97Ij1VIKISItOIUlCXUq4VLbdnRclF+SSQ49sLsn3KeV111AA==}
     engines: {node: '>=20.19.0'}
 
-  '@distilled.cloud/clowder@https://pkg.alchemy.run/@distilled.cloud/clowder/-/ab27adc91df966dc356a55d3a787401dd0d7f9120c7553708c5c1537ef5c144d.tgz':
-    resolution: {integrity: sha512-QDDT2pbbPzVYDp7CIdsYua5bvu3nTgwlA2+eLIMPJtgxi6G6DLCcmsPpn76MK7WmCeIu/IFD2KJBUVJeTkuegg==, tarball: https://pkg.alchemy.run/@distilled.cloud/clowder/-/ab27adc91df966dc356a55d3a787401dd0d7f9120c7553708c5c1537ef5c144d.tgz}
-    version: 1.0.0-rc.23
+  '@distilled.cloud/clowder@1.0.0-rc.24':
+    resolution: {integrity: sha512-J+lzkHAfGZRalxck10Jd3y1m5O/iHZ9uoW3SDdgjXBpClx3HGU1/7bPJAXHgU9kF7Cg7OSCIq8i+SUz2/lNz+A==}
     peerDependencies:
       effect: ~4.2.0
 
-  '@distilled.cloud/core@1.0.0-rc.23':
-    resolution: {integrity: sha512-l5ZY88rb4gU8DT2gyg/yXBz6QTgfK8LzogavFLpe4b04dJ8eZXKRpBPGMtytAa15TltT3wRfEZJQn5Qd1ieNQw==}
+  '@distilled.cloud/core@1.0.0-rc.24':
+    resolution: {integrity: sha512-ysb3aRgsY6k3gcBghyg76njm/Qw6mzrwvbDfAfw6w0x56n5dw2sOxIuYHoNyIZGH2EsGrn/l8JaSKwhd5vozQg==}
     peerDependencies:
-      effect: ~4.1.7
+      effect: ~4.2.0
 
   '@drizzle-team/brocli@0.12.1':
     resolution: {integrity: sha512-yHwomvolVafvUXhy5TdiJVkuNCxXn+bKOs2aWiWEQh/5YaV97Oa/abJz3dmx7lxgIUsUlS1Jl4mEfvJPo3YsVw==}
@@ -5975,10 +5970,6 @@ packages:
     resolution: {integrity: sha512-sQtrEfA+ez/3G0cCZecF70oqpCRttCexYUG4mUrtWL49ULUzUyxokt5kyqwtKzj1270RaKih+hcP3qLcumccow==}
     engines: {node: '>=10'}
 
-  geojson@0.5.0:
-    resolution: {integrity: sha512-/Bx5lEn+qRF4TfQ5aLu6NH+UKtvIv7Lhc487y/c8BdludrCTpiWf9wyI0RTyqg49MFefIAvFDuEi5Dfd/zgNxQ==}
-    engines: {node: '>= 0.10'}
-
   get-caller-file@2.0.5:
     resolution: {integrity: sha512-DyFP3BM/3YHTQOCUL/w0OZHR0lpKeGrxotcHWcqNEdnltqFwXVfhEBQ94eIo34AfQpo0rGki4cyIiftY06h2Fg==}
     engines: {node: 6.* || 8.* || >= 10.*}
@@ -8729,12 +8720,12 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.3': {}
 
-  '@distilled.cloud/clowder@https://pkg.alchemy.run/@distilled.cloud/clowder/-/ab27adc91df966dc356a55d3a787401dd0d7f9120c7553708c5c1537ef5c144d.tgz(effect@4.2.1)':
+  '@distilled.cloud/clowder@1.0.0-rc.24(effect@4.2.1)':
     dependencies:
-      '@distilled.cloud/core': 1.0.0-rc.23(effect@4.2.1)
+      '@distilled.cloud/core': 1.0.0-rc.24(effect@4.2.1)
       effect: 4.2.1
 
-  '@distilled.cloud/core@1.0.0-rc.23(effect@4.2.1)':
+  '@distilled.cloud/core@1.0.0-rc.24(effect@4.2.1)':
     dependencies:
       effect: 4.2.1
 
@@ -13273,8 +13264,6 @@ snapshots:
 
   fuse.js@7.5.0:
     optional: true
-
-  geojson@0.5.0: {}
 
   get-caller-file@2.0.5: {}
 

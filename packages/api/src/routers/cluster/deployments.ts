@@ -180,7 +180,10 @@ const imagesSchema = v.object({
 /** Each service's image, as written. */
 function composeImages(spec: string | null) {
     try {
-        const compose = v.safeParse(imagesSchema, YAML.parse(spec ?? ""));
+        const compose = v.safeParse(
+            imagesSchema,
+            YAML.parse(spec ?? "", { merge: true, maxAliasCount: 100 }),
+        );
 
         return compose.success
             ? Object.entries(compose.output.services).flatMap(([service, { image }]) =>

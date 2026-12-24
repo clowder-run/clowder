@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { createDb } from "@clowder/db";
+import * as sandboxRows from "@clowder/db/sandboxes";
 import { queueSandboxDeployment, type SandboxDeploymentName } from "@clowder/db/sandboxes";
 import {
     clusters,
@@ -346,7 +347,21 @@ describe("sandbox deployments", () => {
         const { id, volumeId, deploymentId } = await insertSandbox("DestroySandbox", "hazel");
 
         await db.update(sandboxes).set({ ephemeral: true }).where(eq(sandboxes.resourceId, id));
+
+        // The logs go with the resource, so whoever watches must be able to read them before.
+        const { deleteSandboxResource } = sandboxRows;
+        let logged: string[] = [];
+
+        const deleting = vi
+            .spyOn(sandboxRows, "deleteSandboxResource")
+            .mockImplementation(async (...args) => {
+                logged = (await load(id, deploymentId)).logs.map(({ text }) => text);
+                await deleteSandboxResource(...args);
+            });
+
         await destroySandbox(db, deploymentId, signal);
+        deleting.mockRestore();
+        expect(logged.at(-1)).toBe("Removed along with its volume.");
 
         const slug = `s-${id.slice(0, 8)}`;
 
