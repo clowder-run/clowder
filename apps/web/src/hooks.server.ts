@@ -79,7 +79,12 @@ const sessionHandle: Handle = async ({ event, resolve }) => {
 
     if (session) identifyUser(event.locals.log, session, { maskEmail: true });
 
-    return resolve(event);
+    const response = await resolve(event);
+
+    // Apps on sibling subdomains get the session cookie, so one could frame a page and steal clicks.
+    response.headers.set("x-frame-options", "SAMEORIGIN");
+
+    return response;
 };
 
 export const handle = sequence(clientIpHandle, evlogHandle, authHandle, sessionHandle);

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { eq, type SQL } from "drizzle-orm";
+import { and, eq, isNull, lt, or, type SQL } from "drizzle-orm";
 
 import type { Database } from "./index";
 import { apiKeyEnvironments, apiKeyProjects, apikey } from "./schema";
@@ -146,7 +146,21 @@ export async function verifyApiKey(db: Database, rawKey: string): Promise<Verify
 
     if (result.status !== "valid") return result;
 
-    await db.update(apikey).set({ lastRequest: new Date() }).where(eq(apikey.id, result.apiKey.id));
+    const now = new Date();
+
+    // To the minute, so parallel requests with one key don't all wait to write its row.
+    await db
+        .update(apikey)
+        .set({ lastRequest: now })
+        .where(
+            and(
+                eq(apikey.id, result.apiKey.id),
+                or(
+                    isNull(apikey.lastRequest),
+                    lt(apikey.lastRequest, new Date(now.getTime() - 60_000)),
+                ),
+            ),
+        );
 
     return result;
 }

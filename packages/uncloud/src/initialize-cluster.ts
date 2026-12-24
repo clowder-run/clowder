@@ -23,7 +23,7 @@ import { sidecarTransport, sql } from "./greptime";
 
 export { readSqlRows } from "./greptime";
 
-import { appendDeploymentLog } from "@clowder/db/deployments";
+import { createDeploymentLogBatcher } from "@clowder/db/deployments";
 import { deployCompose } from "./deploy-compose";
 
 export type DeployLogFn = (
@@ -207,15 +207,9 @@ export function createInitializeClusterHandler(
 
     // Best-effort narrative for the deployment detail view. Failures here must
     // never fail the deployment itself.
-    const log: DeployLogFn = async (text, level, event) => {
-        if (!opts?.deploymentId) return;
+    const logs = opts?.deploymentId ? createDeploymentLogBatcher(db, opts.deploymentId) : undefined;
 
-        try {
-            await appendDeploymentLog(db, opts.deploymentId, text, { level, event });
-        } catch {
-            /* ignore */
-        }
-    };
+    const log: DeployLogFn = async (text, level, event) => logs?.push(text, level, event);
 
     return async (clusterId: string, signal: AbortSignal) => {
         const lock = await db.$client.connect();
@@ -465,6 +459,9 @@ export function createInitializeClusterHandler(
                 "Cluster monitoring initialization failed. Check the selected machine and sidecar connectivity, then retry.",
             );
         } finally {
+            // Before the caller logs how it ended.
+            await logs?.flush();
+
             try {
                 if (acquired)
                     await lock.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [

@@ -12,17 +12,15 @@ import { socketClientAddress } from "./client-address";
 import { logRpcError } from "./rpc-errors";
 import { checkSocketOrigin } from "./rpc-origin";
 
-const handler = new RPCHandler(appRouter, {
-    interceptors: [
-        onError((error) => {
-            // A socket message has no request lifecycle, so each failed call emits its own event.
-            const log = createRequestLogger({ method: "WS", path: "/rpc" });
+/** A socket message has no request lifecycle, so each failed call emits its own event. */
+function logFailure<T>(error: T) {
+    const log = createRequestLogger({ method: "WS", path: "/rpc" });
 
-            logRpcError(log, error instanceof Error ? error : new Error(String(error)));
-            log.emit();
-        }),
-    ],
-});
+    logRpcError(log, error instanceof Error ? error : new Error(String(error)));
+    log.emit();
+}
+
+const handler = new RPCHandler(appRouter, { interceptors: [onError(logFailure)] });
 
 const sessionReads = new WeakMap<Peer, Promise<Context["session"]>>();
 
@@ -67,26 +65,29 @@ const sockets = crossws({
             peer.send = (data, options) => send(data, { compress: true, ...options });
         },
         message(peer, message) {
-            const call = handler.message(peer, message, {
-                context: async () => ({
-                    db: getDb(),
-                    session: await readSession(peer),
-                    ipAddress: socketClientAddress(peer.request.headers, peer.remoteAddress, {
-                        header: env.ADDRESS_HEADER,
-                        depth: env.XFF_DEPTH ?? 1,
+            const call = handler
+                .message(peer, message, {
+                    context: async () => ({
+                        db: getDb(),
+                        session: await readSession(peer),
+                        ipAddress: socketClientAddress(peer.request.headers, peer.remoteAddress, {
+                            header: env.ADDRESS_HEADER,
+                            depth: env.XFF_DEPTH ?? 1,
+                        }),
                     }),
-                }),
-            });
+                })
+                // Reading the session can fail, and an unhandled rejection would exit the server.
+                .catch(logFailure);
 
             calls.add(call);
             void call.finally(() => calls.delete(call));
         },
         close(peer) {
             // Aborts the streams this socket still had open.
-            void handler.close(peer);
+            void handler.close(peer).catch(logFailure);
         },
         error(peer) {
-            void handler.close(peer);
+            void handler.close(peer).catch(logFailure);
         },
     },
 });

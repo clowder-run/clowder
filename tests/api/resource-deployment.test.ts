@@ -217,7 +217,7 @@ describe("resource deployment API", () => {
 
     it("lists deployed images resolved with the Variables they were deployed with", async () => {
         const input = await resource(
-            "services:\n  web:\n    image: ${WEB_IMAGE:-nginx}\n  cache:\n    image: ${CACHE_IMAGE:-valkey}\n",
+            "x-cache: &cache\n  image: ${CACHE_IMAGE:-valkey}\nservices:\n  web:\n    image: ${WEB_IMAGE:-nginx}\n  cache:\n    <<: *cache\n",
         );
 
         const result = await call(resourcesRouter.deploy, input, { context });
