@@ -21,10 +21,8 @@ export const configSections = [
     { title: "Git connections", url: "/git", icon: GitBranch },
     { title: "S3 connections", url: "/s3", icon: HardDrive },
     { title: "Notification Channels", url: "/notifications", icon: BellRinging },
+    { title: "Settings", url: "/settings", icon: Settings },
 ];
-
-// Rendered as the settings dropdown, not a plain link.
-export const settingsSection = { title: "Settings", url: "/settings", icon: Settings };
 
 export function isSectionActive(url: string, pathname: string) {
     return url === "/" ? pathname === "/" : pathname.startsWith(url);
@@ -40,7 +38,7 @@ export function isProjectView(routeId: string | null) {
 
 export function sectionTitle(pathname: string) {
     return (
-        [...mainSections, ...configSections, settingsSection].find((section) =>
+        [...mainSections, ...configSections].find((section) =>
             isSectionActive(section.url, pathname),
         )?.title ?? "Home"
     );

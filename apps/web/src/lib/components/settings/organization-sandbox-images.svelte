@@ -3,11 +3,11 @@
         Alert,
         AlertDescription,
     } from "$lib/components/ui/alert";
+    import { Badge } from "$lib/components/ui/badge";
     import {
         Button,
         buttonVariants,
     } from "$lib/components/ui/button";
-    import { Card, CardPanel } from "$lib/components/ui/card";
     import {
         Dialog,
         DialogContent,
@@ -21,6 +21,7 @@
         Field,
         FieldDescription,
     } from "$lib/components/ui/field";
+    import { FramePanel } from "$lib/components/ui/frame";
     import { Input } from "$lib/components/ui/input";
     import { Label } from "$lib/components/ui/label";
     import {
@@ -29,17 +30,13 @@
         MenuPopup,
         MenuTrigger,
     } from "$lib/components/ui/menu";
-    import { Separator } from "$lib/components/ui/separator";
-    import { Skeleton } from "$lib/components/ui/skeleton";
     import { orpc, queryClient } from "$lib/api/orpc";
     import { parseImageReference } from "@clowder/api/image-reference";
     import {
         createMutation,
         createQuery,
     } from "@tanstack/svelte-query";
-    import Cube from "phosphor-svelte/lib/CubeIcon";
     import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
     import Trash2 from "phosphor-svelte/lib/TrashIcon";
     import ConfirmDialog from "./confirm-dialog.svelte";
     import SettingsSection from "./settings-section.svelte";
@@ -110,114 +107,70 @@
 
 <SettingsSection
     title="Sandbox images"
-    description="The images people can pick when they create a sandbox."
-    count={imagesQuery.data
-        ? `${imagesQuery.data.length} ${imagesQuery.data.length === 1 ? "image" : "images"}`
-        : undefined}
+    count={imagesQuery.data?.length}
+    error={imagesQuery.error?.message}
+    loading={imagesQuery.isPending}
 >
     {#snippet actions()}
-        <Button onclick={openCreate}>
-            <Plus class="size-4" aria-hidden="true" />
-            Add image
+        <Button
+            size="xs"
+            variant="outline"
+            aria-label="Add image"
+            onclick={openCreate}
+        >
+            Add
         </Button>
     {/snippet}
-
-    {#if imagesQuery.isError}
-        <Alert variant="error">
-            <AlertDescription>
-                {imagesQuery.error.message}
-            </AlertDescription>
-        </Alert>
-    {:else}
-        <Card>
-            <CardPanel class="p-0">
-                {#if imagesQuery.isPending}
-                    <Skeleton
-                        loading
-                        count={2}
-                        gap={1}
-                        label="Loading images"
+    {#if imagesQuery.data}
+        <FramePanel class="p-0">
+            <ul class="divide-y text-sm">
+                {#each imagesQuery.data as item (item.id)}
+                    <li
+                        class="flex min-h-11 items-center justify-between gap-3 px-3.5"
                     >
-                        <div class="flex items-center gap-3 p-3">
-                            <span
-                                class="size-10 shrink-0 rounded-full"
-                            ></span>
-                            <span class="text-sm">
-                                debian:stable-slim
-                            </span>
-                        </div>
-                    </Skeleton>
-                {:else}
-                    <ul>
-                        {#each imagesQuery.data as item, index (item.id)}
-                            <li class="min-w-0">
-                                {#if index > 0}<Separator />{/if}
-                                <div
-                                    class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 p-3"
+                        <span
+                            class="truncate font-mono text-[13px]"
+                            title={item.image}
+                        >
+                            {item.image}
+                        </span>
+                        {#if item.builtIn}
+                            <Badge
+                                variant="secondary"
+                                class="shrink-0"
+                            >
+                                Built in
+                            </Badge>
+                        {:else}
+                            <Menu>
+                                <MenuTrigger
+                                    class={[
+                                        buttonVariants({
+                                            variant: "ghost",
+                                            size: "icon-sm",
+                                        }),
+                                        "shrink-0 text-muted-foreground",
+                                    ]}
+                                    aria-label="Actions for {item.image}"
                                 >
-                                    <span
-                                        class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
+                                    <Ellipsis aria-hidden="true" />
+                                </MenuTrigger>
+                                <MenuPopup align="end">
+                                    <MenuItem
+                                        variant="destructive"
+                                        onclick={() =>
+                                            askRemove(item.id)}
                                     >
-                                        <Cube
-                                            class="size-5"
-                                            aria-hidden="true"
-                                        />
-                                    </span>
-                                    <div class="min-w-0">
-                                        <h3
-                                            class="truncate font-mono text-sm font-medium leading-5"
-                                            title={item.image}
-                                        >
-                                            {item.image}
-                                        </h3>
-                                        <p
-                                            class="mt-1 text-xs capitalize leading-5 text-muted-foreground"
-                                        >
-                                            {item.builtIn
-                                                ? "Built in"
-                                                : item.provider}
-                                        </p>
-                                    </div>
-                                    {#if !item.builtIn}
-                                        <Menu>
-                                            <MenuTrigger
-                                                class={buttonVariants(
-                                                    {
-                                                        variant:
-                                                            "ghost",
-                                                        size: "icon-sm",
-                                                    },
-                                                )}
-                                                aria-label={`Actions for ${item.image}`}
-                                            >
-                                                <Ellipsis
-                                                    class="size-4"
-                                                    aria-hidden="true"
-                                                />
-                                            </MenuTrigger>
-                                            <MenuPopup align="end">
-                                                <MenuItem
-                                                    variant="destructive"
-                                                    onclick={() =>
-                                                        askRemove(
-                                                            item.id,
-                                                        )}
-                                                >
-                                                    <Trash2
-                                                        aria-hidden="true"
-                                                    />
-                                                    Remove
-                                                </MenuItem>
-                                            </MenuPopup>
-                                        </Menu>
-                                    {/if}
-                                </div>
-                            </li>
-                        {/each}
-                    </ul>
-                {/if}
-            </CardPanel>
-        </Card>
+                                        <Trash2 aria-hidden="true" />
+                                        Remove
+                                    </MenuItem>
+                                </MenuPopup>
+                            </Menu>
+                        {/if}
+                    </li>
+                {/each}
+            </ul>
+        </FramePanel>
     {/if}
 </SettingsSection>
 

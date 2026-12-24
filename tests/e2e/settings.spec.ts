@@ -10,8 +10,8 @@ import {
 } from "./fixtures";
 
 // Wait until the app has hydrated; a click on the server-rendered page has no handler yet.
-const section = (page: Page, name: string) =>
-    page.goto(`/settings?section=${name}`, { waitUntil: "networkidle" });
+const openTab = (page: Page, tab: "organization" | "account" | "audit-log") =>
+    page.goto(`/settings?tab=${tab}`, { waitUntil: "networkidle" });
 
 /** A dialog's primary button, so "Delete" in a list never matches by mistake. */
 const dialog = (page: Page) => page.getByRole("dialog").or(page.getByRole("alertdialog"));
@@ -23,26 +23,37 @@ async function rpc(page: Page, path: string, headers: Record<string, string> = {
     });
 }
 
-test("Back returns to the previous settings section", async ({ page }) => {
-    await section(page, "security");
-    await expect(page.getByLabel("Current password")).toBeVisible();
+test("Back returns to the previous settings tab", async ({ page }) => {
+    await openTab(page, "account");
+    await expect(page.getByRole("region", { name: "Sessions" })).toBeVisible();
 
-    await page.getByRole("link", { name: "Profile", exact: true }).click();
-    await expect(page.getByLabel("Full name")).toBeVisible();
+    await page.getByRole("tab", { name: "Organization" }).click();
+    await expect(page.getByRole("region", { name: "Members" })).toBeVisible();
 
     await page.goBack();
-    await expect(page).toHaveURL(/section=security/u);
-    await expect(page.getByLabel("Current password")).toBeVisible();
+    await expect(page).toHaveURL(/tab=account/u);
+    await expect(page.getByRole("region", { name: "Sessions" })).toBeVisible();
+});
+
+test("links to the old sections open the tab that has them", async ({ page }) => {
+    await page.goto("/settings?section=security");
+    await expect(page).toHaveURL(/\/settings\?tab=account$/u);
+    await expect(page.getByRole("button", { name: "Change password" })).toBeVisible();
+
+    await page.goto("/settings?section=audit-log&action=project.create");
+    await expect(page).toHaveURL(/action=project\.create&tab=audit-log/u);
+    await expect(page.getByRole("region", { name: "Audit log" })).toBeVisible();
 });
 
 test.describe("account", () => {
     test("changing your name shows everywhere", async ({ browser }) => {
         const { account, context, page } = await freshAccount(browser);
-        await page.goto("/settings");
+        await openTab(page, "account");
 
-        await page.getByLabel("Full name").fill("Renamed Person");
-        await page.getByRole("button", { name: "Save changes" }).click();
-        await expect(page.getByText("Profile updated.")).toBeVisible();
+        await page.getByRole("button", { name: "Edit profile" }).click();
+        await dialog(page).getByLabel("Full name").fill("Renamed Person");
+        await dialog(page).getByRole("button", { name: "Save changes" }).click();
+        await expect(page.getByText("Profile updated")).toBeVisible();
 
         await page.reload();
         await expect(
@@ -51,6 +62,35 @@ test.describe("account", () => {
         expect(await sql(`SELECT name FROM "user" WHERE email = $1`, [account.email])).toEqual([
             { name: "Renamed Person" },
         ]);
+        await context.close();
+    });
+
+    test("a picture is cropped, then saved with the profile", async ({ browser }) => {
+        const { account, context, page } = await freshAccount(browser);
+        const members = page.getByRole("region", { name: "Members" });
+        await openTab(page, "organization");
+        await expect(members.getByText(account.email)).toBeVisible();
+        await expect(members.locator("img")).toHaveCount(0);
+        await page.getByRole("tab", { name: "Account" }).click();
+        await page.getByRole("button", { name: "Edit profile" }).click();
+        await dialog(page)
+            .getByLabel("Profile picture")
+            .setInputFiles({
+                name: "me.png",
+                mimeType: "image/png",
+                buffer: await page.screenshot(),
+            });
+        await expect(dialog(page)).toContainText("Crop picture");
+        await dialog(page).getByRole("button", { name: "Apply" }).click();
+        await dialog(page).getByRole("button", { name: "Save changes" }).click();
+        await expect(page.getByText("Profile updated")).toBeVisible();
+
+        const [saved] = await sql(`SELECT image FROM "user" WHERE email = $1`, [account.email]);
+        expect(saved!.image).toMatch(/^data:image\/webp;base64,/u);
+
+        // The members were loaded before, with the old picture.
+        await page.getByRole("tab", { name: "Organization" }).click();
+        await expect(members.locator("img")).toBeVisible();
         await context.close();
     });
 
@@ -65,20 +105,21 @@ test.describe("account", () => {
             headers: { origin: process.env.E2E_BASE_URL! },
         });
 
-        await section(page, "security");
-        await page.getByLabel("Current password").fill("not-my-password");
-        await page.getByLabel("New password", { exact: true }).fill("a-brand-new-password");
-        await page.getByLabel("Confirm new password").fill("something-else");
+        await openTab(page, "account");
+        await page.getByRole("button", { name: "Change password" }).click();
+        await dialog(page).getByLabel("Current password").fill("not-my-password");
+        await dialog(page).getByLabel("New password", { exact: true }).fill("a-brand-new-password");
+        await dialog(page).getByLabel("Confirm new password").fill("something-else");
         await expect(page.getByText("Passwords do not match.")).toBeVisible();
-        await expect(page.getByRole("button", { name: "Change password" })).toBeDisabled();
+        await expect(dialog(page).getByRole("button", { name: "Change password" })).toBeDisabled();
 
-        await page.getByLabel("Confirm new password").fill("a-brand-new-password");
-        await page.getByRole("button", { name: "Change password" }).click();
-        await expect(page.getByRole("alert")).toContainText(/password/iu);
+        await dialog(page).getByLabel("Confirm new password").fill("a-brand-new-password");
+        await dialog(page).getByRole("button", { name: "Change password" }).click();
+        await expect(dialog(page).getByRole("alert")).toContainText(/password/iu);
 
-        await page.getByLabel("Current password").fill(account.password);
-        await page.getByRole("button", { name: "Change password" }).click();
-        await expect(page.getByText("Password changed.")).toBeVisible();
+        await dialog(page).getByLabel("Current password").fill(account.password);
+        await dialog(page).getByRole("button", { name: "Change password" }).click();
+        await expect(page.getByText("Password changed")).toBeVisible();
 
         // The other session is signed out right away; this one still works.
         const otherPage = await other.newPage();
@@ -113,15 +154,16 @@ test.describe("account", () => {
 test.describe("organization", () => {
     test("an owner can rename the organization", async ({ browser }) => {
         const { context, page, organizationId } = await freshAccount(browser);
-        await section(page, "organization");
+        await openTab(page, "organization");
+        await page.getByRole("button", { name: "Edit organization" }).click();
 
         // Better Auth ids are mixed case; slugs are not.
         const slug = `renamed-org-${organizationId.slice(0, 8).toLowerCase()}`;
 
-        await page.getByLabel("Name").fill("Renamed Org");
-        await page.getByLabel("Slug").fill(slug);
-        await page.getByRole("button", { name: "Save changes" }).click();
-        await expect(page.getByText("Organization updated.")).toBeVisible();
+        await dialog(page).getByLabel("Name").fill("Renamed Org");
+        await dialog(page).getByLabel("Slug").fill(slug);
+        await dialog(page).getByRole("button", { name: "Save changes" }).click();
+        await expect(page.getByText("Organization updated")).toBeVisible();
 
         expect(
             await sql("SELECT name, slug FROM organization WHERE id = $1", [organizationId]),
@@ -134,7 +176,7 @@ test.describe("organization", () => {
     }) => {
         const owner = await freshAccount(browser);
         const invitee = newAccount();
-        await section(owner.page, "members");
+        await openTab(owner.page, "organization");
 
         await owner.page.getByRole("button", { name: "Invite member" }).click();
         await dialog(owner.page).getByLabel("Email").fill(invitee.email);
@@ -147,7 +189,7 @@ test.describe("organization", () => {
         const invitePath = new URL((await link.textContent())!.trim()).pathname;
         await dialog(owner.page).getByRole("button", { name: "Done" }).click();
         await expect(owner.page.getByText(invitee.email)).toBeVisible();
-        await expect(owner.page.getByText("Pending")).toBeVisible();
+        await expect(owner.page.getByText("Invited", { exact: true })).toBeVisible();
 
         // The link survives logging in and signing up on the way.
         const guest = await anonymousContext(browser);
@@ -174,7 +216,7 @@ test.describe("organization", () => {
         ).toEqual([{ role: "admin" }]);
 
         await owner.page.reload();
-        await expect(owner.page.getByText("Pending")).toHaveCount(0);
+        await expect(owner.page.getByText("Invited", { exact: true })).toHaveCount(0);
         await owner.page.getByRole("button", { name: `Actions for ${invitee.name}` }).click();
         await owner.page.getByRole("menuitem", { name: "Remove member" }).click();
         await expect(dialog(owner.page)).toContainText("Remove member?");
@@ -194,12 +236,19 @@ test.describe("organization", () => {
     test("an invitation can be cancelled", async ({ browser }) => {
         const { context, page, organizationId } = await freshAccount(browser);
         const invitee = newAccount();
-        await section(page, "members");
+        await openTab(page, "organization");
 
         await page.getByRole("button", { name: "Invite member" }).click();
         await dialog(page).getByLabel("Email").fill(invitee.email);
         await dialog(page).getByRole("button", { name: "Create invite" }).click();
         await dialog(page).getByRole("button", { name: "Done" }).click();
+
+        // It shows even when the members answer after the invitations.
+        await page.route("**/organization/list-members*", async (route) => {
+            await new Promise((done) => setTimeout(done, 1000));
+            await route.continue();
+        });
+        await page.reload();
 
         await page
             .getByRole("button", { name: `Actions for invitation to ${invitee.email}` })
@@ -214,7 +263,7 @@ test.describe("organization", () => {
 
     test("an invitation cannot be accepted by someone else", async ({ browser }) => {
         const owner = await freshAccount(browser);
-        await section(owner.page, "members");
+        await openTab(owner.page, "organization");
         await owner.page.getByRole("button", { name: "Invite member" }).click();
         await dialog(owner.page).getByLabel("Email").fill(newAccount().email);
         await dialog(owner.page).getByRole("button", { name: "Create invite" }).click();
@@ -233,7 +282,7 @@ test.describe("organization", () => {
 
 test.describe("API keys", () => {
     test("a key is limited to the projects and environments picked", async ({ page }) => {
-        await section(page, "api-keys");
+        await openTab(page, "organization");
         await page.getByRole("button", { name: "Create key" }).first().click();
         await dialog(page).getByLabel("Name").fill("Shop only");
 
@@ -274,7 +323,7 @@ test.describe("API keys", () => {
 
     test("a created key calls the API until it is deleted", async ({ browser }) => {
         const { context, page } = await freshAccount(browser);
-        await section(page, "api-keys");
+        await openTab(page, "organization");
         await expect(page.getByText("No API keys yet")).toBeVisible();
 
         await page.getByRole("button", { name: "Create key" }).click();
@@ -356,21 +405,21 @@ test.describe("API keys", () => {
 test.describe("audit log", () => {
     test("shows who did what from where, and filters it", async ({ browser }) => {
         const { account, context, page } = await freshAccount(browser);
-        await section(page, "api-keys");
+        await openTab(page, "organization");
         await page.getByRole("button", { name: "Create key" }).click();
         await dialog(page).getByLabel("Name").fill("CI deploys");
         await dialog(page).getByRole("button", { name: "Create key" }).click();
         await expect(dialog(page)).toContainText("API key created");
 
         // Goes over the WebSocket, whose client address SvelteKit doesn't resolve.
-        await section(page, "sandbox-images");
+        await openTab(page, "organization");
         await page.getByRole("button", { name: "Add image" }).first().click();
         await dialog(page).getByRole("textbox").last().fill("docker.io/library/alpine:3");
         await dialog(page).getByRole("button", { name: "Add image" }).click();
         await expect(dialog(page)).toHaveCount(0);
 
-        await section(page, "audit-log");
-        const entries = page.getByRole("region", { name: "Audit log" }).getByRole("listitem");
+        await openTab(page, "audit-log");
+        const entries = page.getByRole("region", { name: "Audit log" }).getByRole("row");
         await expect(entries.filter({ hasText: "Created API key CI deploys" })).toContainText(
             account.email,
         );
@@ -381,7 +430,8 @@ test.describe("audit log", () => {
         await page.getByRole("combobox", { name: "Filter by action" }).fill("Created API");
         await page.getByRole("option", { name: "Created API key" }).click();
         await expect(page).toHaveURL(/action=api_key\.create/u);
-        await expect(entries).toHaveCount(1);
+        // Its header and the one entry.
+        await expect(entries).toHaveCount(2);
         await context.close();
     });
 });
@@ -389,7 +439,7 @@ test.describe("audit log", () => {
 test.describe("danger zone", () => {
     test("an empty organization can be deleted", async ({ browser }) => {
         const { context, page, organizationId } = await freshAccount(browser);
-        await section(page, "danger");
+        await openTab(page, "organization");
 
         await page.getByRole("button", { name: "Delete organization" }).click();
         await expect(dialog(page)).toContainText("cannot be undone");
@@ -416,7 +466,7 @@ test.describe("danger zone", () => {
         });
 
         expect(created.ok()).toBe(true);
-        await section(page, "danger");
+        await openTab(page, "organization");
 
         await page.getByRole("button", { name: "Delete organization" }).click();
         await dialog(page).getByRole("button", { name: "Delete" }).click();
@@ -432,27 +482,22 @@ test.describe("danger zone", () => {
 test.describe("as a member", () => {
     test.use({ storageState: memberStorageState });
 
-    test("owner-only sections are hidden and settings are read-only", async ({ page }) => {
-        await page.goto("/settings");
-        const nav = page.locator("[data-slot=sidebar]");
-        await expect(nav.getByRole("link", { name: "Members" })).toBeVisible();
-        await expect(nav.getByRole("link", { name: "API keys" })).toHaveCount(0);
-        await expect(nav.getByRole("link", { name: "Audit log" })).toHaveCount(0);
-        await expect(nav.getByRole("link", { name: "Danger zone" })).toHaveCount(0);
+    test("owner-only parts are hidden", async ({ page }) => {
+        // The audit log is for owners, so its link falls back to the first tab.
+        await openTab(page, "audit-log");
+        await expect(page.getByRole("tab")).toHaveText(["Organization", "Account"]);
+        await expect(
+            page.getByRole("region", { name: "Members" }).getByRole("table"),
+        ).toBeVisible();
+        await expect(page.getByRole("region", { name: "Organization" })).toBeVisible();
 
-        await nav.getByRole("link", { name: "General" }).click();
-        await expect(page).toHaveURL(/section=organization/u);
-        await expect(page.getByLabel("Name")).toBeDisabled();
-        await expect(page.getByText("Only owners can change these settings.")).toBeVisible();
-
-        await nav.getByRole("link", { name: "Members" }).click();
-        await expect(page.getByRole("button", { name: "Invite member" })).toHaveCount(0);
-    });
-
-    test("an owner-only section in the URL falls back to the profile", async ({ page }) => {
-        await section(page, "api-keys");
-        await expect(page.getByLabel("Full name")).toBeVisible();
-        await expect(page.getByRole("button", { name: "Create key" })).toHaveCount(0);
+        for (const name of [
+            "Invite member",
+            "Create key",
+            "Edit organization",
+            "Delete organization",
+        ])
+            await expect(page.getByRole("button", { name })).toHaveCount(0);
     });
 
     test("the API refuses owner-only actions", async ({ page }) => {

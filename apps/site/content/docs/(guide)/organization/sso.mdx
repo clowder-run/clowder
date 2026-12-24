@@ -18,21 +18,20 @@ Only instance admins can set up SSO.
 
 ## Configuration Steps
 
-1. Navigate to your organization's settings page.
-2. Select "Single sign-on" from the sidebar.
-3. Click "Add provider".
-4. Copy the Redirect URI shown at the top of the dialog into your identity provider's client settings. It looks like `https://clowder.example.com/api/auth/callback/oidc-<id>`. Clowder asks for the `openid`, `email` and `profile` scopes.
-5. Fill in the required fields with the details from your identity provider:
+1. Open **Settings**.
+2. Click "Add" in the "Single sign-on" card.
+3. Copy the Redirect URI shown at the top of the dialog into your identity provider's client settings. It looks like `https://clowder.example.com/api/auth/callback/oidc-<id>`. Clowder asks for the `openid`, `email` and `profile` scopes.
+4. Fill in the required fields with the details from your identity provider:
     - Name: Shown on the login button, like "Continue with Okta".
     - Issuer URL: The endpoint containing all the other endpoints. Clowder checks it serves `/.well-known/openid-configuration` when you save.
     - Client ID: The client identifier provided by your identity provider.
     - Client secret: Leave it empty when editing to keep the current one.
     - Email domains: The domains that sign in through this provider, like `example.com, example.org`. A domain can only belong to one provider.
-6. Choose the options:
+5. Choose the options:
     - Enabled: Turn a provider off without removing it.
     - Allow password sign-in: When off, people on these domains can only sign in through the provider. Instance admins can always use their password.
     - Link existing accounts: Signs people into the account that already has their email. Leave it off unless you trust who created those accounts, since their passwords keep working.
-7. Click "Save".
+6. Click "Save".
 
 ## Signing in
 

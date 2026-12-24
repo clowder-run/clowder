@@ -2,31 +2,31 @@
 <script lang="ts">
     import type { AppRouterClient } from "@clowder/api/routers/index";
     import { auditActions } from "@clowder/db/audit-actions";
-    import {
-        Alert,
-        AlertDescription,
-    } from "$lib/components/ui/alert";
     import { Badge } from "$lib/components/ui/badge";
     import { Button } from "$lib/components/ui/button";
-    import { Card, CardPanel } from "$lib/components/ui/card";
     import {
-        Empty,
-        EmptyHeader,
-        EmptyMedia,
-        EmptyTitle,
-    } from "$lib/components/ui/empty";
-    import { Separator } from "$lib/components/ui/separator";
-    import { Skeleton } from "$lib/components/ui/skeleton";
+        Table,
+        TableBody,
+        TableCell,
+        TableHeader,
+        TableRow,
+    } from "$lib/components/ui/table";
     import { ago } from "$lib/format";
-    import ClockCounterClockwise from "phosphor-svelte/lib/ClockCounterClockwiseIcon";
+    import Clock from "phosphor-svelte/lib/ClockCounterClockwiseIcon";
+    import Globe from "phosphor-svelte/lib/GlobeSimpleIcon";
     import KeyRound from "phosphor-svelte/lib/KeyIcon";
+    import Lightning from "phosphor-svelte/lib/LightningIcon";
     import User from "phosphor-svelte/lib/UserIcon";
-    import { onMount } from "svelte";
+    import { onMount, type Snippet } from "svelte";
+    import PersonAvatar from "$lib/components/shared/person-avatar.svelte";
+    import ColumnHead from "./column-head.svelte";
+    import SettingsSection from "./settings-section.svelte";
 
     let {
         log,
         entries,
         emptyTitle,
+        actions,
     }: {
         /** The infinite query the entries come from. */
         log: {
@@ -41,6 +41,7 @@
             ReturnType<AppRouterClient["audit"]["list"]>
         >["entries"];
         emptyTitle: string;
+        actions?: Snippet;
     } = $props();
 
     let now = $state(Date.now());
@@ -55,156 +56,155 @@
     function detailText(
         details: (typeof entries)[number]["details"],
     ) {
-        return Object.entries(details ?? {}).map(
-            ([key, value]) =>
-                `${key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}: ${value}`,
-        );
+        return Object.entries(details ?? {})
+            .map(
+                ([key, value]) =>
+                    `${key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}: ${value}`,
+            )
+            .join(" · ");
     }
+
+    // On a phone, who did it from where goes under the action.
+    const wide = "@max-xl:hidden";
 </script>
 
-{#if log.error}
-    <Alert variant="error">
-        <AlertDescription>{log.error.message}</AlertDescription>
-    </Alert>
-{/if}
-{#if log.isSuccess && entries.length === 0}
-    <Empty framed>
-        <EmptyHeader>
-            <EmptyMedia variant="icon">
-                <ClockCounterClockwise aria-hidden="true" />
-            </EmptyMedia>
-            <EmptyTitle>
-                {emptyTitle}
-            </EmptyTitle>
-        </EmptyHeader>
-    </Empty>
-{:else if log.isPending || entries.length}
-    <Card>
-        <CardPanel class="p-0">
-            {#if log.isPending}
-                <Skeleton
-                    loading
-                    count={8}
-                    gap={1}
-                    label="Loading audit log"
-                >
-                    <div
-                        class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 p-3"
-                    >
-                        <span
-                            class="size-10 rounded-full bg-muted"
-                        ></span>
-                        <div class="min-w-0">
-                            <p
-                                class="truncate text-sm font-medium leading-5"
+<SettingsSection
+    title="Audit log"
+    error={log.error?.message}
+    loading={log.isPending}
+    loadingRows={8}
+    empty={log.isSuccess && entries.length === 0 && emptyTitle}
+    {actions}
+>
+    {#if entries.length}
+        <Table variant="card">
+            <TableHeader>
+                <TableRow>
+                    <ColumnHead icon={Lightning} label="Action" />
+                    <ColumnHead icon={User} label="By" class={wide} />
+                    <ColumnHead
+                        icon={Globe}
+                        label="IP address"
+                        class={wide}
+                    />
+                    <ColumnHead icon={Clock} label="When" />
+                </TableRow>
+            </TableHeader>
+            <TableBody>
+                {#each entries as entry (entry.id)}
+                    {@const by =
+                        entry.actorEmail ??
+                        entry.actorName ??
+                        "Unnamed key"}
+                    {@const details = detailText(entry.details)}
+                    <TableRow>
+                        <TableCell class="min-w-48 whitespace-normal">
+                            <span
+                                class="leading-5 wrap-anywhere"
+                                title={entry.targetId}
                             >
-                                Deployed resource api
-                            </p>
-                            <p
-                                class="mt-1 truncate text-xs leading-5"
-                            >
-                                member@example.com · 203.0.113.7
-                            </p>
-                        </div>
-                        <span class="text-xs">2 hr. ago</span>
-                    </div>
-                </Skeleton>
-            {:else}
-                <ul>
-                    {#each entries as entry, index (entry.id)}
-                        {@const meta = [
-                            entry.actorEmail ??
-                                entry.actorName ??
-                                "Unnamed key",
-                            ...(entry.ipAddress
-                                ? [entry.ipAddress]
-                                : []),
-                            ...detailText(entry.details),
-                        ].join(" · ")}
-                        <li class="min-w-0">
-                            {#if index > 0}<Separator />{/if}
-                            <div
-                                class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 p-3"
-                            >
-                                <span
-                                    class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
-                                >
-                                    {#if entry.actorType === "api_key"}
-                                        <KeyRound
-                                            class="size-5"
-                                            aria-label="API key"
-                                        />
-                                    {:else}
-                                        <User
-                                            class="size-5"
-                                            aria-hidden="true"
-                                        />
-                                    {/if}
+                                <span class="text-muted-foreground">
+                                    {auditActions[entry.action]}
                                 </span>
-                                <div class="min-w-0">
-                                    <p
-                                        class="truncate text-sm leading-5"
-                                        title={entry.targetId ??
-                                            undefined}
-                                    >
-                                        {auditActions[entry.action]}
-                                        <span class="font-medium">
-                                            {entry.targetName ??
-                                                entry.targetId ??
-                                                ""}
-                                        </span>
-                                    </p>
-                                    <p
-                                        class="mt-1 truncate text-xs leading-5 text-muted-foreground"
-                                        title={meta}
-                                    >
-                                        {meta}
-                                    </p>
-                                </div>
-                                <div class="flex items-center gap-2">
-                                    {#if entry.outcome === "failure"}
-                                        <Badge
-                                            variant="error"
-                                            title={entry.errorCode ??
-                                                undefined}
-                                        >
-                                            Failed
-                                        </Badge>
-                                    {:else if entry.outcome === "started"}
-                                        <Badge
-                                            variant="warning"
-                                            title="Clowder never recorded how this ended. It may still be running."
-                                        >
-                                            No outcome
-                                        </Badge>
-                                    {/if}
-                                    <time
-                                        class="text-xs whitespace-nowrap text-muted-foreground"
-                                        datetime={new Date(
-                                            entry.createdAt,
-                                        ).toISOString()}
-                                        title={new Date(
-                                            entry.createdAt,
-                                        ).toLocaleString()}
-                                    >
-                                        {ago(entry.createdAt, now)}
-                                    </time>
-                                </div>
-                            </div>
-                        </li>
-                    {/each}
-                </ul>
-            {/if}
-        </CardPanel>
-    </Card>
-    {#if log.hasNextPage}
-        <Button
-            variant="outline"
-            class="w-full"
-            loading={log.isFetchingNextPage}
-            onclick={() => log.fetchNextPage()}
-        >
-            Load older
-        </Button>
+                                <span class="font-medium">
+                                    {entry.targetName ??
+                                        entry.targetId ??
+                                        ""}
+                                </span>
+                            </span>
+                            {#if entry.outcome === "failure"}
+                                <Badge
+                                    variant="error"
+                                    class="ms-1"
+                                    title={entry.errorCode}
+                                >
+                                    Failed
+                                </Badge>
+                            {:else if entry.outcome === "started"}
+                                <Badge
+                                    variant="warning"
+                                    class="ms-1"
+                                    title="Clowder never recorded how this ended. It may still be running."
+                                >
+                                    No outcome
+                                </Badge>
+                            {/if}
+                            {#if details}
+                                <span
+                                    class="line-clamp-2 text-xs leading-4 wrap-anywhere text-muted-foreground"
+                                    title={details}
+                                >
+                                    {details}
+                                </span>
+                            {/if}
+                            <span
+                                class="block text-xs leading-4 wrap-anywhere text-muted-foreground @xl:hidden"
+                            >
+                                {#if entry.actorType === "api_key"}
+                                    <KeyRound
+                                        class="inline size-3.5 align-text-bottom"
+                                        aria-label="API key"
+                                    />
+                                {/if}
+                                {by}
+                                {#if entry.ipAddress}
+                                    · {entry.ipAddress}
+                                {/if}
+                            </span>
+                        </TableCell>
+                        <TableCell
+                            class="min-w-52 whitespace-normal {wide}"
+                        >
+                            <span class="flex items-center gap-2">
+                                {#if entry.actorType === "api_key"}
+                                    <KeyRound
+                                        class="size-5 shrink-0 text-muted-foreground"
+                                        aria-label="API key"
+                                    />
+                                {:else}
+                                    <PersonAvatar
+                                        name={entry.actorName ?? by}
+                                        class="size-5"
+                                    />
+                                {/if}
+                                <span
+                                    class="line-clamp-1 wrap-anywhere"
+                                    title={by}
+                                >
+                                    {by}
+                                </span>
+                            </span>
+                        </TableCell>
+                        <TableCell
+                            class="font-mono text-[13px] text-muted-foreground {wide}"
+                        >
+                            {entry.ipAddress ?? ""}
+                        </TableCell>
+                        <TableCell class="text-muted-foreground">
+                            <time
+                                datetime={new Date(
+                                    entry.createdAt,
+                                ).toISOString()}
+                                title={new Date(
+                                    entry.createdAt,
+                                ).toLocaleString()}
+                            >
+                                {ago(entry.createdAt, now)}
+                            </time>
+                        </TableCell>
+                    </TableRow>
+                {/each}
+            </TableBody>
+        </Table>
+        {#if log.hasNextPage}
+            <Button
+                variant="ghost"
+                class="mt-1 w-full"
+                loading={log.isFetchingNextPage}
+                onclick={() => log.fetchNextPage()}
+            >
+                Load older
+            </Button>
+        {/if}
     {/if}
-{/if}
+</SettingsSection>

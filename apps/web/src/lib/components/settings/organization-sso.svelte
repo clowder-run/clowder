@@ -9,7 +9,6 @@
         Button,
         buttonVariants,
     } from "$lib/components/ui/button";
-    import { Card, CardPanel } from "$lib/components/ui/card";
     import {
         Dialog,
         DialogContent,
@@ -19,15 +18,10 @@
         DialogTitle,
     } from "$lib/components/ui/dialog";
     import {
-        Empty,
-        EmptyHeader,
-        EmptyMedia,
-        EmptyTitle,
-    } from "$lib/components/ui/empty";
-    import {
         Field,
         FieldDescription,
     } from "$lib/components/ui/field";
+    import { FramePanel } from "$lib/components/ui/frame";
     import { Input } from "$lib/components/ui/input";
     import { Label } from "$lib/components/ui/label";
     import {
@@ -36,8 +30,6 @@
         MenuPopup,
         MenuTrigger,
     } from "$lib/components/ui/menu";
-    import { Separator } from "$lib/components/ui/separator";
-    import { Skeleton } from "$lib/components/ui/skeleton";
     import { Switch } from "$lib/components/ui/switch";
     import { orpc, queryClient } from "$lib/api/orpc";
     import {
@@ -46,9 +38,7 @@
     } from "@tanstack/svelte-query";
     import { parseAsString, useQueryState } from "nuqs-svelte";
     import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import IdentificationCard from "phosphor-svelte/lib/IdentificationCardIcon";
     import PencilSimple from "phosphor-svelte/lib/PencilSimpleIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
     import Trash2 from "phosphor-svelte/lib/TrashIcon";
     import ConfirmDialog from "./confirm-dialog.svelte";
     import SettingsSection from "./settings-section.svelte";
@@ -187,139 +177,99 @@
 
 <SettingsSection
     title="Single sign-on"
-    description="People with an email on a provider's domains sign in through it and join this organization."
-    count={providersQuery.data
-        ? `${providers.length} ${providers.length === 1 ? "provider" : "providers"}`
-        : undefined}
+    error={providersQuery.error?.message}
+    loading={providersQuery.isPending}
+    loadingRows={1}
+    empty={providersQuery.isSuccess &&
+        providers.length === 0 &&
+        "No sign-in providers yet"}
 >
     {#snippet actions()}
-        <Button onclick={() => openEditor(undefined)}>
-            <Plus class="size-4" aria-hidden="true" />
-            Add provider
+        <Button
+            size="xs"
+            variant="outline"
+            aria-label="Add provider"
+            onclick={() => openEditor(undefined)}
+        >
+            Add
         </Button>
     {/snippet}
-    {#if providersQuery.isError}
-        <Alert variant="error">
-            <AlertDescription>
-                {providersQuery.error.message}
-            </AlertDescription>
-        </Alert>
-    {:else if providersQuery.isSuccess && providers.length === 0}
-        <Empty framed>
-            <EmptyHeader>
-                <EmptyMedia variant="icon">
-                    <IdentificationCard aria-hidden="true" />
-                </EmptyMedia>
-                <EmptyTitle>No sign-in providers yet</EmptyTitle>
-            </EmptyHeader>
-        </Empty>
-    {:else}
-        <Card>
-            <CardPanel class="p-0">
-                {#if providersQuery.isPending}
-                    <Skeleton
-                        loading
-                        count={2}
-                        gap={1}
-                        label="Loading sign-in providers"
+    {#if providers.length}
+        <FramePanel class="p-0">
+            <ul class="divide-y text-sm">
+                {#each providers as provider (provider.id)}
+                    {@const detail = [
+                        provider.domains.join(", "),
+                        ...(provider.allowPasswordLogin
+                            ? []
+                            : ["SSO only"]),
+                    ].join(" · ")}
+                    <li
+                        class="flex min-h-14 items-center justify-between gap-3 px-3.5 py-2"
                     >
-                        <div class="flex items-center gap-3 p-3">
-                            <span
-                                class="size-10 shrink-0 rounded-full"
-                            ></span>
-                            <span class="text-sm">
-                                Identity provider
-                            </span>
-                        </div>
-                    </Skeleton>
-                {:else}
-                    <ul>
-                        {#each providers as provider, index (provider.id)}
-                            <li class="min-w-0">
-                                {#if index > 0}<Separator />{/if}
-                                <div
-                                    class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 p-3"
-                                    class:opacity-64={!provider.enabled}
+                        <span
+                            class={[
+                                "min-w-0",
+                                !provider.enabled && "opacity-64",
+                            ]}
+                        >
+                            <span class="flex items-center gap-2">
+                                <span
+                                    class="truncate leading-5 font-medium"
+                                    title={provider.name}
                                 >
-                                    <span
-                                        class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
-                                    >
-                                        <IdentificationCard
-                                            class="size-5"
-                                            aria-hidden="true"
-                                        />
-                                    </span>
-                                    <div class="min-w-0">
-                                        <h3
-                                            class="flex min-w-0 items-center gap-2 text-sm font-medium leading-5"
-                                        >
-                                            <span class="truncate">
-                                                {provider.name}
-                                            </span>
-                                            {#if !provider.enabled}
-                                                <Badge
-                                                    variant="secondary"
-                                                >
-                                                    Off
-                                                </Badge>
-                                            {/if}
-                                        </h3>
-                                        <p
-                                            class="mt-1 truncate text-xs leading-5 text-muted-foreground"
-                                        >
-                                            {provider.domains.join(
-                                                ", ",
-                                            )} · {provider.allowPasswordLogin
-                                                ? "Passwords allowed"
-                                                : "SSO only"}
-                                        </p>
-                                    </div>
-                                    <Menu>
-                                        <MenuTrigger
-                                            class={buttonVariants({
-                                                variant: "ghost",
-                                                size: "icon-sm",
-                                            })}
-                                            aria-label={`Actions for ${provider.name}`}
-                                        >
-                                            <Ellipsis
-                                                class="size-4"
-                                                aria-hidden="true"
-                                            />
-                                        </MenuTrigger>
-                                        <MenuPopup align="end">
-                                            <MenuItem
-                                                onclick={() =>
-                                                    openEditor(
-                                                        provider,
-                                                    )}
-                                            >
-                                                <PencilSimple
-                                                    aria-hidden="true"
-                                                />
-                                                Edit
-                                            </MenuItem>
-                                            <MenuItem
-                                                variant="destructive"
-                                                onclick={() =>
-                                                    askRemove(
-                                                        provider.id,
-                                                    )}
-                                            >
-                                                <Trash2
-                                                    aria-hidden="true"
-                                                />
-                                                Remove
-                                            </MenuItem>
-                                        </MenuPopup>
-                                    </Menu>
-                                </div>
-                            </li>
-                        {/each}
-                    </ul>
-                {/if}
-            </CardPanel>
-        </Card>
+                                    {provider.name}
+                                </span>
+                                {#if !provider.enabled}
+                                    <Badge variant="secondary">
+                                        Off
+                                    </Badge>
+                                {/if}
+                            </span>
+                            <span
+                                class="block truncate text-xs leading-4 text-muted-foreground"
+                                title={detail}
+                            >
+                                {detail}
+                            </span>
+                        </span>
+                        <Menu>
+                            <MenuTrigger
+                                class={[
+                                    buttonVariants({
+                                        variant: "ghost",
+                                        size: "icon-sm",
+                                    }),
+                                    "shrink-0 text-muted-foreground",
+                                ]}
+                                aria-label="Actions for {provider.name}"
+                            >
+                                <Ellipsis aria-hidden="true" />
+                            </MenuTrigger>
+                            <MenuPopup align="end">
+                                <MenuItem
+                                    onclick={() =>
+                                        openEditor(provider)}
+                                >
+                                    <PencilSimple
+                                        aria-hidden="true"
+                                    />
+                                    Edit
+                                </MenuItem>
+                                <MenuItem
+                                    variant="destructive"
+                                    onclick={() =>
+                                        askRemove(provider.id)}
+                                >
+                                    <Trash2 aria-hidden="true" />
+                                    Remove
+                                </MenuItem>
+                            </MenuPopup>
+                        </Menu>
+                    </li>
+                {/each}
+            </ul>
+        </FramePanel>
     {/if}
 </SettingsSection>
 
