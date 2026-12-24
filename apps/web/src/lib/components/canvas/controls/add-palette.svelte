@@ -11,6 +11,7 @@
         Alert,
         AlertDescription,
     } from "$lib/components/ui/alert";
+    import { Button } from "$lib/components/ui/button";
     import {
         Command,
         CommandCollection,
@@ -601,6 +602,18 @@
         }
     }
 
+    function importBucketHref(connectionId: string) {
+        const params = new URLSearchParams({
+            connectionId,
+            mode: "import",
+        });
+
+        if (environment.current)
+            params.set("env", environment.current);
+
+        return `/projects/${projectId}/create/bucket?${params}`;
+    }
+
     async function createBucket(
         connectionId: string,
         name: string,
@@ -850,6 +863,16 @@
                         the connection's access keys.
                     {/if}
                 </p>
+            {/if}
+            {#if step === "bucket" && configuredConnection && !configuredConnection.bucket}
+                <Button
+                    variant="link"
+                    size="sm"
+                    class="mx-2.5 mb-1.5 self-start"
+                    href={importBucketHref(configuredConnection.id)}
+                >
+                    Import an existing bucket instead
+                </Button>
             {/if}
             {#if step === "template" && templateStep === requiredKeys.length - 1 && secretCount > 0}
                 <p

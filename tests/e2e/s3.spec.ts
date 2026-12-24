@@ -249,6 +249,24 @@ test.describe("buckets", () => {
         expect(await bucketExists(bucket)).toBe(true);
     });
 
+    test("an existing bucket is imported from the canvas", async ({ page }) => {
+        const { id, name } = await connection(page);
+        await page.goto(`/projects/${ids.shop}/canvas?add=bucket`);
+        await page.getByRole("option", { name }).click();
+        await page.getByRole("link", { name: "Import an existing bucket instead" }).click();
+
+        await expect(page).toHaveURL(new RegExp(`connectionId=${id}`, "u"));
+        await page.locator("#bucket-name").fill(unique("assets"));
+        await page.getByLabel("Bucket name").fill("assets");
+        await page.getByRole("button", { name: "Import bucket" }).click();
+
+        const resourceId = await openCreatedResource(page, ids.shop);
+        await expect.poll(() => bucketStatus(resourceId)).toBe("ready");
+        expect(
+            await sql("SELECT managed FROM s3_buckets WHERE resource_id = $1", [resourceId]),
+        ).toEqual([{ managed: false }]);
+    });
+
     test("its keys reach only its own bucket, and files show up in the app", async ({ page }) => {
         const { bucket, path } = await readyBucket(page);
         const keys = await shownCredentials(page, path);
