@@ -24,8 +24,7 @@ catalog:
     drizzle-orm: 1.0.0-rc.5-5935859
     drizzle-kit: 1.0.0-rc.5-5935859
     vitest: 5.1.2
-    # shortcut: not on npm yet; this pkg.alchemy.run tarball is content-addressed, so it never changes. Swap to ^1.0.0-rc.24 once it's on npm, or pnpm users can't install @clowder-run/alchemy.
-    "@distilled.cloud/clowder": https://pkg.alchemy.run/@distilled.cloud/clowder/-/ab27adc91df966dc356a55d3a787401dd0d7f9120c7553708c5c1537ef5c144d.tgz
+    "@distilled.cloud/clowder": 1.0.0-rc.24
 minimumReleaseAgeExclude:
     - skullet@0.0.3
     - "@regular-ppl/hitbox@0.1.0"
@@ -34,8 +33,6 @@ overrides:
     vite@*: "catalog:"
     "@esbuild-kit/core-utils>esbuild": ^0.28.2
     "@sveltejs/kit>cookie": ^0.7.2
-    # shortcut: the pinned tarball points core at a URL, which blockExoticSubdeps refuses; drop this with the catalog pin.
-    "@distilled.cloud/clowder>@distilled.cloud/core": 1.0.0-rc.23
     drizzle-kit: "catalog:"
     vitest@*: "catalog:"
 patchedDependencies:

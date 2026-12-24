@@ -213,6 +213,19 @@ describe("organization API keys (PostgreSQL)", () => {
             call(appRouter.cluster.listClusters, undefined, { context }),
         ).resolves.toBeDefined();
 
+        const lastRequest = async () =>
+            (await db.select().from(apikey).where(eq(apikey.id, created.id)))[0]!.lastRequest!;
+
+        // Saved to the minute, so parallel calls don't wait to write the same row.
+        const first = await lastRequest();
+        await keyContext(created.key);
+        expect(await lastRequest()).toEqual(first);
+
+        const old = new Date(Date.now() - 2 * 60_000);
+        await db.update(apikey).set({ lastRequest: old }).where(eq(apikey.id, created.id));
+        await keyContext(created.key);
+        expect((await lastRequest()).getTime()).toBeGreaterThan(old.getTime());
+
         // API keys can never manage API keys.
         await expect(call(appRouter.apiKeys.list, undefined, { context })).rejects.toMatchObject({
             code: "UNAUTHORIZED",

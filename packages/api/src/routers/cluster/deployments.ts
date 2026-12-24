@@ -24,7 +24,7 @@ import { cancelDeploymentJob } from "@clowder/workflows/runtime";
 import type { Grant } from "@clowder/db/member-grants";
 import { markSandboxFailed } from "@clowder/db/sandboxes";
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import { parseEnv } from "node:util";
+import { parseEnv } from "@clowder/config/env-lines";
 import * as v from "valibot";
 import YAML from "yaml";
 import { audit } from "../../audit";
@@ -180,7 +180,10 @@ const imagesSchema = v.object({
 /** Each service's image, as written. */
 function composeImages(spec: string | null) {
     try {
-        const compose = v.safeParse(imagesSchema, YAML.parse(spec ?? ""));
+        const compose = v.safeParse(
+            imagesSchema,
+            YAML.parse(spec ?? "", { merge: true, maxAliasCount: 100 }),
+        );
 
         return compose.success
             ? Object.entries(compose.output.services).flatMap(([service, { image }]) =>

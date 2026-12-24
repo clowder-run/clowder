@@ -1,5 +1,5 @@
 import type { Database } from "@clowder/db";
-import { appendDeploymentLog, setDeploymentStatus } from "@clowder/db/deployments";
+import { createDeploymentLogBatcher, setDeploymentStatus } from "@clowder/db/deployments";
 import {
     getSandboxWork,
     deleteSandboxResource,
@@ -176,9 +176,15 @@ async function runAttempt(
 
     if (!resourceId) return;
 
+    const logs = createDeploymentLogBatcher(db, deploymentId);
+
     // Status lines carry no event, so the timeline shows them as notes like a resource deploy.
-    const log = (text: string, level: "info" | "debug" | "error" = "info", event?: string) =>
-        appendDeploymentLog(db, deploymentId, text, { level, event }).catch(() => {});
+    const log: Log = async (text, level, event) => {
+        logs.push(text, level, event);
+
+        // Saved right away: a destroy deletes the deployment, with its logs, after its last one.
+        if (!event) await logs.flush();
+    };
 
     const lock = await db.$client.connect();
     let acquired = false;
@@ -222,6 +228,8 @@ async function runAttempt(
         });
 
         await work(found, uc, log);
+        // Viewers stop reading at the final status, so the last lines go first.
+        await logs.flush();
         await setDeploymentStatus(db, deploymentId, "ready");
     } catch (error) {
         // Interruption is not a failure: the job is released and runs again.
@@ -230,12 +238,15 @@ async function runAttempt(
         const message = error instanceof Error ? error.message : `${name} failed.`;
 
         await log(message, "error", "error");
+        await logs.flush();
         await setDeploymentStatus(db, deploymentId, "failed", message);
         await markSandboxFailed(db, resourceId, name);
 
         throw new Error(message);
     } finally {
         // Released last, so a waiting destroy only starts after this attempt's final writes.
+        await logs.flush();
+
         try {
             if (acquired)
                 await lock.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [

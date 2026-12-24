@@ -144,7 +144,9 @@
                 "";
             retentionDays = data.configuration?.retentionDays ?? 14;
             scrapeInterval = scrapeIntervalOf(data.configuration);
-            storedMetrics = storedMetricsOf(data.configuration);
+
+            if (data.configuration)
+                storedMetrics = storedMetricsOf(data.configuration);
             hydrated = true;
         },
     );

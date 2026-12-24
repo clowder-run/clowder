@@ -165,7 +165,7 @@ describe("cluster initialization API (PostgreSQL)", () => {
         const [queued] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
         expect(queued).toMatchObject({
             initializationStatus: "queued",
-            initializationConfiguration: config,
+            initializationConfiguration: { ...config, storedMetrics: "charted" },
         });
         expect(queued?.initializationRequestedAt).toBeInstanceOf(Date);
         await expect(
@@ -184,7 +184,10 @@ describe("cluster initialization API (PostgreSQL)", () => {
             .where(eq(clusters.id, clusterId));
         await call(clusterRouter.retryInitialization, { clusterId }, { context });
         const [retried] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
-        expect(retried?.initializationConfiguration).toEqual(config);
+        expect(retried?.initializationConfiguration).toEqual({
+            ...config,
+            storedMetrics: "charted",
+        });
         const result = await call(clusterRouter.getCluster, { clusterId }, { context });
         expect(result.canInitialize).toBe(true);
         expect(result).not.toHaveProperty("sidecarToken");
@@ -378,7 +381,7 @@ describe("cluster initialization API (PostgreSQL)", () => {
         );
 
         expect(detail.logs).toEqual([]);
-        expect(detail.configuration).toEqual(config);
+        expect(detail.configuration).toEqual({ ...config, storedMetrics: "charted" });
         await db
             .update(clusters)
             .set({ initializationStatus: "failed" })

@@ -10,7 +10,7 @@ import {
     MONITORING_VERSION,
 } from "@clowder/uncloud/monitoring-compose";
 import { scrapeIntervals } from "@clowder/uncloud/scrape-interval";
-import { storedMetrics } from "@clowder/uncloud/stored-metrics";
+import { DEFAULT_STORED_METRICS, storedMetrics } from "@clowder/uncloud/stored-metrics";
 import { sidecarTransport, sql } from "@clowder/uncloud/greptime";
 import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { queueClusterInitialization } from "@clowder/workflows/runtime";
@@ -124,6 +124,12 @@ export const initializationRouter = {
                 });
             }
 
+            // Saved explicitly: a configuration without the choice predates it and keeps everything.
+            const configuration = {
+                ...input.configuration,
+                storedMetrics: input.configuration.storedMetrics ?? DEFAULT_STORED_METRICS,
+            };
+
             // The saved request is the durable outbox: committing it is sufficient even
             // if the worker or its queue connection is temporarily unavailable.
             const requestedAt = new Date();
@@ -132,7 +138,7 @@ export const initializationRouter = {
                 const [cluster] = await tx
                     .update(clusters)
                     .set({
-                        initializationConfiguration: input.configuration,
+                        initializationConfiguration: configuration,
                         initializationRequestedAt: requestedAt,
                         initializationStatus: "queued",
                         initializationError: null,
@@ -158,7 +164,7 @@ export const initializationRouter = {
                     clusterId: cluster.id,
                     name: "InitializeCluster",
                     jobId: `${cluster.id}:${requestedAt.toISOString()}`,
-                    configuration: input.configuration,
+                    configuration,
                 });
 
                 return {

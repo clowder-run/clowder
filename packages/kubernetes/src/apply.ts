@@ -269,7 +269,8 @@ export async function prunableTypes(
                 )
                 .catch((error: Error) => {
                     // An aggregated API that is down (often metrics.k8s.io) can't hold our objects now.
-                    if (error instanceof KubernetesApiError) {
+                    // Status 0 is the API server itself not answering, which says nothing about them.
+                    if (error instanceof KubernetesApiError && error.status !== 0) {
                         complete = false;
 
                         return [];

@@ -6,13 +6,14 @@ export const storedMetrics = ["all", "charted"] as const;
 
 export type StoredMetrics = (typeof storedMetrics)[number];
 
-export const DEFAULT_STORED_METRICS: StoredMetrics = "all";
+/** What a newly set up cluster keeps unless told otherwise. */
+export const DEFAULT_STORED_METRICS: StoredMetrics = "charted";
 
 /** A cluster's choice; clusters set up before there was one keep everything. */
 export function storedMetricsOf(
     config: { storedMetrics?: string } | null | undefined,
 ): StoredMetrics {
-    return storedMetrics.find((kept) => kept === config?.storedMetrics) ?? DEFAULT_STORED_METRICS;
+    return storedMetrics.find((kept) => kept === config?.storedMetrics) ?? "all";
 }
 
 /** What Alloy keeps, matched against the whole name. A new chart needs its metric here. */

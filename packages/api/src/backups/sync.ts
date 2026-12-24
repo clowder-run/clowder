@@ -31,6 +31,7 @@ import {
     type BackupStorage,
 } from "@clowder/uncloud/backup-agent";
 import { expandAliases, interpolateCompose, resourceEnv } from "@clowder/uncloud/compose";
+import { bounded } from "@clowder/uncloud/initialize-cluster";
 import { previewCompose } from "@clowder/uncloud/preview";
 import { queueBackupNotification } from "@clowder/workflows/notifications/send";
 import { queueBackupSync, queueResourceDeployment } from "@clowder/workflows/runtime";
@@ -688,9 +689,6 @@ async function releaseRemovedMachines(
     await db.update(backups).set({ machineId: null }).where(inArray(backups.id, gone));
     await stopForgotten(db, gone, []);
 }
-
-const bounded = (signal: AbortSignal, ms: number) =>
-    AbortSignal.any([signal, AbortSignal.timeout(ms)]);
 
 /** Whether a backup or restore is running on the cluster, and whether a first backup is to come. */
 async function activity(db: Database, clusterId: string) {
