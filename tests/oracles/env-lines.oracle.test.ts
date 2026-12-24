@@ -1,6 +1,6 @@
 /**
- * This oracle owns the promise that Clowder's `.env` helpers agree with Node's `parseEnv`, the
- * parser every deploy reads Variables with. It owns `parseEnvLines`, `formatEnvValue`,
+ * This oracle owns the promise that Clowder's `.env` helpers agree with Node's `parseEnv`. The
+ * dashboard and every deploy read Variables with them. It owns `parseEnvLines`, `formatEnvValue`,
  * `setEnvVariable` and `removeEnvVariable` in `packages/config/src/env-lines.ts`.
  *
  * ```ts
@@ -40,9 +40,9 @@
  * returned text or the thrown message; the check parses that text with `parseEnv`.
  *
  * Limits. An empty value followed by whitespace (`A= ` then a newline) makes Node read the next
- * line as its value, and `export A=` with an empty value makes Node read the key `export A`; the
- * histories never write either layout, so whether Clowder should follow Node there is not
- * checked, nor is the empty key Node reads from a line of only `=` signs. The order of `parseEnvLines`' result is not checked. Keys are drawn from four names, and bare values hold no spaces.
+ * line as its value, and `export A=` with an empty value makes Node read the key `export A`.
+ * Clowder reads an empty `A` in both, on purpose; the histories never write either layout, and
+ * tests/web/env-lines.test.ts checks them. Not checked either is the empty key Node reads from a line of only `=` signs. The order of `parseEnvLines`' result is not checked. Keys are drawn from four names, and bare values hold no spaces.
  */
 import { parseEnv } from "node:util";
 

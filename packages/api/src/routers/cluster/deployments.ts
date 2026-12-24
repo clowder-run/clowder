@@ -24,7 +24,7 @@ import { cancelDeploymentJob } from "@clowder/workflows/runtime";
 import type { Grant } from "@clowder/db/member-grants";
 import { markSandboxFailed } from "@clowder/db/sandboxes";
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import { parseEnv } from "node:util";
+import { parseEnv } from "@clowder/config/env-lines";
 import * as v from "valibot";
 import YAML from "yaml";
 import { audit } from "../../audit";

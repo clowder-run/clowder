@@ -5,7 +5,7 @@ import {
     type DeploymentAttempt,
 } from "@clowder/db/deployments";
 import type { resourceDeploymentInputs } from "@clowder/db/schema/index";
-import { parseEnv } from "node:util";
+import { parseEnv } from "@clowder/config/env-lines";
 import YAML from "yaml";
 import {
     assertServiceNames,

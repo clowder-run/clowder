@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { composeEnvironment } from "../../apps/web/src/lib/components/canvas/panel/compose-environment";
 import {
     formatEnvValue,
+    parseEnv as parseVariables,
     parseEnvLines,
     parsePastedVariables,
     removeEnvVariable,
@@ -38,6 +39,17 @@ describe("parseEnvLines", () => {
             expect(rows).toEqual(parseEnv(text));
         },
     );
+
+    it("keeps an empty value empty, where Node's parseEnv takes the next line or renames the key", () => {
+        expect(parseVariables("PASSWORD= \nDATABASE=shop\n")).toEqual({
+            PASSWORD: "",
+            DATABASE: "shop",
+        });
+        expect(parseVariables("export PASSWORD=\nDATABASE=shop\n")).toEqual({
+            PASSWORD: "",
+            DATABASE: "shop",
+        });
+    });
 });
 
 describe("setEnvVariable", () => {

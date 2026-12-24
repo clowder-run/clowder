@@ -1,4 +1,3 @@
-import { parseEnv } from "node:util";
 import {
     CADDY_UPSTREAMS_SERVICE,
     composeConfigFiles,
@@ -8,7 +7,7 @@ import {
     rewriteComposeHostname,
     serviceVariable,
 } from "./compose";
-import { parseAllAssignments } from "@clowder/config/env-lines";
+import { parseAllAssignments, parseEnv } from "@clowder/config/env-lines";
 import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import YAML, { isAlias, isMap, isScalar, isSeq } from "yaml";
 import type { Document, YAMLMap } from "yaml";
