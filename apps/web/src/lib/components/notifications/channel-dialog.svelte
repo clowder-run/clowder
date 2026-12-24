@@ -120,7 +120,8 @@
             type = channel?.type ?? picked.current;
             name = channel?.name ?? "";
             values = emptyValues(type);
-            events = [...(channel?.events ?? allEvents)];
+            // Some channels have an event stored twice, which the API refuses.
+            events = [...new Set(channel?.events ?? allEvents)];
             createState.reset();
             updateState.reset();
         },

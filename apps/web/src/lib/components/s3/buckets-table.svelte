@@ -2,8 +2,6 @@
 <script lang="ts">
     import BucketIcon from "$lib/components/shared/bucket-icon.svelte";
     import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
-    import { newProjectHref } from "$lib/api/hrefs";
-    import { orpc } from "$lib/api/orpc";
     import { Badge } from "$lib/components/ui/badge";
     import { buttonVariants } from "$lib/components/ui/button";
     import {
@@ -19,12 +17,9 @@
     } from "$lib/components/ui/frame";
     import {
         Menu,
-        MenuGroup,
-        MenuGroupLabel,
         MenuItem,
         MenuLinkItem,
         MenuPopup,
-        MenuSeparator,
         MenuTrigger,
     } from "$lib/components/ui/menu";
     import {
@@ -46,11 +41,9 @@
         usedOfTotal,
     } from "$lib/observability";
     import { s3BucketStatusVariant } from "$lib/s3";
-    import { createQuery } from "@tanstack/svelte-query";
     import Cube from "phosphor-svelte/lib/CubeIcon";
     import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
     import Files from "phosphor-svelte/lib/FilesIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
     import {
         bucketFill,
         bucketHref,
@@ -62,13 +55,9 @@
         connection,
         onlimit,
     }: {
-        connection: Pick<S3Connection, "id" | "bucket" | "buckets">;
+        connection: Pick<S3Connection, "buckets">;
         onlimit: (bucket: S3Bucket) => void;
     } = $props();
-
-    const projectsQuery = createQuery(() =>
-        orpc.projects.listProjects.queryOptions(),
-    );
 
     // The largest first; ones that aren't measured yet last.
     const buckets = $derived(
@@ -77,11 +66,6 @@
                 (b.usage?.size ?? -1) - (a.usage?.size ?? -1) ||
                 a.name.localeCompare(b.name),
         ),
-    );
-
-    // Keys for a single bucket can't make another.
-    const canCreate = $derived(
-        !connection.bucket || !connection.buckets.length,
     );
 
     // Without room for them, a bucket and what it stores are what counts.
@@ -107,52 +91,11 @@
 </script>
 
 <Frame class="@container min-w-0">
-    <FrameHeader
-        class="flex-row items-center justify-between gap-3 px-2.5 py-2.5"
-    >
+    <FrameHeader class="px-2.5 py-2.5">
         <FrameTitle class="flex items-center gap-2 leading-7">
             Buckets
             <Badge variant="secondary">{buckets.length}</Badge>
         </FrameTitle>
-        {#if canCreate}
-            <Menu>
-                <MenuTrigger
-                    class={buttonVariants({
-                        variant: "outline",
-                        size: "sm",
-                    })}
-                >
-                    <Plus aria-hidden="true" />
-                    {connection.bucket
-                        ? "Import bucket"
-                        : "New bucket"}
-                </MenuTrigger>
-                <MenuPopup align="end">
-                    {#if projectsQuery.data?.length}
-                        <MenuGroup>
-                            <MenuGroupLabel>Create in</MenuGroupLabel>
-                            {#each projectsQuery.data as project (project.id)}
-                                <MenuLinkItem
-                                    href="/projects/{project.id}/create/bucket?connectionId={connection.id}"
-                                >
-                                    <span class="max-w-56 truncate">
-                                        {project.name}
-                                    </span>
-                                </MenuLinkItem>
-                            {/each}
-                        </MenuGroup>
-                        <MenuSeparator />
-                    {/if}
-                    <MenuLinkItem
-                        href={newProjectHref(
-                            `bucket?connectionId=${connection.id}`,
-                        )}
-                    >
-                        New project
-                    </MenuLinkItem>
-                </MenuPopup>
-            </Menu>
-        {/if}
     </FrameHeader>
     {#if buckets.length}
         <Table variant="card">
