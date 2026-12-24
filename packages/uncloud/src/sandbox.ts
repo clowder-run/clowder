@@ -179,7 +179,12 @@ async function runAttempt(
     const logs = createDeploymentLogBatcher(db, deploymentId);
 
     // Status lines carry no event, so the timeline shows them as notes like a resource deploy.
-    const log: Log = async (text, level, event) => logs.push(text, level, event);
+    const log: Log = async (text, level, event) => {
+        logs.push(text, level, event);
+
+        // Saved right away: a destroy deletes the deployment, with its logs, after its last one.
+        if (!event) await logs.flush();
+    };
 
     const lock = await db.$client.connect();
     let acquired = false;
