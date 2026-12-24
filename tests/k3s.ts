@@ -21,11 +21,12 @@ export async function startK3s() {
         .start();
 
     async function kubectl(...args: string[]) {
-        const { output, exitCode } = await k3s.exec(["kubectl", ...args]);
+        const { stdout, output, exitCode } = await k3s.exec(["kubectl", ...args]);
 
         if (exitCode !== 0) throw new Error(`kubectl ${args.join(" ")}: ${output}`);
 
-        return output.trim();
+        // kubectl prints warnings of its own to stderr.
+        return stdout.trim();
     }
 
     await k3s.copyContentToContainer([

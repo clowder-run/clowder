@@ -3,7 +3,6 @@ import { s3Buckets, s3Connections, type S3BucketStatus } from "@clowder/db/schem
 import { decryptResourceSettings, type ResourceSettings } from "@clowder/db/secret-column";
 import { s3BucketTarget, type S3ConnectionRecord } from "@clowder/s3";
 import { eq, inArray, sql } from "drizzle-orm";
-import { parseEnv } from "node:util";
 import {
     ComposeVariableError,
     assertNoComposeReference,
@@ -16,7 +15,7 @@ import {
     type VariableReferences,
 } from "@clowder/uncloud/compose";
 import { previewCompose } from "@clowder/uncloud/preview";
-import { formatEnvValue } from "@clowder/config/env-lines";
+import { formatEnvValue, parseEnv } from "@clowder/config/env-lines";
 import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import { parseManifests, environmentNamespace } from "@clowder/kubernetes/manifests";
 import { applyReferences, containerEnv, extractReferences } from "@clowder/kubernetes/references";

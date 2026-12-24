@@ -1,7 +1,9 @@
 /**
  * Row-level edits on a `.env` file that leave every other line untouched, so comments, blank lines,
- * quoting and `export` prefixes survive editing one variable. Parsing follows Node's `parseEnv`,
- * which the server deploys with: the last assignment of a key wins.
+ * quoting and `export` prefixes survive editing one variable. Deploys read Variables with it too, so
+ * they always get what the dashboard shows. Parsing follows Node's `parseEnv`, where the last
+ * assignment of a key wins, except for an empty value: after `A= ` Node takes the next line as the
+ * value, and it reads `export A=` as a key named `export A`.
  */
 
 export type EnvVariable = {
@@ -54,6 +56,11 @@ export function parseEnvLines(text: string) {
     for (const entry of parseAllAssignments(text)) variables.set(entry.key, entry);
 
     return [...variables.values()].toSorted((left, right) => left.start - right.start);
+}
+
+/** A `.env` file's variables by name, in file order. */
+export function parseEnv(text: string): Record<string, string> {
+    return Object.fromEntries(parseEnvLines(text).map(({ key, value }) => [key, value]));
 }
 
 /** Writes a value so `parseEnv` reads it back unchanged, or throws when no quoting can. */

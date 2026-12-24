@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto";
-import { parseEnv } from "node:util";
 import * as v from "valibot";
 import YAML from "yaml";
+import { parseEnv } from "@clowder/config/env-lines";
 import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import { databaseEngines } from "./databases";
 

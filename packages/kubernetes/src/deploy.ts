@@ -161,7 +161,8 @@ export async function removeFromKubernetes(
         let types = typesByNamespace.get(namespace);
 
         if (!types) {
-            types = await removableTypes(client, signal, namespace);
+            // Never from the cache: nothing looks again for an object of a kind installed since.
+            types = await removableTypes({ ...client, cacheKey: undefined }, signal, namespace);
             typesByNamespace.set(namespace, types);
         }
 

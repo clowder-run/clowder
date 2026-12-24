@@ -1,5 +1,5 @@
-import { parseEnv } from "node:util";
 import { defineMeta, ORPCError, type AnyProcedure } from "@orpc/server";
+import { parseEnv } from "@clowder/config/env-lines";
 import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import type { Database } from "@clowder/db";
 import type { MemberScopeAction, ScopeDomain } from "@clowder/db/api-key-scopes";

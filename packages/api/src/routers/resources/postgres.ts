@@ -17,7 +17,7 @@ import {
     serviceVariable,
     type VariableReferences,
 } from "@clowder/uncloud/compose";
-import { parseEnvLines, setEnvVariable } from "@clowder/config/env-lines";
+import { parseEnv, parseEnvLines, setEnvVariable } from "@clowder/config/env-lines";
 import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import {
     referencedResourceIds,
@@ -34,7 +34,6 @@ import { namespaceOf } from "../../environment-kind";
 import { runningPod, workloadNames } from "@clowder/kubernetes/pods";
 import { eq } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
-import { parseEnv } from "node:util";
 import * as v from "valibot";
 import YAML, { isSeq } from "yaml";
 
