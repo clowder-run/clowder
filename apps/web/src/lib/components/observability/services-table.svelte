@@ -567,7 +567,10 @@
 {/snippet}
 
 <TooltipProvider delay={100}>
-    <Frame class="xl:min-h-0 xl:flex-[1_0_28rem]">
+    <!-- Scrolls inside only when the window is tall enough to fit it below the charts; otherwise the page does. -->
+    <Frame
+        class="xl:shrink-0 xl:[@media(min-height:56rem)]:min-h-0 xl:[@media(min-height:56rem)]:flex-[1_0_28rem]"
+    >
         <FrameHeader
             class="flex-row flex-wrap items-center justify-between gap-3"
         >
@@ -609,7 +612,7 @@
             />
         </FrameHeader>
         <FramePanel
-            class="overflow-hidden bg-card p-0 xl:flex xl:min-h-0 xl:flex-1 xl:flex-col"
+            class="overflow-hidden bg-card p-0 xl:flex xl:flex-col xl:[@media(min-height:56rem)]:min-h-0 xl:[@media(min-height:56rem)]:flex-1"
         >
             {#if missingMetrics}<p
                     class="border-b px-4 py-3 text-sm text-muted-foreground"
@@ -637,7 +640,7 @@
                 <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to scroll the viewport.) -->
                 <div
                     bind:this={viewport}
-                    class="max-h-[60vh] overflow-auto xl:max-h-none xl:min-h-0 xl:flex-1"
+                    class="max-h-[60vh] overflow-auto xl:max-h-none xl:[@media(min-height:56rem)]:min-h-0 xl:[@media(min-height:56rem)]:flex-1"
                     tabindex="0"
                     role="region"
                     aria-label="Services usage table"

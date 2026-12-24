@@ -182,7 +182,7 @@ test.describe("with monitoring", () => {
 
         const errors: string[] = [];
         page.on("pageerror", (error) => errors.push(error.message));
-        // Short enough that the charts would squeeze the table away.
+        // Too short to fit the table below the charts.
         await page.setViewportSize({ width: 1440, height: 600 });
         await page.goto(`/observability/services?clusters=${clusterId}`);
 
@@ -191,11 +191,31 @@ test.describe("with monitoring", () => {
         const filter = page.getByPlaceholder("Filter services…");
 
         await expect(rows.filter({ hasText: "table-" })).toHaveCount(names.length);
-        expect((await table.boundingBox())!.height).toBeGreaterThan(300);
+
+        // The wheel must move the page, not rows inside a table that is mostly off screen.
+        await rows.first().hover();
+        await page.mouse.wheel(0, 500);
+        await expect
+            .poll(() =>
+                rows.evaluateAll(
+                    (all) =>
+                        all.filter((row) => {
+                            const box = row.getBoundingClientRect();
+
+                            const hit = document.elementFromPoint(
+                                box.left + 20,
+                                box.top + box.height / 2,
+                            );
+
+                            return hit !== null && row.contains(hit);
+                        }).length,
+                ),
+            )
+            .toBeGreaterThan(6);
 
         // Monitoring's own services link to their resource, the others don't.
         for (const column of ["Service", "Memory", "CPU"]) {
-            await table.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+            await rows.last().scrollIntoViewIfNeeded();
             await table.getByRole("button", { name: column, exact: true }).click();
             await filter.fill("table-3");
             await expect(rows).toHaveCount(11);
