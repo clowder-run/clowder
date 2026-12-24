@@ -899,7 +899,7 @@
                     check the Caddy settings on the cluster page.
                     <a
                         class="underline underline-offset-2"
-                        href={`/clusters/${cluster.id}`}
+                        href={`/clusters/${cluster.id}?tab=settings`}
                     >
                         Open cluster
                     </a>

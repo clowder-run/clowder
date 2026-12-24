@@ -26,7 +26,7 @@ async function hippiusRequest(token: string, path: string, init: RequestInit = {
             "user-agent": "Clowder",
             ...init.headers,
         },
-        signal: AbortSignal.timeout(10_000),
+        signal: init.signal ?? AbortSignal.timeout(10_000),
     });
 
     if (!response.ok) throw new Error(hippiusErrorMessage(response.status));
@@ -39,8 +39,8 @@ const verifiedToken = v.object({
     scopes: v.nullable(v.array(v.string())),
 });
 
-export async function verifyHippiusApiToken(token: string) {
-    const response = await hippiusRequest(token, "/auth/verify-token/");
+export async function verifyHippiusApiToken(token: string, signal?: AbortSignal) {
+    const response = await hippiusRequest(token, "/auth/verify-token/", { signal });
     const result = v.parse(verifiedToken, await response.json());
 
     if (!result.valid) throw new Error("The Hippius API token was rejected.");

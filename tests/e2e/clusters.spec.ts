@@ -15,11 +15,13 @@ const domainCard = (page: Page) =>
         .locator("[data-slot=frame]")
         .filter({ has: page.locator("[data-slot=frame-panel-title]", { hasText: /^Domain$/u }) });
 
-// The latency matrix lists machine names in its rows too.
+// The heatmap and the projects table list machine names too. The title counts the machines.
 const machineRow = (page: Page, name: string) =>
     page
         .locator("[data-slot=frame]")
-        .filter({ has: page.locator("[data-slot=frame-panel-title]", { hasText: /^Machines$/u }) })
+        .filter({
+            has: page.locator("[data-slot=frame-panel-title]", { hasText: /^Machines \d+$/u }),
+        })
         .getByRole("row")
         .filter({ hasText: name });
 
@@ -272,10 +274,13 @@ test("an admin removes a machine, but not the one Clowder connects through", asy
     const { id } = await createCluster(page);
     await page.goto(`/clusters/${id}`);
 
-    await expect(machineRow(page, MACHINE.name)).toContainText(
-        "Clowder connects through this machine",
-    );
-    await expect(page.getByRole("button", { name: `Actions for ${MACHINE.name}` })).toHaveCount(0);
+    await expect(machineRow(page, MACHINE.name)).toContainText("Debian 13, amd64");
+    await page.getByRole("button", { name: `Actions for ${MACHINE.name}` }).click();
+    await expect(page.getByRole("menuitem", { name: "Remove machine" })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: "Details" }).click();
+    await expect(dialog(page)).toContainText("Clowder connects through this machine");
+    await page.keyboard.press("Escape");
+    await expect(dialog(page)).toHaveCount(0);
 
     await machineRow(page, WORKER.name)
         .getByRole("button", { name: `Actions for ${WORKER.name}` })
@@ -295,6 +300,12 @@ test("an admin removes a machine, but not the one Clowder connects through", asy
 test("an admin replaces the cluster's domain with their own, then removes it", async ({ page }) => {
     const { id } = await createCluster(page);
     await page.goto(`/clusters/${id}`);
+    // The overview's list goes to the top of the tab that manages it. On a phone it's far down.
+    await page.setViewportSize({ width: 390, height: 600 });
+    await page.getByRole("link", { name: `Domain ${SIDECAR_DOMAIN}` }).click();
+    await expect(page).toHaveURL(/tab=settings/u);
+    await expect(page.getByRole("tab", { name: "Settings" })).toBeInViewport();
+    await page.setViewportSize({ width: 1280, height: 720 });
     await expect(domainCard(page)).toContainText(SIDECAR_DOMAIN);
     await expect(domainCard(page)).toContainText("Uncloud DNS");
 
@@ -406,7 +417,7 @@ test.describe("monitoring", () => {
         const cluster = await createCluster(page);
         await page.goto(`/clusters/${cluster.id}`);
 
-        await page.getByRole("button", { name: "Initialize monitoring" }).click();
+        await page.getByRole("link", { name: "Initialize monitoring" }).click();
         const init = dialog(page);
         await init.getByRole("combobox", { name: "Select deployment machine" }).click();
         await page.getByRole("option", { name: new RegExp(MACHINE.name, "u") }).click();
@@ -418,7 +429,12 @@ test.describe("monitoring", () => {
         await expect(page.getByRole("status").first()).toHaveText("Ready", { timeout: 120_000 });
         await expect(page.getByText("Ingestion verified on 1 machine(s)")).toBeVisible();
 
+        // Its machines show usage now instead of the offer to set it up.
         await page.goto(`/clusters/${cluster.id}`);
+        await expect(page.getByRole("columnheader", { name: "Memory" }).first()).toBeVisible();
+        await expect(page.getByText("Monitoring isn't set up")).toHaveCount(0);
+
+        await page.getByRole("tab", { name: "Settings" }).click();
         await expect(page.getByText(/^Initialized /u)).toBeVisible();
         await expect(page.getByText("14 days")).toBeVisible();
         await expect(page.getByRole("link", { name: "Inspect", exact: true })).toHaveAttribute(
@@ -443,7 +459,8 @@ test.describe("monitoring", () => {
         await page.goto("/clusters");
         const cluster = await createUnreachableCluster(page);
         await page.goto(`/clusters/${cluster.id}`);
-        await page.getByRole("button", { name: "Initialize monitoring" }).click();
+        await page.getByRole("button", { name: "Cluster actions" }).click();
+        await page.getByRole("menuitem", { name: "Initialize monitoring" }).click();
 
         await expect(dialog(page).getByRole("alert")).toBeVisible();
         await expect(

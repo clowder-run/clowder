@@ -7,7 +7,7 @@ The **canvas resource panel and the cluster detail page are the primary design r
 Local source of truth, in priority order:
 
 - [Canvas resource panel](apps/web/src/lib/components/canvas/panel/canvas-panel.svelte): heading, tabs, settings sections, editors, and action placement.
-- [Cluster detail](<apps/web/src/routes/(app)/clusters/[clusterId]/+page.svelte>): framed work areas, frame headers, lists, and status.
+- [Cluster detail](<apps/web/src/routes/(app)/clusters/[clusterId]/+page.svelte>): tabs, the list of problems on top, framed work areas beside a narrow rail, frame headers, lists, and status.
 - [Application shell](apps/web/src/lib/components/sidebar/app-shell.svelte): inset, breadcrumbs, and contextual navigation.
 - [Frame primitives](apps/web/src/lib/components/ui/frame) and [code editor](apps/web/src/lib/components/code-editor.svelte): exact surface construction and editor treatment.
 
@@ -128,6 +128,8 @@ Auth labels may be visually hidden with `sr-only`, but every field must retain a
 
 Use `text-destructive-foreground` for readable inline error text. Keep errors near the fields or action that caused them. Preserve entered values after an error.
 
+Connecting a service starts with its logo: `shared/provider-picker.svelte` is the first step of the dialog and what an empty page shows, for Git hosts, S3 providers and notification channels. The service's own fields come after it.
+
 ### Frames and cards
 
 **Use Frame for a titled work area with an inset content surface:** editors, runtime lists, and comparable data workspaces. The header belongs on the outer muted surround; the list or editor belongs inside the bordered panel. This intentional two-layer construction is not unnecessary card nesting.
@@ -168,10 +170,10 @@ Use `Table variant="card"` for entity and monitoring tables: clusters, machines,
     </TableHead>
     ```
     Sortable headings keep the icon inside the ghost sort button and use caret icons for sort direction instead of text arrows.
-- **Rows:** 14px text with 12–14px cell padding and hairline horizontal dividers only; no vertical grid lines and no fixed row height. Hover and selected rows use the restrained background tint from `TableRow`. Start the row with a service/cluster/machine icon or the entity's colored marker, followed by a 14px medium name and muted 12px metadata (a second line or inline text). Keep names and metadata in `min-w-0` with truncation.
+- **Rows:** 14px text with 12–14px cell padding and hairline horizontal dividers only; no vertical grid lines and no fixed row height. Hover and selected rows use the restrained background tint from `TableRow`. Start the row with a service/cluster/machine icon or the entity's colored marker, followed by a 14px medium name and muted 12px metadata (a second line or inline text). Keep names and metadata in `min-w-0` with truncation, except Kubernetes names, which often differ only at their end: they wrap.
 - **Cells:** Status is a readable semantic `Badge` with a label (and an icon when useful), never a color-only dot. Numeric columns are right aligned and `tabular-nums`. Sparklines, bars, and meters keep a fixed column width so rows stay aligned. Selection checkboxes, when batch actions exist, lead the row and header in their own column.
 - **Actions:** Trailing row actions use a ghost `icon-sm` ellipsis menu. Keep the trigger visible at rest in muted foreground; do not hide it behind row hover. Give it an accessible label that includes the row name.
-- **Not tables:** Keep the spreadsheet-like `DatabaseGrid`/SQL results, monospace log tables, the latency matrix, and the responsive deployments list in their specialized layouts. Those are data grids, logs, a numeric matrix, and a responsive list, respectively, not card-table records.
+- **Not tables:** Keep the spreadsheet-like `DatabaseGrid`/SQL results, monospace log tables, the latency heatmap, and the responsive deployments list in their specialized layouts. Those are data grids, logs, a numeric matrix, and a responsive list, respectively, not card-table records.
 
 ### Code editors
 

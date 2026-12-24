@@ -72,7 +72,10 @@ type FakeMachine = {
     state: string;
     daemonVersion?: string;
     publicIp?: string;
-    network?: { publicKey: string };
+    network?: { publicKey: string; subnet?: string };
+    osPrettyName?: string;
+    arch?: string;
+    kernelVersion?: string;
 };
 
 type FakeService = { name: string; mode: string; machines: string[] };
@@ -917,6 +920,47 @@ describe("adding machines (PostgreSQL)", () => {
             status: "pending",
             deploymentId: null,
         });
+    });
+
+    it("lists what each machine is, with nulls for what an older or silent one leaves out", async () => {
+        const clusterId = await createCluster();
+
+        sidecar.machines = [
+            {
+                id: "machine-1",
+                name: "edge",
+                state: "Up",
+                osPrettyName: "Debian GNU/Linux 13 (trixie)",
+                arch: "amd64",
+                kernelVersion: "6.12.48+deb13-amd64",
+                publicIp: "93.184.216.34",
+                network: { publicKey: "a2V5", subnet: "10.210.0.0/24" },
+            },
+            { id: OLD_WORKER, name: "old-worker", state: "Down" },
+        ];
+
+        expect(await call(clusterRouter.listMachines, { clusterId }, { context })).toEqual([
+            {
+                id: "machine-1",
+                os: "Debian GNU/Linux 13 (trixie)",
+                arch: "amd64",
+                kernel: "6.12.48+deb13-amd64",
+                publicIp: "93.184.216.34",
+                subnet: "10.210.0.0/24",
+            },
+            {
+                id: OLD_WORKER,
+                os: null,
+                arch: null,
+                kernel: null,
+                publicIp: null,
+                subnet: null,
+            },
+        ]);
+
+        await expect(
+            call(clusterRouter.listMachines, { clusterId }, { context: otherContext }),
+        ).rejects.toThrow("Cluster not found.");
     });
 
     it("removes machines through the sidecar, and adds again a pending server it removed", async () => {

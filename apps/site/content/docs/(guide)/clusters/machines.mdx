@@ -30,4 +30,4 @@ Clowder installs Docker and Uncloud on the server, joins it to the cluster at th
 - If it's up, its containers are removed and Uncloud is reset on it, so it can be added again. Services that only ran there stop until you deploy them again. Named volumes stay on the server.
 - If it's down, it's only taken out of the cluster. Its containers keep running on the server until you reset it with `uncloud-uninstall`.
 
-The machine Clowder connects through, marked **Clowder connects through this machine**, can't be removed.
+The machine Clowder connects through can't be removed. **Connection** in the cluster's **Settings** tab names it.

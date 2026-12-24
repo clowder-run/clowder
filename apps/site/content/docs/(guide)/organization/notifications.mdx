@@ -8,9 +8,11 @@ The bell at the top of the sidebar lists what needs attention: clusters that are
 
 ## Notification channels
 
-Clowder can also send notifications elsewhere: when a deployment fails or succeeds, and when a cluster becomes degraded or unreachable or recovers. Deployments include cluster setups, added machines, monitoring setups and sandboxes. Clusters are checked every minute, and a change is sent once a second check 20 seconds later confirms it. Set it up under **Notification Channels → Add channel** in the sidebar.
+Clowder can also send notifications elsewhere: when a deployment fails or succeeds, when a cluster becomes degraded or unreachable or recovers, and when a [backup](/docs/deploy/backups) fails or works again. Deployments include cluster setups, added machines, monitoring setups and sandboxes. Clusters are checked every minute, and a change is sent once a second check 20 seconds later confirms it. Set it up under **Notification Channels → Add channel** in the sidebar, starting with the service.
 
-Members need the **Notifications** permission to add one. Services: **Discord** and **Google Chat** (a webhook URL from the channel's settings), **Slack** (the URL of an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/)), **Telegram** (a bot token and chat ID), **ntfy** (server URL, topic and an optional access token) and a generic **Webhook**. Each one picks its events, and **Send test** sends a sample message.
+Members need the **Notifications** permission to add one. Services: **Discord** and **Google Chat** (a webhook URL from the channel's settings), **Slack** (the URL of an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/)), **Telegram** (a bot token and chat ID), **ntfy** (server URL, topic and an optional access token) and a generic **Webhook**. Each one picks its events, and Clowder sends a test message right after you add it.
+
+Click a channel to change its name, events or destination; a field you leave blank keeps its saved value. A new server URL starts over, though: enter its access token or signing secret again, or leave it blank to have none. The list shows each channel's last message and whether it arrived: **Failing** means the last one didn't. **Send test** sends another sample message.
 
 Messages link to the deployment's or cluster's page. Clowder won't call URLs that resolve to loopback, link-local or cloud metadata addresses, such as `localhost`; private LAN addresses work.
 
@@ -43,7 +45,7 @@ A webhook channel `POST`s JSON to your URL:
 }
 ```
 
-`event` is `deployment.failed`, `deployment.succeeded`, `cluster.unhealthy` or `cluster.recovered` (or `test` for **Send test**), and is also sent in the `X-Clowder-Event` header. Only deployment events have a `deployment`; it is `null` otherwise. Cluster events have a `cluster` instead, with its `id`, `name` and `problem`: `degraded`, `unreachable`, or `null` once it recovered. `deployment.kind` says what finished: `DeployResource`, `ProvisionCluster`, `AddMachine`, `InitializeCluster` (monitoring), `ProvisionSandbox` or `DestroySandbox`. `trigger` is `manual`, `webhook`, `poll` or `null`, and `project`, `environment`, `resource` and `commit` are `null` when they don't apply.
+`event` is `deployment.failed`, `deployment.succeeded`, `cluster.unhealthy`, `cluster.recovered`, `backup.failed` or `backup.recovered` (or `test` for **Send test**), and is also sent in the `X-Clowder-Event` header. Only deployment events have a `deployment`; it is `null` otherwise. Cluster events have a `cluster` instead, with its `id`, `name` and `problem`: `degraded`, `unreachable`, or `null` once it recovered. Backup events have neither; their `title` and `detail` say what happened. `deployment.kind` says what finished: `DeployResource`, `ProvisionCluster`, `AddMachine`, `InitializeCluster` (monitoring), `ProvisionSandbox` or `DestroySandbox`. `trigger` is `manual`, `webhook`, `poll` or `null`, and `project`, `environment`, `resource` and `commit` are `null` when they don't apply.
 
 Every request carries `X-Clowder-Timestamp` (Unix seconds). With a **Signing secret**, it also carries `X-Clowder-Signature: sha256=<hex>`, an HMAC-SHA256 of `<timestamp>.<body>` with the secret. Recompute it to check a request came from Clowder, and reject old timestamps to stop replays:
 

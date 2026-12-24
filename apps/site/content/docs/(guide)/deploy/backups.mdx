@@ -18,7 +18,7 @@ The first backup starts right away. **Back up now** makes one whenever you need 
 
 When a backup fails, the Backups tab and the cluster's page say why, and its volume on the canvas gets a warning.
 
-To set up many at once, click **Set up backups** on the cluster's page. Volumes added later aren't included; the page shows what isn't backed up.
+To set up many at once, click **Set up backups** in the cluster's **Backups** tab. Volumes added later aren't included; the tab shows what isn't backed up.
 
 ### Schedule
 
@@ -78,5 +78,5 @@ Open **Recovery key** in the **⋯** menu of the Backups tab and save the file s
 - **A volume that is on several machines** can't be backed up yet, like one of a global service.
 - **A volume that is on another machine now, or a database created anew,** starts over with a full backup. The earlier ones can still be restored until they're too old.
 - **Wipe a machine you removed while it was off** before you start it again. Its agent never heard that it left, and would go on backing up to your bucket.
-- **Turning backups off** keeps the ones you have. Deleting a resource, or moving its backups to another bucket, keeps what it has for as long as your longest rule or as long as the oldest one was kept already, whichever is longer. Restore a deleted resource's from the cluster's page.
+- **Turning backups off** keeps the ones you have. Deleting a resource, or moving its backups to another bucket, keeps what it has for as long as your longest rule or as long as the oldest one was kept already, whichever is longer. Restore a deleted resource's from the cluster's **Backups** tab.
 - **Kubernetes** clusters aren't supported yet.

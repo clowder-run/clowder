@@ -2,6 +2,7 @@
     import { beforeNavigate } from "$app/navigation";
     import ConnectionOAuthFields from "$lib/components/connections/connection-oauth-fields.svelte";
     import ConnectionTokenFields from "$lib/components/connections/connection-token-fields.svelte";
+    import GitProviderPicker from "$lib/components/connections/git-provider-picker.svelte";
     import ProviderIcon from "$lib/components/connections/provider-icon.svelte";
     import {
         Alert,
@@ -32,23 +33,15 @@
         connectionFormParsers,
         gitOAuthProviderKind,
         gitProviderLabels,
-        gitProviders,
         gitProviderServerUrls,
         type GitProvider,
     } from "$lib/params/git-query-params";
     import { client, orpc, queryClient } from "$lib/api/orpc";
     import { createQuery } from "@tanstack/svelte-query";
-    import {
-        parseAsStringLiteral,
-        useQueryStates,
-    } from "nuqs-svelte";
+    import { useQueryStates } from "nuqs-svelte";
+    import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
     import { watch } from "runed";
-    import { onDestroy, untrack } from "svelte";
-
-    const providerOptions = gitProviders.map((value) => ({
-        value,
-        label: gitProviderLabels[value],
-    }));
+    import { onDestroy, tick, untrack } from "svelte";
 
     type Repository = {
         url: string;
@@ -84,7 +77,7 @@
             hasCredentials: boolean;
         } | null;
         oauthProviders: OAuthProvider[];
-        ondone: () => void;
+        ondone: (connectionId: string) => void;
         oncancel: () => void;
     } = $props();
 
@@ -104,10 +97,6 @@
             name: connectionFormParsers.name.withDefault(
                 initial?.name ?? "",
             ),
-            provider: (initial
-                ? parseAsStringLiteral([initial.provider])
-                : connectionFormParsers.provider
-            ).withDefault(initial?.provider ?? "forgejo"),
             authMode: connectionFormParsers.authMode.withDefault(
                 initial?.authType ?? "oauth",
             ),
@@ -121,24 +110,27 @@
         { history: "replace", shallow: true, scroll: false },
     );
 
-    // Only forges with GitHub-style OAuth endpoints offer OAuth.
-    const oauthKind = $derived(
-        gitOAuthProviderKind(fields.provider.current),
+    // A saved connection keeps its provider; a new one starts with picking it.
+    const picking = $derived(!initial && !fields.provider.current);
+
+    const provider = $derived(
+        initial?.provider ?? fields.provider.current ?? "generic",
     );
+
+    // Only forges with GitHub-style OAuth endpoints offer OAuth.
+    const oauthKind = $derived(gitOAuthProviderKind(provider));
 
     // A crafted URL must not enable OAuth for a provider without it.
     const authMode = $derived(
         oauthKind ? fields.authMode.current : "token",
     );
 
-    const providerLabel = $derived(
-        gitProviderLabels[fields.provider.current],
-    );
+    const providerLabel = $derived(gitProviderLabels[provider]);
 
     const authOptions = $derived([
         {
             value: "token",
-            label: `Access token${fields.provider.current === "generic" ? " / SSH credentials" : ""}`,
+            label: `Access token${provider === "generic" ? " / SSH credentials" : ""}`,
         },
         { value: "oauth", label: "OAuth" },
     ]);
@@ -148,8 +140,7 @@
             if (initial) return initial.serverUrl;
 
             const providers = oauthProviders.filter(
-                (option) =>
-                    option.provider === fields.provider.current,
+                (option) => option.provider === provider,
             );
 
             return (
@@ -157,7 +148,7 @@
                     (option) =>
                         option.id === fields.oauthProviderId.current,
                 )?.serverUrl ??
-                gitProviderServerUrls[fields.provider.current] ??
+                gitProviderServerUrls[provider] ??
                 providers[0]?.serverUrl ??
                 ""
             );
@@ -194,7 +185,7 @@
 
     let open = $state(true);
 
-    let formElement: HTMLFormElement;
+    let formElement = $state<HTMLFormElement>();
 
     let pending = $state<"" | "test" | "save" | "oauth" | "app">("");
 
@@ -233,7 +224,7 @@
     const matchingOAuthProviders = $derived(
         availableOAuthProviders.filter(
             (option) =>
-                option.provider === fields.provider.current &&
+                option.provider === provider &&
                 (!initial ||
                     sameServer(option.serverUrl, initial.serverUrl)),
         ),
@@ -279,7 +270,7 @@
             url.pathname = path;
 
             if (
-                fields.provider.current === "github" &&
+                provider === "github" &&
                 url.hostname === "github.com" &&
                 (url.port || path !== "/")
             )
@@ -293,7 +284,7 @@
 
     const registrationUrl = $derived(
         oauthServerUrl
-            ? `${oauthServerUrl.replace(/\/+$/, "")}${fields.provider.current === "github" ? "/settings/applications/new" : "/user/settings/applications"}`
+            ? `${oauthServerUrl.replace(/\/+$/, "")}${provider === "github" ? "/settings/applications/new" : "/user/settings/applications"}`
             : "",
     );
 
@@ -337,7 +328,7 @@
     watch.pre(
         () =>
             [
-                fields.provider.current,
+                provider,
                 authMode,
                 serverUrl,
                 fields.oauthProviderId.current,
@@ -388,7 +379,7 @@
     watch.pre(
         () => [
             fields.name.current,
-            fields.provider.current,
+            provider,
             fields.authMode.current,
             fields.credentialType.current,
             fields.oauthProviderId.current,
@@ -454,6 +445,24 @@
         clearSecrets();
         open = false;
         oncancel();
+    }
+
+    function pick(next: GitProvider | null) {
+        clearSecrets();
+        void fields.set({
+            provider: next,
+            // Most connections are called what they connect to.
+            name: next && gitProviderLabels[next],
+            authMode: null,
+            credentialType: null,
+            oauthProviderId: null,
+            setupExpanded: null,
+        });
+
+        // The tile that had the focus is gone.
+        void tick().then(() =>
+            document.getElementById(`${id}-name`)?.focus(),
+        );
     }
 
     async function copyCallback() {
@@ -554,7 +563,7 @@
             busy ||
             !oauthProvider ||
             !fields.name.current.trim() ||
-            !formElement.reportValidity()
+            !formElement?.reportValidity()
         ) {
             event.preventDefault();
 
@@ -573,7 +582,7 @@
         )
             return;
 
-        for (const field of formElement.elements) {
+        for (const field of formElement?.elements ?? []) {
             if (!(
                 field instanceof HTMLInputElement ||
                 field instanceof HTMLTextAreaElement ||
@@ -596,7 +605,7 @@
         testResult = null;
         const repositories: Repository[] = [];
 
-        if (fields.provider.current === "generic") {
+        if (provider === "generic") {
             for (const raw of new Set(
                 repositoryUrls
                     .split(/\r?\n/)
@@ -658,7 +667,7 @@
                 ? undefined
                 : credentialAction === "clear"
                   ? {}
-                  : fields.provider.current === "generic" &&
+                  : provider === "generic" &&
                       fields.credentialType.current === "ssh"
                     ? {
                           username: username || undefined,
@@ -671,9 +680,7 @@
                       };
 
         const repositoryInput =
-            fields.provider.current === "generic"
-                ? { repositories }
-                : {};
+            provider === "generic" ? { repositories } : {};
 
         try {
             if (action === "test") {
@@ -686,7 +693,7 @@
                                   ...repositoryInput,
                               }
                             : {
-                                  provider: fields.provider.current,
+                                  provider,
                                   serverUrl: serverUrl.trim(),
                                   credentials: credentials ?? {},
                                   ...repositoryInput,
@@ -698,35 +705,43 @@
                 return;
             }
 
-            if (initial) {
+            let connectionId = initial?.id;
+
+            if (connectionId) {
                 await client.connections.update({
-                    connectionId: initial.id,
+                    connectionId,
                     name: fields.name.current.trim(),
                     credentials,
                     ...repositoryInput,
                 });
             } else {
-                await client.connections.create({
+                const created = await client.connections.create({
                     name: fields.name.current.trim(),
-                    provider: fields.provider.current,
+                    provider,
                     serverUrl: serverUrl.trim(),
                     credentials: credentials ?? {},
                     ...repositoryInput,
                 });
+
+                connectionId = created.id;
             }
 
-            void queryClient.invalidateQueries({
+            // Awaited, so the page of a new connection finds it.
+            await queryClient.invalidateQueries({
                 queryKey: orpc.connections.list.queryKey(),
             });
             void queryClient.invalidateQueries({
                 queryKey: orpc.connections.getRepositories.key(),
+            });
+            void queryClient.invalidateQueries({
+                queryKey: orpc.connections.check.key(),
             });
 
             if (!active || version !== configVersion) return;
             clearSecrets();
             open = false;
             pending = "";
-            ondone();
+            ondone(connectionId);
         } catch (cause) {
             const message =
                 cause instanceof Error
@@ -739,6 +754,12 @@
                 error = message;
         } finally {
             pending = "";
+
+            // The page behind the form shows whether the saved sign-in works too.
+            if (action === "test" && initial)
+                void queryClient.invalidateQueries({
+                    queryKey: orpc.connections.check.key(),
+                });
         }
     }
 </script>
@@ -750,355 +771,327 @@
 />
 
 <Dialog bind:open={() => open, changeOpen}>
-    <DialogContent class="max-w-2xl" closeProps={{ disabled: busy }}>
-        <DialogHeader>
-            <DialogTitle>
-                {initial ? "Edit connection" : "Add connection"}
-            </DialogTitle>
-            <DialogDescription>
-                Connect an account on a Git server. Choose
-                repositories later when configuring resources.
-            </DialogDescription>
-        </DialogHeader>
-        <DialogPanel>
-            <form
-                id="{id}-form"
-                bind:this={formElement}
-                class="space-y-4"
-                onsubmit={(event) => {
-                    event.preventDefault();
-                    void run("save");
-                }}
-                oninput={() => {
-                    setupError = setupStatus = "";
-                }}
-                aria-busy={busy}
-            >
-                <div class="grid gap-4 sm:grid-cols-2">
-                    <Field>
-                        <Label for="{id}-name" required>
-                            Connection name
-                        </Label><Input
-                            id="{id}-name"
-                            bind:value={fields.name.current}
-                            maxlength={100}
-                            required
+    <DialogContent
+        class={picking ? "max-w-xl" : "max-w-2xl"}
+        closeProps={{ disabled: busy }}
+    >
+        {#if picking}
+            <DialogHeader>
+                <DialogTitle>Add Git connection</DialogTitle>
+            </DialogHeader>
+            <DialogPanel>
+                <GitProviderPicker onpick={pick} />
+            </DialogPanel>
+        {:else}
+            <DialogHeader>
+                <DialogTitle class="flex items-center gap-2.5">
+                    {#if !initial}
+                        <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            class="-ms-1.5"
+                            aria-label="Pick another provider"
                             disabled={busy}
-                        />
-                    </Field>
+                            onclick={() => pick(null)}
+                        >
+                            <ArrowLeft aria-hidden="true" />
+                        </Button>
+                    {/if}
+                    <ProviderIcon {provider} class="size-5.5" />
+                    {initial ? `Edit ${initial.name}` : providerLabel}
+                </DialogTitle>
+                <DialogDescription>
+                    Connect an account on a Git server. Choose
+                    repositories later when configuring resources.
+                </DialogDescription>
+            </DialogHeader>
+            <DialogPanel>
+                <form
+                    id="{id}-form"
+                    bind:this={formElement}
+                    class="space-y-4"
+                    onsubmit={(event) => {
+                        event.preventDefault();
+                        void run("save");
+                    }}
+                    oninput={() => {
+                        setupError = setupStatus = "";
+                    }}
+                    aria-busy={busy}
+                >
+                    <div class="grid gap-4">
+                        <Field>
+                            <Label for="{id}-name" required>
+                                Connection name
+                            </Label><Input
+                                id="{id}-name"
+                                bind:value={fields.name.current}
+                                maxlength={100}
+                                required
+                                disabled={busy}
+                            />
+                        </Field>
+                        <Field>
+                            <Label for="{id}-server" required>
+                                Git server URL
+                            </Label><Input
+                                id="{id}-server"
+                                type="url"
+                                bind:value={serverUrl}
+                                oninput={() => {
+                                    void fields.set({
+                                        oauthProviderId: null,
+                                        setupExpanded: null,
+                                    });
+                                }}
+                                maxlength={authMode === "oauth"
+                                    ? 2048
+                                    : 4096}
+                                placeholder={provider === "generic"
+                                    ? "https://git.example.com or ssh://git.example.com"
+                                    : "https://git.example.com"}
+                                required
+                                disabled={busy || Boolean(initial)}
+                            />
+                        </Field>
+                    </div>
+                    <p class="text-xs text-muted-foreground">
+                        Enter the server address, not a repository
+                        URL. Never put tokens or passwords in URLs.{initial
+                            ? " Provider and server cannot be changed on an existing connection."
+                            : ""}
+                    </p>
                     <Field>
-                        <Label for="{id}-provider" required>
-                            Provider
-                        </Label>
+                        <Label for="{id}-auth">Authorization</Label>
                         <Select
-                            value={fields.provider.current}
-                            items={providerOptions}
-                            disabled={busy || Boolean(initial)}
+                            value={authMode}
+                            items={authOptions}
+                            disabled={busy}
                             onValueChange={(next) => {
-                                if (
-                                    !next ||
-                                    next === fields.provider.current
-                                )
-                                    return;
-                                const provider = next as GitProvider;
+                                if (!next) return;
                                 void fields.set({
-                                    provider,
-                                    oauthProviderId: null,
-                                    setupExpanded: null,
-                                    authMode: gitOAuthProviderKind(
-                                        provider,
-                                    )
-                                        ? authMode
+                                    authMode: oauthKind
+                                        ? (next as "token" | "oauth")
                                         : "token",
+                                    setupExpanded: null,
                                 });
                             }}
                         >
-                            <SelectTrigger id="{id}-provider">
-                                <span
-                                    class="flex min-w-0 items-center gap-2"
-                                >
-                                    <ProviderIcon
-                                        provider={fields.provider
-                                            .current}
-                                    />
-                                    <span class="truncate">
-                                        {providerLabel}
-                                    </span>
-                                </span>
+                            <SelectTrigger
+                                id="{id}-auth"
+                                class="min-w-0"
+                            >
+                                <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                {#each providerOptions as option (option.value)}
+                                {#each authOptions as option (option.value)}
                                     <SelectItem
                                         value={option.value}
                                         label={option.label}
-                                    >
-                                        <span
-                                            class="flex min-w-0 items-center gap-2"
-                                        >
-                                            <ProviderIcon
-                                                provider={option.value}
-                                            />
-                                            <span class="truncate">
-                                                {option.label}
-                                            </span>
-                                        </span>
-                                    </SelectItem>
+                                        disabled={option.value ===
+                                            "oauth" && !oauthKind}
+                                    />
                                 {/each}
                             </SelectContent>
                         </Select>
                     </Field>
-                    <Field class="sm:col-span-2">
-                        <Label for="{id}-server" required>
-                            Git server URL
-                        </Label><Input
-                            id="{id}-server"
-                            type="url"
-                            bind:value={serverUrl}
-                            oninput={() => {
-                                void fields.set({
-                                    oauthProviderId: null,
-                                    setupExpanded: null,
-                                });
-                            }}
-                            maxlength={authMode === "oauth"
-                                ? 2048
-                                : 4096}
-                            placeholder={fields.provider.current ===
-                            "generic"
-                                ? "https://git.example.com or ssh://git.example.com"
-                                : "https://git.example.com"}
-                            required
-                            disabled={busy || Boolean(initial)}
+                    {#if authMode === "oauth"}
+                        <ConnectionOAuthFields
+                            {id}
+                            {busy}
+                            {pending}
+                            {provider}
+                            {initial}
+                            {keepOAuth}
+                            {oauthSetupQuery}
+                            {oauthOptions}
+                            selectedProviderId={oauthProvider?.id ??
+                                null}
+                            {setupOpen}
+                            {registrationUrl}
+                            {oauthServerUrl}
+                            {setupReady}
+                            {setupError}
+                            {setupStatus}
+                            {copyStatus}
+                            {copyError}
+                            {copying}
+                            bind:clientId
+                            bind:clientSecret
+                            oncopy={copyCallback}
+                            onretry={retryCallback}
+                            onselectprovider={selectOAuthProvider}
+                            ontogglesetup={toggleSetup}
                         />
-                    </Field>
-                </div>
-                <p class="text-xs text-muted-foreground">
-                    Enter the server address, not a repository URL.
-                    Never put tokens or passwords in URLs.{initial
-                        ? " Provider and server cannot be changed on an existing connection."
-                        : ""}
-                </p>
-                <Field>
-                    <Label for="{id}-auth">Authorization</Label>
-                    <Select
-                        value={authMode}
-                        items={authOptions}
-                        disabled={busy}
-                        onValueChange={(next) => {
-                            if (!next) return;
-                            void fields.set({
-                                authMode: oauthKind
-                                    ? (next as "token" | "oauth")
-                                    : "token",
-                                setupExpanded: null,
-                            });
-                        }}
-                    >
-                        <SelectTrigger id="{id}-auth" class="min-w-0">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {#each authOptions as option (option.value)}
-                                <SelectItem
-                                    value={option.value}
-                                    label={option.label}
-                                    disabled={option.value ===
-                                        "oauth" && !oauthKind}
-                                />
-                            {/each}
-                        </SelectContent>
-                    </Select>
-                </Field>
-                {#if authMode === "oauth"}
-                    <ConnectionOAuthFields
-                        {id}
-                        {busy}
-                        {pending}
-                        provider={fields.provider.current}
-                        {initial}
-                        {keepOAuth}
-                        {oauthSetupQuery}
-                        {oauthOptions}
-                        selectedProviderId={oauthProvider?.id ?? null}
-                        {setupOpen}
-                        {registrationUrl}
-                        {oauthServerUrl}
-                        {setupReady}
-                        {setupError}
-                        {setupStatus}
-                        {copyStatus}
-                        {copyError}
-                        {copying}
-                        bind:clientId
-                        bind:clientSecret
-                        oncopy={copyCallback}
-                        onretry={retryCallback}
-                        onselectprovider={selectOAuthProvider}
-                        ontogglesetup={toggleSetup}
-                    />
-                {:else}
-                    <ConnectionTokenFields
-                        {id}
-                        {busy}
-                        provider={fields.provider.current}
-                        {initial}
-                        bind:credentialAction
-                        bind:credentialType={
-                            fields.credentialType.current
-                        }
-                        bind:username
-                        bind:password
-                        bind:privateKey
-                        bind:knownHosts
-                    />
-                {/if}
-                {#if fields.provider.current === "generic"}
-                    <Field>
-                        <Label for="{id}-repositories" required>
-                            Known repositories
-                        </Label><Textarea
-                            id="{id}-repositories"
-                            bind:value={repositoryUrls}
-                            rows={4}
-                            placeholder="https://git.example.com/team/repository.git"
-                            required
-                            disabled={busy}
+                    {:else}
+                        <ConnectionTokenFields
+                            {id}
+                            {busy}
+                            {provider}
+                            {initial}
+                            bind:credentialAction
+                            bind:credentialType={
+                                fields.credentialType.current
+                            }
+                            bind:username
+                            bind:password
+                            bind:privateKey
+                            bind:knownHosts
                         />
-                    </Field>
-                    <p class="text-xs text-muted-foreground">
-                        Generic Git servers cannot auto-discover
-                        repositories or account identities. Enter one
-                        repository URL per line; at least one is
-                        required to verify read access. New entries
-                        use the <code>main</code>
-                        branch; choose the resource branch when importing.
-                    </p>
-                {/if}
-                <p class="text-xs text-muted-foreground">
-                    {authMode === "token"
-                        ? "Test connection verifies access without saving. Adding or saving always revalidates; a separate test is optional. "
-                        : ""}Push permissions and branch protections
-                    are not verified until a push is attempted.
-                </p>
-                <div role="status" class="space-y-2 text-sm">
-                    {#if busy}<p class="text-muted-foreground">
-                            {pending === "oauth"
-                                ? "Redirecting to authorization..."
-                                : pending === "app"
-                                  ? "Saving OAuth application..."
-                                  : pending === "test"
-                                    ? "Testing connection..."
-                                    : "Testing and saving..."}
-                        </p>{/if}
-                    {#if testResult}
-                        <Alert>
-                            <AlertDescription>
-                                <span class="block font-medium">
-                                    {testResult.account
-                                        ? `Account verified: ${testResult.account.login}.`
-                                        : "Known repository read access checked."}
-                                    Nothing saved.
-                                </span>
-                                <span class="block">
-                                    {testResult.repositoryCount} accessible
-                                    {testResult.repositoryCount === 1
-                                        ? "repository"
-                                        : "repositories"}.{testResult.truncated
-                                        ? " The provider returned a partial repository list."
-                                        : ""}
-                                </span>
-                            </AlertDescription>
-                        </Alert>
                     {/if}
-                    {#if testError}<Alert variant="error">
-                            <AlertDescription>
-                                Connection test failed. Nothing saved. {testError}
-                            </AlertDescription>
-                        </Alert>{/if}
-                    {#if error}<Alert variant="error">
-                            <AlertDescription>
-                                Connection not saved. {error}
-                            </AlertDescription>
-                        </Alert>{/if}
-                </div>
-            </form>
-            {#if authMode === "oauth"}
-                <!-- App credentials use a separate form so they never block connection authorization or saving. -->
-                <form
-                    id="{id}-oauth-setup-form"
-                    onsubmit={saveOAuthProvider}
-                ></form>
-                <form
-                    id="{id}-oauth-form"
-                    method="POST"
-                    action="/git/oauth/start"
-                    onsubmit={startOAuth}
-                >
-                    <input
-                        type="hidden"
-                        name="organizationId"
-                        value={initialOrganizationId}
-                    />
-                    <input
-                        type="hidden"
-                        name="providerId"
-                        value={oauthProvider?.id ?? ""}
-                    />
-                    <input
-                        type="hidden"
-                        name="name"
-                        value={fields.name.current.trim()}
-                    />
-                    {#if initial}<input
-                            type="hidden"
-                            name="connectionId"
-                            value={initial.id}
-                        />{/if}
+                    {#if provider === "generic"}
+                        <Field>
+                            <Label for="{id}-repositories" required>
+                                Known repositories
+                            </Label><Textarea
+                                id="{id}-repositories"
+                                bind:value={repositoryUrls}
+                                rows={4}
+                                placeholder="https://git.example.com/team/repository.git"
+                                required
+                                disabled={busy}
+                            />
+                        </Field>
+                        <p class="text-xs text-muted-foreground">
+                            Generic Git servers cannot auto-discover
+                            repositories or account identities. Enter
+                            one repository URL per line; at least one
+                            is required to verify read access. New
+                            entries use the <code>main</code>
+                            branch; choose the resource branch when importing.
+                        </p>
+                    {/if}
+                    <p class="text-xs text-muted-foreground">
+                        {authMode === "token"
+                            ? "Test connection verifies access without saving. Adding or saving always revalidates; a separate test is optional. "
+                            : ""}Push permissions and branch
+                        protections are not verified until a push is
+                        attempted.
+                    </p>
+                    <div role="status" class="space-y-2 text-sm">
+                        {#if busy}<p class="text-muted-foreground">
+                                {pending === "oauth"
+                                    ? "Redirecting to authorization..."
+                                    : pending === "app"
+                                      ? "Saving OAuth application..."
+                                      : pending === "test"
+                                        ? "Testing connection..."
+                                        : "Testing and saving..."}
+                            </p>{/if}
+                        {#if testResult}
+                            <Alert>
+                                <AlertDescription>
+                                    <span class="block font-medium">
+                                        {testResult.account
+                                            ? `Account verified: ${testResult.account.login}.`
+                                            : "Known repository read access checked."}
+                                        Nothing saved.
+                                    </span>
+                                    <span class="block">
+                                        {testResult.repositoryCount} accessible
+                                        {testResult.repositoryCount ===
+                                        1
+                                            ? "repository"
+                                            : "repositories"}.{testResult.truncated
+                                            ? " The provider returned a partial repository list."
+                                            : ""}
+                                    </span>
+                                </AlertDescription>
+                            </Alert>
+                        {/if}
+                        {#if testError}<Alert variant="error">
+                                <AlertDescription>
+                                    Connection test failed. Nothing
+                                    saved. {testError}
+                                </AlertDescription>
+                            </Alert>{/if}
+                        {#if error}<Alert variant="error">
+                                <AlertDescription>
+                                    Connection not saved. {error}
+                                </AlertDescription>
+                            </Alert>{/if}
+                    </div>
                 </form>
-            {/if}
-        </DialogPanel>
-        <DialogFooter class="sm:flex-wrap">
-            {#if authMode === "token"}<Button
+                {#if authMode === "oauth"}
+                    <!-- App credentials use a separate form so they never block connection authorization or saving. -->
+                    <form
+                        id="{id}-oauth-setup-form"
+                        onsubmit={saveOAuthProvider}
+                    ></form>
+                    <form
+                        id="{id}-oauth-form"
+                        method="POST"
+                        action="/git/oauth/start"
+                        onsubmit={startOAuth}
+                    >
+                        <input
+                            type="hidden"
+                            name="organizationId"
+                            value={initialOrganizationId}
+                        />
+                        <input
+                            type="hidden"
+                            name="providerId"
+                            value={oauthProvider?.id ?? ""}
+                        />
+                        <input
+                            type="hidden"
+                            name="name"
+                            value={fields.name.current.trim()}
+                        />
+                        {#if initial}<input
+                                type="hidden"
+                                name="connectionId"
+                                value={initial.id}
+                            />{/if}
+                    </form>
+                {/if}
+            </DialogPanel>
+            <DialogFooter class="sm:flex-wrap">
+                {#if authMode === "token"}<Button
+                        type="button"
+                        variant="outline"
+                        class="sm:mr-auto"
+                        loading={pending === "test"}
+                        disabled={busy || !serverUrl.trim()}
+                        onclick={() => run("test")}
+                    >
+                        Test connection
+                    </Button>{/if}
+                <Button
                     type="button"
                     variant="outline"
-                    class="sm:mr-auto"
-                    loading={pending === "test"}
-                    disabled={busy || !serverUrl.trim()}
-                    onclick={() => run("test")}
+                    disabled={busy}
+                    onclick={() => changeOpen(false)}
                 >
-                    Test connection
-                </Button>{/if}
-            <Button
-                type="button"
-                variant="outline"
-                disabled={busy}
-                onclick={() => changeOpen(false)}
-            >
-                Cancel
-            </Button>
-            {#if authMode === "oauth"}<Button
-                    type="submit"
-                    form="{id}-oauth-form"
-                    variant={keepOAuth ? "outline" : "default"}
-                    loading={pending === "oauth"}
-                    disabled={busy ||
-                        !fields.name.current.trim() ||
-                        !oauthProvider}
-                >
-                    {keepOAuth
-                        ? "Reconnect with OAuth"
-                        : "Continue with OAuth"}
-                </Button>{/if}
-            {#if authMode === "token" || keepOAuth}<Button
-                    type="submit"
-                    form="{id}-form"
-                    loading={pending === "save"}
-                    disabled={busy ||
-                        !fields.name.current.trim() ||
-                        !serverUrl.trim()}
-                >
-                    {initial ? "Save connection" : "Add connection"}
-                </Button>{/if}
-        </DialogFooter>
+                    Cancel
+                </Button>
+                {#if authMode === "oauth"}<Button
+                        type="submit"
+                        form="{id}-oauth-form"
+                        variant={keepOAuth ? "outline" : "default"}
+                        loading={pending === "oauth"}
+                        disabled={busy ||
+                            !fields.name.current.trim() ||
+                            !oauthProvider}
+                    >
+                        {keepOAuth
+                            ? "Reconnect with OAuth"
+                            : "Continue with OAuth"}
+                    </Button>{/if}
+                {#if authMode === "token" || keepOAuth}<Button
+                        type="submit"
+                        form="{id}-form"
+                        loading={pending === "save"}
+                        disabled={busy ||
+                            !fields.name.current.trim() ||
+                            !serverUrl.trim()}
+                    >
+                        {initial
+                            ? "Save connection"
+                            : "Add connection"}
+                    </Button>{/if}
+            </DialogFooter>
+        {/if}
     </DialogContent>
 </Dialog>

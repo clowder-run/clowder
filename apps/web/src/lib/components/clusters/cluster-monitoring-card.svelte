@@ -1,3 +1,40 @@
+<script lang="ts" module>
+    /** How the state of a cluster's monitoring reads, and its badge. */
+    export function monitoringStatus(status: string) {
+        switch (status) {
+            case "uninitialized":
+                return {
+                    label: "Not initialized",
+                    variant: "secondary",
+                } as const;
+            case "queued":
+                return {
+                    label: "Queued",
+                    variant: "warning",
+                } as const;
+            case "running":
+                return {
+                    label: "Initializing",
+                    variant: "warning",
+                } as const;
+            case "retrying":
+                return {
+                    label: "Retrying",
+                    variant: "warning",
+                } as const;
+            case "failed":
+                return { label: "Failed", variant: "error" } as const;
+            case "ready":
+                return {
+                    label: "Ready",
+                    variant: "success",
+                } as const;
+            default:
+                return { label: status, variant: "warning" } as const;
+        }
+    }
+</script>
+
 <script lang="ts">
     import {
         Alert,
@@ -41,6 +78,7 @@
                 | "retention"
                 | "scrape-interval"
                 | "stored-metrics"
+                | "initialize"
                 | "reinitialize",
         ) => void;
     } = $props();
@@ -55,37 +93,7 @@
         ),
     );
 
-    function statusLabel(status: string) {
-        switch (status) {
-            case "uninitialized":
-                return "Not initialized";
-            case "queued":
-                return "Queued";
-            case "running":
-                return "Initializing";
-            case "retrying":
-                return "Retrying";
-            case "failed":
-                return "Failed";
-            case "ready":
-                return "Ready";
-            default:
-                return status;
-        }
-    }
-
-    function statusVariant(status: string) {
-        switch (status) {
-            case "ready":
-                return "success";
-            case "failed":
-                return "error";
-            case "uninitialized":
-                return "secondary";
-            default:
-                return "warning";
-        }
-    }
+    const status = $derived(monitoringStatus(initializationStatus));
 </script>
 
 <Frame class="min-w-0">
@@ -94,9 +102,7 @@
     >
         <div class="flex min-w-0 items-center gap-2">
             <FrameTitle>Monitoring</FrameTitle>
-            <Badge variant={statusVariant(initializationStatus)}>
-                {statusLabel(initializationStatus)}
-            </Badge>
+            <Badge variant={status.variant}>{status.label}</Badge>
         </div>
         <div class="flex items-center gap-1.5">
             {#if cluster.monitoringResourceId}
@@ -225,6 +231,14 @@
                         cluster health, metrics, and logs. The stack
                         stays on the internal Uncloud network.
                     </p>
+                    {#if cluster.canInitialize}
+                        <Button
+                            size="sm"
+                            onclick={() => onopendialog("initialize")}
+                        >
+                            Initialize monitoring
+                        </Button>
+                    {/if}
                 {:else if initializationInProgress}
                     <Alert variant="warning">
                         <CircleAlert aria-hidden="true" />

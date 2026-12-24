@@ -47,6 +47,8 @@
         {
             projectName: parseAsString.withDefault(""),
             projectDescription: parseAsString.withDefault(""),
+            // What the project is for: the form to open in it, like `git?branch=main`.
+            then: parseAsString,
         },
         { shallow: true, scroll: false },
     );
@@ -97,6 +99,7 @@
                 void draft.set({
                     projectName: null,
                     projectDescription: null,
+                    then: null,
                 });
         },
     );
@@ -144,10 +147,16 @@
     const createMutationState = createMutation(() =>
         orpc.projects.createProject.mutationOptions({
             onSuccess: async (project) => {
+                const form = draft.then.current;
+
                 await queryClient.invalidateQueries({
                     queryKey: orpc.projects.key(),
                 });
-                await goto(projectHref(project.id));
+                await goto(
+                    form
+                        ? `/projects/${project.id}/create/${form}`
+                        : projectHref(project.id),
+                );
             },
         }),
     );

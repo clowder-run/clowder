@@ -106,5 +106,8 @@ export function s3ErrorMessage(error: Error) {
 
 // Safe to show users: S3 errors map to fixed text, and our own provider errors carry no secrets.
 export function s3FailureMessage(error: Error) {
-    return s3ErrorCode(error) ? s3ErrorMessage(error) : error.message.slice(0, 300);
+    // Node leaves the message empty when none of a host's addresses can be reached.
+    return s3ErrorCode(error) || !error.message
+        ? s3ErrorMessage(error)
+        : error.message.slice(0, 300);
 }

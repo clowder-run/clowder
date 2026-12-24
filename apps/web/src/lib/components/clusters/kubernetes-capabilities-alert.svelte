@@ -71,6 +71,18 @@
                 distribution ? monitoringHints[distribution] : "",
         },
     ];
+
+    /** The features a cluster has none of the needed capabilities for. */
+    export function missingFeatures(
+        capabilities: Record<KubernetesCapability, boolean>,
+    ) {
+        return kubernetesFeatures.filter(
+            (feature) =>
+                !feature.capabilities.some(
+                    (entry) => capabilities[entry],
+                ),
+        );
+    }
 </script>
 
 <script lang="ts">
@@ -131,14 +143,7 @@
         ),
     );
 
-    const missing = $derived(
-        kubernetesFeatures.filter(
-            (feature) =>
-                !feature.capabilities.some(
-                    (entry) => capabilities[entry],
-                ),
-        ),
-    );
+    const missing = $derived(missingFeatures(capabilities));
 </script>
 
 {#if missing.length > 0}

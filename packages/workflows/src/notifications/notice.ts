@@ -226,7 +226,7 @@ export function backupNotice(
         tone: problem ? "failure" : "success",
         title: problem ? `Backing up ${name} failed` : `${name} is backed up again`,
         detail: problem,
-        url: base ? new URL(`/clusters/${backup.cluster.id}`, base).toString() : null,
+        url: base ? new URL(`/clusters/${backup.cluster.id}?tab=backups`, base).toString() : null,
         facts: [
             { label: "Cluster", value: backup.cluster.name },
             { label: "Volume", value: backup.volume },

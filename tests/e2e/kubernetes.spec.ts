@@ -60,10 +60,16 @@ test("a Kubernetes cluster is connected in a dialog, runs an image and streams i
 
     // Its overview shows what the API server reports; this k3s has no Gateway API.
     await page.goto(`/clusters/${cluster!.id}`);
+    await expect(page.getByRole("row").filter({ hasText: "control-plane" })).toContainText("Ready");
+    await expect(page.getByRole("tab", { name: "Backups" })).toHaveCount(0);
+    await page
+        .getByRole("listitem")
+        .filter({ hasText: "Some features are off" })
+        .getByRole("link", { name: "Open settings" })
+        .click();
     await expect(
         page.getByRole("listitem").filter({ hasText: "Domains: Needs the Gateway API" }),
     ).toBeVisible();
-    await expect(page.getByRole("row").filter({ hasText: "control-plane" })).toContainText("Ready");
 
     const project = await rpc(page, "projects/createProject", {
         name: `Kubernetes project ${Date.now()}`,
@@ -230,8 +236,8 @@ test("a Kubernetes cluster limited to some namespaces offers only those", async 
     await environment.getByRole("button", { name: "Create" }).click();
     await expect(environment).toHaveCount(0);
 
-    // Its page swaps a free namespace for another, with the commands for both.
-    await page.goto(`/clusters/${cluster!.id}`);
+    // Its settings swap a free namespace for another, with the commands for both.
+    await page.goto(`/clusters/${cluster!.id}?tab=settings`);
     await expect(page.getByText(`Limited project ${suffix} / staging`)).toBeVisible();
     await page.getByRole("button", { name: "Edit", exact: true }).click();
 

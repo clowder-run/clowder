@@ -18,6 +18,8 @@ import { expect, it } from "vite-plus/test";
 import {
     assembleCluster,
     bridgeGaps,
+    bytes,
+    cores,
     chartSeries,
     chartSeriesRatio,
     current,
@@ -35,6 +37,7 @@ import {
     stackPoints,
     usageLevel,
     usageText,
+    usedOfTotal,
     percent,
     containerHealth,
     serviceHealth,
@@ -697,6 +700,15 @@ it("reports machine usage in cores and bytes, and as a share of capacity", () =>
     // No samples stay unknown rather than reading as 0%.
     expect(usage.disk).toEqual({ used: null, total: null, percent: null });
     expect(usageText(usage.disk, String, "percent")).toBe("—");
+});
+
+it("names a unit once when what is used and the whole share it", () => {
+    const GiB = 1024 ** 3;
+
+    expect(usedOfTotal(6.6 * GiB, 8 * GiB, bytes)).toBe("6.6 / 8 GiB");
+    expect(usedOfTotal(512 * 1024 ** 2, 8 * GiB, bytes)).toBe("512 MiB / 8 GiB");
+    expect(usedOfTotal(2.4 * GiB, 80 * GiB, bytes, "of")).toBe("2.4 of 80 GiB");
+    expect(usedOfTotal(0.32, 4, cores)).toBe("0.32 / 4 cores");
 });
 
 it("keeps gauges populated through trailing nulls and healthy SWR lag, while expiring failed or overly stale metrics", () => {

@@ -1,156 +1,177 @@
 <script lang="ts">
-    import { goto } from "$app/navigation";
     import { page } from "$app/state";
-    import ConnectionFields from "$lib/components/s3/connection-fields.svelte";
-    import ProviderIcon from "$lib/components/s3/provider-icon.svelte";
-    import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
+    import { orpc } from "$lib/api/orpc";
+    import BucketLimitDialog from "$lib/components/s3/bucket-limit-dialog.svelte";
+    import BucketsTable from "$lib/components/s3/buckets-table.svelte";
+    import DeleteConnectionDialog from "$lib/components/s3/delete-s3-connection-dialog.svelte";
+    import S3ConnectionDialog from "$lib/components/s3/s3-connection-dialog.svelte";
+    import {
+        announceS3Test,
+        testS3Connection,
+    } from "$lib/components/s3/s3-test";
+    import { s3Problems } from "$lib/components/s3/s3";
+    import StorageMap from "$lib/components/s3/storage-map.svelte";
+    import AttentionList from "$lib/components/shared/attention-list.svelte";
+    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
+    import SummaryCard, {
+        type SummaryRow,
+    } from "$lib/components/shared/summary-card.svelte";
     import {
         Alert,
+        AlertAction,
         AlertDescription,
     } from "$lib/components/ui/alert";
-    import { Badge } from "$lib/components/ui/badge";
-    import { Button } from "$lib/components/ui/button";
-    import { Field } from "$lib/components/ui/field";
     import {
-        Frame,
-        FrameDescription,
-        FrameFooter,
-        FrameHeader,
-        FramePanel,
-        FrameTitle,
-    } from "$lib/components/ui/frame";
-    import { Input } from "$lib/components/ui/input";
-    import { Label } from "$lib/components/ui/label";
+        Button,
+        buttonVariants,
+    } from "$lib/components/ui/button";
+    import { Card, CardPanel } from "$lib/components/ui/card";
+    import {
+        Empty,
+        EmptyContent,
+        EmptyDescription,
+        EmptyHeader,
+        EmptyMedia,
+        EmptyTitle,
+    } from "$lib/components/ui/empty";
+    import {
+        Menu,
+        MenuItem,
+        MenuPopup,
+        MenuTrigger,
+    } from "$lib/components/ui/menu";
     import { Skeleton } from "$lib/components/ui/skeleton";
-    import { resourceHref } from "$lib/api/hrefs";
-    import { orpc, queryClient } from "$lib/api/orpc";
+    import { ago } from "$lib/format";
     import {
-        s3BucketStatusVariant,
-        s3ConnectionInput,
-        s3DraftComplete,
-        type S3ConnectionDraft,
+        bucketJobPollInterval,
+        s3TestPollInterval,
+        savedS3Connection,
     } from "$lib/s3";
-    import ChevronRight from "phosphor-svelte/lib/CaretRightIcon";
     import { s3Providers } from "@clowder/s3/providers";
+    import { ORPCError } from "@orpc/client";
     import {
         createMutation,
         createQuery,
     } from "@tanstack/svelte-query";
-    import { watch } from "runed";
+    import { parseAsString, useQueryStates } from "nuqs-svelte";
+    import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
+    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
+    import Trash from "phosphor-svelte/lib/TrashIcon";
 
     const connectionId = $derived(page.params.connectionId ?? "");
 
-    const connectionQuery = createQuery(() =>
-        orpc.s3.get.queryOptions({
+    const view = useQueryStates(
+        { dialog: parseAsString, bucket: parseAsString },
+        { shallow: true, scroll: false },
+    );
+
+    const connectionQuery = createQuery(() => ({
+        ...orpc.s3.get.queryOptions({
             input: { connectionId },
             enabled: Boolean(connectionId),
         }),
-    );
+        refetchInterval: ({ state: { data } }) =>
+            data
+                ? s3TestPollInterval(data.lastTestedAt) ||
+                  (data.buckets
+                      .map(({ status }) =>
+                          bucketJobPollInterval(status),
+                      )
+                      .find(Boolean) ??
+                      false)
+                : false,
+    }));
 
     const connection = $derived(connectionQuery.data);
 
-    // Members see the connection; only admins change, test, or delete it.
-    let name = $state("");
+    const testState = createMutation(testS3Connection);
 
-    let draft = $state<S3ConnectionDraft>({
-        endpoint: "",
-        region: "us-east-1",
-        forcePathStyle: false,
-        bucket: "",
-        accountId: "",
-        accessKey: "",
-        secretKey: "",
-        apiToken: "",
+    const now = Date.now();
+
+    const limited = $derived(
+        view.dialog.current === "limit"
+            ? connection?.buckets.find(
+                  ({ resourceId }) =>
+                      resourceId === view.bucket.current,
+              )
+            : undefined,
+    );
+
+    const problems = $derived(
+        connection
+            ? s3Problems(
+                  connection,
+                  "?dialog=edit",
+                  ({ resourceId }) =>
+                      `?dialog=limit&bucket=${resourceId}`,
+              )
+            : [],
+    );
+
+    const tests = {
+        success: { value: "Works", variant: "success" },
+        failure: { value: "Failed", variant: "error" },
+    } as const;
+
+    const summary = $derived.by((): SummaryRow[] => {
+        if (!connection) return [];
+
+        const { scopedKeys, enforcedQuota } =
+            s3Providers[connection.provider];
+
+        const { accountId, bucket, lastTestedAt, lastTestStatus } =
+            connection;
+
+        return [
+            accountId
+                ? { label: "Account", value: accountId, mono: true }
+                : {
+                      label: "Endpoint",
+                      value: new URL(connection.endpoint).host,
+                      mono: true,
+                  },
+            ...(connection.provider === "generic"
+                ? [
+                      {
+                          label: "Region",
+                          value: connection.region,
+                          mono: true,
+                      },
+                  ]
+                : []),
+            ...(bucket
+                ? [{ label: "Only for", value: bucket, mono: true }]
+                : []),
+            {
+                label: "Bucket keys",
+                value: scopedKeys ? "One per bucket" : "Shared",
+            },
+            {
+                label: "Limits",
+                value: enforcedQuota
+                    ? "Enforced"
+                    : "Shown, not enforced",
+            },
+            {
+                label: lastTestedAt
+                    ? `Tested ${ago(lastTestedAt, now)}`
+                    : "Not tested yet",
+                ...(lastTestStatus && tests[lastTestStatus]),
+                action: {
+                    label: "Test",
+                    loading: testState.isPending,
+                    run: () =>
+                        testState.mutate(
+                            savedS3Connection(connection),
+                            announceS3Test,
+                        ),
+                },
+            },
+        ];
     });
 
-    let deleteOpen = $state(false);
-
-    // Reset the form whenever a different saved version arrives.
-    watch(
-        () => connection && `${connection.id}:${connection.version}`,
-        () => {
-            if (!connection) return;
-
-            name = connection.name;
-            draft = {
-                endpoint: connection.endpoint,
-                region: connection.region,
-                forcePathStyle: connection.forcePathStyle,
-                bucket: connection.bucket ?? "",
-                accountId: connection.accountId ?? "",
-                accessKey: "",
-                secretKey: "",
-                apiToken: "",
-            };
-        },
-    );
-
-    function refresh() {
-        return Promise.all([
-            queryClient.invalidateQueries({
-                queryKey: orpc.s3.get.queryKey({
-                    input: { connectionId },
-                }),
-            }),
-            queryClient.invalidateQueries({
-                queryKey: orpc.s3.list.queryKey(),
-            }),
-        ]);
-    }
-
-    const saveState = createMutation(() =>
-        orpc.s3.update.mutationOptions({ onSuccess: refresh }),
-    );
-
-    const testState = createMutation(() =>
-        orpc.s3.test.mutationOptions({ onSuccess: refresh }),
-    );
-
-    const removeState = createMutation(() =>
-        orpc.s3.remove.mutationOptions({
-            onSuccess: async () => {
-                await queryClient.invalidateQueries({
-                    queryKey: orpc.s3.list.queryKey(),
-                });
-                await goto("/s3");
-            },
-        }),
-    );
-
-    const pending = $derived(
-        saveState.isPending || testState.isPending,
-    );
-
-    const complete = $derived(
-        connection
-            ? s3DraftComplete(connection.provider, draft, false)
-            : false,
-    );
-
-    function save(event: SubmitEvent) {
-        event.preventDefault();
-
-        if (!connection || !complete || !name.trim() || pending)
-            return;
-
-        testState.reset();
-        saveState.mutate({
-            connectionId: connection.id,
-            version: connection.version,
-            name: name.trim(),
-            connection: s3ConnectionInput(connection.provider, draft),
-        });
-    }
-
-    function test() {
-        if (!connection || !complete) return;
-
-        saveState.reset();
-        testState.mutate({
-            connectionId: connection.id,
-            version: connection.version,
-            connection: s3ConnectionInput(connection.provider, draft),
-        });
+    function close() {
+        void view.set({ dialog: null, bucket: null });
     }
 </script>
 
@@ -158,304 +179,171 @@
     <title>{connection?.name ?? "S3 connection"} / Clowder</title>
 </svelte:head>
 
-<div class="flex w-full flex-col gap-6 pt-6">
-    {#if connectionQuery.isError}
+<div class="w-full min-w-0 pt-4">
+    {#if connectionQuery.isError && connectionQuery.error instanceof ORPCError && connectionQuery.error.code === "NOT_FOUND"}
+        <Empty framed>
+            <EmptyHeader>
+                <EmptyMedia variant="icon">
+                    <HardDrive aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>S3 connection not found</EmptyTitle>
+                <EmptyDescription>
+                    It may have been deleted or belong to another
+                    organization.
+                </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+                <Button size="sm" href="/s3">
+                    <ArrowLeft class="size-4" aria-hidden="true" />
+                    Back to S3 connections
+                </Button>
+            </EmptyContent>
+        </Empty>
+    {:else if connectionQuery.isError}
         <Alert variant="error">
             <AlertDescription>
                 Unable to load the connection: {connectionQuery.error
                     .message}
             </AlertDescription>
+            <AlertAction>
+                <Button
+                    size="sm"
+                    variant="outline"
+                    loading={connectionQuery.isFetching}
+                    onclick={() => void connectionQuery.refetch()}
+                >
+                    Retry
+                </Button>
+            </AlertAction>
         </Alert>
     {:else if !connection}
         <Skeleton loading label="Loading connection">
-            <div class="flex flex-col gap-6">
-                <div class="flex items-start gap-3">
-                    <span class="size-8 shrink-0 rounded-lg"></span>
-                    <div>
-                        <h1 class="text-2xl font-semibold">
-                            Connection name
-                        </h1>
-                        <p class="mt-1 text-sm">
-                            Provider · https://s3.example.com
+            <div
+                class="grid gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]"
+            >
+                <Card class="min-h-96">
+                    <CardPanel class="p-5">
+                        <h2 class="font-semibold">Buckets</h2>
+                        <p class="mt-2 text-sm">
+                            Name, resource and stored files
                         </p>
-                    </div>
-                </div>
-                <div class="grid items-start gap-6 xl:grid-cols-5">
-                    <Frame class="min-w-0 xl:col-span-3">
-                        <FrameHeader>
-                            <FrameTitle class="text-base">
-                                <h2>Connection</h2>
-                            </FrameTitle>
-                            <FrameDescription class="mt-1">
-                                Changing the endpoint or account
-                                requires the credentials again.
-                            </FrameDescription>
-                        </FrameHeader>
-                        <div class="space-y-4 px-5 py-4">
-                            {#each ["Name", "Endpoint", "Region", "Access key", "Secret key"] as label (label)}
-                                <Field>
-                                    <Label>{label}</Label>
-                                    <Input readonly />
-                                </Field>
-                            {/each}
-                        </div>
-                        <FrameFooter
-                            class="flex items-center justify-between gap-2 px-4 py-3"
-                        >
-                            <Button variant="destructive-outline">
-                                Delete
-                            </Button>
-                            <div class="flex gap-2">
-                                <Button variant="outline">
-                                    Test connection
-                                </Button>
-                                <Button>Save</Button>
-                            </div>
-                        </FrameFooter>
-                    </Frame>
-                    <Frame class="min-w-0 xl:col-span-2">
-                        <FrameHeader>
-                            <FrameTitle class="text-base">
-                                <h2>Buckets</h2>
-                            </FrameTitle>
-                            <FrameDescription class="mt-1">
-                                Add a bucket from a project's New
-                                resource page.
-                            </FrameDescription>
-                        </FrameHeader>
-                        <FramePanel
-                            class="divide-y divide-border p-0"
-                        >
-                            {#each { length: 2 }, index (index)}
-                                <div class="p-4">
-                                    <p class="font-mono text-sm">
-                                        bucket-name
-                                    </p>
-                                    <p class="text-xs">
-                                        Project / resource
-                                    </p>
-                                </div>
-                            {/each}
-                        </FramePanel>
-                    </Frame>
-                </div>
+                    </CardPanel>
+                </Card>
+                <Card class="min-h-60">
+                    <CardPanel class="p-5">
+                        <h2 class="font-semibold">Storage</h2>
+                        <p class="mt-2 text-sm">
+                            What fills this connection
+                        </p>
+                    </CardPanel>
+                </Card>
             </div>
         </Skeleton>
     {:else}
-        <div class="flex items-start gap-3">
-            <ProviderIcon
-                provider={connection.provider}
-                class="size-8"
-            />
-            <div class="min-w-0">
-                <h1 class="text-2xl font-semibold break-anywhere">
-                    {connection.name}
-                </h1>
-                <p class="mt-1 text-sm text-muted-foreground">
-                    {s3Providers[connection.provider].name} · {connection.endpoint}
-                </p>
+        <div class="@container">
+            <div
+                class="grid grid-cols-1 gap-4 @4xl:grid-cols-[minmax(0,1fr)_19rem]"
+            >
+                <div
+                    class="min-w-0 space-y-4 @max-5xl:[&_:is(td,th)]:px-3"
+                >
+                    <AttentionList items={problems} />
+                    <BucketsTable
+                        {connection}
+                        onlimit={({ resourceId }) =>
+                            void view.set({
+                                dialog: "limit",
+                                bucket: resourceId,
+                            })}
+                    />
+                </div>
+                <div class="min-w-0 space-y-4">
+                    <StorageMap buckets={connection.buckets} />
+                    <SummaryCard title="Connection" rows={summary}>
+                        {#snippet actions()}
+                            <span class="flex items-center gap-1">
+                                <Button
+                                    size="xs"
+                                    variant="outline"
+                                    onclick={() =>
+                                        void view.set({
+                                            dialog: "edit",
+                                        })}
+                                >
+                                    Edit
+                                </Button>
+                                <Menu>
+                                    <MenuTrigger
+                                        class={[
+                                            buttonVariants({
+                                                variant: "ghost",
+                                                size: "icon-xs",
+                                            }),
+                                            "text-muted-foreground",
+                                        ]}
+                                        aria-label="Connection actions"
+                                    >
+                                        <Ellipsis
+                                            aria-hidden="true"
+                                        />
+                                    </MenuTrigger>
+                                    <MenuPopup align="end">
+                                        <MenuItem
+                                            variant="destructive"
+                                            onclick={() =>
+                                                void view.set({
+                                                    dialog: "delete",
+                                                })}
+                                        >
+                                            <Trash
+                                                aria-hidden="true"
+                                            />
+                                            Delete connection
+                                        </MenuItem>
+                                    </MenuPopup>
+                                </Menu>
+                            </span>
+                        {/snippet}
+                    </SummaryCard>
+                </div>
             </div>
         </div>
 
-        <div class="grid items-start gap-6 xl:grid-cols-5">
-            <form
-                method="POST"
-                onsubmit={save}
-                aria-busy={pending}
-                class="flex min-w-0 xl:col-span-3"
-            >
-                <Frame
-                    class="min-w-0 flex-1"
-                    role="region"
-                    aria-labelledby="connection-heading"
-                >
-                    <FrameHeader>
-                        <FrameTitle class="text-base">
-                            <h2 id="connection-heading">
-                                Connection
-                            </h2>
-                        </FrameTitle>
-                        <FrameDescription class="mt-1">
-                            Changing the endpoint or account requires
-                            the credentials again.
-                        </FrameDescription>
-                    </FrameHeader>
-                    <div class="space-y-4 px-5 py-4">
-                        {#if saveState.isError}
-                            <Alert variant="error" role="alert">
-                                <AlertDescription>
-                                    {saveState.error.message}
-                                </AlertDescription>
-                            </Alert>
-                        {/if}
-                        {#if testState.isError}
-                            <Alert variant="error" role="alert">
-                                <AlertDescription>
-                                    {testState.error.message}
-                                </AlertDescription>
-                            </Alert>
-                        {:else if testState.data}
-                            <Alert
-                                variant={testState.data.success
-                                    ? "success"
-                                    : "error"}
-                                role="status"
-                            >
-                                <AlertDescription>
-                                    {testState.data.message}
-                                </AlertDescription>
-                            </Alert>
-                        {:else if connection.lastTestStatus === "failure"}
-                            <Alert variant="error">
-                                <AlertDescription>
-                                    Last test failed: {connection.lastTestError}
-                                </AlertDescription>
-                            </Alert>
-                        {/if}
-                        <Field>
-                            <Label for="s3-name" required>Name</Label>
-                            <Input
-                                id="s3-name"
-                                bind:value={name}
-                                autocomplete="off"
-                                maxlength={100}
-                                disabled={pending}
-                            />
-                        </Field>
-                        <ConnectionFields
-                            provider={connection.provider}
-                            editing
-                            disabled={pending}
-                            bind:endpoint={draft.endpoint}
-                            bind:region={draft.region}
-                            bind:forcePathStyle={draft.forcePathStyle}
-                            bind:bucket={draft.bucket}
-                            bind:accountId={draft.accountId}
-                            bind:accessKey={draft.accessKey}
-                            bind:secretKey={draft.secretKey}
-                            bind:apiToken={draft.apiToken}
-                        />
-                    </div>
-
-                    <FrameFooter
-                        class="mt-auto flex flex-wrap items-center justify-between gap-2 px-4 py-3"
-                    >
-                        <Button
-                            variant="destructive-outline"
-                            onclick={() => {
-                                removeState.reset();
-                                deleteOpen = true;
-                            }}
-                            disabled={pending}
-                        >
-                            Delete
-                        </Button>
-                        <div class="flex flex-wrap gap-2">
-                            <Button
-                                variant="outline"
-                                onclick={test}
-                                loading={testState.isPending}
-                                disabled={!complete || pending}
-                            >
-                                Test connection
-                            </Button>
-                            <Button
-                                type="submit"
-                                loading={saveState.isPending}
-                                disabled={!complete ||
-                                    !name.trim() ||
-                                    pending}
-                            >
-                                Save
-                            </Button>
-                        </div>
-                    </FrameFooter>
-                </Frame>
-            </form>
-
-            <Frame
-                class="min-w-0 xl:col-span-2"
-                role="region"
-                aria-labelledby="buckets-heading"
-            >
-                <FrameHeader>
-                    <div class="flex items-baseline gap-2">
-                        <FrameTitle class="text-base">
-                            <h2 id="buckets-heading">Buckets</h2>
-                        </FrameTitle>
-                        <span
-                            class="text-xs tabular-nums text-muted-foreground"
-                        >
-                            {connection.buckets.length}
-                        </span>
-                    </div>
-                    <FrameDescription class="mt-1">
-                        Add a bucket from a project's New resource
-                        page.
-                    </FrameDescription>
-                </FrameHeader>
-                <FramePanel class="divide-y divide-border p-0">
-                    {#each connection.buckets as bucket (bucket.resourceId)}
-                        <a
-                            href={resourceHref(
-                                bucket.projectId,
-                                bucket.resourceId,
-                            )}
-                            class="flex items-center gap-3 p-4 outline-none transition-colors hover:bg-accent/50 focus-visible:bg-accent/50"
-                        >
-                            <span class="min-w-0 flex-1">
-                                <span
-                                    class="block truncate font-mono text-sm"
-                                >
-                                    {bucket.name}
-                                </span>
-                                <span
-                                    class="block truncate text-xs text-muted-foreground"
-                                >
-                                    {bucket.projectName} / {bucket.resourceName}
-                                </span>
-                            </span>
-                            {#if !bucket.managed}
-                                <Badge variant="secondary">
-                                    Imported
-                                </Badge>
-                            {/if}
-                            {#if bucket.status !== "ready"}
-                                <Badge
-                                    variant={s3BucketStatusVariant[
-                                        bucket.status
-                                    ]}
-                                    class="capitalize"
-                                >
-                                    {bucket.status}
-                                </Badge>
-                            {/if}
-                            <ChevronRight
-                                class="size-4 shrink-0 text-muted-foreground"
-                                aria-hidden="true"
-                            />
-                        </a>
-                    {:else}
-                        <p class="p-4 text-sm text-muted-foreground">
-                            No buckets yet.
-                        </p>
-                    {/each}
-                </FramePanel>
-            </Frame>
-        </div>
-
-        <ConfirmDialog
-            bind:open={deleteOpen}
-            title={`Delete ${connection.name}?`}
-            description="Clowder forgets this connection and its credentials. Nothing is deleted at the provider."
-            confirmLabel="Delete connection"
-            pending={removeState.isPending}
-            error={removeState.error?.message ?? ""}
-            onconfirm={() =>
-                removeState.mutate({
-                    connectionId: connection.id,
-                    version: connection.version,
-                })}
+        <S3ConnectionDialog
+            {connection}
+            bind:open={
+                () => view.dialog.current === "edit",
+                (open) => {
+                    if (!open) close();
+                }
+            }
+        />
+        <DeleteConnectionDialog
+            connection={{
+                ...connection,
+                buckets: connection.buckets.length,
+            }}
+            bind:open={
+                () => view.dialog.current === "delete",
+                (open) => {
+                    if (!open) close();
+                }
+            }
+        />
+        <BucketLimitDialog
+            projectId={limited?.projectId ?? ""}
+            resourceId={limited?.resourceId ?? ""}
+            bucket={limited && {
+                ...limited,
+                enforcedQuota:
+                    s3Providers[connection.provider].enforcedQuota,
+            }}
+            bind:open={
+                () => limited !== undefined,
+                (open) => {
+                    if (!open) close();
+                }
+            }
         />
     {/if}
 </div>

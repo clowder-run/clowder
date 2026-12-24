@@ -1136,8 +1136,18 @@ export type NotificationChannelConfig =
 
 export type NotificationChannelType = NotificationChannelConfig["type"];
 
+/** What became of the last message sent to a channel. */
+export type NotificationDelivery = {
+    event: NotificationEvent | "test";
+    title: string;
+    /** When it was sent, in ISO 8601. */
+    at: string;
+    /** Null when it arrived. */
+    error: string | null;
+};
+
 // Where an organization's notifications are sent. The destination is never returned to
-// the browser; changing it means adding the channel again.
+// the browser; it can only be replaced.
 export const notificationChannels = t.pgTable(
     "notification_channels",
     {
@@ -1152,6 +1162,8 @@ export const notificationChannels = t.pgTable(
         config: encryptedText("config", "notification-channel").notNull(),
         events: t.jsonb("events").$type<NotificationEvent[]>().notNull(),
         enabled: t.boolean("enabled").notNull().default(true),
+        // Null until the first message, and again once its destination changes.
+        lastDelivery: t.jsonb("last_delivery").$type<NotificationDelivery>(),
         createdAt: t
             .timestamp("created_at", { withTimezone: true })
             .notNull()

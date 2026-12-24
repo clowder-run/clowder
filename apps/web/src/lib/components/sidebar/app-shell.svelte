@@ -5,6 +5,9 @@
     import { orpc } from "$lib/api/orpc";
     import { Lazy } from "$lib/lazy.svelte";
     import LazyError from "$lib/components/shared/lazy-error.svelte";
+    import ClusterStatusBadge from "$lib/components/clusters/cluster-status-badge.svelte";
+    import GitStatusBadge from "$lib/components/connections/git-status-badge.svelte";
+    import S3StatusBadge from "$lib/components/s3/s3-status-badge.svelte";
     import { Button } from "$lib/components/ui/button";
     import {
         Dialog,
@@ -377,6 +380,21 @@
     });
 </script>
 
+<!-- How the page's cluster or connection is doing, beside its name. -->
+{#snippet status()}
+    {#if isClusterDetail && !clusterServiceId && clusterQuery.data}
+        <ClusterStatusBadge
+            status={clusterQuery.data.diagnostics?.status}
+        />
+    {:else if isGitConnectionDetail && gitConnectionName}
+        <GitStatusBadge connectionId={connectionId ?? ""} />
+    {:else if isS3ConnectionDetail && s3ConnectionQuery.data}
+        <S3StatusBadge
+            status={s3ConnectionQuery.data.lastTestStatus}
+        />
+    {/if}
+{/snippet}
+
 <SidebarProvider
     bind:open={
         () => (projectView ? projectSidebarOpen : sidebarOpen),
@@ -423,7 +441,7 @@
                     </span>
                     <EnvironmentSwitcher />
                 {:else}
-                    <BreadcrumbTrail {trail} />
+                    <BreadcrumbTrail {trail} trailing={status} />
                 {/if}
             </div>
             {#if headerActions.content || projectView}

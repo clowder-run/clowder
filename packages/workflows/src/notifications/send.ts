@@ -92,7 +92,7 @@ export function post(delivery: Delivery, signal: AbortSignal): Promise<void> {
     });
 }
 
-export function sendNotice(
+function sendNotice(
     config: NotificationChannelConfig,
     sender: string,
     notice: Notice,
@@ -109,6 +109,55 @@ export function sendNotice(
 export function readChannelConfig(stored: string): NotificationChannelConfig {
     // SAFETY: only the notifications router writes this column, from a validated config.
     return JSON.parse(stored) as NotificationChannelConfig;
+}
+
+/** Sends a notice to a channel and keeps what became of it, which is what the dashboard shows. */
+export async function deliverNotice(
+    db: Pick<Database, "transaction">,
+    channel: Pick<typeof notificationChannels.$inferSelect, "id" | "name" | "config">,
+    notice: Notice,
+    signal?: AbortSignal,
+) {
+    const { event, title } = notice;
+    const isChannel = eq(notificationChannels.id, channel.id);
+
+    const keep = (error: string | null) =>
+        db
+            .transaction(async (tx) => {
+                const [current] = await tx
+                    .select({ config: notificationChannels.config })
+                    .from(notificationChannels)
+                    .where(isChannel)
+                    .for("update");
+
+                // It went to a destination that was replaced meanwhile.
+                if (current?.config !== channel.config) return;
+
+                await tx
+                    .update(notificationChannels)
+                    .set({ lastDelivery: { event, title, at: new Date().toISOString(), error } })
+                    .where(isChannel);
+            })
+            // A message that arrived must not be sent again because this wasn't saved.
+            .catch((cause) =>
+                console.error(`[notifications] Could not save a delivery to ${channel.id}:`, cause),
+            );
+
+    try {
+        await sendNotice(readChannelConfig(channel.config), channel.name, notice, signal);
+    } catch (cause) {
+        // Node leaves the message empty when none of a host's addresses answer.
+        const error =
+            cause instanceof Error && cause.message
+                ? cause
+                : new Error("The channel can't be reached.", { cause });
+
+        // Cut short is not refused.
+        if (!signal?.aborted) await keep(error.message);
+        throw error;
+    }
+
+    await keep(null);
 }
 
 /** The organization's enabled channels that want this event. */
@@ -178,7 +227,7 @@ export async function deliverNotification(
 
     if (!notice || deployment.cluster.organizationId !== channel.organizationId) return;
 
-    await sendNotice(readChannelConfig(channel.config), channel.name, notice, signal);
+    await deliverNotice(db, channel, notice, signal);
 }
 
 /** Queues one `SendClusterNotification` per enabled channel that wants it. Throws, so the caller can try again. */
@@ -234,9 +283,9 @@ export async function deliverClusterNotification(
     // Issues may have cleared since; the health of an older notification isn't saved yet.
     const issues = row.health?.at === notification.at ? row.health.issues : notification.issues;
 
-    await sendNotice(
-        readChannelConfig(row.channel.config),
-        row.channel.name,
+    await deliverNotice(
+        db,
+        row.channel,
         clusterNotice(
             { ...row.cluster, problem: notification.problem },
             issues,
@@ -308,10 +357,5 @@ export async function deliverBackupNotification(
     // Removed or paused since it was queued.
     if (!row?.channel.enabled) return;
 
-    await sendNotice(
-        readChannelConfig(row.channel.config),
-        row.channel.name,
-        backupNotice(row, problem, new Date(at)),
-        signal,
-    );
+    await deliverNotice(db, row.channel, backupNotice(row, problem, new Date(at)), signal);
 }

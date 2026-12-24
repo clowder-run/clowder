@@ -10,7 +10,7 @@ A service builds from a Dockerfile, or with [Railpack](https://railpack.com), wh
 
 ## Add a builder
 
-Open the cluster and click **Add builder**. Pick the machine it runs on; the first builder is the cluster's default. Add more to spread the work, and choose one for a resource under **Settings → Build → Build Server**.
+Open the cluster's **Settings** tab and click **Add builder**. Pick the machine it runs on; the first builder is the cluster's default. Add more to spread the work, and choose one for a resource under **Settings → Build → Build Server**.
 
 - **Runtime** is the Docker runtime the builder runs with, such as `runsc` for [gVisor](https://gvisor.dev). Install it on the machine and register it with Docker as described in [alternative runtimes](https://docs.docker.com/engine/daemon/alternative-runtimes/). The cluster must run an Uncloud release newer than 0.22.
 - **Cache limit** is how much build cache the builder keeps. It deletes the oldest first.

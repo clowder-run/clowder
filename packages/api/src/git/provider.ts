@@ -16,10 +16,12 @@ import {
     gitee,
     github,
     gitlab,
+    InsufficientScopeError,
     pushin,
     repoRef,
     repoSlug,
     type ThreadRef,
+    TokenRevokedError,
     upstream,
 } from "forges";
 import { upsertComment } from "forges/helpers";
@@ -32,6 +34,14 @@ export type { GitForge, GitProvider };
 export type GitAccount = { id: string; login: string; name: string | null };
 
 export type GitDiscoveredRepository = { url: string; name: string; defaultBranch: string };
+
+/** What the forge says about a repository besides, which a generic server can't. */
+export type GitListedRepository = GitDiscoveredRepository & {
+    private?: boolean;
+    archived?: boolean;
+    /** The last push, or the last change of any kind where the forge doesn't tell them apart. */
+    updatedAt?: Date;
+};
 
 export type JsonValue =
     | string
@@ -338,6 +348,10 @@ export async function gitProviderRequest(
         body: options.body,
     });
 
+    // A refusal, unlike a server that fails or is too busy to answer.
+    if (response.status >= 400 && response.status < 500 && response.status !== 429)
+        throw new ORPCError("BAD_REQUEST", { message: "The Git provider refused the request." });
+
     if (
         !response.ok ||
         !/^application\/(?:[\w.-]+\+)?json(?:\s*;|$)/iu.test(
@@ -420,6 +434,16 @@ async function forgeCall<T>(call: () => Promise<T>): Promise<T> {
         // forges wraps what our fetch throws in its own network error.
         if (error instanceof Error && error.cause instanceof ORPCError) throw error.cause;
 
+        if (error instanceof TokenRevokedError)
+            throw new ORPCError("BAD_REQUEST", {
+                message: "The Git server rejected the access token.",
+            });
+
+        if (error instanceof InsufficientScopeError)
+            throw new ORPCError("BAD_REQUEST", {
+                message: "The access token lacks a permission this needs.",
+            });
+
         return requestFailed();
     }
 }
@@ -460,13 +484,13 @@ function repositoryName(name: string): boolean {
 }
 
 export async function listGitRepositories(input: AccountInput): Promise<{
-    repositories: GitDiscoveredRepository[];
+    repositories: GitListedRepository[];
     truncated: boolean;
 }> {
     const provider = forge(input);
     const base = new URL(validateGitServerUrl(input.serverUrl, input.provider));
     const prefix = `${base.pathname.replace(/\/$/u, "")}/`;
-    const repositories: GitDiscoveredRepository[] = [];
+    const repositories: GitListedRepository[] = [];
     const seen = new Set<string>();
     let count = 0;
 
@@ -510,7 +534,14 @@ export async function listGitRepositories(input: AccountInput): Promise<{
 
             if (!seen.has(normalized)) {
                 seen.add(normalized);
-                repositories.push({ url: normalized, name, defaultBranch });
+                repositories.push({
+                    url: normalized,
+                    name,
+                    defaultBranch,
+                    private: repo.visibility !== "public",
+                    archived: repo.isArchived,
+                    updatedAt: repo.pushedAt ?? repo.updatedAt,
+                });
             }
         }
 

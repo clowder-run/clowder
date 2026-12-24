@@ -1,5 +1,9 @@
 <script lang="ts">
     import { orpc } from "$lib/api/orpc";
+    import {
+        repositoryHref,
+        repositoryName,
+    } from "$lib/components/connections/git";
     import ProviderIcon from "$lib/components/connections/provider-icon.svelte";
     import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
     import {
@@ -47,18 +51,11 @@
         ),
     );
 
-    const repositoryName = $derived(
-        source?.repositoryUrl
-            .replace(/^[a-z]+:\/\/[^/]+\//u, "")
-            .replace(/^[^@]+@[^:]+:/u, "")
-            .replace(/\.git$/u, "") ?? "",
-    );
-
-    // SSH remotes have no page to open; HTTPS ones drop the `.git` suffix.
-    const repositoryHref = $derived(
-        source?.repositoryUrl.startsWith("https://")
-            ? source.repositoryUrl.replace(/\.git$/u, "")
-            : undefined,
+    const repository = $derived(
+        source && {
+            name: repositoryName(source.repositoryUrl),
+            href: repositoryHref(source.repositoryUrl),
+        },
     );
 
     let sourceDialogOpen = $state(false);
@@ -95,18 +92,18 @@
                     />
                 {/if}
                 <div class="min-w-0 flex-1">
-                    {#if repositoryHref}
+                    {#if repository?.href}
                         <a
-                            href={repositoryHref}
+                            href={repository.href}
                             target="_blank"
                             rel="noreferrer"
                             class="block truncate text-base hover:underline"
                         >
-                            {repositoryName}
+                            {repository.name}
                         </a>
                     {:else}
                         <p class="truncate text-base">
-                            {repositoryName}
+                            {repository?.name}
                         </p>
                     {/if}
                     <p class="truncate text-xs text-muted-foreground">

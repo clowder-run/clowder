@@ -1,14 +1,25 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { call, ORPCError } from "@orpc/server";
+import { S3Client } from "@aws-sdk/client-s3";
 import { createDb } from "@clowder/db";
+import type { MemberPermissions } from "@clowder/db/api-key-scopes";
 import {
     markBucketFailed,
     markBucketReady,
     readyBuckets,
     setBucketMetadata,
 } from "@clowder/db/buckets";
-import { clusters, projects, resources, s3Buckets, s3Connections } from "@clowder/db/schema/index";
+import {
+    backupBuckets,
+    clusters,
+    memberGrants,
+    projects,
+    resources,
+    s3Buckets,
+    s3Connections,
+} from "@clowder/db/schema/index";
+import * as s3 from "@clowder/s3";
 import {
     resolveS3Connection,
     s3ConnectionInput,
@@ -19,6 +30,7 @@ import { createHippiusKey } from "@clowder/s3/providers/hippius";
 import { getR2BucketUsage } from "@clowder/s3/providers/r2";
 import { parseRustfsBucketUsage } from "@clowder/s3/providers/rustfs";
 import { decryptS3Secret, encryptS3Secret } from "@clowder/s3/secrets";
+import { runHealthCheck, testS3Connections } from "@clowder/workflows/health-check";
 import { reconcileBucket } from "@clowder/workflows/reconcile-bucket";
 import * as runtime from "@clowder/workflows/runtime";
 import { eq } from "drizzle-orm";
@@ -182,6 +194,38 @@ describe("S3 secrets and input", () => {
                 ),
             ).rejects.toThrow("lacks storage access");
         } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it("fails a Hippius connection whose API token is gone while its keys still work", async () => {
+        const send = vi.spyOn(S3Client.prototype, "send").mockImplementation(async () => ({}));
+        const verify = vi.fn(async () => Response.json({ valid: true, scopes: ["storage"] }));
+        vi.stubGlobal("fetch", verify);
+
+        try {
+            const columns = await resolveS3Connection(
+                {
+                    provider: "hippius",
+                    accessKey: "hip_access",
+                    secretKey: "hip_secret",
+                    apiToken: "hipc_pat_token",
+                },
+                "org",
+                "connection",
+            );
+
+            const connection = { ...columns, id: "connection", organizationId: "org" };
+
+            await s3.testS3Connection(connection);
+            expect(send).toHaveBeenCalledTimes(1);
+
+            verify.mockImplementation(async () => Response.json({ valid: false, scopes: [] }));
+            await expect(s3.testS3Connection(connection)).rejects.toThrow(
+                "The Hippius API token was rejected.",
+            );
+        } finally {
+            send.mockRestore();
             vi.unstubAllGlobals();
         }
     });
@@ -798,6 +842,162 @@ describe("S3 connections and buckets API", () => {
         await call(bucketsRouter.remove, { projectId, resourceId: id }, { context: ownerContext });
         await setBucketMetadata(db, id, { ...snapshot, size: 99 });
         expect(await metadata()).toEqual(snapshot);
+    });
+
+    it("lists what each connection stores and whose backups a bucket keeps", async () => {
+        const connection = await createConnection();
+        const buckets: string[] = [];
+
+        for (const bucket of ["uploads", "backups"]) {
+            const { id } = await call(
+                bucketsRouter.create,
+                { projectId, connectionId: connection.id, name: bucket, bucket },
+                { context: ownerContext },
+            );
+
+            const [row] = await db.select().from(s3Buckets).where(eq(s3Buckets.resourceId, id));
+            await markBucketReady(db, row!, null);
+            await setBucketMetadata(db, id, {
+                size: 3_000_000_000_000,
+                objects: 7,
+                measuredAt: "2026-12-24T10:00:00.000Z",
+            });
+            buckets.push(id);
+        }
+
+        await db.insert(backupBuckets).values({ resourceId: buckets[1]!, clusterId });
+
+        const listed = await call(s3Router.list, undefined, { context: ownerContext });
+
+        expect(listed.find(({ id }) => id === connection.id)).toMatchObject({
+            buckets: 2,
+            storedBytes: 6_000_000_000_000,
+        });
+
+        const { buckets: shown } = await call(
+            s3Router.get,
+            { connectionId: connection.id },
+            { context: ownerContext },
+        );
+
+        expect(shown).toMatchObject([
+            { name: "backups", backupCluster: { id: clusterId, name: "Cluster" }, readable: true },
+            { name: "uploads", backupCluster: null, usage: { objects: 7 }, readable: true },
+        ]);
+
+        // Seeing the connection isn't seeing its buckets: a project's need `buckets:read` there,
+        // a cluster's backups `clusters:read`.
+        const all = await db.select().from(memberGrants);
+
+        try {
+            for (const [permissions, readable] of [
+                [{}, null],
+                [{ buckets: ["read"] }, "uploads"],
+                [{ clusters: ["read"] }, "backups"],
+            ] satisfies [MemberPermissions, string | null][]) {
+                await db
+                    .update(memberGrants)
+                    .set({ permissions: { s3_connections: ["read"], ...permissions } });
+
+                const seen = await call(
+                    s3Router.get,
+                    { connectionId: connection.id },
+                    { context: memberContext },
+                );
+
+                expect(seen.buckets).toHaveLength(2);
+
+                for (const bucket of seen.buckets)
+                    expect(bucket).toMatchObject(
+                        bucket.name === readable
+                            ? { readable: true, usage: { objects: 7 } }
+                            : { readable: false, usage: null, quota: null, backupCluster: null },
+                    );
+
+                const all = await call(s3Router.list, undefined, { context: memberContext });
+
+                expect(all.find(({ id }) => id === connection.id)).toMatchObject({
+                    buckets: 2,
+                    storedBytes: readable ? 3_000_000_000_000 : 0,
+                });
+            }
+        } finally {
+            for (const { id, permissions } of all)
+                await db.update(memberGrants).set({ permissions }).where(eq(memberGrants.id, id));
+        }
+    });
+
+    it("tests a connection in the background whenever it's saved, whoever saves it", async () => {
+        const queue = vi.spyOn(runtime, "queueS3ConnectionTest").mockResolvedValue();
+
+        const test = vi.spyOn(s3, "testS3Connection").mockImplementation(async () => {
+            throw new AggregateError([new Error("connect ECONNREFUSED 10.0.0.5:9000")]);
+        });
+
+        try {
+            const connection = await createConnection();
+            expect(queue).toHaveBeenLastCalledWith(connection.id);
+
+            const saved = await call(
+                s3Router.update,
+                {
+                    connectionId: connection.id,
+                    version: connection.version,
+                    name: `${connection.name} renamed`,
+                    connection: { ...generic, accessKey: undefined, secretKey: undefined },
+                },
+                { context: ownerContext },
+            );
+
+            expect(queue).toHaveBeenCalledTimes(2);
+
+            const found = async () =>
+                call(s3Router.get, { connectionId: saved.id }, { context: ownerContext });
+
+            // Out of time says nothing about it.
+            await expect(
+                testS3Connections(db, AbortSignal.abort(), connection.id),
+            ).rejects.toThrow();
+            expect(await found()).toMatchObject({ lastTestedAt: null });
+
+            // Node leaves the message empty when none of a host's addresses can be reached.
+            await testS3Connections(db, AbortSignal.timeout(30_000), connection.id);
+            expect(test).toHaveBeenCalledTimes(1);
+            expect(await found()).toMatchObject({
+                lastTestStatus: "failure",
+                lastTestError: expect.stringContaining("Unable to reach S3"),
+            });
+        } finally {
+            queue.mockRestore();
+            test.mockRestore();
+        }
+    });
+
+    it("tests every connection hourly and keeps what it found", async () => {
+        const works = await createConnection();
+        const broken = await createConnection();
+
+        const test = vi.spyOn(s3, "testS3Connection").mockImplementation(async ({ id }) => {
+            if (id === broken.id) throw new Error("The access key doesn't exist.");
+        });
+
+        try {
+            await runHealthCheck(db, AbortSignal.timeout(30_000));
+        } finally {
+            test.mockRestore();
+        }
+
+        const listed = await call(s3Router.list, undefined, { context: ownerContext });
+        const found = (connectionId: string) => listed.find(({ id }) => id === connectionId);
+
+        expect(found(works.id)).toMatchObject({ lastTestStatus: "success", lastTestError: null });
+        expect(found(broken.id)).toMatchObject({ lastTestStatus: "failure" });
+        expect(found(broken.id)!.lastTestError).toBeTruthy();
+        // Testing it isn't changing it.
+        expect(found(broken.id)).toMatchObject({
+            version: broken.version,
+            updatedAt: broken.updatedAt,
+        });
     });
 
     it("scopes a manual health check to the cluster's own buckets", async () => {

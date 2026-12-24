@@ -12,11 +12,41 @@ export type S3ConnectionDraft = {
     apiToken: string;
 };
 
+type SavedConnection = Omit<
+    S3ConnectionDraft,
+    "bucket" | "accountId" | "accessKey" | "secretKey" | "apiToken"
+> & { bucket: string | null; accountId: string | null };
+
+/** The form for a new connection, or for a saved one, whose secrets stay on the server. */
+export function s3Draft(saved?: SavedConnection | null): S3ConnectionDraft {
+    return {
+        endpoint: saved?.endpoint ?? "",
+        region: saved?.region ?? "us-east-1",
+        forcePathStyle: saved?.forcePathStyle ?? false,
+        bucket: saved?.bucket ?? "",
+        accountId: saved?.accountId ?? "",
+        accessKey: "",
+        secretKey: "",
+        apiToken: "",
+    };
+}
+
 const existingBucketNamePattern =
     /^(?!\d+\.\d+\.\d+\.\d+$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
 
 export function isValidExistingBucketName(value: string) {
     return value.length >= 3 && value.length <= 63 && existingBucketNamePattern.test(value);
+}
+
+/** What a test of a connection as it's saved sends. */
+export function savedS3Connection(
+    connection: SavedConnection & { id: string; version: number; provider: S3ProviderId },
+) {
+    return {
+        connectionId: connection.id,
+        version: connection.version,
+        connection: s3ConnectionInput(connection.provider, s3Draft(connection)),
+    };
 }
 
 // Blank secrets are sent as missing, so a saved connection keeps its stored ones.
@@ -87,6 +117,11 @@ export const s3BucketStatusVariant = {
     deleting: "warning",
     failed: "error",
 } as const;
+
+// Saving a connection tests it in a background job; poll until that's done.
+export function s3TestPollInterval(lastTestedAt: Date | null) {
+    return lastTestedAt ? false : 2_000;
+}
 
 // A bucket's status changes in a background job; poll until it settles.
 export function bucketJobPollInterval(status: string | undefined) {

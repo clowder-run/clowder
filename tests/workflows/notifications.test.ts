@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
+    backupNotice,
     clusterNotice,
     deploymentNotice,
     formatDuration,
@@ -92,6 +93,19 @@ describe("cluster notices", () => {
             deployment: null,
             cluster: { id: "c1", name: "prod", problem: "degraded" },
         });
+    });
+
+    it("opens a failing backup on the cluster's Backups tab", () => {
+        vi.stubEnv("APP_URL", "https://clowder.example.com");
+
+        const notice = backupNotice(
+            { volume: "uploads", resource: "files", cluster: { id: "c1", name: "prod" } },
+            "No space left on device",
+            at,
+        );
+
+        expect(notice.title).toBe("Backing up files failed");
+        expect(notice.url).toBe("https://clowder.example.com/clusters/c1?tab=backups");
     });
 
     it("announces a recovery", () => {

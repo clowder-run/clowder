@@ -1,6 +1,6 @@
 import { resourceHref } from "$lib/api/hrefs";
+import { isForbidden } from "$lib/api/errors";
 import { orpc } from "$lib/api/orpc";
-import { ORPCError } from "@orpc/client";
 import { createQuery } from "@tanstack/svelte-query";
 
 export type AppNotification = {
@@ -11,11 +11,6 @@ export type AppNotification = {
     href: string;
     at: Date | null;
 };
-
-/** The member's grants don't cover it, so there is nothing to show or ask for again. */
-function isForbidden(error: Error | null) {
-    return error instanceof ORPCError && error.code === "FORBIDDEN";
-}
 
 /** The query's rows, but not the ones cached from before the member lost access. */
 function visible<Row>(query: { data: Row[] | undefined; error: Error | null }) {

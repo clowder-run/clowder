@@ -19,6 +19,7 @@
         description,
         confirmLabel,
         pending = false,
+        disabled = false,
         error = "",
         onconfirm,
     }: {
@@ -27,6 +28,8 @@
         description: string;
         confirmLabel: string;
         pending?: boolean;
+        /** It can't be confirmed yet; the description says why. */
+        disabled?: boolean;
         error?: string;
         onconfirm: () => void;
     } = $props();
@@ -58,6 +61,7 @@
             <Button
                 variant="destructive"
                 loading={pending}
+                {disabled}
                 onclick={onconfirm}
             >
                 {confirmLabel}

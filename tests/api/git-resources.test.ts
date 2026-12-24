@@ -2,11 +2,12 @@ import { createHmac, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { call, ORPCError } from "@orpc/server";
 import { createDb } from "@clowder/db";
-import { memberScopeCatalog } from "@clowder/db/api-key-scopes";
+import { memberScopeCatalog, type MemberPermissions } from "@clowder/db/api-key-scopes";
 import { relations } from "@clowder/db/relations";
 import {
     clusters,
     deployments,
+    environments,
     gitConnections,
     memberGrants,
     organization,
@@ -230,6 +231,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
     // Only the remote Git and provider calls are faked; validation, credential encryption,
     // authorization, and database I/O stay real. Every spy gets its behavior in beforeEach.
     const inspect = vi.spyOn(git, "inspectGitRemote");
+    const reach = vi.spyOn(git, "reachGitRemote");
     const account = vi.spyOn(gitProvider, "getGitAccount");
     const discover = vi.spyOn(gitProvider, "listGitRepositories");
     const oauthProviders = vi.spyOn(gitOAuth, "getOrganizationGitOAuthProviders");
@@ -373,6 +375,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
 
     beforeEach(async () => {
         inspect.mockReset().mockResolvedValue({ defaultBranch: "main" });
+        reach.mockReset().mockResolvedValue();
         account
             .mockReset()
             .mockResolvedValue({ id: "123", login: "test-account", name: "Test Account" });
@@ -507,6 +510,250 @@ describe("Git connections/resources (PostgreSQL)", () => {
         }
 
         expectNoGitIO();
+    });
+
+    describe("what a connection's page shows", () => {
+        const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+
+        async function deploy(
+            trigger: "manual" | "webhook" | "poll",
+            createdAt: Date,
+            values: Partial<typeof deployments.$inferInsert> = {},
+        ) {
+            const id = randomUUID();
+            const [project] = await db.select().from(projects).where(eq(projects.id, projectId));
+
+            await db.insert(deployments).values({
+                id,
+                clusterId: project!.clusterId,
+                resourceId,
+                name: "DeployResource",
+                status: "ready",
+                jobId: id,
+                metadata: {
+                    source: "git",
+                    trigger,
+                    commit: { sha: revision, message: `Deployed by ${trigger}` },
+                    git: {
+                        connectionId,
+                        repositoryUrl,
+                        branch: "release",
+                        path: "deploy/compose.yaml",
+                        revision,
+                    },
+                },
+                createdAt,
+                ...values,
+            });
+        }
+
+        const listed = async (context: Context) =>
+            (await call(connectionsRouter.listResources, undefined, { context })).find(
+                ({ id }) => id === resourceId,
+            );
+
+        /** Runs `use` while every member has only these permissions. */
+        async function withPermissions(permissions: MemberPermissions, use: () => Promise<void>) {
+            const all = await db.select().from(memberGrants);
+
+            try {
+                await db.update(memberGrants).set({ permissions });
+                await use();
+            } finally {
+                for (const { id, permissions } of all)
+                    await db
+                        .update(memberGrants)
+                        .set({ permissions })
+                        .where(eq(memberGrants.id, id));
+            }
+        }
+
+        it("tells a refused sign-in from a server that doesn't answer", async () => {
+            const check = (context = memberContext) =>
+                call(connectionsRouter.check, { connectionId }, { context });
+
+            await expect(check()).resolves.toEqual({ status: "works" });
+            expect(reach).toHaveBeenLastCalledWith({ url: repositoryUrl, credentials });
+            // Listing every repository is what this is meant to save.
+            expect(discover).not.toHaveBeenCalled();
+
+            reach.mockRejectedValueOnce(new ORPCError("BAD_GATEWAY"));
+            await expect(check()).resolves.toEqual({ status: "unreachable" });
+
+            // A repository that was deleted says nothing about the others.
+            const [{ repositories }] = (await db
+                .select({ repositories: gitConnections.repositories })
+                .from(gitConnections)
+                .where(eq(gitConnections.id, connectionId))) as [
+                Pick<typeof gitConnections.$inferSelect, "repositories">,
+            ];
+
+            const other = repositoryUrl.replace(/[^/]+$/u, "other.git");
+            await db
+                .update(gitConnections)
+                .set({
+                    repositories: [...repositories, { ...repositories[0]!, url: other }],
+                })
+                .where(eq(gitConnections.id, connectionId));
+            reach.mockRejectedValueOnce(new ORPCError("BAD_GATEWAY"));
+            await expect(check()).resolves.toEqual({ status: "works" });
+            expect(reach).toHaveBeenLastCalledWith({ url: other, credentials });
+
+            await db
+                .update(gitConnections)
+                .set({ provider: "forgejo" })
+                .where(eq(gitConnections.id, connectionId));
+            await expect(check()).resolves.toEqual({ status: "works" });
+            account.mockRejectedValueOnce(new ORPCError("BAD_REQUEST"));
+            await expect(check()).resolves.toEqual({ status: "refused" });
+
+            await expect(check(foreignContext)).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+            // Renewing an OAuth token fails with the same error for both, so what caused it counts.
+            const provider = {
+                id: "app",
+                name: "Forgejo",
+                provider: "forgejo" as const,
+                serverUrl: new URL(repositoryUrl).origin,
+                clientId: "client",
+                clientSecret: "secret",
+            };
+
+            oauthProviders.mockResolvedValue([provider]);
+            await db
+                .update(gitConnections)
+                .set({
+                    authType: "oauth",
+                    serverUrl: provider.serverUrl,
+                    encryptedCredentials: encryptGitCredentials(
+                        { password: "old", oauthProviderId: "app", refreshToken: "refresh" },
+                        { organizationId, connectionId },
+                    ),
+                })
+                .where(eq(gitConnections.id, connectionId));
+
+            for (const [code, status] of [
+                ["BAD_GATEWAY", "unreachable"],
+                ["BAD_REQUEST", "refused"],
+            ] as const) {
+                refresh.mockRejectedValueOnce(
+                    new gitOAuth.GitOAuthError("token_exchange_failed", undefined, {
+                        cause: new ORPCError(code),
+                    }),
+                );
+                await expect(check()).resolves.toEqual({ status });
+            }
+
+            refresh.mockRejectedValueOnce(new gitOAuth.GitOAuthError("invalid_token"));
+            await expect(check()).resolves.toEqual({ status: "refused" });
+        });
+
+        it("lists what deploys from it", async () => {
+            await expect(listed(ownerContext)).resolves.toMatchObject({
+                name: "Compose",
+                connectionId,
+                projectId,
+                repositoryUrl,
+                branch: "release",
+                path: "deploy/compose.yaml",
+                autoDeploy: false,
+                lastDeploy: null,
+            });
+
+            const { gitSource } = await storedResource();
+            await db
+                .update(resources)
+                .set({ gitSource: { ...gitSource!, autoDeploy: true } })
+                .where(eq(resources.id, resourceId));
+            await deploy("webhook", minutesAgo(50), { status: "failed", error: "TOKEN=hunter2" });
+
+            await expect(listed(ownerContext)).resolves.toMatchObject({
+                autoDeploy: true,
+                lastDeploy: { status: "failed", error: "TOKEN=hunter2", commit: { sha: revision } },
+            });
+
+            const { resources: actions, ...rest } = memberScopeCatalog;
+
+            // The error may quote a value.
+            await withPermissions(
+                { ...rest, resources: actions.filter((action) => action !== "secrets") },
+                () =>
+                    expect(listed(memberContext)).resolves.toMatchObject({
+                        lastDeploy: { status: "failed", error: "(hidden)" },
+                    }),
+            );
+
+            // Seeing the connection isn't seeing the projects that use it, only that something does.
+            await withPermissions(rest, async () => {
+                await expect(listed(memberContext)).resolves.toBeUndefined();
+                await expect(
+                    call(
+                        connectionsRouter.getActivity,
+                        { connectionId },
+                        { context: memberContext },
+                    ),
+                ).resolves.toMatchObject({ deploys: [] });
+
+                const { connections } = await call(connectionsRouter.list, undefined, {
+                    context: memberContext,
+                });
+
+                expect(connections.find(({ id }) => id === connectionId)).toMatchObject({
+                    resources: 1,
+                });
+            });
+
+            await deploy("poll", minutesAgo(20));
+            await expect(listed(ownerContext)).resolves.toMatchObject({
+                lastDeploy: { status: "ready", commit: { message: "Deployed by poll" } },
+            });
+
+            await expect(listed(foreignContext)).resolves.toBeUndefined();
+        });
+
+        it("counts deployments and previews of what the caller may see", async () => {
+            const activity = (context = ownerContext) =>
+                call(connectionsRouter.getActivity, { connectionId }, { context });
+
+            await deploy("webhook", minutesAgo(0));
+            await deploy("webhook", minutesAgo(0), { status: "failed" });
+            await deploy("webhook", minutesAgo(0), { status: "cancelled" });
+            await deploy("webhook", minutesAgo(60 * 24 * 3));
+            await deploy("webhook", minutesAgo(60 * 24 * 9));
+
+            const { deploys, previews } = await activity();
+
+            expect(previews).toBe(0);
+            expect(deploys.reduce((sum, { count }) => sum + count, 0)).toBe(3);
+            expect(deploys.reduce((sum, { failed }) => sum + failed, 0)).toBe(1);
+            expect(deploys.every(({ at }) => at.getTime() % (15 * 60_000) === 0)).toBe(true);
+            expect(new Set(deploys.map((row) => row.repositoryUrl))).toEqual(
+                new Set([repositoryUrl]),
+            );
+
+            // A pull request's copy counts as a preview, not as another resource.
+            await db.insert(environments).values({
+                id: randomUUID(),
+                projectId,
+                name: "pr-7",
+                pullRequest: { connectionId, repositoryUrl, number: "7" },
+            });
+            await expect(activity()).resolves.toMatchObject({ previews: 1 });
+            await expect(activity(foreignContext)).resolves.toEqual({ deploys: [], previews: 0 });
+
+            const { environments: _environments, ...rest } = memberScopeCatalog;
+
+            await withPermissions(rest, () =>
+                expect(activity(memberContext)).resolves.toMatchObject({ previews: 0 }),
+            );
+
+            // They stay with the repository they were deployed from, even once it's detached.
+            await db
+                .update(resources)
+                .set({ gitConnectionId: null, gitSource: null })
+                .where(eq(resources.id, resourceId));
+            await expect(activity()).resolves.toMatchObject({ deploys });
+        });
     });
 
     it("allows admin create/update, preserves omitted credentials, and explicitly clears them", async () => {
@@ -832,7 +1079,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
                 context: memberContext,
             });
 
-            expect(listed.connections).toContainEqual(created);
+            expect(listed.connections).toContainEqual({ ...created, resources: 0 });
             expectNoCredentials({ created, tested, listed }, stored!.encryptedCredentials);
             expect(account).toHaveBeenLastCalledWith({
                 provider,

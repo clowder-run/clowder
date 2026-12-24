@@ -394,10 +394,12 @@ describe("Pinned HTTPS JSON transport", () => {
                 "https://git.example.com/user?code=secret-token",
             ).catch((error: Error) => error);
 
-            expect(error).toMatchObject({
-                code: "BAD_GATEWAY",
-                message: "Git provider request failed",
-            });
+            // A refusal needs signing in again; the others are worth another try.
+            expect(error).toMatchObject(
+                status >= 400 && status < 500 && status !== 429
+                    ? { code: "BAD_REQUEST", message: "The Git provider refused the request." }
+                    : { code: "BAD_GATEWAY", message: "Git provider request failed" },
+            );
             assert(error instanceof Error);
             expect(error.cause).toBeUndefined();
             expect(JSON.stringify(error)).not.toContain("secret-token");
@@ -567,6 +569,20 @@ describe("Account discovery", () => {
         await expect(getGitAccount(github)).rejects.toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
     });
 
+    it("says when the server rejects the token, without repeating it", async () => {
+        network.reply = () => ({ status: 401, data: { message: "Bad credentials secret-token" } });
+        const error = await getGitAccount(github).catch((cause) => cause);
+
+        expect(error).toMatchObject({
+            code: "BAD_REQUEST",
+            message: "The Git server rejected the access token.",
+        });
+        expect(JSON.stringify(error)).not.toContain("secret-token");
+
+        network.reply = () => ({ status: 503, data: {} });
+        await expect(getGitAccount(github)).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+    });
+
     it("preserves string IDs and drops unsafe optional display names", async () => {
         network.reply = () => ({
             data: { id: "9007199254740993", login: "alice", name: "unsafe\nname" },
@@ -623,6 +639,8 @@ describe("Repository discovery", () => {
                     url: `${server}/team/repo-0.git`,
                     name: "team/repo-0",
                     defaultBranch: "release/stable",
+                    private: false,
+                    archived: false,
                 },
             ],
             truncated: false,
@@ -640,10 +658,30 @@ describe("Repository discovery", () => {
             url: repo(0).clone_url,
             name: repo(0).full_name,
             defaultBranch: "release/stable",
+            private: false,
+            archived: false,
         });
         expect(network.calls).toHaveLength(2);
 
         for (const { url } of network.calls) expect(url.origin).toBe("https://api.github.com");
+    });
+
+    it("says which repositories are private or archived and when each last changed", async () => {
+        network.reply = () => ({
+            data: [
+                { ...repo(0), private: true, visibility: "private", archived: true },
+                {
+                    ...repo(1),
+                    pushed_at: "2026-12-24T10:00:00Z",
+                    updated_at: "2026-12-20T10:00:00Z",
+                },
+            ],
+        });
+
+        const { repositories } = await listGitRepositories(github);
+
+        expect(repositories[0]).toMatchObject({ private: true, archived: true });
+        expect(repositories[1]!.updatedAt).toEqual(new Date("2026-12-24T10:00:00Z"));
     });
 
     it("refuses pagination links to another origin without sending the token there", async () => {
@@ -747,7 +785,13 @@ describe("Repository discovery", () => {
             network.reply = () => ({ data: [{ ...repo(1), default_branch }] });
             await expect(listGitRepositories(github)).resolves.toEqual({
                 repositories: [
-                    { url: repo(1).clone_url, name: repo(1).full_name, defaultBranch: "" },
+                    {
+                        url: repo(1).clone_url,
+                        name: repo(1).full_name,
+                        defaultBranch: "",
+                        private: false,
+                        archived: false,
+                    },
                 ],
                 truncated: false,
             });

@@ -17,7 +17,7 @@ import { MONITORING_VERSION } from "@clowder/uncloud/monitoring-compose";
 import type { CheckoutSource } from "@clowder/uncloud/build";
 import { deployResource, RESOURCE_FAILURE_MESSAGE } from "./deploy-resource";
 import { watchClusterHealth } from "./cluster-health";
-import { runHealthCheck } from "./health-check";
+import { runHealthCheck, testS3Connections } from "./health-check";
 import {
     AddMachine,
     DeployResource,
@@ -271,9 +271,12 @@ function jobHandlersLive(db: Database, { watchGitSources, checkout, syncBackups 
             { concurrency: 1 },
         ),
         HealthCheck.toLayer(
-            ({ clusterId }) =>
+            ({ clusterId, s3ConnectionId }) =>
                 attempt(
-                    (signal) => runHealthCheck(db, signal, clusterId),
+                    (signal) =>
+                        s3ConnectionId
+                            ? testS3Connections(db, signal, s3ConnectionId)
+                            : runHealthCheck(db, signal, clusterId),
                     (error) => error,
                 ),
             { concurrency: 1 },
@@ -589,6 +592,11 @@ export async function queueClusterHealthCheck(clusterId: string): Promise<void> 
             { dedupe: { key: `cluster:${clusterId}`, ttl: "1 minute" } },
         ),
     );
+}
+
+// Best effort: without the queue, the hourly check gets to it.
+export async function queueS3ConnectionTest(s3ConnectionId: string): Promise<void> {
+    await runWithJobStore(HealthCheck.enqueue({ s3ConnectionId })).catch(() => {});
 }
 
 /**

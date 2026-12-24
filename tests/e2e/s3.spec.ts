@@ -149,8 +149,7 @@ test.describe("connections", () => {
         await page.goto("/s3");
         await page.getByRole("button", { name: "Add connection" }).click();
 
-        await dialog(page).locator("#s3-provider").click();
-        await page.getByRole("option", { name: "RustFS" }).click();
+        await dialog(page).getByRole("button", { name: "RustFS" }).click();
         await dialog(page).getByLabel("Name").fill(name);
         await dialog(page).getByLabel("Endpoint").fill(process.env.E2E_RUSTFS_ENDPOINT!);
         await dialog(page).getByLabel("Access key").fill(rustfsRoot.accessKey);
@@ -166,11 +165,22 @@ test.describe("connections", () => {
         await expect(dialog(page).getByRole("status")).toBeVisible();
         await expect(dialog(page).getByRole("alert")).toHaveCount(0);
 
-        await dialog(page).getByRole("button", { name: "Create connection" }).click();
+        await dialog(page).getByRole("button", { name: "Add connection" }).click();
         await expect(dialog(page)).toHaveCount(0);
-        // The new connection opens right away.
-        await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+        // The new connection opens right away and is tested.
+        await expect(page.locator("header").first()).toContainText(name);
         await expect(page.getByText("No buckets yet.")).toBeVisible();
+        await expect(page.locator("header").first()).toContainText("Works");
+
+        // So is one that was changed, from the list too.
+        await page.goto("/s3");
+        const row = page.getByRole("row", { name: new RegExp(name, "u") });
+        await row.getByRole("button", { name: `Actions for ${name}` }).click();
+        await page.getByRole("menuitem", { name: "Edit" }).click();
+        await dialog(page).getByLabel("Name").fill(`${name} renamed`);
+        await dialog(page).getByRole("button", { name: "Save" }).click();
+        await expect(row).toContainText("renamed");
+        await expect(row).toContainText("Works");
     });
 
     test("a loopback endpoint is refused", async ({ page }) => {
@@ -193,14 +203,16 @@ test.describe("connections", () => {
 
     test("a connection with buckets is kept; an empty one is deleted", async ({ page }) => {
         const { connectionId, path } = await readyBucket(page);
-        await page.goto(`/s3/${connectionId}`);
-        await page.getByRole("button", { name: "Delete", exact: true }).click();
-        await confirmDialog(page)
-            .getByRole("button", { name: /delete/iu })
-            .click();
-        await expect(confirmDialog(page)).toContainText(
-            "Delete the buckets provisioned from this connection first.",
-        );
+
+        async function openDelete() {
+            await page.goto(`/s3/${connectionId}`);
+            await page.getByRole("button", { name: "Connection actions" }).click();
+            await page.getByRole("menuitem", { name: "Delete connection" }).click();
+        }
+
+        await openDelete();
+        await expect(confirmDialog(page)).toContainText("Delete it first.");
+        await expect(confirmDialog(page).getByRole("button", { name: /delete/iu })).toBeDisabled();
         await confirmDialog(page).getByRole("button", { name: "Cancel" }).click();
 
         // Without its bucket it goes.
@@ -209,8 +221,7 @@ test.describe("connections", () => {
             .poll(() => bucketStatus(new URL(path, "http://x").searchParams.get("node")!))
             .toBeUndefined();
 
-        await page.goto(`/s3/${connectionId}`);
-        await page.getByRole("button", { name: "Delete", exact: true }).click();
+        await openDelete();
         await confirmDialog(page)
             .getByRole("button", { name: /delete/iu })
             .click();

@@ -30,7 +30,7 @@ The role covers what Clowder deploys into project namespaces. Kubernetes can't l
 
 To keep Clowder's token out of the rest of the cluster, create the namespaces it may use, then enter them in `Namespaces` before copying the command. It binds the role with a RoleBinding in each of them instead of cluster-wide, and Clowder checks its access only there. Running it again with other names takes away the namespaces that are no longer listed; applying `clowder.yaml` by hand doesn't, so delete their `clowder` RoleBinding yourself. Use the token this command prints: Clowder refuses another ServiceAccount's, since its later commands are for this one. Each project environment then picks one of them, so you need a namespace per environment.
 
-`Edit` under `Namespaces` on the cluster page adds and removes them later, with the `kubectl` commands that go with the change.
+`Edit` under `Namespaces` in the cluster's `Settings` tab adds and removes them later, with the `kubectl` commands that go with the change.
 
 The listed namespaces should enforce [Pod Security](https://kubernetes.io/docs/concepts/security/pod-security-standards/). Without it, anyone who can deploy can run a privileged pod or mount the node's files, and reach the rest of the cluster from there. Clowder's token can't change the label:
 
@@ -40,7 +40,7 @@ kubectl label namespace <namespace> pod-security.kubernetes.io/enforce=baseline
 
 `baseline` blocks those pods and lets most images run. `restricted` is stricter, and also refuses images that run as root.
 
-Volumes and domains start off on such a cluster: StorageClasses and IngressClasses belong to no namespace, and the Gateway that serves a domain is often in another one. The cluster page has a command that lets Clowder read StorageClasses and IngressClasses, and Gateways in every namespace, including those you didn't list, and list the cluster's nodes. It grants nothing else.
+Volumes and domains start off on such a cluster: StorageClasses and IngressClasses belong to no namespace, and the Gateway that serves a domain is often in another one. The cluster's `Settings` tab has a command that lets Clowder read StorageClasses and IngressClasses, and Gateways in every namespace, including those you didn't list, and list the cluster's nodes. It grants nothing else.
 
 A cluster can have up to 20. With [Alchemy](/docs/iac/alchemy/projects#create-a-project), set `namespace` on each project and environment.
 
@@ -48,7 +48,7 @@ A cluster that's already connected can't be limited afterwards. To connect it ag
 
 ## Features
 
-The cluster page lists what the cluster supports. Each one needs its permissions in the role and something on the cluster:
+The cluster's `Settings` tab says which of these are off. Each one needs its permissions in the role and something on the cluster:
 
 - **Volumes**: a default StorageClass. k3s ships `local-path`.
 - **Domains**: a Gateway that takes routes from project namespaces, or an IngressClass. k3s ships Traefik, which Clowder uses through Ingress.
@@ -64,13 +64,13 @@ The cluster page lists the nodes with the CPU and memory their pods request, how
 
 ## Workloads Clowder didn't deploy
 
-`Import workloads` on the cluster page lists the Deployments, StatefulSets, DaemonSets and CronJobs that Clowder didn't deploy, leaving out the cluster's own namespaces and `clowder-system`. The ones you pick go on a project's canvas: one of the cluster's projects, or a new one, named `Other` unless you change it. On a cluster limited to some namespaces, a new project needs a listed namespace that no project uses yet, like any other project there.
+`Import workloads` in the cluster page's menu lists the Deployments, StatefulSets, DaemonSets and CronJobs that Clowder didn't deploy, leaving out the cluster's own namespaces and `clowder-system`. The ones you pick go on a project's canvas: one of the cluster's projects, or a new one, named `Other` unless you change it. On a cluster limited to some namespaces, a new project needs a listed namespace that no project uses yet, like any other project there.
 
 Clowder only shows them. It never applies, scales, restarts or deletes an imported workload, and its card has no deployments, variables, logs or terminal. `Remove from canvas` deletes the card and leaves the workload running.
 
 A card keeps a copy of its workload from when you imported it, with the Services, Ingresses and HTTPRoutes that reach it, so the canvas can draw its ports, domains and volumes. The copy leaves out environment values, commands, arguments, annotations, and Secret and ConfigMap volumes. Its status and containers are read live from the cluster, but the drawing isn't: after changing a workload's Services or domains, remove its card and import it again.
 
-On a cluster limited to some namespaces, importing needs `cluster-workloads.yaml`, which the cluster page shows with its command. It's a ClusterRole that reads workloads, pods, Services, Jobs, Ingresses and HTTPRoutes in every namespace. It changes nothing and reads no Secrets, ConfigMaps or logs, and the cluster stays limited: Clowder still deploys only into the listed namespaces. A workload's spec can hold environment values written into it, which this role can read. Clowder doesn't store them. Jobs and HTTPRoutes are optional in a role of your own: without them, imports still work, but a CronJob's card doesn't show a running job and cards leave out HTTPRoutes.
+On a cluster limited to some namespaces, importing needs `cluster-workloads.yaml`, which the cluster's `Settings` tab shows with its command. It's a ClusterRole that reads workloads, pods, Services, Jobs, Ingresses and HTTPRoutes in every namespace. It changes nothing and reads no Secrets, ConfigMaps or logs, and the cluster stays limited: Clowder still deploys only into the listed namespaces. A workload's spec can hold environment values written into it, which this role can read. Clowder doesn't store them. Jobs and HTTPRoutes are optional in a role of your own: without them, imports still work, but a CronJob's card doesn't show a running job and cards leave out HTTPRoutes.
 
 ## Monitoring
 
