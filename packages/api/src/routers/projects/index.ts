@@ -24,7 +24,7 @@ import { organizationProcedure } from "../..";
 import {
     allowedEnvironmentColumns,
     allowedProjectsCondition,
-    assertVolumeDeletion,
+    assertScope,
     assertWholeProjectAccess,
     canAccessEnvironment,
     scope,
@@ -679,12 +679,13 @@ export const projectsRouter = {
                 deleteVolumes: v.optional(v.boolean()),
             }),
         )
-        .handler(async ({ context, input }) => {
-            const { access, db, organizationId } = context;
-
+        .handler(async ({ context: { access, apiKey, db, organizationId }, input }) => {
             assertWholeProjectAccess(access, input.projectId);
 
-            if (input.deleteVolumes) assertVolumeDeletion(context, input.projectId);
+            // What deleting one volume takes. API keys don't need it, since ones made before this rule
+            // delete projects without it.
+            if (input.deleteVolumes && !apiKey)
+                assertScope(access.grants, { domain: "volumes", action: "write" });
 
             return db.transaction(async (tx) => {
                 const [project] = await tx

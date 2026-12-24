@@ -184,7 +184,11 @@ describe("member grants", () => {
 
         await db.insert(projects).values({ id: projectId, name: "Old", clusterId });
         await db.insert(environments).values({ id: environmentId, projectId, name: "qa" });
-        await grant({ projects: ["write"], environments: ["write"] }, projectId);
+        // Volumes are the organization's, so a project's grant can't cover them.
+        await grant(
+            { projects: ["write"], environments: ["write"], volumes: ["write"] },
+            projectId,
+        );
 
         const deleteEnvironment = (as: Context) =>
             call(
@@ -203,9 +207,7 @@ describe("member grants", () => {
         await expect(deleteEnvironment(context)).rejects.toMatchObject(forbidden);
         await expect(deleteProject(context)).rejects.toMatchObject(forbidden);
 
-        // One environment's volumes aren't the whole project's.
-        await grant({ volumes: ["write"] }, projectId, environmentId);
-        await expect(deleteProject(context)).rejects.toMatchObject(forbidden);
+        await grant({ volumes: ["write"] });
         await expect(deleteEnvironment(context)).resolves.toEqual({ id: environmentId });
 
         // API keys made before this rule keep deleting projects.
