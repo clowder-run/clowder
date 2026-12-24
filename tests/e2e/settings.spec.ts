@@ -67,7 +67,11 @@ test.describe("account", () => {
 
     test("a picture is cropped, then saved with the profile", async ({ browser }) => {
         const { account, context, page } = await freshAccount(browser);
-        await openTab(page, "account");
+        const members = page.getByRole("region", { name: "Members" });
+        await openTab(page, "organization");
+        await expect(members.getByText(account.email)).toBeVisible();
+        await expect(members.locator("img")).toHaveCount(0);
+        await page.getByRole("tab", { name: "Account" }).click();
         await page.getByRole("button", { name: "Edit profile" }).click();
         await dialog(page)
             .getByLabel("Profile picture")
@@ -83,6 +87,10 @@ test.describe("account", () => {
 
         const [saved] = await sql(`SELECT image FROM "user" WHERE email = $1`, [account.email]);
         expect(saved!.image).toMatch(/^data:image\/webp;base64,/u);
+
+        // The members were loaded before, with the old picture.
+        await page.getByRole("tab", { name: "Organization" }).click();
+        await expect(members.locator("img")).toBeVisible();
         await context.close();
     });
 

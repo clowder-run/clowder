@@ -140,6 +140,12 @@
                             <span
                                 class="block text-xs leading-4 wrap-anywhere text-muted-foreground @xl:hidden"
                             >
+                                {#if entry.actorType === "api_key"}
+                                    <KeyRound
+                                        class="inline size-3.5 align-text-bottom"
+                                        aria-label="API key"
+                                    />
+                                {/if}
                                 {by}
                                 {#if entry.ipAddress}
                                     · {entry.ipAddress}

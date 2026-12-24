@@ -2,6 +2,7 @@
 <script lang="ts">
     import { invalidateAll } from "$app/navigation";
     import { authClient } from "$lib/api/auth-client";
+    import { queryClient } from "$lib/api/orpc";
     import PersonAvatar from "$lib/components/shared/person-avatar.svelte";
     import {
         Alert,
@@ -85,6 +86,10 @@
                 return;
             }
 
+            // The members list shows them too.
+            void queryClient.invalidateQueries({
+                queryKey: ["organization-members"],
+            });
             await invalidateAll();
             toastManager.add({
                 type: "success",
