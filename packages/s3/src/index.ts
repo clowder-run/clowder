@@ -19,6 +19,7 @@ import {
 } from "./client";
 import type { S3ProviderId } from "./providers/index";
 import {
+    createHippiusBucket,
     createHippiusKey,
     deleteHippiusKey,
     hippiusEndpoint,
@@ -323,6 +324,19 @@ export async function testS3Connection(connection: S3ConnectionRecord, stop?: Ab
 }
 
 export async function createS3Bucket(connection: S3ConnectionRecord, bucket: string) {
+    if (connection.provider === "hippius") {
+        try {
+            await createHippiusBucket(apiToken(connection), bucket);
+        } catch (error) {
+            // A retry after a partial attempt finds its own bucket already there.
+            await verifyS3Bucket(connection, bucket).catch(() => {
+                throw error;
+            });
+        }
+
+        return;
+    }
+
     const client = createS3Client(s3ConnectionTarget(connection));
 
     // AWS rejects CreateBucket outside us-east-1 unless the region is repeated here.
