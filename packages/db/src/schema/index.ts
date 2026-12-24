@@ -982,7 +982,14 @@ export const backupRuns = t.pgTable(
         // Got too old and was removed from the bucket.
         expired: t.boolean("expired").notNull().default(false),
     },
-    (table) => [t.index("backup_runs_backup_idx").on(table.backupId, table.startedAt)],
+    (table) => [
+        t.index("backup_runs_backup_idx").on(table.backupId, table.startedAt),
+        // Every sync asks what is running, and finished ones are kept.
+        t
+            .index("backup_runs_running_idx")
+            .on(table.backupId)
+            .where(sql`${table.status} = 'running'`),
+    ],
 );
 
 /** A restore into a new volume, which becomes a volume card or, for Postgres, a new database. */

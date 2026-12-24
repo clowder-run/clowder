@@ -445,15 +445,20 @@ async function syncOnce(
 
             if (state && backup) {
                 await saveRuns(db, backup, machineId, state);
-                await db
-                    .update(backups)
-                    .set({
-                        storedBytes: state.storedBytes,
-                        nextAt: status.next[id] ?? backup.nextAt,
-                        pitrFrom: state.pitrFrom ?? null,
-                        pitrTo: state.pitrTo ?? null,
-                    })
-                    .where(eq(backups.id, id));
+
+                const next = {
+                    storedBytes: state.storedBytes,
+                    nextAt: status.next[id] ?? backup.nextAt,
+                    pitrFrom: state.pitrFrom ?? null,
+                    pitrTo: state.pitrTo ?? null,
+                };
+
+                // SAFETY: Object.keys returns exactly the keys of this literal.
+                const keys = Object.keys(next) as (keyof typeof next)[];
+
+                // By value, since most are dates. Most syncs find nothing new.
+                if (keys.some((key) => next[key]?.valueOf() !== backup[key]?.valueOf()))
+                    await db.update(backups).set(next).where(eq(backups.id, id));
             }
 
             if (state?.pitrError) problems.set(id, state.pitrError);
@@ -508,7 +513,15 @@ async function syncOnce(
         }
 
         if (planned.length)
-            await db.update(backups).set({ machineId }).where(inArray(backups.id, planned));
+            await db
+                .update(backups)
+                .set({ machineId })
+                .where(
+                    and(
+                        inArray(backups.id, planned),
+                        sql`${backups.machineId} is distinct from ${machineId}`,
+                    ),
+                );
 
         const changed = await applyBackupPlan(
             uc,
@@ -580,20 +593,27 @@ const isStale = ({ createdAt }: typeof backupRestores.$inferSelect) =>
 async function latestRuns(db: Database, backupIds: string[]) {
     const system = sql<string>`${backupRuns.source} ->> 'system'`;
 
-    const latest = (known: SQL) =>
-        db
-            .selectDistinctOn([backupRuns.backupId], {
-                backupId: backupRuns.backupId,
-                machineId: backupRuns.machineId,
-                system,
-            })
+    // From each backup's newest run back, as they keep the runs of all time.
+    const latest = (known: SQL, of?: SQL) => {
+        const run = db
+            .select({ machineId: backupRuns.machineId, system: system.as("system") })
             .from(backupRuns)
-            .where(and(inArray(backupRuns.backupId, backupIds), known))
-            .orderBy(backupRuns.backupId, desc(backupRuns.startedAt));
+            .where(and(eq(backupRuns.backupId, backups.id), known))
+            .orderBy(desc(backupRuns.startedAt))
+            .limit(1)
+            .as("run");
+
+        return db
+            .select({ backupId: backups.id, machineId: run.machineId, system: run.system })
+            .from(backups)
+            .innerJoinLateral(run, sql`true`)
+            .where(and(inArray(backups.id, backupIds), of));
+    };
 
     const [machines, systems] = await Promise.all([
         latest(isNotNull(backupRuns.machineId)),
-        latest(isNotNull(system)),
+        // A volume's runs have none, so looking for one would read them all.
+        latest(isNotNull(system), eq(backups.kind, "postgres")),
     ]);
 
     return {
@@ -924,13 +944,21 @@ async function saveRuns(
     // The agent starts an interrupted one over, so it's neither a backup nor a failure.
     const interrupted = (runs ?? []).flatMap((run) => (run.interrupted ? [run.id] : []));
 
+    const reported = (runs ?? []).map(({ id }) => id);
+
     // Finished ones never change, and a year of hourly ones wouldn't fit in one statement.
     const stored = new Set(
         (
             await db
                 .select({ id: backupRuns.id })
                 .from(backupRuns)
-                .where(and(eq(backupRuns.backupId, backupId), ne(backupRuns.status, "running")))
+                .where(
+                    and(
+                        sql`${backupRuns.id} = any(${sql.param(reported)}::text[])`,
+                        eq(backupRuns.backupId, backupId),
+                        ne(backupRuns.status, "running"),
+                    ),
+                )
         ).map(({ id }) => id),
     );
 
