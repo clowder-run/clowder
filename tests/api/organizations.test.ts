@@ -220,12 +220,23 @@ describe("organization authentication (PostgreSQL)", () => {
             for (const path of ["list-invitations", "get-full-organization"]) {
                 const url = `/organization/${path}?organizationId=${organizationId}`;
                 const owner = await request(url, undefined, first.cookie);
-                const member = await request(url, undefined, second.cookie);
 
                 expect(owner.status).toBe(200);
                 expect(await owner.text()).toContain(invitationId);
-                expect(member.status).toBe(200);
-                expect(await member.text()).not.toContain(invitationId);
+
+                // Better Auth refuses members the list itself, but shows admins every invitation.
+                for (const role of ["member", "admin"]) {
+                    await db.$client.query("UPDATE member SET role = $2 WHERE id = $1", [
+                        memberId,
+                        role,
+                    ]);
+
+                    const other = await request(url, undefined, second.cookie);
+                    const refused = role === "member" && path === "list-invitations";
+
+                    expect(other.status).toBe(refused ? 403 : 200);
+                    expect(await other.text()).not.toContain(invitationId);
+                }
             }
         } finally {
             await db.$client.query("DELETE FROM member WHERE id = $1", [memberId]);
