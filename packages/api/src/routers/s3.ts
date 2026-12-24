@@ -1,6 +1,14 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
-import { projects, resources, s3Buckets, s3Connections } from "@clowder/db/schema/index";
+import { setS3ConnectionTest } from "@clowder/db/buckets";
+import {
+    backupBuckets,
+    clusters,
+    projects,
+    resources,
+    s3Buckets,
+    s3Connections,
+} from "@clowder/db/schema/index";
 import {
     hasS3ConnectionSecrets,
     resolveS3Connection,
@@ -9,7 +17,7 @@ import {
     testS3Connection,
     type S3ConnectionInput,
 } from "@clowder/s3";
-import { and, asc, count, eq, ne, or } from "drizzle-orm";
+import { and, asc, count, eq, ne, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 
@@ -118,7 +126,15 @@ export const s3Router = {
         .meta(scope("s3_connections", "read"))
         .handler(async ({ context: { db, organizationId } }) => {
             const rows = await db
-                .select({ connection: s3Connections, buckets: count(s3Buckets.resourceId) })
+                .select({
+                    connection: s3Connections,
+                    buckets: count(s3Buckets.resourceId),
+                    // Measured every hour; a bucket that wasn't yet counts as empty.
+                    storedBytes:
+                        sql`coalesce(sum((${s3Buckets.metadata}->>'size')::numeric), 0)`.mapWith(
+                            Number,
+                        ),
+                })
                 .from(s3Connections)
                 .leftJoin(s3Buckets, eq(s3Buckets.connectionId, s3Connections.id))
                 .where(eq(s3Connections.organizationId, organizationId))
@@ -128,6 +144,7 @@ export const s3Router = {
             return rows.map((row) => ({
                 ...publicConnection(row.connection),
                 buckets: row.buckets,
+                storedBytes: row.storedBytes,
             }));
         }),
     get: organizationProcedure
@@ -142,13 +159,21 @@ export const s3Router = {
                     name: s3Buckets.name,
                     managed: s3Buckets.managed,
                     status: s3Buckets.status,
+                    error: s3Buckets.error,
+                    usage: s3Buckets.metadata,
+                    quota: s3Buckets.quota,
                     resourceName: resources.name,
                     projectId: projects.id,
                     projectName: projects.name,
+                    environmentId: resources.environmentId,
+                    // The cluster whose backups it keeps; its project is one nobody sees.
+                    backupCluster: { id: clusters.id, name: clusters.name },
                 })
                 .from(s3Buckets)
                 .innerJoin(resources, eq(s3Buckets.resourceId, resources.id))
                 .innerJoin(projects, eq(resources.projectId, projects.id))
+                .leftJoin(backupBuckets, eq(backupBuckets.resourceId, s3Buckets.resourceId))
+                .leftJoin(clusters, eq(clusters.id, backupBuckets.clusterId))
                 .where(eq(s3Buckets.connectionId, connection.id))
                 .orderBy(asc(s3Buckets.name));
 
@@ -358,20 +383,7 @@ export const s3Router = {
                 columns.forcePathStyle === saved.forcePathStyle &&
                 columns.bucket === saved.bucket
             ) {
-                await db
-                    .update(s3Connections)
-                    .set({
-                        lastTestedAt: new Date(),
-                        lastTestStatus: error ? "failure" : "success",
-                        lastTestError: error,
-                        updatedAt: saved.updatedAt,
-                    })
-                    .where(
-                        and(
-                            eq(s3Connections.id, saved.id),
-                            eq(s3Connections.version, saved.version),
-                        ),
-                    );
+                await setS3ConnectionTest(db, saved, error);
             }
 
             return {

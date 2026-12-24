@@ -9,9 +9,12 @@
     let {
         resource,
         size = "md",
+        as = "li",
     }: {
         resource: ProjectCardResource;
         size?: "sm" | "md";
+        /** `span` outside a list. */
+        as?: "li" | "span";
     } = $props();
 
     // An uploaded or template icon wins, then a known image, then the resource's kind.
@@ -20,7 +23,8 @@
     const glyph = $derived(size === "sm" ? "size-3.5" : "size-4.5");
 </script>
 
-<li
+<svelte:element
+    this={as}
     class={[
         "flex shrink-0 items-center justify-center border bg-card text-foreground shadow-xs/5",
         size === "sm" ? "size-7 rounded-md" : "size-10 rounded-lg",
@@ -44,4 +48,4 @@
         <Box class={glyph} aria-hidden="true" />
     {/if}
     <span class="sr-only">{resource.name}</span>
-</li>
+</svelte:element>

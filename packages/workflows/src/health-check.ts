@@ -1,11 +1,13 @@
 import type { Database } from "@clowder/db";
 import { deleteExpiredAuditLogs } from "@clowder/db/audit";
-import { readyBuckets, setBucketMetadata } from "@clowder/db/buckets";
+import { readyBuckets, setBucketMetadata, setS3ConnectionTest } from "@clowder/db/buckets";
 import { kubernetesClusterCredentials, setKubernetesClusterCheck } from "@clowder/db/clusters";
 import { deleteExpiredDeployments } from "@clowder/db/deployments";
+import { s3Connections } from "@clowder/db/schema/index";
 import { checkCluster } from "@clowder/kubernetes/check";
 import { kubernetesClient } from "@clowder/kubernetes/client";
-import { getS3BucketUsage } from "@clowder/s3";
+import { getS3BucketUsage, s3FailureMessage, testS3Connection } from "@clowder/s3";
+import { sql } from "drizzle-orm";
 
 // Like the cluster page's check: one slow API server mustn't hold up the others.
 const CLUSTER_CHECK_TIMEOUT_MS = 10_000;
@@ -16,13 +18,16 @@ const BUCKET_MEASURE_TIMEOUT_MS = 120_000;
 // Cap the entire bucket-measurement phase so many slow buckets can't exhaust the HealthCheck job timeout.
 const BUCKET_PHASE_TIMEOUT_MS = 5 * 60_000;
 
-const BUCKET_MEASURE_CONCURRENCY = 4;
+// Those that weren't reached in time go first the next hour.
+const S3_TEST_PHASE_TIMEOUT_MS = 2 * 60_000;
+
+const S3_CONCURRENCY = 4;
 
 // Runs once per HealthCheck tick (see HEALTH_CHECK_CRON in runtime.ts).
 // Throwing fails this tick only; the next tick runs regardless.
 // Without a cluster it checks every cluster.
 export async function runHealthCheck(db: Database, signal: AbortSignal, clusterId?: string) {
-    // TODO: sidecar reachability, S3 connection tests.
+    // TODO: sidecar reachability.
     signal.throwIfAborted();
 
     // Run retention before slow network scans so it is never crowded out by the job timeout.
@@ -35,7 +40,42 @@ export async function runHealthCheck(db: Database, signal: AbortSignal, clusterI
     }
 
     await checkKubernetesClusters(db, signal, clusterId);
+
+    // Connections belong to no cluster.
+    if (!clusterId) await testS3Connections(db, signal);
+
     await measureBuckets(db, signal, clusterId);
+}
+
+/** Handles every item, a few at a time, and stops taking new ones once `signal` aborts. */
+async function inTurns<T>(items: T[], signal: AbortSignal, handle: (item: T) => Promise<void>) {
+    let next = 0;
+
+    const worker = async () => {
+        while (next < items.length && !signal.aborted) await handle(items[next++]!);
+    };
+
+    await Promise.all(Array.from({ length: Math.min(S3_CONCURRENCY, items.length) }, worker));
+}
+
+/** Whether each S3 connection still works, so a key that expired shows before a bucket needs it. */
+async function testS3Connections(db: Database, signal: AbortSignal) {
+    const connections = await db
+        .select()
+        .from(s3Connections)
+        .orderBy(sql`${s3Connections.lastTestedAt} asc nulls first`);
+
+    const phaseSignal = AbortSignal.any([signal, AbortSignal.timeout(S3_TEST_PHASE_TIMEOUT_MS)]);
+
+    await inTurns(connections, phaseSignal, async (connection) => {
+        const error = await testS3Connection(connection).then(
+            () => null,
+            (cause: Error) => s3FailureMessage(cause),
+        );
+
+        await setS3ConnectionTest(db, connection, error);
+    });
+    signal.throwIfAborted();
 }
 
 // Stores what each Kubernetes cluster runs and supports, which the cluster list and feature
@@ -69,47 +109,28 @@ async function measureBuckets(db: Database, signal: AbortSignal, clusterId?: str
     if (items.length === 0) return;
 
     const phaseSignal = AbortSignal.any([signal, AbortSignal.timeout(BUCKET_PHASE_TIMEOUT_MS)]);
-    let next = 0;
 
-    const worker = async () => {
-        while (next < items.length) {
-            signal.throwIfAborted();
+    await inTurns(items, phaseSignal, async ({ bucket, connection }) => {
+        try {
+            const usage = await getS3BucketUsage(
+                connection,
+                bucket.name,
+                AbortSignal.any([phaseSignal, AbortSignal.timeout(BUCKET_MEASURE_TIMEOUT_MS)]),
+            );
 
-            if (phaseSignal.aborted) return;
+            // The provider has not measured this bucket yet; keep the last snapshot.
+            if (!usage) return;
 
-            const item = items[next++];
-
-            if (!item) return;
-
-            const { bucket, connection } = item;
-
-            try {
-                const usage = await getS3BucketUsage(
-                    connection,
-                    bucket.name,
-                    AbortSignal.any([phaseSignal, AbortSignal.timeout(BUCKET_MEASURE_TIMEOUT_MS)]),
-                );
-
-                // The provider has not measured this bucket yet; keep the last snapshot.
-                if (!usage) continue;
-
-                await setBucketMetadata(db, bucket.resourceId, {
-                    size: usage.size,
-                    objects: usage.objects,
-                    measuredAt: usage.measuredAt.toISOString(),
-                });
-            } catch (error) {
-                // One unreachable provider must not stop the other buckets; the last snapshot stays.
-                signal.throwIfAborted();
-
-                if (phaseSignal.aborted) return;
-
+            await setBucketMetadata(db, bucket.resourceId, {
+                size: usage.size,
+                objects: usage.objects,
+                measuredAt: usage.measuredAt.toISOString(),
+            });
+        } catch (error) {
+            // One unreachable provider must not stop the other buckets; the last snapshot stays.
+            if (!phaseSignal.aborted)
                 console.error(`Measuring bucket ${bucket.name} failed:`, error);
-            }
         }
-    };
-
-    await Promise.all(
-        Array.from({ length: Math.min(BUCKET_MEASURE_CONCURRENCY, items.length) }, worker),
-    );
+    });
+    signal.throwIfAborted();
 }

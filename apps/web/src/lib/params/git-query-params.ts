@@ -25,13 +25,15 @@ export const connectionDialogParsers = {
     edit: parseAsString,
 };
 
+export type ConnectionDialog = "add-connection" | "edit-connection" | "delete-connection";
+
 const serializeDialog = createSerializer(connectionDialogParsers);
 
 const serializeForm = createSerializer(connectionFormParsers);
 
 export function connectionDialogUrl(
     url: URL,
-    dialog: "add-connection" | "edit-connection" | null,
+    dialog: ConnectionDialog | null,
     edit: string | null = null,
     saved = false,
 ) {

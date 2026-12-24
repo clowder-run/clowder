@@ -92,6 +92,7 @@ export const auditActions = {
     "member.remove": "Removed member",
     "member.leave": "Left organization",
     "notification_channel.create": "Created notification channel",
+    "notification_channel.update": "Updated notification channel",
     "notification_channel.set_enabled": "Toggled notification channel",
     "notification_channel.delete": "Deleted notification channel",
     "oidc_provider.save": "Saved sign-in provider",

@@ -1,7 +1,8 @@
 import { ORPCError } from "@orpc/server";
+import type { Database } from "@clowder/db";
 import { notificationChannels } from "@clowder/db/schema/index";
 import { testNotice } from "@clowder/workflows/notifications/notice";
-import { readChannelConfig, sendNotice } from "@clowder/workflows/notifications/send";
+import { deliverNotice, readChannelConfig } from "@clowder/workflows/notifications/send";
 import { and, asc, eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
@@ -93,10 +94,32 @@ const channelColumns = {
     type: notificationChannels.type,
     events: notificationChannels.events,
     enabled: notificationChannels.enabled,
+    lastDelivery: notificationChannels.lastDelivery,
 };
 
 function notFound() {
     return new ORPCError("NOT_FOUND", { message: "Notification channel not found." });
+}
+
+async function getChannel(db: Database, organizationId: string, channelId: string) {
+    const [channel] = await db
+        .select({
+            id: notificationChannels.id,
+            name: notificationChannels.name,
+            config: notificationChannels.config,
+        })
+        .from(notificationChannels)
+        .where(
+            and(
+                eq(notificationChannels.id, channelId),
+                eq(notificationChannels.organizationId, organizationId),
+            ),
+        )
+        .limit(1);
+
+    if (!channel) throw notFound();
+
+    return channel;
 }
 
 export const notificationsRouter = {
@@ -128,6 +151,47 @@ export const notificationsRouter = {
                 .returning(channelColumns);
 
             return created!;
+        }),
+    update: organizationProcedure
+        .meta(scope("notifications", "write"))
+        .meta(audit("notification_channel.update", "notification_channel"))
+        .input(
+            v.object({
+                channelId: id,
+                name: text(100),
+                events,
+                /** Only the fields to replace. The rest keep their saved value, which is never shown. */
+                destination: v.optional(v.record(v.string(), v.string())),
+            }),
+        )
+        .handler(async ({ context: { db, organizationId }, input }) => {
+            const channel = await getChannel(db, organizationId, input.channelId);
+            const saved = readChannelConfig(channel.config);
+
+            const replaced =
+                input.destination &&
+                v.safeParse(config, { ...saved, ...input.destination, type: saved.type });
+
+            if (replaced && !replaced.success)
+                throw new ORPCError("BAD_REQUEST", { message: replaced.issues[0].message });
+
+            const [updated] = await db
+                .update(notificationChannels)
+                .set({
+                    name: input.name,
+                    events: [...new Set(input.events)],
+                    // What the last message ran into says nothing about a new destination.
+                    ...(replaced && {
+                        config: JSON.stringify(replaced.output),
+                        lastDelivery: null,
+                    }),
+                })
+                .where(eq(notificationChannels.id, channel.id))
+                .returning(channelColumns);
+
+            if (!updated) throw notFound();
+
+            return updated;
         }),
     setEnabled: organizationProcedure
         .meta(scope("notifications", "write"))
@@ -173,26 +237,10 @@ export const notificationsRouter = {
         .meta(scope("notifications", "write"))
         .input(v.object({ channelId: id }))
         .handler(async ({ context: { db, organizationId }, input, signal }) => {
-            const [channel] = await db
-                .select({ name: notificationChannels.name, config: notificationChannels.config })
-                .from(notificationChannels)
-                .where(
-                    and(
-                        eq(notificationChannels.id, input.channelId),
-                        eq(notificationChannels.organizationId, organizationId),
-                    ),
-                )
-                .limit(1);
-
-            if (!channel) throw notFound();
+            const channel = await getChannel(db, organizationId, input.channelId);
 
             try {
-                await sendNotice(
-                    readChannelConfig(channel.config),
-                    channel.name,
-                    testNotice(channel.name),
-                    signal,
-                );
+                await deliverNotice(db, channel, testNotice(channel.name), signal);
             } catch (error) {
                 throw new ORPCError("BAD_GATEWAY", {
                     message: `Sending failed: ${error instanceof Error ? error.message : "unknown error"}`,

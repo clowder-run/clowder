@@ -115,6 +115,24 @@ export async function setBucketMetadata(
         .where(and(eq(s3Buckets.resourceId, resourceId), eq(s3Buckets.status, "ready")));
 }
 
+/** Keeps what a test of a saved connection found, unless the connection changed meanwhile. */
+export async function setS3ConnectionTest(
+    db: Database,
+    saved: Pick<typeof s3Connections.$inferSelect, "id" | "version" | "updatedAt">,
+    error: string | null,
+) {
+    await db
+        .update(s3Connections)
+        .set({
+            lastTestedAt: new Date(),
+            lastTestStatus: error ? "failure" : "success",
+            lastTestError: error,
+            // Testing it isn't changing it.
+            updatedAt: saved.updatedAt,
+        })
+        .where(and(eq(s3Connections.id, saved.id), eq(s3Connections.version, saved.version)));
+}
+
 export async function pendingBucketRequests(db: Database) {
     return db
         .select({ resourceId: s3Buckets.resourceId, requestedAt: s3Buckets.requestedAt })

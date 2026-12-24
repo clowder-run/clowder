@@ -1,13 +1,21 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
-import { gitConnections, resources } from "@clowder/db/schema/index";
-import { and, asc, eq, sql } from "drizzle-orm";
+import {
+    clusters,
+    deployments,
+    environments,
+    gitConnections,
+    projects,
+    resources,
+} from "@clowder/db/schema/index";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { organizationProcedure, requireAuth } from "../..";
-import { scope } from "../../scopes";
+import { accessFor, allowedEnvironmentColumns, scope, type Access } from "../../scopes";
+import { canReadSecrets, HIDDEN_VALUE } from "../../secrets";
 import { gitWebhookSecret, gitWebhookUrl } from "../../git/webhook";
 import {
     type GitCredentials,
@@ -27,6 +35,7 @@ import {
     type AccountInput,
     type GitProvider,
     type GitDiscoveredRepository,
+    type GitListedRepository,
 } from "../../git/provider";
 import { gitOAuthProviderKinds, gitProviders } from "../../git/providers";
 import {
@@ -253,7 +262,10 @@ async function accountConnection(
     return { connection, credentials };
 }
 
-async function repositoriesFor(connection: Connection, credentials: GitCredentials) {
+async function repositoriesFor(
+    connection: Connection,
+    credentials: GitCredentials,
+): Promise<{ repositories: GitListedRepository[]; truncated: boolean }> {
     if (connection.provider === "generic")
         return {
             repositories: knownRepositories(connection.serverUrl, connection.repositories),
@@ -270,6 +282,40 @@ async function repositoriesFor(connection: Connection, credentials: GitCredentia
         serverUrl: connection.serverUrl,
         token: credentials.password,
     });
+}
+
+/** Asks the server for as little as shows that the saved credentials work. */
+async function checkAccount(connection: Connection, credentials: GitCredentials) {
+    if (connection.provider === "generic") {
+        const [known] = knownRepositories(connection.serverUrl, connection.repositories);
+
+        if (known) await inspectGitRemote({ url: known.url, credentials });
+
+        return;
+    }
+
+    if (!credentials.password)
+        throw new ORPCError("BAD_REQUEST", { message: "This connection has no credentials." });
+
+    await getGitAccount({
+        provider: connection.provider,
+        serverUrl: connection.serverUrl,
+        token: credentials.password,
+    });
+}
+
+/** The resources of an organization's Git connections `access` reaches, previews left out. */
+function connectedResources(access: Access, organizationId: string) {
+    return and(
+        eq(clusters.organizationId, organizationId),
+        isNotNull(resources.gitConnectionId),
+        isNull(environments.pullRequest),
+        allowedEnvironmentColumns(
+            accessFor(access.grants, { domain: "resources", action: "read" }),
+            resources.projectId,
+            resources.environmentId,
+        ),
+    );
 }
 
 // A public repository is read anonymously, so only HTTPS works: SSH always needs a key.
@@ -596,6 +642,168 @@ export const connectionsRouter = {
                 return { success: true };
             }),
         ),
+    // A result rather than an error: a token someone revoked is what this is asked for.
+    check: organizationProcedure
+        .meta(scope("git_connections", "read"))
+        .input(v.object({ connectionId: id }))
+        .handler(async ({ context: { db, organizationId }, input }) => {
+            try {
+                const { connection, credentials } = await db.transaction((tx) =>
+                    accountConnection(tx, organizationId, input.connectionId),
+                );
+
+                await checkAccount(connection, credentials);
+
+                return { status: "works" as const };
+            } catch (error) {
+                if (error instanceof ORPCError && error.code === "NOT_FOUND") throw error;
+
+                // Signing in again fixes these; anything else is the server not answering.
+                const refused =
+                    error instanceof GitOAuthError ||
+                    (error instanceof ORPCError && error.code === "BAD_REQUEST");
+
+                return { status: refused ? ("refused" as const) : ("unreachable" as const) };
+            }
+        }),
+    // What deploys from every connection, with each one's last deployment.
+    listResources: organizationProcedure
+        .meta(scope("git_connections", "read"))
+        .handler(async ({ context: { access, db, organizationId } }) => {
+            const rows = await db
+                .select({
+                    id: resources.id,
+                    name: resources.name,
+                    type: resources.type,
+                    // SAFETY: `connectedResources` only matches resources with a connection.
+                    connectionId: sql<string>`${resources.gitConnectionId}`,
+                    source: resources.gitSource,
+                    projectId: projects.id,
+                    projectName: projects.name,
+                    environmentId: environments.id,
+                    environmentName: environments.name,
+                    // The few last automatic deployments, since a poll can beat a webhook to a push.
+                    hooked: sql<boolean>`coalesce((select bool_or(recent.trigger = 'webhook') from (
+                        select ${deployments.metadata}->>'trigger' as trigger from ${deployments}
+                        where ${deployments.resourceId} = ${resources.id}
+                            and ${deployments.metadata}->>'trigger' <> 'manual'
+                        order by ${deployments.createdAt} desc limit 3
+                    ) as recent), false)`,
+                })
+                .from(resources)
+                .innerJoin(projects, eq(projects.id, resources.projectId))
+                .innerJoin(clusters, eq(clusters.id, projects.clusterId))
+                .innerJoin(environments, eq(environments.id, resources.environmentId))
+                .where(connectedResources(access, organizationId))
+                .orderBy(asc(resources.name));
+
+            if (!rows.length) return [];
+
+            const latest = await db
+                .selectDistinctOn([deployments.resourceId], {
+                    id: deployments.id,
+                    resourceId: deployments.resourceId,
+                    status: deployments.status,
+                    error: deployments.error,
+                    metadata: deployments.metadata,
+                    createdAt: deployments.createdAt,
+                })
+                .from(deployments)
+                .where(
+                    and(
+                        eq(deployments.name, "DeployResource"),
+                        inArray(
+                            deployments.resourceId,
+                            rows.map((row) => row.id),
+                        ),
+                    ),
+                )
+                .orderBy(deployments.resourceId, desc(deployments.createdAt));
+
+            const lastDeploys = new Map(latest.map((row) => [row.resourceId, row]));
+
+            return rows.map(({ source, hooked, ...row }) => {
+                const last = lastDeploys.get(row.id);
+
+                return {
+                    ...row,
+                    repositoryUrl: source?.repositoryUrl ?? "",
+                    branch: source?.branch ?? "",
+                    path: source?.path ?? "",
+                    /** How a push gets deployed: right away, by the minutely check, or not at all. */
+                    deploys: source?.autoDeploy
+                        ? hooked
+                            ? ("webhook" as const)
+                            : ("poll" as const)
+                        : ("manual" as const),
+                    lastDeploy: last
+                        ? {
+                              id: last.id,
+                              status: last.status,
+                              // It may quote a value.
+                              error:
+                                  last.error && !canReadSecrets(access, row)
+                                      ? HIDDEN_VALUE
+                                      : last.error,
+                              commit: last.metadata?.commit ?? null,
+                              createdAt: last.createdAt,
+                          }
+                        : null,
+                };
+            });
+        }),
+    getActivity: organizationProcedure
+        .meta(scope("git_connections", "read"))
+        .input(v.object({ connectionId: id }))
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
+            const repositoryUrl = sql<string>`${resources.gitSource}->>'repositoryUrl'`;
+
+            // Quarters of an hour, which every time zone's days start on, so the browser can add
+            // them up to its own days.
+            const at =
+                sql`date_bin('15 minutes', ${deployments.createdAt}, timestamptz 'epoch')`.mapWith(
+                    deployments.createdAt,
+                );
+
+            const deploys = await db
+                .select({
+                    repositoryUrl,
+                    at,
+                    count: count(),
+                    failed: sql`count(*) filter (where ${deployments.status} = 'failed')`.mapWith(
+                        Number,
+                    ),
+                })
+                .from(deployments)
+                .innerJoin(resources, eq(resources.id, deployments.resourceId))
+                .innerJoin(projects, eq(projects.id, resources.projectId))
+                .innerJoin(clusters, eq(clusters.id, projects.clusterId))
+                .innerJoin(environments, eq(environments.id, resources.environmentId))
+                .where(
+                    and(
+                        connectedResources(access, organizationId),
+                        eq(resources.gitConnectionId, input.connectionId),
+                        eq(deployments.name, "DeployResource"),
+                        ne(deployments.status, "cancelled"),
+                        gte(deployments.createdAt, sql`now() - interval '8 days'`),
+                    ),
+                )
+                .groupBy(repositoryUrl, at);
+
+            const [previews] = await db
+                .select({ open: count() })
+                .from(environments)
+                .innerJoin(projects, eq(projects.id, environments.projectId))
+                .innerJoin(clusters, eq(clusters.id, projects.clusterId))
+                .where(
+                    and(
+                        eq(clusters.organizationId, organizationId),
+                        sql`${environments.pullRequest}->>'connectionId' = ${input.connectionId}`,
+                    ),
+                );
+
+            return { deploys, previews: previews?.open ?? 0 };
+        }),
     // Paste both into the repository's push webhook so pushes deploy without waiting for a poll.
     webhook: organizationProcedure
         .meta(scope("git_connections", "read"))

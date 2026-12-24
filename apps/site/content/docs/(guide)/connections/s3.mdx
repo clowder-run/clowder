@@ -4,7 +4,7 @@ icon: Bucket
 description: Connect an S3 provider so projects can create buckets
 ---
 
-An S3 connection is an account at an S3 provider that Clowder creates [buckets](/docs/deploy/buckets) in. Add one under **S3 connections** in the sidebar.
+An S3 connection is an account at an S3 provider that Clowder creates [buckets](/docs/deploy/buckets) in. Click **S3 connections** in the sidebar, then **Add connection**, and pick the provider.
 
 ## Providers
 
@@ -18,7 +18,11 @@ An S3 connection is an account at an S3 provider that Clowder creates [buckets](
 - For R2, create an **account-owned** API token in the Cloudflare dashboard with **Account API Tokens: Edit**, **Workers R2 Storage: Edit** and **Account Analytics: Read**. Clowder uses it to create buckets, a scoped token for each, and to read usage. The endpoint is `https://<account id>.r2.cloudflarestorage.com`.
 - For Generic S3, the keys must be able to create and delete buckets, and every bucket's apps get them. Prefer RustFS or R2 when apps shouldn't see each other's buckets.
 
-**Test connection** lists the account's buckets to check the credentials. Saving doesn't test them.
+**Test connection** lists the account's buckets to check the credentials. Clowder also tests a connection right after you add or change it, and every hour.
+
+## Open a connection
+
+A connection's page lists its buckets: what uses each one, how much it stores and how full its limit is. Buckets are measured every hour. A failed test, a failed bucket or one that is almost full is listed on top, with what fixes it.
 
 ## Edit or delete
 

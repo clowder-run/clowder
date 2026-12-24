@@ -1,20 +1,32 @@
 <script lang="ts">
-    import { goto, onNavigate } from "$app/navigation";
+    import { goto } from "$app/navigation";
     import { page } from "$app/state";
-    import ConnectionDialog from "$lib/components/connections/connection-dialog.svelte";
+    import { orpc } from "$lib/api/orpc";
+    import GitDialogs, {
+        addGitConnection,
+        openGitDialog,
+    } from "$lib/components/connections/git-dialogs.svelte";
+    import GitProviderPicker from "$lib/components/connections/git-provider-picker.svelte";
+    import GitResourceTile from "$lib/components/connections/git-resource-tile.svelte";
+    import GitStatusBadge from "$lib/components/connections/git-status-badge.svelte";
+    import { gitSignIn } from "$lib/components/connections/git";
     import ProviderIcon from "$lib/components/connections/provider-icon.svelte";
+    import { testGitConnection } from "$lib/components/connections/test-git-connection";
     import { useHeaderActions } from "$lib/components/sidebar/header-actions";
     import {
         Alert,
+        AlertAction,
         AlertDescription,
     } from "$lib/components/ui/alert";
-    import { Button } from "$lib/components/ui/button";
+    import { Badge } from "$lib/components/ui/badge";
+    import {
+        Button,
+        buttonVariants,
+    } from "$lib/components/ui/button";
     import {
         Empty,
         EmptyContent,
-        EmptyDescription,
         EmptyHeader,
-        EmptyMedia,
         EmptyTitle,
     } from "$lib/components/ui/empty";
     import {
@@ -23,84 +35,98 @@
         FramePanel,
         FrameTitle,
     } from "$lib/components/ui/frame";
+    import {
+        Menu,
+        MenuItem,
+        MenuPopup,
+        MenuSeparator,
+        MenuTrigger,
+    } from "$lib/components/ui/menu";
     import { Skeleton } from "$lib/components/ui/skeleton";
     import {
-        connectionDialogParsers,
-        connectionDialogUrl,
-        gitProviderLabels,
-    } from "$lib/params/git-query-params";
-    import { orpc } from "$lib/api/orpc";
-    import ChevronRight from "phosphor-svelte/lib/CaretRightIcon";
+        Table,
+        TableBody,
+        TableCell,
+        TableHead,
+        TableHeader,
+        TableRow,
+    } from "$lib/components/ui/table";
+    import { ago } from "$lib/format";
+    import {
+        createMutation,
+        createQuery,
+    } from "@tanstack/svelte-query";
+    import Cube from "phosphor-svelte/lib/CubeIcon";
+    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
     import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
+    import Pencil from "phosphor-svelte/lib/PencilSimpleIcon";
+    import Plugs from "phosphor-svelte/lib/PlugsConnectedIcon";
     import Plus from "phosphor-svelte/lib/PlusIcon";
-    import { createQuery } from "@tanstack/svelte-query";
-    import { useQueryStates } from "nuqs-svelte";
-    import { onDestroy, untrack } from "svelte";
+    import Pulse from "phosphor-svelte/lib/PulseIcon";
+    import Rocket from "phosphor-svelte/lib/RocketIcon";
+    import Trash from "phosphor-svelte/lib/TrashIcon";
+    import User from "phosphor-svelte/lib/UserIcon";
+    import { onMount } from "svelte";
 
-    const params = useQueryStates(connectionDialogParsers, {
-        history: "replace",
-        shallow: true,
-        scroll: false,
-    });
-
-    const routeId = untrack(() => page.route.id);
-
-    let active = true;
-
-    let leaving = false;
+    let ready = $state(false);
 
     useHeaderActions(gitActions);
+
+    onMount(() => {
+        ready = true;
+    });
 
     const connectionsQuery = createQuery(() =>
         orpc.connections.list.queryOptions(),
     );
 
-    const connections = $derived(
-        connectionsQuery.data?.connections ?? [],
+    const resourcesQuery = createQuery(() =>
+        orpc.connections.listResources.queryOptions(),
     );
 
-    const editingConnection = $derived(
-        connections.find(
-            (connection) => connection.id === params.edit.current,
+    const testState = createMutation(testGitConnection);
+
+    const now = Date.now();
+
+    // The rest are counted, so a busy connection keeps its row one line high.
+    const MAX_TILES = 5;
+
+    const connections = $derived(
+        (connectionsQuery.data?.connections ?? []).map(
+            (connection) => {
+                const resources = (resourcesQuery.data ?? []).filter(
+                    ({ connectionId }) =>
+                        connectionId === connection.id,
+                );
+
+                const deploys = resources.flatMap(
+                    ({ lastDeploy }) =>
+                        lastDeploy?.createdAt.getTime() ?? [],
+                );
+
+                return {
+                    ...connection,
+                    resources,
+                    deployedAt: deploys.length
+                        ? new Date(Math.max(...deploys))
+                        : null,
+                };
+            },
         ),
     );
 
-    const connectionDialogOpen = $derived(
-        params.dialog.current === "add-connection" ||
-            params.dialog.current === "edit-connection",
-    );
+    // What a connection is called and whether it works stays; the rest needs room.
+    const wide = "@max-4xl:hidden";
 
-    const form = $derived.by(() => {
-        if (!connectionsQuery.data || !connectionDialogOpen)
-            return null;
+    const medium = "@max-2xl:hidden";
 
-        if (
-            params.dialog.current === "edit-connection" &&
-            !editingConnection
-        )
-            return null;
-
-        return {
-            connection:
-                params.dialog.current === "edit-connection"
-                    ? editingConnection!
-                    : null,
-            organizationId: connectionsQuery.data.organizationId,
-        };
-    });
-
-    const formKey = $derived(
-        form
-            ? `${form.organizationId}:${form.connection?.id ?? "add"}`
-            : "",
-    );
-
-    const invalidDialog = $derived(
-        connectionsQuery.isSuccess &&
-            connectionDialogOpen &&
-            params.dialog.current === "edit-connection" &&
-            !editingConnection,
-    );
+    const columns = [
+        { label: "Connection", icon: GitBranch, class: "w-full" },
+        { label: "Signs in as", icon: User, class: wide },
+        { label: "Resources", icon: Cube, class: medium },
+        { label: "Last deploy", icon: Rocket, class: wide },
+        { label: "Status", icon: Pulse, class: "" },
+    ];
 
     const oauthErrors = {
         configuration:
@@ -138,54 +164,6 @@
             )?.[1] ?? oauthErrors.failed
         );
     });
-
-    let status = $state("");
-
-    const disabled = $derived(Boolean(form));
-
-    onNavigate((navigation) => {
-        leaving = navigation.to?.route.id !== routeId;
-    });
-
-    onDestroy(() => {
-        active = false;
-    });
-
-    async function changeDialog(
-        dialog: "add-connection" | "edit-connection" | null,
-        edit: string | null = null,
-        saved = false,
-    ) {
-        if (!active || leaving || page.route.id !== routeId) return;
-
-        // goto keeps the mounted form's navigation guard alive until navigation is approved.
-        try {
-            const url = connectionDialogUrl(
-                page.url,
-                dialog,
-                edit,
-                saved,
-            );
-
-            await goto(url, {
-                replaceState: dialog === null,
-                noScroll: true,
-                keepFocus: true,
-            });
-
-            if (
-                saved &&
-                active &&
-                !leaving &&
-                page.route.id === routeId
-            ) {
-                status =
-                    "Account connection saved and access verified. Push permissions and branch protections are checked only when pushing.";
-            }
-        } catch {
-            // A navigation guard may cancel; leave the existing URL and form intact.
-        }
-    }
 </script>
 
 <svelte:head><title>Git connections / Clowder</title></svelte:head>
@@ -193,8 +171,8 @@
 {#snippet gitActions()}
     <Button
         size="sm"
-        {disabled}
-        onclick={() => changeDialog("add-connection")}
+        disabled={!ready}
+        onclick={() => openGitDialog("add-connection")}
         aria-label="Add connection"
     >
         <Plus aria-hidden="true" />
@@ -202,143 +180,262 @@
     </Button>
 {/snippet}
 
-<div class="w-full min-w-0 space-y-6 pt-6">
+<div class="w-full min-w-0 space-y-4 pt-4">
+    <GitDialogs />
+    {#if oauthStatus === "success"}
+        <Alert variant="success">
+            <AlertDescription>
+                Git account authorized and connection saved.
+            </AlertDescription>
+        </Alert>
+    {:else if oauthError}
+        <Alert variant="error">
+            <AlertDescription>{oauthError}</AlertDescription>
+        </Alert>
+    {/if}
     {#if connectionsQuery.isError}
         <Alert variant="error">
             <AlertDescription>
-                Unable to load account connections: {connectionsQuery
+                Unable to load Git connections: {connectionsQuery
                     .error.message}
             </AlertDescription>
-        </Alert>
-        <Button
-            variant="outline"
-            disabled={disabled || connectionsQuery.isFetching}
-            onclick={() => connectionsQuery.refetch()}
-        >
-            Retry
-        </Button>
-    {/if}
-    {#if oauthStatus === "success"}<Alert>
-            <AlertDescription>
-                Git account authorized and connection saved. Choose a
-                repository when configuring a resource.
-            </AlertDescription>
-        </Alert>{/if}
-    {#if oauthError}<Alert variant="error">
-            <AlertDescription>{oauthError}</AlertDescription>
-        </Alert>{/if}
-    {#if invalidDialog}
-        <Alert variant="error">
-            <AlertDescription>
-                "This connection is unavailable. It may have been
-                deleted or belong to another organization."
-            </AlertDescription>
-        </Alert>
-        <Button variant="outline" onclick={() => changeDialog(null)}>
-            Dismiss
-        </Button>
-    {/if}
-    <!-- Stays mounted so screen readers announce the message, but takes no space while empty. -->
-    <p
-        class={[
-            "text-sm text-muted-foreground",
-            !status && "sr-only",
-        ]}
-        role="status"
-    >
-        {status}
-    </p>
-    {#if form}
-        {#key formKey}
-            {@const identity = formKey}
-            <ConnectionDialog
-                connection={form.connection}
-                organizationId={form.organizationId}
-                oauthProviders={connectionsQuery.data
-                    ?.oauthProviders ?? []}
-                ondone={() => {
-                    if (identity === formKey)
-                        void changeDialog(null, null, true);
-                }}
-                oncancel={() => {
-                    if (identity === formKey) void changeDialog(null);
-                }}
-            />
-        {/key}
-    {/if}
-    {#if connectionsQuery.isPending}
-        <Skeleton loading label="Loading connections">
-            <Frame>
-                <FrameHeader>
-                    <FrameTitle>Connection name</FrameTitle>
-                </FrameHeader>
-                <FramePanel class="h-32"></FramePanel>
-            </Frame>
-        </Skeleton>
-    {:else if connectionsQuery.isSuccess && connections.length === 0}
-        <Empty framed>
-            <EmptyHeader>
-                <EmptyMedia variant="icon">
-                    <GitBranch aria-hidden="true" />
-                </EmptyMedia>
-                <EmptyTitle>No Git connections yet</EmptyTitle>
-                <EmptyDescription>
-                    Add a connection using OAuth or an access token.
-                </EmptyDescription>
-            </EmptyHeader>
-
-            <EmptyContent>
+            <AlertAction>
                 <Button
                     size="sm"
-                    {disabled}
-                    onclick={() => changeDialog("add-connection")}
+                    variant="outline"
+                    loading={connectionsQuery.isFetching}
+                    onclick={() => void connectionsQuery.refetch()}
                 >
-                    <Plus aria-hidden="true" />
-                    Add connection
+                    Retry
                 </Button>
+            </AlertAction>
+        </Alert>
+    {:else if connectionsQuery.isSuccess && !connections.length}
+        <Empty framed>
+            <EmptyHeader>
+                <EmptyTitle>No Git connections yet</EmptyTitle>
+            </EmptyHeader>
+            <EmptyContent class="max-w-xl">
+                <GitProviderPicker
+                    disabled={!ready}
+                    onpick={addGitConnection}
+                />
             </EmptyContent>
         </Empty>
-    {:else if connectionsQuery.isSuccess}
-        <Frame role="region" aria-labelledby="connections-heading">
-            <FrameHeader>
-                <FrameTitle class="text-base">
-                    <h2 id="connections-heading">Connections</h2>
+    {:else}
+        <Frame class="@container min-w-0">
+            <FrameHeader class="px-2.5 py-3">
+                <FrameTitle class="flex items-center gap-2">
+                    <h2>Connections</h2>
+                    {#if connections.length}
+                        <Badge variant="secondary">
+                            {connections.length}
+                        </Badge>
+                    {/if}
                 </FrameTitle>
             </FrameHeader>
-            <FramePanel class="divide-y divide-border p-0">
-                {#each connections as connection (connection.id)}
-                    <a
-                        href={`/git/${connection.id}`}
-                        class="group flex items-center gap-3 p-4 outline-none transition-colors hover:bg-accent/50 focus-visible:bg-accent/50"
+            {#if connectionsQuery.isPending}
+                <FramePanel class="p-0">
+                    <Skeleton
+                        loading
+                        label="Loading connections"
+                        count={3}
                     >
-                        <span
-                            class="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted"
+                        <p
+                            class="flex h-16 items-center px-3.5 text-sm"
                         >
-                            <ProviderIcon
-                                provider={connection.provider}
-                            />
-                        </span>
-                        <span class="min-w-0 flex-1">
-                            <span
-                                class="block truncate text-sm font-medium"
+                            Connection name
+                        </p>
+                    </Skeleton>
+                </FramePanel>
+            {:else}
+                <Table variant="card">
+                    <TableHeader>
+                        <TableRow>
+                            {#each columns as { label, icon: Icon, class: className } (label)}
+                                <TableHead class={className}>
+                                    <span
+                                        class="inline-flex items-center gap-1.5"
+                                    >
+                                        <Icon
+                                            class="size-3.5 opacity-70"
+                                            aria-hidden="true"
+                                        />
+                                        {label}
+                                    </span>
+                                </TableHead>
+                            {/each}
+                            <TableHead class="w-10">
+                                <span class="sr-only">Actions</span>
+                            </TableHead>
+                        </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                        {#each connections as connection (connection.id)}
+                            {@const extra =
+                                connection.resources.length -
+                                MAX_TILES}
+                            <TableRow
+                                class="cursor-pointer"
+                                onclick={() =>
+                                    void goto(
+                                        `/git/${connection.id}`,
+                                    )}
                             >
-                                {connection.name}
-                            </span>
-                            <span
-                                class="block truncate text-xs text-muted-foreground"
-                            >
-                                {gitProviderLabels[
-                                    connection.provider
-                                ]} · {connection.serverUrl}
-                            </span>
-                        </span>
-                        <ChevronRight
-                            class="size-4 shrink-0 text-muted-foreground"
-                            aria-hidden="true"
-                        />
-                    </a>
-                {/each}
-            </FramePanel>
+                                <TableCell class="max-w-0 min-w-36">
+                                    <span
+                                        class="flex items-center gap-3"
+                                    >
+                                        <ProviderIcon
+                                            provider={connection.provider}
+                                            class="size-6"
+                                        />
+                                        <span class="min-w-0">
+                                            <a
+                                                href="/git/{connection.id}"
+                                                class="block truncate leading-5 font-medium hover:underline"
+                                                title={connection.name}
+                                                onclick={(event) =>
+                                                    event.stopPropagation()}
+                                            >
+                                                {connection.name}
+                                            </a>
+                                            <span
+                                                class="block truncate text-xs leading-5 text-muted-foreground"
+                                            >
+                                                {connection.serverUrl.replace(
+                                                    "https://",
+                                                    "",
+                                                )}
+                                            </span>
+                                        </span>
+                                    </span>
+                                </TableCell>
+                                <TableCell
+                                    class="max-w-40 truncate {wide}"
+                                    title={connection.account?.login}
+                                >
+                                    {connection.account?.login ??
+                                        gitSignIn(connection)}
+                                </TableCell>
+                                <TableCell
+                                    class="in-data-[variant=card]:py-2.5 {medium}"
+                                >
+                                    <Skeleton
+                                        loading={resourcesQuery.isPending}
+                                        label="Loading {connection.name}'s resources"
+                                    >
+                                        <ul
+                                            class="flex items-center gap-1"
+                                        >
+                                            {#each connection.resources.slice(0, MAX_TILES) as resource (resource.id)}
+                                                <GitResourceTile
+                                                    {resource}
+                                                />
+                                            {:else}
+                                                <li
+                                                    class="text-muted-foreground"
+                                                >
+                                                    –
+                                                </li>
+                                            {/each}
+                                            {#if extra > 0}
+                                                <li
+                                                    class="ps-1 text-xs text-muted-foreground tabular-nums"
+                                                >
+                                                    +{extra}
+                                                </li>
+                                            {/if}
+                                        </ul>
+                                    </Skeleton>
+                                </TableCell>
+                                <TableCell
+                                    class="text-muted-foreground {wide}"
+                                >
+                                    {connection.deployedAt
+                                        ? ago(
+                                              connection.deployedAt,
+                                              now,
+                                          )
+                                        : "Never"}
+                                </TableCell>
+                                <TableCell>
+                                    <GitStatusBadge
+                                        connectionId={connection.id}
+                                    />
+                                </TableCell>
+                                <TableCell class="text-end">
+                                    <Menu>
+                                        <MenuTrigger
+                                            class={[
+                                                buttonVariants({
+                                                    variant: "ghost",
+                                                    size: "icon-sm",
+                                                }),
+                                                "text-muted-foreground",
+                                            ]}
+                                            aria-label="Actions for {connection.name}"
+                                            onclick={(event) =>
+                                                event.stopPropagation()}
+                                        >
+                                            <Ellipsis
+                                                aria-hidden="true"
+                                            />
+                                        </MenuTrigger>
+                                        <MenuPopup align="end">
+                                            <MenuItem
+                                                onclick={(event) => {
+                                                    event.stopPropagation();
+                                                    void openGitDialog(
+                                                        "edit-connection",
+                                                        connection.id,
+                                                    );
+                                                }}
+                                            >
+                                                <Pencil
+                                                    aria-hidden="true"
+                                                />
+                                                Edit
+                                            </MenuItem>
+                                            <MenuItem
+                                                disabled={testState.isPending}
+                                                onclick={(event) => {
+                                                    event.stopPropagation();
+                                                    testState.mutate({
+                                                        connectionId:
+                                                            connection.id,
+                                                    });
+                                                }}
+                                            >
+                                                <Plugs
+                                                    aria-hidden="true"
+                                                />
+                                                Test connection
+                                            </MenuItem>
+                                            <MenuSeparator />
+                                            <MenuItem
+                                                variant="destructive"
+                                                onclick={(event) => {
+                                                    event.stopPropagation();
+                                                    void openGitDialog(
+                                                        "delete-connection",
+                                                        connection.id,
+                                                    );
+                                                }}
+                                            >
+                                                <Trash
+                                                    aria-hidden="true"
+                                                />
+                                                Delete
+                                            </MenuItem>
+                                        </MenuPopup>
+                                    </Menu>
+                                </TableCell>
+                            </TableRow>
+                        {/each}
+                    </TableBody>
+                </Table>
+            {/if}
         </Frame>
     {/if}
 </div>

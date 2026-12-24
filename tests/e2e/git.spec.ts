@@ -95,9 +95,8 @@ test("an SSH Git server is connected in a dialog", async ({ page }) => {
     await page.getByRole("button", { name: "Add connection" }).first().click();
 
     const add = dialog(page);
+    await add.getByRole("button", { name: "Generic Git server" }).click();
     await add.getByLabel("Connection name").fill(name);
-    await add.getByRole("combobox", { name: "Provider" }).click();
-    await page.getByRole("option", { name: "Generic Git server" }).click();
     await add.getByLabel("Git server URL").fill(server.serverUrl);
     await add.getByRole("combobox", { name: "Credential type" }).click();
     await page.getByRole("option", { name: "SSH private key / known hosts" }).click();
@@ -111,13 +110,12 @@ test("an SSH Git server is connected in a dialog", async ({ page }) => {
         add.getByRole("status").filter({ hasText: "1 accessible repository" }),
     ).toBeVisible();
     await add.getByRole("button", { name: "Add connection" }).click();
-    await expect(add).toHaveCount(0);
 
-    await page
-        .getByRole("link", { name: new RegExp(name, "u") })
-        .first()
-        .click();
-    await expect(page.getByRole("cell", { name: server.repositoryUrl })).toBeVisible();
+    // The new connection opens right away, with its repositories one step from being deployed.
+    await expect(page).toHaveURL(/\/git\/[\w-]+$/u);
+    await expect(page.locator("header").first()).toContainText(name);
+    await expect(page.locator("header").first()).toContainText("Works");
+    await expect(page.getByRole("button", { name: "Deploy srv/git/app" })).toBeVisible();
 });
 
 test("a wrong host key is refused before anything is stored", async ({ page }) => {
@@ -144,7 +142,7 @@ test("a wrong host key is refused before anything is stored", async ({ page }) =
 });
 
 test("a resource is created from a repository's Compose file", async ({ page }) => {
-    const { name: connectionName } = await connection(page);
+    const { id: connectionId, name: connectionName } = await connection(page);
 
     const cluster = await rpc(page, "cluster/createCluster", {
         name: unique("Git cluster"),
@@ -177,6 +175,10 @@ test("a resource is created from a repository's Compose file", async ({ page }) 
     await page.goto(resourcePath(project.id, id, "settings"));
     await expect(panel(page).getByRole("button", { name: "Change branch" })).toBeVisible();
     await expect(panel(page)).toContainText("compose.yaml");
+
+    // The connection lists what deploys from it.
+    await page.goto(`/git/${connectionId}`);
+    await expect(page.getByRole("row", { name: new RegExp(name, "u") })).toContainText("By hand");
 });
 
 test("pulling replaces the draft with what was pushed elsewhere", async ({ page }) => {

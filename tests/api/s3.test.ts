@@ -8,7 +8,15 @@ import {
     readyBuckets,
     setBucketMetadata,
 } from "@clowder/db/buckets";
-import { clusters, projects, resources, s3Buckets, s3Connections } from "@clowder/db/schema/index";
+import {
+    backupBuckets,
+    clusters,
+    projects,
+    resources,
+    s3Buckets,
+    s3Connections,
+} from "@clowder/db/schema/index";
+import * as s3 from "@clowder/s3";
 import {
     resolveS3Connection,
     s3ConnectionInput,
@@ -19,6 +27,7 @@ import { createHippiusKey } from "@clowder/s3/providers/hippius";
 import { getR2BucketUsage } from "@clowder/s3/providers/r2";
 import { parseRustfsBucketUsage } from "@clowder/s3/providers/rustfs";
 import { decryptS3Secret, encryptS3Secret } from "@clowder/s3/secrets";
+import { runHealthCheck } from "@clowder/workflows/health-check";
 import { reconcileBucket } from "@clowder/workflows/reconcile-bucket";
 import * as runtime from "@clowder/workflows/runtime";
 import { eq } from "drizzle-orm";
@@ -798,6 +807,75 @@ describe("S3 connections and buckets API", () => {
         await call(bucketsRouter.remove, { projectId, resourceId: id }, { context: ownerContext });
         await setBucketMetadata(db, id, { ...snapshot, size: 99 });
         expect(await metadata()).toEqual(snapshot);
+    });
+
+    it("lists what each connection stores and whose backups a bucket keeps", async () => {
+        const connection = await createConnection();
+        const buckets: string[] = [];
+
+        for (const bucket of ["uploads", "backups"]) {
+            const { id } = await call(
+                bucketsRouter.create,
+                { projectId, connectionId: connection.id, name: bucket, bucket },
+                { context: ownerContext },
+            );
+
+            const [row] = await db.select().from(s3Buckets).where(eq(s3Buckets.resourceId, id));
+            await markBucketReady(db, row!, null);
+            await setBucketMetadata(db, id, {
+                size: 3_000_000_000_000,
+                objects: 7,
+                measuredAt: "2026-12-24T10:00:00.000Z",
+            });
+            buckets.push(id);
+        }
+
+        await db.insert(backupBuckets).values({ resourceId: buckets[1]!, clusterId });
+
+        const listed = await call(s3Router.list, undefined, { context: ownerContext });
+
+        expect(listed.find(({ id }) => id === connection.id)).toMatchObject({
+            buckets: 2,
+            storedBytes: 6_000_000_000_000,
+        });
+
+        const { buckets: shown } = await call(
+            s3Router.get,
+            { connectionId: connection.id },
+            { context: ownerContext },
+        );
+
+        expect(shown).toMatchObject([
+            { name: "backups", backupCluster: { id: clusterId, name: "Cluster" } },
+            { name: "uploads", backupCluster: null, usage: { objects: 7 }, quota: null },
+        ]);
+    });
+
+    it("tests every connection hourly and keeps what it found", async () => {
+        const works = await createConnection();
+        const broken = await createConnection();
+
+        const test = vi.spyOn(s3, "testS3Connection").mockImplementation(async ({ id }) => {
+            if (id === broken.id) throw new Error("The access key doesn't exist.");
+        });
+
+        try {
+            await runHealthCheck(db, AbortSignal.timeout(30_000));
+        } finally {
+            test.mockRestore();
+        }
+
+        const listed = await call(s3Router.list, undefined, { context: ownerContext });
+        const found = (connectionId: string) => listed.find(({ id }) => id === connectionId);
+
+        expect(found(works.id)).toMatchObject({ lastTestStatus: "success", lastTestError: null });
+        expect(found(broken.id)).toMatchObject({ lastTestStatus: "failure" });
+        expect(found(broken.id)!.lastTestError).toBeTruthy();
+        // Testing it isn't changing it.
+        expect(found(broken.id)).toMatchObject({
+            version: broken.version,
+            updatedAt: broken.updatedAt,
+        });
     });
 
     it("scopes a manual health check to the cluster's own buckets", async () => {

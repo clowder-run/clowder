@@ -7,6 +7,7 @@ import { relations } from "@clowder/db/relations";
 import {
     clusters,
     deployments,
+    environments,
     gitConnections,
     memberGrants,
     organization,
@@ -507,6 +508,165 @@ describe("Git connections/resources (PostgreSQL)", () => {
         }
 
         expectNoGitIO();
+    });
+
+    describe("what a connection's page shows", () => {
+        const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+
+        async function deploy(
+            trigger: "manual" | "webhook" | "poll",
+            createdAt: Date,
+            values: Partial<typeof deployments.$inferInsert> = {},
+        ) {
+            const id = randomUUID();
+            const [project] = await db.select().from(projects).where(eq(projects.id, projectId));
+
+            await db.insert(deployments).values({
+                id,
+                clusterId: project!.clusterId,
+                resourceId,
+                name: "DeployResource",
+                status: "ready",
+                jobId: id,
+                metadata: {
+                    source: "git",
+                    trigger,
+                    commit: { sha: revision, message: `Deployed by ${trigger}` },
+                },
+                createdAt,
+                ...values,
+            });
+        }
+
+        const listed = async (context: Context) =>
+            (await call(connectionsRouter.listResources, undefined, { context })).find(
+                ({ id }) => id === resourceId,
+            );
+
+        it("tells a refused sign-in from a server that doesn't answer", async () => {
+            const check = (context = memberContext) =>
+                call(connectionsRouter.check, { connectionId }, { context });
+
+            await expect(check()).resolves.toEqual({ status: "works" });
+            expect(inspect).toHaveBeenLastCalledWith({ url: repositoryUrl, credentials });
+            // Listing every repository is what this is meant to save.
+            expect(discover).not.toHaveBeenCalled();
+
+            inspect.mockRejectedValueOnce(new ORPCError("BAD_GATEWAY"));
+            await expect(check()).resolves.toEqual({ status: "unreachable" });
+
+            await db
+                .update(gitConnections)
+                .set({ provider: "forgejo" })
+                .where(eq(gitConnections.id, connectionId));
+            await expect(check()).resolves.toEqual({ status: "works" });
+            account.mockRejectedValueOnce(new ORPCError("BAD_REQUEST"));
+            await expect(check()).resolves.toEqual({ status: "refused" });
+
+            await expect(check(foreignContext)).rejects.toMatchObject({ code: "NOT_FOUND" });
+        });
+
+        it("lists what deploys from it and how pushes arrive", async () => {
+            await expect(listed(ownerContext)).resolves.toMatchObject({
+                name: "Compose",
+                connectionId,
+                projectId,
+                repositoryUrl,
+                branch: "release",
+                path: "deploy/compose.yaml",
+                deploys: "manual",
+                lastDeploy: null,
+            });
+
+            const { gitSource } = await storedResource();
+            await db
+                .update(resources)
+                .set({ gitSource: { ...gitSource!, autoDeploy: true } })
+                .where(eq(resources.id, resourceId));
+            await deploy("webhook", minutesAgo(50), { status: "failed", error: "TOKEN=hunter2" });
+
+            await expect(listed(ownerContext)).resolves.toMatchObject({
+                deploys: "webhook",
+                lastDeploy: { status: "failed", error: "TOKEN=hunter2", commit: { sha: revision } },
+            });
+
+            const all = await db.select().from(memberGrants);
+            const { resources: actions, ...rest } = memberScopeCatalog;
+
+            try {
+                // The error may quote a value.
+                await db.update(memberGrants).set({
+                    permissions: {
+                        ...rest,
+                        resources: actions.filter((action) => action !== "secrets"),
+                    },
+                });
+                await expect(listed(memberContext)).resolves.toMatchObject({
+                    lastDeploy: { status: "failed", error: "(hidden)" },
+                });
+
+                // Seeing the connection isn't seeing the projects that use it.
+                await db.update(memberGrants).set({ permissions: rest });
+                await expect(listed(memberContext)).resolves.toBeUndefined();
+                await expect(
+                    call(
+                        connectionsRouter.getActivity,
+                        { connectionId },
+                        { context: memberContext },
+                    ),
+                ).resolves.toMatchObject({ deploys: [] });
+            } finally {
+                for (const { id, permissions } of all)
+                    await db
+                        .update(memberGrants)
+                        .set({ permissions })
+                        .where(eq(memberGrants.id, id));
+            }
+
+            // One push the minutely check saw first doesn't mean the webhook is gone; three do.
+            await deploy("poll", minutesAgo(40));
+            await deploy("manual", minutesAgo(35));
+            await expect(listed(ownerContext)).resolves.toMatchObject({ deploys: "webhook" });
+            await deploy("poll", minutesAgo(30));
+            await deploy("poll", minutesAgo(20));
+            await expect(listed(ownerContext)).resolves.toMatchObject({
+                deploys: "poll",
+                lastDeploy: { status: "ready", commit: { message: "Deployed by poll" } },
+            });
+
+            await expect(listed(foreignContext)).resolves.toBeUndefined();
+        });
+
+        it("counts deployments and previews of what the caller may see", async () => {
+            const activity = (context = ownerContext) =>
+                call(connectionsRouter.getActivity, { connectionId }, { context });
+
+            await deploy("webhook", minutesAgo(0));
+            await deploy("webhook", minutesAgo(0), { status: "failed" });
+            await deploy("webhook", minutesAgo(0), { status: "cancelled" });
+            await deploy("webhook", minutesAgo(60 * 24 * 3));
+            await deploy("webhook", minutesAgo(60 * 24 * 9));
+
+            const { deploys, previews } = await activity();
+
+            expect(previews).toBe(0);
+            expect(deploys.reduce((sum, { count }) => sum + count, 0)).toBe(3);
+            expect(deploys.reduce((sum, { failed }) => sum + failed, 0)).toBe(1);
+            expect(deploys.every(({ at }) => at.getTime() % (15 * 60_000) === 0)).toBe(true);
+            expect(new Set(deploys.map((row) => row.repositoryUrl))).toEqual(
+                new Set([repositoryUrl]),
+            );
+
+            // A pull request's copy counts as a preview, not as another resource.
+            await db.insert(environments).values({
+                id: randomUUID(),
+                projectId,
+                name: "pr-7",
+                pullRequest: { connectionId, repositoryUrl, number: "7" },
+            });
+            await expect(activity()).resolves.toMatchObject({ previews: 1 });
+            await expect(activity(foreignContext)).resolves.toEqual({ deploys: [], previews: 0 });
+        });
     });
 
     it("allows admin create/update, preserves omitted credentials, and explicitly clears them", async () => {

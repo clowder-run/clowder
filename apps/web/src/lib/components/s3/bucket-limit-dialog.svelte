@@ -38,7 +38,9 @@
     }: {
         projectId: string;
         resourceId: string;
-        bucket: Bucket | undefined;
+        bucket:
+            | Pick<Bucket, "quota" | "usage" | "enforcedQuota">
+            | undefined;
         open: boolean;
     } = $props();
 
@@ -58,9 +60,16 @@
     const saveState = createMutation(() =>
         orpc.buckets.setQuota.mutationOptions({
             onSuccess: async () => {
-                await queryClient.invalidateQueries({
-                    queryKey: orpc.buckets.get.queryKey({ input }),
-                });
+                await Promise.all([
+                    queryClient.invalidateQueries({
+                        queryKey: orpc.buckets.get.queryKey({
+                            input,
+                        }),
+                    }),
+                    queryClient.invalidateQueries({
+                        queryKey: orpc.s3.key(),
+                    }),
+                ]);
                 open = false;
             },
         }),
