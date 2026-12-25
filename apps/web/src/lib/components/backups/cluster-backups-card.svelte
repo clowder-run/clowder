@@ -1,10 +1,8 @@
 <!-- Which of a cluster's volumes and databases are backed up, and the buckets they go to. -->
 <script lang="ts">
-    import { resourceHref } from "$lib/api/hrefs";
     import { orpc, queryClient } from "$lib/api/orpc";
     import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
     import BucketIcon from "$lib/components/shared/bucket-icon.svelte";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
     import {
         Alert,
         AlertDescription,
@@ -32,7 +30,6 @@
         MenuTrigger,
     } from "$lib/components/ui/menu";
     import { Skeleton } from "$lib/components/ui/skeleton";
-    import { Spinner } from "$lib/components/ui/spinner";
     import {
         Table,
         TableBody,
@@ -48,15 +45,14 @@
         createQuery,
     } from "@tanstack/svelte-query";
     import { parseAsString, useQueryStates } from "nuqs-svelte";
-    import Calendar from "phosphor-svelte/lib/CalendarBlankIcon";
-    import Clock from "phosphor-svelte/lib/ClockCounterClockwiseIcon";
-    import Database from "phosphor-svelte/lib/DatabaseIcon";
     import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
     import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Pulse from "phosphor-svelte/lib/PulseIcon";
+    import { volumeNodeId } from "$lib/components/canvas/graph";
     import AddBucketDialog from "./add-bucket-dialog.svelte";
+    import type { ClusterVolume } from "./backup-clock";
+    import BackupDialog from "./backup-dialog.svelte";
     import BackupManyDialog from "./backup-many-dialog.svelte";
-    import { scheduleLabel } from "./backup-settings";
+    import ClusterBackupsTable from "./cluster-backups-table.svelte";
     import RecoveryKeyDialog from "./recovery-key-dialog.svelte";
     import RestoreDialog from "./restore-dialog.svelte";
 
@@ -135,13 +131,42 @@
         query.error ?? defaultState.error ?? retryState.error,
     );
 
-    const heads = [
-        { label: "Name", icon: HardDrive },
-        { label: "Bucket", icon: BucketIcon },
-        { label: "Schedule", icon: Calendar },
-        { label: "Last backup", icon: Clock },
-        { label: "Status", icon: Pulse },
-    ];
+    const setup = $derived(
+        volumes.find(
+            ({ resourceId, volume, unsupported }) =>
+                !unsupported &&
+                view.dialog.current ===
+                    `backup-${volumeNodeId(resourceId, volume)}`,
+        ),
+    );
+
+    // Kept while its dialog is open: a newer backup takes its place in the list.
+    let restore = $state.raw<{
+        volume: ClusterVolume;
+        run: ClusterVolume["runs"][number];
+    }>();
+
+    // As its own Backups tab calls it.
+    const nameOf = (item: ClusterVolume) =>
+        item.type === "database" ? item.resource : item.volume;
+
+    const legend = $derived([
+        { label: "Backed up", class: "bg-success" },
+        { label: "Failed", class: "bg-destructive" },
+        { label: "Running", class: "bg-primary" },
+        {
+            label: "Coming up",
+            class: "border border-muted-foreground/70",
+        },
+        ...(volumes.some(({ backup }) => backup?.pitr)
+            ? [
+                  {
+                      label: "Can go back to any moment",
+                      class: "h-0.75! bg-success/70",
+                  },
+              ]
+            : []),
+    ]);
 </script>
 
 {#if error}
@@ -166,171 +191,110 @@
                 </Button>
             {/if}
         </FrameHeader>
-        <Table variant="card">
-            <TableHeader>
+        <ClusterBackupsTable
+            {volumes}
+            now={query.dataUpdatedAt}
+            onsetup={(key) =>
+                void view.set({ dialog: `backup-${key}` })}
+            onrestore={(volume, run) => {
+                restore = { volume, run };
+                void view.set({ dialog: "restore" });
+            }}
+        >
+            {#each former as item (item.id)}
                 <TableRow>
-                    {#each heads as { label, icon: Icon } (label)}
-                        <TableHead>
-                            <span
-                                class="inline-flex items-center gap-1.5"
-                            >
-                                <Icon
-                                    class="size-3.5 opacity-70"
-                                    aria-hidden="true"
-                                />
-                                {label}
-                            </span>
-                        </TableHead>
-                    {/each}
-                </TableRow>
-            </TableHeader>
-            <TableBody>
-                {#each volumes as item (`${item.resourceId}/${item.volume}`)}
-                    <TableRow>
-                        <TableCell class="min-w-44">
-                            <span class="flex items-center gap-2.5">
-                                {#if item.kind === "postgres" || item.unsupported}
-                                    <Database
-                                        class="size-4 shrink-0 text-muted-foreground"
-                                    />
-                                {:else}
-                                    <HardDrive
-                                        class="size-4 shrink-0 text-muted-foreground"
-                                    />
-                                {/if}
-                                <span class="min-w-0">
-                                    <a
-                                        class="block truncate leading-5 font-medium hover:underline"
-                                        href={resourceHref(
-                                            item.projectId,
-                                            item.resourceId,
-                                            item.environmentId,
-                                        )}
-                                    >
-                                        {item.resource} / {item.volume}
-                                    </a>
-                                    <span
-                                        class="block truncate text-xs text-muted-foreground"
-                                    >
-                                        {item.project}
-                                    </span>
-                                </span>
-                            </span>
-                        </TableCell>
-                        <TableCell>
-                            {item.backup?.bucket ?? "–"}
-                        </TableCell>
-                        <TableCell>
-                            {item.backup
-                                ? scheduleLabel(item.backup)
-                                : "–"}
-                        </TableCell>
-                        <TableCell>
-                            {item.lastBackupAt
-                                ? ago(item.lastBackupAt, Date.now())
-                                : "–"}
-                        </TableCell>
-                        <TableCell>
-                            {#if item.unsupported}
-                                <Badge variant="secondary">
-                                    Not supported yet
-                                </Badge>
-                            {:else if !item.backup}
-                                <Badge variant="secondary">
-                                    Not backed up
-                                </Badge>
-                            {:else if item.running}
-                                <Badge variant="info">
-                                    <Spinner class="size-3" />
-                                    Backing up
-                                </Badge>
-                            {:else if item.backup.problem}
-                                <Badge variant="error">Failing</Badge>
-                                <span
-                                    class="mt-1 block max-w-80 text-xs break-words whitespace-pre-line text-destructive-foreground"
-                                >
-                                    {item.backup.problem}
-                                </span>
-                            {:else if item.lastBackupAt}
-                                <Badge variant="success">
-                                    Backed up
-                                </Badge>
-                            {:else}
-                                <Badge variant="info">Starting</Badge>
-                            {/if}
-                        </TableCell>
-                    </TableRow>
-                {/each}
-                {#each former as item (item.id)}
-                    <TableRow>
-                        <TableCell class="min-w-44 font-medium">
+                    <TableCell>
+                        <span
+                            class="block max-w-59 truncate leading-5 font-medium"
+                        >
                             {item.volume}
-                        </TableCell>
-                        <TableCell>{item.bucket}</TableCell>
-                        <TableCell>
-                            {item.expiresAt
+                        </span>
+                        <span
+                            class="block max-w-59 truncate text-xs leading-4 text-muted-foreground"
+                        >
+                            {item.bucket} · {item.expiresAt
                                 ? `Until ${formatDate(item.expiresAt)}`
                                 : "Kept"}
-                        </TableCell>
-                        <TableCell>
-                            {item.lastBackupAt
-                                ? ago(item.lastBackupAt, Date.now())
-                                : "–"}
-                        </TableCell>
-                        <TableCell>
-                            <span class="flex items-center gap-2">
-                                <Badge variant="secondary">
-                                    Resource deleted
-                                </Badge>
-                                {#if item.lastRunId}
-                                    <Button
-                                        size="xs"
-                                        variant="outline"
-                                        onclick={() =>
-                                            void view.set({
-                                                dialog: `restore-${item.id}`,
-                                            })}
-                                    >
-                                        Restore
-                                    </Button>
-                                {/if}
+                        </span>
+                    </TableCell>
+                    <TableCell>
+                        <span class="flex items-center gap-2">
+                            {#if item.lastRunId}
                                 <Button
                                     size="xs"
                                     variant="outline"
                                     onclick={() =>
                                         void view.set({
-                                            dialog: `recovery-key-${item.id}`,
+                                            dialog: `restore-${item.id}`,
                                         })}
                                 >
-                                    Recovery key
+                                    Restore
                                 </Button>
+                            {/if}
+                            <Button
+                                size="xs"
+                                variant="outline"
+                                onclick={() =>
+                                    void view.set({
+                                        dialog: `recovery-key-${item.id}`,
+                                    })}
+                            >
+                                Recovery key
+                            </Button>
+                        </span>
+                    </TableCell>
+                    <TableCell>
+                        <Badge variant="secondary">
+                            Resource deleted
+                        </Badge>
+                        {#if item.lastBackupAt}
+                            <span
+                                class="mt-1 block text-xs text-muted-foreground"
+                            >
+                                {ago(
+                                    item.lastBackupAt,
+                                    query.dataUpdatedAt,
+                                )}
                             </span>
-                        </TableCell>
-                    </TableRow>
-                    {#if view.dialog.current === `restore-${item.id}` && item.lastRunId && item.lastBackupAt}
-                        <RestoreDialog
-                            name={item.volume}
-                            backup={item}
-                            runs={[
-                                {
-                                    id: item.lastRunId,
-                                    startedAt: item.lastBackupAt,
-                                },
-                            ]}
-                            runId={null}
-                            onclose={close}
-                        />
-                    {/if}
-                    {#if view.dialog.current === `recovery-key-${item.id}`}
-                        <RecoveryKeyDialog
-                            name={item.volume}
-                            backupId={item.id}
-                            onclose={close}
-                        />
-                    {/if}
-                {/each}
-            </TableBody>
-        </Table>
+                        {/if}
+                    </TableCell>
+                </TableRow>
+                {#if view.dialog.current === `restore-${item.id}` && item.lastRunId && item.lastBackupAt}
+                    <RestoreDialog
+                        name={item.volume}
+                        backup={item}
+                        runs={[
+                            {
+                                id: item.lastRunId,
+                                startedAt: item.lastBackupAt,
+                            },
+                        ]}
+                        runId={null}
+                        onclose={close}
+                    />
+                {/if}
+                {#if view.dialog.current === `recovery-key-${item.id}`}
+                    <RecoveryKeyDialog
+                        name={item.volume}
+                        backupId={item.id}
+                        onclose={close}
+                    />
+                {/if}
+            {/each}
+        </ClusterBackupsTable>
+        <ul
+            class="flex flex-wrap gap-x-4 gap-y-1 px-2.5 pt-2.5 pb-1.5 text-xs text-muted-foreground"
+        >
+            {#each legend as { label, class: mark } (label)}
+                <li class="flex items-center gap-1.5">
+                    <span
+                        class={["size-2.5 rounded-xs", mark]}
+                        aria-hidden="true"
+                    ></span>
+                    {label}
+                </li>
+            {/each}
+        </ul>
     </Frame>
 {/if}
 
@@ -514,6 +478,29 @@
 
 {#if canManage && view.dialog.current === "add-backup-bucket"}
     <AddBucketDialog {clusterId} onclose={close} />
+{:else if setup}
+    <BackupDialog
+        name={nameOf(setup)}
+        {clusterId}
+        target={{
+            projectId: setup.projectId,
+            resourceId: setup.resourceId,
+            volume: setup.volume,
+        }}
+        postgres={setup.kind === "postgres"}
+        {buckets}
+        saved={setup.backup ?? setup.previous}
+        enabled={setup.backup !== null}
+        onclose={close}
+    />
+{:else if view.dialog.current === "restore" && restore?.volume.backup}
+    <RestoreDialog
+        name={nameOf(restore.volume)}
+        backup={restore.volume.backup}
+        runs={[restore.run]}
+        runId={restore.run.id}
+        onclose={close}
+    />
 {:else if view.dialog.current === "backup-many" && query.data}
     <BackupManyDialog
         {clusterId}
