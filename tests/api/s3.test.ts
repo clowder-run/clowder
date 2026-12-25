@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { call, ORPCError } from "@orpc/server";
-import { S3Client } from "@aws-sdk/client-s3";
+import { S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import { createDb } from "@clowder/db";
 import type { MemberPermissions } from "@clowder/db/api-key-scopes";
 import {
@@ -273,6 +273,77 @@ describe("S3 secrets and input", () => {
             await expect(s3.createS3Bucket(connection, "uploads")).rejects.toThrow(
                 "Bucket already exists",
             );
+        } finally {
+            send.mockRestore();
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it("frees the name of a Hippius bucket that was deleted over S3", async () => {
+        const s3Error = (name: string) =>
+            new S3ServiceException({ name, $fault: "client", $metadata: {} });
+
+        const send = vi.spyOn(S3Client.prototype, "send").mockImplementation(async () => ({}));
+        const calls: string[] = [];
+        let taken = false;
+
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+                const method = init?.method ?? "GET";
+
+                if (method === "GET") return Response.json({ valid: true, scopes: ["storage"] });
+
+                calls.push(`${method} ${new URL(String(url)).pathname}`);
+
+                if (method === "DELETE") {
+                    const status = taken ? 204 : 404;
+                    taken = false;
+
+                    return new Response(null, { status });
+                }
+
+                return taken
+                    ? Response.json({ detail: "Bucket already exists" }, { status: 400 })
+                    : Response.json({ name: "uploads" }, { status: 201 });
+            }),
+        );
+
+        try {
+            const columns = await resolveS3Connection(
+                {
+                    provider: "hippius",
+                    accessKey: "hip_access",
+                    secretKey: "hip_secret",
+                    apiToken: "hipc_pat_token",
+                },
+                "org",
+                "connection",
+            );
+
+            const connection = { ...columns, id: "connection", organizationId: "org" };
+            const create = "POST /api/objectstore/buckets/";
+            const remove = "DELETE /api/objectstore/buckets/uploads/";
+
+            expect(await s3.deleteS3BucketIfEmpty(connection, "uploads")).toBe("deleted");
+            expect(calls.splice(0)).toEqual([remove]);
+
+            send.mockRejectedValue(s3Error("BucketNotEmpty"));
+            expect(await s3.deleteS3BucketIfEmpty(connection, "uploads")).toBe("kept");
+            expect(calls.splice(0)).toEqual([]);
+
+            taken = true;
+            send.mockRejectedValue(s3Error("NoSuchBucket"));
+            await s3.createS3Bucket(connection, "uploads");
+            expect(calls.splice(0)).toEqual([create, remove, create]);
+
+            // Someone else's bucket is left alone.
+            taken = true;
+            send.mockRejectedValue(s3Error("AccessDenied"));
+            await expect(s3.createS3Bucket(connection, "uploads")).rejects.toThrow(
+                "Bucket already exists",
+            );
+            expect(calls).toEqual([create]);
         } finally {
             send.mockRestore();
             vi.unstubAllGlobals();

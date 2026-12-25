@@ -21,6 +21,7 @@ import type { S3ProviderId } from "./providers/index";
 import {
     createHippiusBucket,
     createHippiusKey,
+    deleteHippiusBucket,
     deleteHippiusKey,
     hippiusEndpoint,
     hippiusRegion,
@@ -325,13 +326,21 @@ export async function testS3Connection(connection: S3ConnectionRecord, stop?: Ab
 
 export async function createS3Bucket(connection: S3ConnectionRecord, bucket: string) {
     if (connection.provider === "hippius") {
+        const token = apiToken(connection);
+
         try {
-            await createHippiusBucket(apiToken(connection), bucket);
+            await createHippiusBucket(token, bucket);
         } catch (error) {
-            // A retry after a partial attempt finds its own bucket already there.
-            await verifyS3Bucket(connection, bucket).catch(() => {
-                throw error;
-            });
+            try {
+                // A retry after a partial attempt finds its own bucket already there.
+                await verifyS3Bucket(connection, bucket);
+            } catch (cause) {
+                if (!(cause instanceof Error) || s3ErrorCode(cause) !== "NoSuchBucket") throw error;
+
+                // Deleted over S3, which the API hasn't noticed yet.
+                await deleteHippiusBucket(token, bucket);
+                await createHippiusBucket(token, bucket);
+            }
         }
 
         return;
@@ -365,6 +374,15 @@ export async function createS3Bucket(connection: S3ConnectionRecord, bucket: str
 
 // Never empties a bucket: data is kept unless the bucket is already empty.
 export async function deleteS3BucketIfEmpty(connection: S3ConnectionRecord, bucket: string) {
+    const result = await deleteBucketOverS3(connection, bucket);
+
+    if (connection.provider === "hippius" && result !== "kept")
+        await deleteHippiusBucket(apiToken(connection), bucket);
+
+    return result;
+}
+
+async function deleteBucketOverS3(connection: S3ConnectionRecord, bucket: string) {
     const client = createS3Client(s3ConnectionTarget(connection));
 
     try {
