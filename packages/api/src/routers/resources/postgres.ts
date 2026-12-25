@@ -407,15 +407,25 @@ function uncloudPostgresExec(
 
         if (reserved.has(name) || others.includes(name)) throw notDeployed();
 
-        const env = await postgresEnv(
-            db,
-            clusterId,
-            resource,
-            spec ?? "",
-            service.name,
-            access,
-            snapshot ? { prefix, env: snapshot.env ?? undefined } : undefined,
-        );
+        const [deployedEnv, currentEnv] = await Promise.all([
+            snapshot
+                ? postgresEnv(db, clusterId, resource, spec ?? "", service.name, access, {
+                      prefix,
+                      env: snapshot.env ?? undefined,
+                  })
+                : undefined,
+            postgresEnv(db, clusterId, resource, spec ?? "", service.name, access, { prefix }),
+        ]);
+
+        const currentUser = currentEnv.POSTGRES_USER || "postgres";
+        const deployedUser = deployedEnv ? deployedEnv.POSTGRES_USER || "postgres" : currentUser;
+
+        // `renameRole` takes the target Variable user as `$1` and tries older roles after it;
+        // other scripts try the deployed user first so unsaved Variable edits don't break queries.
+        const users =
+            script === renameRole
+                ? [...new Set([currentUser, deployedUser, name])]
+                : [...new Set([deployedUser, currentUser, name])];
 
         const { containers } = await unwrap(
             uc.GET("/api/v1/services/{id}", { params: { path: { id: name } } }),
@@ -431,7 +441,7 @@ function uncloudPostgresExec(
             uc.POST("/api/v1/services/{id}/containers/{container}/exec", {
                 params: { path: { id: name, container: container.Id } },
                 body: {
-                    command: ["sh", "-c", script, "sh", env.POSTGRES_USER || "postgres", name],
+                    command: ["sh", "-c", script, "sh", ...users],
                     stdin,
                 },
                 signal: AbortSignal.timeout(60_000),

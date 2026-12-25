@@ -174,23 +174,6 @@ async function watchedCluster(db: Database, id: string) {
     return cluster;
 }
 
-const WATCH_CONCURRENCY = 32;
-
-async function runBounded<T>(
-    items: readonly T[],
-    concurrency: number,
-    signal: AbortSignal,
-    fn: (item: T) => Promise<void>,
-) {
-    let next = 0;
-
-    const worker = async () => {
-        while (next < items.length && !signal.aborted) await fn(items[next++]!);
-    };
-
-    await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
-}
-
 /**
  * Checks every cluster that finished setting up, stores what it finds and notifies the organization
  * when a cluster gets a new problem or recovers. A change has to survive a second check, so a blip
@@ -203,56 +186,39 @@ export async function watchClusterHealth(
 ) {
     const ids = await db.select({ id: clusters.id }).from(clusters);
 
-    const changed: {
-        id: string;
-        previous: ClusterHealth | null;
-        first: Awaited<ReturnType<typeof clusterDiagnostics>>;
-    }[] = [];
+    await Promise.all(
+        ids.map(async ({ id }) => {
+            try {
+                // Read one by one: a token that can't be decrypted fails its own cluster only.
+                const cluster = await watchedCluster(db, id);
 
-    // Phase 1: probe every cluster with bounded concurrency, collecting only those whose health changed.
-    await runBounded(ids, WATCH_CONCURRENCY, signal, async ({ id }) => {
-        try {
-            // Read one by one: a token that can't be decrypted fails its own cluster only.
-            const cluster = await watchedCluster(db, id);
+                if (!cluster) return;
 
-            if (!cluster) return;
+                const first = await clusterDiagnostics(db, cluster, signal);
 
-            const first = await clusterDiagnostics(db, cluster, signal);
+                if (matches(cluster.health, first)) return;
 
-            if (!matches(cluster.health, first))
-                changed.push({ id, previous: cluster.health, first });
-        } catch (error) {
-            // One cluster's failure must not stop the others.
-            signal.throwIfAborted();
-            console.error(`Watching the health of cluster ${id} failed:`, error);
-        }
-    });
+                await sleep(recheckDelay, undefined, { signal });
 
-    if (changed.length === 0 || signal.aborted) return;
+                // Its connection may have been fixed meanwhile, or a machine is being added now.
+                const current = await watchedCluster(db, id);
 
-    // One shared confirmation wait so unreachable clusters never serialize 20-second sleeps.
-    await sleep(recheckDelay, undefined, { signal });
+                if (!current) return;
 
-    // Phase 2: re-probe only the clusters that changed to confirm they didn't just blip.
-    await runBounded(changed, WATCH_CONCURRENCY, signal, async ({ id, previous, first }) => {
-        try {
-            // Its connection may have been fixed meanwhile, or a machine is being added now.
-            const current = await watchedCluster(db, id);
+                const found = confirmed(
+                    first,
+                    await clusterDiagnostics(db, current, signal),
+                    cluster.health?.issues ?? [],
+                );
 
-            if (!current) return;
-
-            const found = confirmed(
-                first,
-                await clusterDiagnostics(db, current, signal),
-                previous?.issues ?? [],
-            );
-
-            if (found) await saveHealth(db, id, previous, found);
-        } catch (error) {
-            signal.throwIfAborted();
-            console.error(`Confirming the health of cluster ${id} failed:`, error);
-        }
-    });
+                if (found) await saveHealth(db, id, cluster.health, found);
+            } catch (error) {
+                // One cluster's failure must not stop the others.
+                signal.throwIfAborted();
+                console.error(`Watching the health of cluster ${id} failed:`, error);
+            }
+        }),
+    );
 }
 
 async function saveHealth(
