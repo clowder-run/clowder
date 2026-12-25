@@ -190,9 +190,11 @@
                             (name !== "tables" ||
                                 databaseAccess.query) &&
                             ((name !== "tables" &&
-                                name !== "config" &&
-                                name !== "backups") ||
-                                isPostgres),
+                                name !== "config") ||
+                                isPostgres) &&
+                            (name !== "backups" ||
+                                isPostgres ||
+                                resource.engine === "mariadb"),
                     ),
     );
 

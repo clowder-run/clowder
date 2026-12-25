@@ -4,6 +4,7 @@ import { ORPCError } from "@orpc/server";
 import { backupAgentImage } from "@clowder/config/env";
 import type { Database } from "@clowder/db";
 import {
+    type BackupKind,
     type BackupSource,
     backupBuckets,
     backupRestores,
@@ -95,7 +96,7 @@ const mountingContainer = v.object({
     Mounts: v.nullish(v.array(v.object({ Name: v.optional(v.string()) }))),
 });
 
-/** What a restored Postgres is created from: its resource as it was last backed up. */
+/** What a restored database is created from: its resource as it was last backed up. */
 const backupResource = v.object({
     icon: v.nullable(v.string()),
     type: v.string(),
@@ -469,6 +470,17 @@ async function syncOnce(
 
         if (!status) continue;
 
+        // An older agent would copy the files of the running server. It's replaced once it's idle.
+        const knows = ({ kind }: { kind: BackupKind }) =>
+            kind !== "mysql" || status.accepts.includes(kind);
+
+        for (const { id } of plan.backups.filter((backup) => !knows(backup)))
+            if (failure)
+                problems.set(
+                    id,
+                    `The backup agent (${backupAgentImage()}) couldn't be updated: ${failure}`,
+                );
+
         // What it did comes first: an outdated agent may not take the plan.
         for (const { id, request } of plan.backups) {
             const state = status.backups[id];
@@ -561,11 +573,17 @@ async function syncOnce(
             uc,
             agent.id,
             {
-                backups: status.accepts.includes("system")
-                    ? plan.backups
-                    : plan.backups.map((backup) => ({ ...backup, system: undefined })),
+                backups: plan.backups
+                    .filter(knows)
+                    .map((backup) =>
+                        status.accepts.includes("system")
+                            ? backup
+                            : { ...backup, system: undefined },
+                    ),
                 // One given up on must not start after all.
-                restores: plan.restores.filter(({ id }) => !settled.has(id)),
+                restores: plan.restores.filter(
+                    (restore) => !settled.has(restore.id) && knows(restore),
+                ),
                 leaving: status.accepts.includes("leaving") ? plan.leaving : undefined,
             },
             status.plan,
@@ -1019,7 +1037,7 @@ async function saveRuns(
 
     if (interrupted.length) await db.delete(backupRuns).where(inArray(backupRuns.id, interrupted));
 
-    const resourceOf = backup.kind === "postgres" ? await resourcesOf(db, backup, kept) : null;
+    const resourceOf = backup.kind !== "volume" ? await resourcesOf(db, backup, kept) : null;
 
     for (let next = kept.splice(0, 1000); next.length; next = kept.splice(0, 1000))
         await db
@@ -1175,7 +1193,7 @@ type Restoring = {
 type RestoredDatabase = v.InferOutput<typeof backupResource>;
 
 /**
- * What a restored database deploys: its own service alone, on the Postgres its files are from, and
+ * What a restored database deploys: its own service alone, on the server version its data is from, and
  * nothing it could change of the original's. Throws when it isn't clear which service that is.
  */
 function restoredDatabase(
@@ -1190,12 +1208,14 @@ function restoredDatabase(
     const expanded = expandAliases(doc);
     const services = doc.get("services", true);
 
-    const name = backupVolumes({ slug: "", settings, spec }, false, { env, prefix: "" }).find(
+    const found = backupVolumes({ slug: "", settings, spec }, false, { env, prefix: "" }).find(
         (item) => item.name === volume,
-    )?.service;
+    );
+
+    const name = found?.service;
 
     if (!name || !expanded || !isMap(services))
-        throw new Error(`its Compose file has no Postgres with its data in "${volume}".`);
+        throw new Error(`its Compose file has no database with its data in "${volume}".`);
 
     const database = services.get(name, true);
 
@@ -1212,7 +1232,7 @@ function restoredDatabase(
     // A tag like `latest` may be a newer version by now.
     if (source && !database.has("build")) database.set("image", source.image);
 
-    if (source) setDataDirectory(database, source.data);
+    if (source && found.kind === "postgres") setDataDirectory(database, source.data);
 
     const mounts = database.get("volumes", true);
 
@@ -1273,7 +1293,7 @@ function readOnly(mount: string) {
     return `${source}:${target}:${[...kept, "ro"].join(",")}`;
 }
 
-/** Turns the filled volume into a volume card or, with a Postgres in it, a deployed database. */
+/** Turns the filled volume into a volume card or, with a database in it, a deployed one. */
 async function finishRestore(
     db: Database,
     uc: UcClient,
@@ -1305,9 +1325,9 @@ async function finishRestore(
     let original: RestoredDatabase | null = null;
     let problem: string | null = null;
 
-    if (backup.kind === "postgres")
+    if (backup.kind !== "volume")
         try {
-            // As it was when the backup was made: a newer Postgres may not open its files.
+            // As it was when the backup was made: a newer version may not open its files.
             original = restoredDatabase(
                 v.parse(backupResource, JSON.parse(run?.resource ?? backup.resource)),
                 backup.volume,

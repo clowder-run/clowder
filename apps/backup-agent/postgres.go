@@ -29,16 +29,39 @@ type database struct {
 	password  string
 }
 
-// database finds a service's server. With a volume, its data has to be in that one.
-func (a *agent) database(ctx context.Context, service, volume string) (*database, error) {
-	ids, err := a.docker.containers(ctx, labelUncloudService+"="+service, false)
+// service finds a service's running container.
+func (a *agent) service(ctx context.Context, name string) (containerInfo, error) {
+	ids, err := a.docker.containers(ctx, labelUncloudService+"="+name, false)
 	if err != nil {
-		return nil, err
+		return containerInfo{}, err
 	}
 	if len(ids) == 0 {
-		return nil, fmt.Errorf("%s isn't running on this machine", service)
+		return containerInfo{}, fmt.Errorf("%s isn't running on this machine", name)
 	}
-	info, err := a.docker.inspect(ctx, ids[0])
+	return a.docker.inspect(ctx, ids[0])
+}
+
+// dataMount is where a server mounts what holds its data. With a volume, it has to be that one.
+func dataMount(info containerInfo, service, data, volume string) (string, error) {
+	found, holder := "", ""
+	for _, mount := range info.Mounts {
+		if (data == mount.Destination || strings.HasPrefix(data, mount.Destination+"/")) &&
+			len(mount.Destination) > len(found) {
+			found, holder = mount.Destination, mount.Name
+		}
+	}
+	if found == "" {
+		return "", fmt.Errorf("the data of %s isn't in a volume", service)
+	}
+	if volume != "" && holder != volume {
+		return "", fmt.Errorf("%s doesn't keep its data in the volume %s anymore", service, volume)
+	}
+	return found, nil
+}
+
+// database finds a service's server. With a volume, its data has to be in that one.
+func (a *agent) database(ctx context.Context, service, volume string) (*database, error) {
+	info, err := a.service(ctx, service)
 	if err != nil {
 		return nil, err
 	}
@@ -61,20 +84,11 @@ func (a *agent) database(ctx context.Context, service, volume string) (*database
 	if err != nil {
 		return nil, err
 	}
-	db.source = Source{Image: a.imageReference(ctx, info), Data: data, Owner: strings.TrimSpace(owner)}
-	holder := ""
-	for _, mount := range info.Mounts {
-		if (data == mount.Destination || strings.HasPrefix(data, mount.Destination+"/")) &&
-			len(mount.Destination) > len(db.source.Mount) {
-			db.source.Mount, holder = mount.Destination, mount.Name
-		}
+	mount, err := dataMount(info, service, data, volume)
+	if err != nil {
+		return nil, err
 	}
-	if db.source.Mount == "" {
-		return nil, fmt.Errorf("the data of %s isn't in a volume", service)
-	}
-	if volume != "" && holder != volume {
-		return nil, fmt.Errorf("%s doesn't keep its data in the volume %s anymore", service, volume)
-	}
+	db.source = Source{Image: a.imageReference(ctx, info), Mount: mount, Data: data, Owner: strings.TrimSpace(owner)}
 	return db, nil
 }
 

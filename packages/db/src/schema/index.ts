@@ -854,8 +854,11 @@ export const backupBuckets = t.pgTable(
     ],
 );
 
-/** What backs a volume up: its files with restic, or the Postgres in it with WAL-G. */
-export type BackupKind = "volume" | "postgres";
+/**
+ * What backs a volume up: its files with restic, the Postgres in it with WAL-G, or a dump of the
+ * MySQL or MariaDB in it with restic.
+ */
+export type BackupKind = "volume" | "postgres" | "mysql";
 
 export type BackupRunStatus = "running" | "completed" | "failed";
 
@@ -869,12 +872,14 @@ export type BackupKeep = {
     yearly?: number;
 };
 
-/** The Postgres a backup came from, as the agent saw it; restoring needs the same one. */
+/** The database server a backup came from, as the agent saw it; restoring needs the same one. */
 export type BackupSource = {
     image: string;
     mount: string;
     data: string;
     owner: string;
+    /** What a new MySQL or MariaDB has to start with to be like it. */
+    options?: string[];
     /** Identifies the database itself, which a new one in its place doesn't share. */
     system?: string;
 };
@@ -909,9 +914,9 @@ export const backups = t.pgTable(
         // The volume in the resource's Compose file, and its Docker name on the machine.
         volume: t.text("volume").notNull(),
         dockerVolume: t.text("docker_volume").notNull(),
-        // The Uncloud service of a Postgres backup.
+        // The Uncloud service of a database backup.
         service: t.text("service"),
-        // JSON of what a restored Postgres is created from, Variables included, so it outlives
+        // JSON of what a restored database is created from, Variables included, so it outlives
         // the resource. See `BackupResource`.
         resource: encryptedText("resource", "backup-resource", "clowder").notNull(),
         // Encrypts everything in the bucket: 32 bytes in hex.
@@ -953,7 +958,7 @@ export const backups = t.pgTable(
             .uniqueIndex("backups_enabled_volume_uidx")
             .on(table.resourceId, table.volume)
             .where(sql`${table.enabled}`),
-        t.check("backups_kind_check", sql`${table.kind} in ('volume', 'postgres')`),
+        t.check("backups_kind_check", sql`${table.kind} in ('volume', 'postgres', 'mysql')`),
     ],
 );
 
@@ -977,7 +982,7 @@ export const backupRuns = t.pgTable(
         addedBytes: t.bigint("added_bytes", { mode: "number" }).notNull().default(0),
         error: t.text("error"),
         source: t.jsonb("source").$type<BackupSource>(),
-        // JSON of the resource a Postgres backup was made of, for a restore: see `backups.resource`.
+        // JSON of the resource a database backup was made of, for a restore: see `backups.resource`.
         resource: encryptedText("resource", "backup-resource", "clowder"),
         // Whose agent made it, and has its log.
         machineId: t.text("machine_id"),
@@ -994,7 +999,7 @@ export const backupRuns = t.pgTable(
     ],
 );
 
-/** A restore into a new volume, which becomes a volume card or, for Postgres, a new database. */
+/** A restore into a new volume, which becomes a volume card or a new database. */
 export const backupRestores = t.pgTable(
     "backup_restores",
     {

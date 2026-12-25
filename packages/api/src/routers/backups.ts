@@ -76,7 +76,7 @@ const settingsInput = {
         }),
     ),
     keepDays: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(3650)),
-    // What a volume keeps past `keepDays`; a database's log needs every backup it builds on.
+    // What is kept past `keepDays`, except of Postgres: its log needs every backup it builds on.
     keep: v.optional(
         v.object({
             last: keepCount,
@@ -218,7 +218,7 @@ async function saveBackup(
     const next = {
         ...settings,
         pitr: volume.kind === "postgres" && settings.pitr,
-        keep: volume.kind === "volume" ? settings.keep : {},
+        keep: volume.kind === "postgres" ? {} : settings.keep,
         dockerVolume: volume.dockerVolume,
         service: volume.service,
         projectId: resource.projectId,
@@ -404,7 +404,7 @@ export const backupsRouter = {
                 await isPreview(db, resource.environmentId),
                 (await deployedInputs(db, [resource.id])).get(resource.id),
             ).filter(({ name, kind }) =>
-                input.volume === undefined ? kind === "postgres" : name === input.volume,
+                input.volume === undefined ? kind !== "volume" : name === input.volume,
             );
 
             const volume =
@@ -685,7 +685,7 @@ export const backupsRouter = {
 
             // A database starts right away.
             if (
-                backup.kind === "postgres" &&
+                backup.kind !== "volume" &&
                 !hasScopeIn(access, { domain: "resources", action: "deploy" }, place)
             )
                 throw new ORPCError("FORBIDDEN", {
@@ -745,7 +745,7 @@ export const backupsRouter = {
                 });
 
             const slug = resourceSlug(input.name);
-            const name = backup.kind === "postgres" ? prefixName(backup.volume, slug) : slug;
+            const name = backup.kind === "volume" ? slug : prefixName(backup.volume, slug);
 
             await unwrap(uc.POST("/api/v1/volumes", { body: { machine, name }, signal })).catch(
                 (error: Error) => {

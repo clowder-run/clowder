@@ -261,6 +261,8 @@ func (a *agent) runBackup(ctx context.Context, backup Backup, trigger string) {
 		// Reported below.
 	} else if backup.Kind == kindPostgres {
 		err = a.backupPostgres(ctx, backup, state, &run)
+	} else if backup.Kind == kindMySQL {
+		err = a.backupMySQL(ctx, backup, &run)
 	} else {
 		err = a.backupVolume(ctx, backup, &run)
 	}
@@ -326,7 +328,7 @@ func completeSince(state BackupState, since time.Time) bool {
 
 // expire removes backups that got too old. It only ever runs after a new one succeeded.
 func (a *agent) expire(ctx context.Context, backup Backup) {
-	remove := a.expireVolume
+	remove := a.expireSnapshots
 	if backup.Kind == kindPostgres {
 		remove = a.expirePostgres
 	}
@@ -384,6 +386,8 @@ func (a *agent) runRestore(ctx context.Context, restore Restore) {
 	}
 	if err == nil && restore.Kind == kindPostgres {
 		err = a.restorePostgres(ctx, restore)
+	} else if err == nil && restore.Kind == kindMySQL {
+		err = a.restoreMySQL(ctx, restore)
 	} else if err == nil {
 		err = a.restoreVolume(ctx, restore)
 	}

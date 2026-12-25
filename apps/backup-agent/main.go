@@ -122,8 +122,9 @@ func status(output io.Writer, dir, only string) error {
 	return err
 }
 
-// accepts names the plan's newer fields this agent knows. It refuses a plan with any other.
-var accepts = []string{"leaving", "system"}
+// accepts names the plan's newer fields and kinds this agent knows. It refuses a plan with any other
+// field, and would take a kind it doesn't know for a volume's files.
+var accepts = []string{"leaving", "system", kindMySQL}
 
 func pack(plan []byte, next map[string]time.Time, state State) (string, error) {
 	data, err := json.Marshal(struct {

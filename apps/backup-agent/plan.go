@@ -12,6 +12,8 @@ import (
 const (
 	kindVolume   = "volume"
 	kindPostgres = "postgres"
+	// kindMySQL is a MySQL or MariaDB, dumped into restic.
+	kindMySQL = "mysql"
 )
 
 // Plan is everything this machine has to back up or restore. Clowder replaces it as a whole, and
@@ -41,9 +43,9 @@ type Backup struct {
 	ID      string  `json:"id"`
 	Kind    string  `json:"kind"`
 	Storage Storage `json:"storage"`
-	// Volume is the Docker volume to back up, or the one a Postgres backup's data is in.
+	// Volume is the Docker volume to back up, or the one a database's data is in.
 	Volume string `json:"volume,omitempty"`
-	// Service is the Uncloud service of a Postgres backup.
+	// Service is the Uncloud service of a database.
 	Service string `json:"service,omitempty"`
 	// System identifies the database the bucket has a backup of, for an agent that doesn't know.
 	System   string   `json:"system,omitempty"`
@@ -56,7 +58,7 @@ type Backup struct {
 }
 
 // Keep says which volume backups stay: all of the last Days, and then the newest of so many
-// hours, days, weeks, months and years, like restic's --keep options. Databases only have Days.
+// hours, days, weeks, months and years, like restic's --keep options. Postgres only has Days.
 type Keep struct {
 	Days    int `json:"days"`
 	Last    int `json:"last,omitempty"`
@@ -79,14 +81,16 @@ type Restore struct {
 	Source   *Source    `json:"source,omitempty"`
 }
 
-// Source is what restoring a Postgres backup needs to know about the server it came from.
+// Source is what restoring a database needs to know about the server it came from.
 type Source struct {
 	Image string `json:"image"`
-	// Mount is where the volume was mounted, and Data is PGDATA inside it.
+	// Mount is where the volume was mounted, and Data is the data directory inside it.
 	Mount string `json:"mount"`
 	Data  string `json:"data"`
-	// Owner is the "uid:gid" of the files in it.
+	// Owner is the "uid:gid" of the files in it, for Postgres.
 	Owner string `json:"owner"`
+	// Options are what a new MySQL has to start with to be like it.
+	Options []string `json:"options,omitempty"`
 }
 
 // retryAfter spaces out attempts at a backup that keeps failing.

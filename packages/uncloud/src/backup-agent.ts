@@ -60,7 +60,7 @@ const runStatus = v.picklist(["running", "completed", "failed"]);
 const statusSchema = v.object({
     /** The SHA-256 of the plan it follows. */
     plan: v.string(),
-    /** The plan's newer fields it knows; one of another version refuses the rest. */
+    /** The plan's newer fields and kinds it knows; one of another version refuses the rest. */
     accepts: v.optional(v.array(v.string()), []),
     /** When each backup's schedule wants it to run again; in the past when that's overdue. */
     next: v.record(v.string(), time),
@@ -85,6 +85,7 @@ const statusSchema = v.object({
                                 mount: v.string(),
                                 data: v.string(),
                                 owner: v.string(),
+                                options: v.optional(v.array(v.string())),
                             }),
                         ),
                         system: v.optional(v.string()),

@@ -297,6 +297,9 @@ describe("which volumes can be backed up", () => {
         ],
         // Only its configuration is there, which may point back here.
         ["postgres:18", "/var/lib/postgresql", "command: postgres -D /etc/postgresql", "postgres"],
+        ["mysql:8.4", "/var/lib/mysql", "", "mysql"],
+        ["mariadb:11", "/custom", "command: --datadir=/custom/data", "mysql"],
+        ["registry.test/db", "/var/lib/mysql", "x-clowder: { engine: mariadb }", "mysql"],
     ])("tells what %s keeps at %s", (image, target, environment, kind) => {
         const spec = `services:
     db:
@@ -308,6 +311,27 @@ volumes: { data: }
 
         expect(backupVolumes({ slug: "a", settings: null, spec }, false)).toMatchObject([
             { name: "data", kind, unsupported: null },
+        ]);
+    });
+});
+
+describe("volumes of MySQL images laid out differently", () => {
+    it.each([
+        ["bitnami/mysql:8.4", "/bitnami/mysql/data", ""],
+        ["linuxserver/mariadb", "/config", ""],
+        ["mariadb:11", "/var/lib/mysql", "command: --datadir=/custom"],
+        ["percona/percona-xtradb-cluster:8.0", "/var/lib/mysql", ""],
+    ])("are refused, not copied: %s at %s", (image, target, command) => {
+        const spec = `services:
+    db:
+        image: ${image}
+        ${command}
+        volumes: ["data:${target}"]
+volumes: { data: }
+`;
+
+        expect(backupVolumes({ slug: "a", settings: null, spec }, false)).toMatchObject([
+            { name: "data", unsupported: expect.stringContaining("database") },
         ]);
     });
 });
@@ -1067,7 +1091,7 @@ describe("backups (PostgreSQL)", () => {
 
         expect(row).toMatchObject({
             status: "completed",
-            error: expect.stringContaining("no Postgres"),
+            error: expect.stringContaining("no database"),
             resourceId: expect.any(String),
         });
         expect(deployed).not.toHaveBeenCalled();
@@ -1727,6 +1751,109 @@ volumes:
         } finally {
             await edited(null);
             await db.delete(deployments).where(eq(deployments.id, deploymentId));
+        }
+    });
+
+    it("backs a MariaDB up and restores it as a new database, once its agent knows how", async () => {
+        const id = randomUUID();
+
+        await db.insert(resources).values({
+            id,
+            name: "mariadb",
+            slug: "maria-abc123",
+            type: "database",
+            spec: `services:
+    db: { image: "mariadb:11", volumes: ["data:/var/lib/mysql"] }
+volumes: { data: }
+`,
+            settings: { env: "MARIADB_ROOT_PASSWORD=secret", engine: "mariadb" },
+            projectId,
+            environmentId: projectId,
+        });
+        cluster.volumes.set("maria-abc123-data", "m1");
+
+        try {
+            const { id: backupId } = await save(id, "data", { keep: { weekly: 4 } });
+
+            // An older agent would take it for a volume, and copy its files.
+            await syncBackups(db, signal);
+            expect(plan("m1").backups).toEqual([]);
+
+            cluster.accepts.push("mysql");
+            await syncBackups(db, signal);
+            expect(plan("m1").backups).toMatchObject([
+                {
+                    id: backupId,
+                    kind: "mysql",
+                    service: "maria-abc123-db",
+                    keep: { weekly: 4, days: 30 },
+                    pitr: false,
+                },
+            ]);
+            expect(
+                await call(backupsRouter.get, { projectId, resourceId: id }, { context }),
+            ).toMatchObject({ volume: { name: "data", kind: "mysql" } });
+
+            const at = new Date().toISOString();
+
+            const source = {
+                image: "mariadb@sha256:abc",
+                mount: "/var/lib/mysql",
+                data: "/var/lib/mysql",
+                owner: "",
+                options: ["--lower-case-table-names=1"],
+            };
+
+            cluster.backups = {
+                [backupId]: {
+                    runs: [
+                        {
+                            id: "dump",
+                            trigger: "schedule",
+                            kind: "snapshot",
+                            status: "completed",
+                            startedAt: at,
+                            finishedAt: at,
+                            snapshot: "abc",
+                            addedBytes: 1,
+                            source,
+                        },
+                    ],
+                    storedBytes: 1,
+                },
+            };
+            await syncBackups(db, signal);
+
+            const restore = await call(
+                backupsRouter.restore,
+                { backupId, runId: "dump", name: "mariadb-restored" },
+                { context },
+            );
+
+            await syncBackups(db, signal);
+            expect(plan("m1").restores).toMatchObject([
+                { id: restore.id, kind: "mysql", snapshot: "abc", source },
+            ]);
+
+            cluster.restores = { [restore.id]: { status: "completed" } };
+            await syncBackups(db, signal);
+
+            const [restored] = await db
+                .select()
+                .from(resources)
+                .where(eq(resources.name, "mariadb-restored"));
+
+            expect(restored).toMatchObject({
+                type: "database",
+                settings: { env: "MARIADB_ROOT_PASSWORD=secret", engine: "mariadb" },
+            });
+            expect(restored!.draftSpec).toContain("mariadb@sha256:abc");
+            expect(restored!.draftSpec).not.toContain("PGDATA");
+            expect(cluster.volumes.has(`${restored!.slug}-data`)).toBe(true);
+            expect(deployed).toHaveBeenCalledOnce();
+            await db.delete(resources).where(eq(resources.id, restored!.id));
+        } finally {
+            await db.delete(resources).where(eq(resources.id, id));
         }
     });
 

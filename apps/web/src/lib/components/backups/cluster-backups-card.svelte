@@ -189,7 +189,7 @@
                     <TableRow>
                         <TableCell class="min-w-44">
                             <span class="flex items-center gap-2.5">
-                                {#if item.kind === "postgres" || item.unsupported}
+                                {#if item.kind !== "volume" || item.unsupported}
                                     <Database
                                         class="size-4 shrink-0 text-muted-foreground"
                                     />

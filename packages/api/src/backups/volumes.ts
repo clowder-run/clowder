@@ -65,7 +65,7 @@ export type BackupVolume = {
     name: string;
     dockerVolume: string;
     kind: BackupKind;
-    /** The Uncloud service of the Postgres that keeps its data in it. */
+    /** The Uncloud service of the database that keeps its data in it. */
     service: string | null;
     /** Why it can't be backed up; null when it can. */
     unsupported: string | null;
@@ -108,6 +108,8 @@ const composeSchema = v.object({
 
 const POSTGRES = /postgres|postgis|timescale|pgvector|paradedb/u;
 
+const MYSQL = /mysql|mariadb/u;
+
 // Copying the files of a running server gives a backup that may not open again.
 const OTHER_SERVERS =
     /mysql|mariadb|percona|mongo|redis|valkey|dragonfly|clickhouse|elasticsearch|opensearch|influxdb|cassandra|cockroach|etcd/u;
@@ -135,6 +137,15 @@ function holdsPostgres(target: string, environment: Environment, command: string
         (!pgdata || (!data && directory !== undefined)) &&
         /^\/(?:var\/lib\/postgresql|home\/postgres|bitnami)(?:\/|$)/u.test(target)
     );
+}
+
+/** Whether a MySQL or MariaDB keeps its data at `target`, as the official images do. */
+function holdsMySQL(target: string, command: string) {
+    const data = [...command.replaceAll(/["']/gu, "").matchAll(/--datadir[=\s]+(\S+)/gu)].at(
+        -1,
+    )?.[1];
+
+    return `${data ?? "/var/lib/mysql"}/`.startsWith(`${target}/`);
 }
 
 /**
@@ -185,6 +196,12 @@ export function backupVolumes(
                     continue;
 
                 kind = "postgres";
+                service = prefixName(mount.service, prefix);
+            } else if (
+                (engine === "mariadb" || (!engine && MYSQL.test(image))) &&
+                holdsMySQL(mount.target, owner?.command ?? "")
+            ) {
+                kind = "mysql";
                 service = prefixName(mount.service, prefix);
             } else if (engine || OTHER_SERVERS.test(image))
                 unsupported = "Backups don't support this database yet.";
@@ -248,7 +265,7 @@ export async function refuseShared(
     const servers = Map.groupBy(
         rows.flatMap(({ resource, preview }) =>
             backupVolumes(resource, preview, deployed.get(resource.id)).flatMap((volume) =>
-                volume.kind === "postgres" || volume.unsupported
+                volume.kind !== "volume" || volume.unsupported
                     ? [{ ...volume, resourceId: resource.id }]
                     : [],
             ),

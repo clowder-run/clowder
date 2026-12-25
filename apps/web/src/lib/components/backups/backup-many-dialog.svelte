@@ -16,6 +16,7 @@
         DialogPanel,
         DialogTitle,
     } from "$lib/components/ui/dialog";
+    import type { BackupKind } from "@clowder/db/schema/index";
     import { createMutation } from "@tanstack/svelte-query";
     import Database from "phosphor-svelte/lib/DatabaseIcon";
     import { untrack } from "svelte";
@@ -34,7 +35,7 @@
         resource: string;
         project: string;
         volume: string;
-        kind: "volume" | "postgres";
+        kind: BackupKind;
         unsupported: string | null;
         backup: BackupSettings | null;
     };
@@ -184,7 +185,7 @@
                                     onCheckedChange={(checked) =>
                                         toggle(volume, checked)}
                                 />
-                                {#if volume.kind === "postgres" || volume.unsupported}
+                                {#if volume.kind !== "volume" || volume.unsupported}
                                     <Database
                                         class="size-4 shrink-0 text-muted-foreground"
                                     />
@@ -227,7 +228,7 @@
                         ({ kind }) => kind === "postgres",
                     )}
                     volumes={chosen.some(
-                        ({ kind }) => kind === "volume",
+                        ({ kind }) => kind !== "postgres",
                     )}
                     bind:settings
                     disabled={saveState.isPending}

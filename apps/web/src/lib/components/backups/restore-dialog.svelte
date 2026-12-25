@@ -30,6 +30,7 @@
         ToggleGroupItem,
     } from "$lib/components/ui/toggle-group";
     import { logDateTime, toLocalDateInput } from "$lib/format";
+    import type { BackupKind } from "@clowder/db/schema/index";
     import { createMutation } from "@tanstack/svelte-query";
     import { untrack } from "svelte";
 
@@ -43,7 +44,7 @@
         name: string;
         backup: {
             id: string;
-            kind: "volume" | "postgres";
+            kind: BackupKind;
             pitrFrom: Date | null;
             pitrTo: Date | null;
         };
@@ -246,9 +247,9 @@
                 {/if}
                 <Field>
                     <Label for="restore-name" required>
-                        {backup.kind === "postgres"
-                            ? "New database name"
-                            : "New volume name"}
+                        {backup.kind === "volume"
+                            ? "New volume name"
+                            : "New database name"}
                     </Label>
                     <Input
                         id="restore-name"
