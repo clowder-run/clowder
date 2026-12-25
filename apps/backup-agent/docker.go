@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -100,7 +101,10 @@ func (d *docker) runLogged(ctx context.Context, log *runLog, env map[string]stri
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return stdout.String(), &commandError{message: lastLines(stderr.String()+stdout.String(), 3), err: err}
+		return stdout.String(), &commandError{
+			// Progress on stdout would push out what went wrong.
+			message: cmp.Or(lastLines(stderr.String(), 3), lastLines(stdout.String(), 3)), err: err,
+		}
 	}
 	return stdout.String(), nil
 }
@@ -141,6 +145,9 @@ func lastLines(text string, count int) string {
 		line = strings.TrimSpace(line)
 		if line == "" || (match != nil && match[1] != "" && match[1] != "ERROR" && match[1] != "FATAL") {
 			continue
+		}
+		if strings.HasPrefix(line, "{") {
+			line = readable(line)
 		}
 		lines = append(lines, line)
 	}

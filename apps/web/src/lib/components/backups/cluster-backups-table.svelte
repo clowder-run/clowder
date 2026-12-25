@@ -151,7 +151,7 @@
 
     // A database has its backups in its own panel, other volumes in theirs.
     const node = (row: Row) =>
-        row.type === "database" && row.kind === "postgres"
+        row.type === "database" && row.kind !== "volume"
             ? row.resourceId
             : encodeURIComponent(row.key);
 

@@ -1,10 +1,10 @@
 ---
 title: Backups
 icon: ClockCounterClockwise
-description: Back up volumes and Postgres databases to S3, and restore them
+description: Back up volumes and Postgres, MySQL and MariaDB databases to S3, and restore them
 ---
 
-Clowder backs up volumes and PostgreSQL databases on Uncloud clusters to any S3 bucket. Only what changed is uploaded, and everything is encrypted before it leaves the machine.
+Clowder backs up volumes and PostgreSQL, MySQL and MariaDB databases on Uncloud clusters to any S3 bucket. Only what changed is uploaded, and everything is encrypted before it leaves the machine.
 
 Nothing is backed up until you turn it on.
 
@@ -28,15 +28,15 @@ Backups run every day or week at the time you pick, or on any cron schedule with
 
 ### What is kept
 
-Every backup is kept for the number of days you set. Volumes can keep some for longer: with **Weekly** at 4 and **Monthly** at 12, the newest backup of each of the last 4 weeks and 12 months that have one stays too. **Latest** keeps the newest ones however old they are.
+Every backup is kept for the number of days you set. Volumes, MySQL and MariaDB can keep some for longer: with **Weekly** at 4 and **Monthly** at 12, the newest backup of each of the last 4 weeks and 12 months that have one stays too. **Latest** keeps the newest ones however old they are.
 
-Older backups are deleted after each successful one, so the last good backup is never deleted. A database's backups build on each other, so they're only kept by days, and up to a week longer when a newer one needs them.
+Older backups are deleted after each successful one, so the last good backup is never deleted. A Postgres database's backups build on each other, so they're only kept by days, and up to a week longer when a newer one needs them.
 
 ## Restore
 
 Click **Restore** on a backup. It always goes into a new volume or database next to the original, so nothing is overwritten:
 
-- **A database** comes back as a new resource with the same Variables, without the original's hostnames and host ports. Only the database's own service is restored, not the others in its Compose file. It runs the exact Postgres image it was backed up from, and can only read files mounted from the machine. Check it, then point your apps at it.
+- **A database** comes back as a new resource with the same Variables, without the original's hostnames and host ports. Only the database's own service is restored, not the others in its Compose file. It runs the exact image it was backed up from, and can only read files mounted from the machine. Check it, then point your apps at it.
 - **A volume** comes back as a volume card. Use it from a Compose file by its name:
 
     ```yaml title="compose.yaml"
@@ -51,6 +51,18 @@ Click **Restore** on a backup. It always goes into a new volume or database next
 With **Point-in-time recovery** on, Postgres's log is sent to the bucket every minute, and **Restore** also takes a time, down to the second. Use it to go back to just before a bad migration.
 
 It needs Postgres 13 or newer. Clowder turns it on without a restart: it adds a replication slot and, if you have no limit, sets `max_slot_wal_keep_size` to 10 GB so an unreachable bucket can't fill the disk. A server that already has other replication slots keeps its own setting, since the limit would apply to them too. If that limit is ever hit, a new backup starts by itself, and times before it can't be picked anymore.
+
+### MySQL and MariaDB
+
+A backup is a dump of the whole server, accounts included, made by the server's own `mysqldump` or `mariadb-dump` while it runs. A restore creates a new server with the same image and loads the dump, so it takes longer than Postgres's. There is no point-in-time recovery.
+
+- It works with images that keep their data like the official `mysql` and `mariadb` ones, in `/var/lib/mysql` or where `--datadir` says.
+- The dump signs in as `root`, with `MARIADB_ROOT_PASSWORD` or `MYSQL_ROOT_PASSWORD`, or the file their `_FILE` variant names. If you change root's password later, change the variable too.
+- InnoDB tables are saved as they were when the backup started. MyISAM and Aria tables that change meanwhile may not match each other, and changing a table's structure can make the backup fail.
+- A view whose table is gone makes every backup fail until you drop or fix it. The Backups tab says which one.
+- The restored database has the accounts and passwords from the time of the backup.
+- Tables encrypted by the server or kept outside its data directory aren't supported.
+- The history of system-versioned tables is only included from MariaDB 10.11 on.
 
 ## Buckets
 
@@ -75,8 +87,8 @@ Open **Recovery key** in the **⋯** menu of the Backups tab and save the file s
 ## What to know
 
 - **Files are read while your app runs.** A file that changes during a backup may be saved half-written, so SQLite databases may not open after a restore. Stop the app first when it matters.
-- **Other databases aren't supported yet**: MariaDB, MySQL, MongoDB, Redis, Dragonfly and ClickHouse. Clowder refuses them rather than copy files that may not open again. Use the [engine's own tools](/docs/deploy/databases#other-databases).
-- **A database restores as a whole**, into the same major version.
+- **Other databases aren't supported yet**: MongoDB, Redis, Dragonfly and ClickHouse. Clowder refuses them rather than copy files that may not open again. Use the [engine's own tools](/docs/deploy/databases#other-databases).
+- **A database restores as a whole**, into the same version.
 - **A volume that is on several machines** is backed up from the one where a running service uses it. One in use on several can't be backed up yet, like that of a global service.
 - **A volume that is on another machine now, or a database created anew,** starts over with a full backup. The earlier ones can still be restored until they're too old.
 - **Wipe a machine you removed while it was off** before you start it again. Its agent never heard that it left, and would go on backing up to your bucket.

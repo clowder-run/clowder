@@ -1,0 +1,1 @@
+ALTER TABLE "backups" DROP CONSTRAINT "backups_kind_check", ADD CONSTRAINT "backups_kind_check" CHECK ("kind" in ('volume', 'postgres', 'mysql'));

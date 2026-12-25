@@ -48,7 +48,7 @@
         settings: BackupSettings;
         /** Shows point-in-time recovery, which only Postgres has. */
         postgres: boolean;
-        /** Shows the rules for keeping some backups longer, which a database can't have. */
+        /** Shows the rules for keeping some backups longer, which Postgres can't have. */
         volumes?: boolean;
         disabled: boolean;
     } = $props();
@@ -263,7 +263,7 @@
 {#if volumes}
     <fieldset class="space-y-2">
         <legend class="text-sm font-medium">
-            {postgres ? "Then keep of each volume" : "Then keep"}
+            {postgres ? "Then keep, except of Postgres" : "Then keep"}
         </legend>
         <div class="grid grid-cols-3 gap-3">
             {#each keepRules as { key, label } (key)}

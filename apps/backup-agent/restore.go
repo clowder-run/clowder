@@ -140,6 +140,11 @@ func (a *agent) recover(ctx context.Context, server, walServer, volume string, s
 		}
 	}
 
+	return a.stopServer(ctx, server)
+}
+
+// stopServer ends a server that ran on restored files, and makes sure it left them complete.
+func (a *agent) stopServer(ctx context.Context, server string) error {
 	if _, err := a.docker.run(ctx, nil, "stop", "--time", "300", server); err != nil {
 		return err
 	}
@@ -148,7 +153,7 @@ func (a *agent) recover(ctx context.Context, server, walServer, volume string, s
 		return err
 	}
 	if info.State.ExitCode != 0 {
-		return fmt.Errorf("the restored Postgres didn't stop cleanly: %s", a.docker.logs(ctx, server, 3))
+		return fmt.Errorf("the restored database didn't stop cleanly: %s", a.docker.logs(ctx, server, 3))
 	}
 	return nil
 }

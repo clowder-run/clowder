@@ -51,14 +51,25 @@
             "export AWS_SECRET_ACCESS_KEY=your-secret-key",
         ];
 
-        return recovery.kind === "volume"
+        return recovery.kind !== "postgres"
             ? [
                   ...keys,
                   `export AWS_DEFAULT_REGION=${region}`,
                   `export RESTIC_REPOSITORY=s3:${endpoint}/${bucket}/${prefix}/restic`,
                   `export RESTIC_PASSWORD=${key}`,
                   `${restic} snapshots`,
-                  `${restic} restore latest:/data --target ./restored`,
+                  ...(recovery.kind === "volume"
+                      ? [
+                            `${restic} restore latest:/data --target ./restored`,
+                        ]
+                      : [
+                            `${restic} dump latest /dump.sql > dump.sql`,
+                            "",
+                            "# Then load it into an empty server of the same version. Its accounts and",
+                            "# their passwords, root's too, are the backup's after that.",
+                            "# MySQL's command is mysql.",
+                            "mariadb --user=root --password --binary-mode < dump.sql",
+                        ]),
               ].join("\n")
             : [
                   ...keys,

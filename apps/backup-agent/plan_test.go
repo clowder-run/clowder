@@ -161,6 +161,10 @@ func TestLastLines(t *testing.T) {
 	if got := lastLines(server, 3); got != "FATAL:  "+endedBeforeTarget {
 		t.Errorf("got %q", got)
 	}
+	restic := "{\"message_type\":\"exit_error\",\"code\":1,\"message\":\"unable to save snapshot\"}\n"
+	if got := lastLines(restic, 3); got != "ERROR: unable to save snapshot" {
+		t.Errorf("got %q", got)
+	}
 }
 
 func TestTrimRuns(t *testing.T) {

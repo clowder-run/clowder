@@ -18,6 +18,8 @@ const names = {
     agent: `backup-test-${id}-agent`,
     database: `backup-test-${id}-db`,
     restored: `backup-test-${id}-restored`,
+    mariadb: `backup-test-${id}-mariadb`,
+    mysql: `backup-test-${id}-mysql`,
 };
 
 const volumes = {
@@ -27,6 +29,10 @@ const volumes = {
     restoredFiles: `backup-test-${id}-restored-files`,
     restoredData: `backup-test-${id}-restored-data`,
     restoredNightly: `backup-test-${id}-restored-nightly`,
+    mariadb: `backup-test-${id}-mariadb`,
+    mysql: `backup-test-${id}-mysql`,
+    restoredMariadb: `backup-test-${id}-restored-mariadb`,
+    restoredMysql: `backup-test-${id}-restored-mysql`,
 };
 
 async function docker(...args: string[]) {
@@ -200,6 +206,78 @@ async function startRestored(volume: string) {
     await databaseReady(names.restored);
 }
 
+const mysqlServers = [
+    {
+        name: names.mariadb,
+        image: "mariadb:11",
+        volume: volumes.mariadb,
+        restored: volumes.restoredMariadb,
+        client: "mariadb",
+        env: ["-e", "MARIADB_ROOT_PASSWORD=it's secret"],
+        password: "it's secret",
+        setup: "create table versioned (id int) with system versioning; insert into versioned values (1); update versioned set id = 2",
+    },
+    {
+        name: names.mysql,
+        image: "mysql:8.4",
+        volume: volumes.mysql,
+        restored: volumes.restoredMysql,
+        client: "mysql",
+        env: [
+            "-e",
+            "MYSQL_ROOT_PASSWORD_FILE=/etc/hostname",
+            "--hostname",
+            "secret",
+            "--user",
+            "1000:1000",
+        ],
+        password: "secret",
+        setup: `create tablespace \`own space\` add datafile 'own.ibd' file_block_size = 8192;
+            create table packed (id int) tablespace \`own space\` row_format = compressed key_block_size = 8`,
+    },
+];
+
+type MysqlServer = (typeof mysqlServers)[number];
+
+const mysqlQuery = ({ name, client, password }: MysqlServer, query: string) =>
+    docker(
+        "exec",
+        "-e",
+        `MYSQL_PWD=${password}`,
+        name,
+        client,
+        "-uroot",
+        "-h127.0.0.1",
+        "-BNe",
+        query,
+    );
+
+/** Starts a MySQL or MariaDB with settings its data directory can only be created with. */
+async function startMysql(server: MysqlServer, volume = server.volume) {
+    await docker(
+        "run",
+        "-d",
+        "--name",
+        server.name,
+        "--network",
+        names.network,
+        "--label",
+        `uncloud.service.name=${server.name}`,
+        ...server.env,
+        "-v",
+        `${volume}:/var/lib/mysql`,
+        server.image,
+        "--lower-case-table-names=1",
+        "--innodb-data-file-path=ibdata1:16M:autoextend",
+    );
+    await until(() =>
+        mysqlQuery(server, "select 1").then(
+            () => true,
+            () => false,
+        ),
+    );
+}
+
 describe("the backup agent", () => {
     beforeAll(async () => {
         await docker("network", "create", names.network);
@@ -277,6 +355,8 @@ describe("the backup agent", () => {
             names.s3,
             names.database,
             names.restored,
+            names.mariadb,
+            names.mysql,
             ...helpers.join("\n").split("\n").filter(Boolean),
         ).catch(() => {});
         await docker("volume", "rm", "-f", ...Object.values(volumes)).catch(() => {});
@@ -425,6 +505,151 @@ describe("the backup agent", () => {
         await apply({ backups: [{ ...nightly, pitr: true }], restores: [] });
         expect(await until(async () => (await slots()) === "1")).toBe(true);
     }, 180_000);
+
+    it("dumps MySQL and MariaDB, and restores them with their accounts", async () => {
+        await Promise.all(mysqlServers.map((server) => startMysql(server)));
+
+        const planned = mysqlServers.map(({ name, volume }) => ({
+            id: randomUUID(),
+            kind: "mysql",
+            storage: storage(name),
+            service: name,
+            volume,
+            schedule,
+            keep: { days: 7 },
+        }));
+
+        ids.push(...planned.map((backup) => backup.id));
+
+        await Promise.all(
+            mysqlServers.map((server) =>
+                mysqlQuery(
+                    server,
+                    `create database shop; use shop;
+                    create table Orders (id int, note text character set utf8mb4, raw blob);
+                    insert into Orders values (1, x'f09f9880', x'00ff0d0a27');
+                    create procedure total() select count(*) from Orders;
+                    create user app@'%' identified by 'app-secret'; grant all on shop.* to app@'%';
+                    set innodb_strict_mode = off;
+                    create table wide (${Array.from({ length: 40 }, (_, column) => `c${column} char(255)`).join()})
+                        row_format = compact, character set latin1;
+                    ${server.setup}`,
+                ),
+            ),
+        );
+        await apply({ backups: planned, restores: [] });
+
+        const runs = await Promise.all(planned.map((backup) => finishedRun(backup.id, 1)));
+
+        for (const run of runs) {
+            expect(run.error).toBeUndefined();
+            expect(run).toMatchObject({ status: "completed", kind: "snapshot" });
+        }
+
+        // A view of a table that's gone fails the dump half-way, which must not look like a backup.
+        const [mariadb] = mysqlServers;
+
+        await mysqlQuery(
+            mariadb!,
+            "use shop; create table gone (id int); create view broken as select * from gone; drop table gone",
+        );
+        await apply({
+            backups: [{ ...planned[0]!, request: "broken" }, planned[1]!],
+            restores: [],
+        });
+
+        const failed = await finishedRun(planned[0]!.id, 2);
+
+        expect(failed).toMatchObject({
+            status: "failed",
+            error: expect.stringContaining("shop.broken"),
+        });
+        expect(failed.snapshot).toBeUndefined();
+        await mysqlQuery(mariadb!, "drop view shop.broken");
+
+        // Stopping one also ends the dump in the database's container.
+        const locked = mysqlQuery(
+            mariadb!,
+            "lock tables shop.Orders write; select sleep(600)",
+        ).catch(() => "");
+
+        const dumps = () =>
+            docker(
+                "exec",
+                names.mariadb,
+                "sh",
+                "-c",
+                "grep -ls CLOWDER_BACKUP= /proc/[0-9]*/environ || true",
+            );
+
+        await apply({
+            backups: [{ ...planned[0]!, request: "locked" }, planned[1]!],
+            restores: [],
+        });
+        await until(async () => (await dumps()) !== "");
+
+        const stuck = (await status()).backups[planned[0]!.id]!.runs.at(-1)!;
+
+        await docker("exec", names.agent, "clowder-backup", "stop", planned[0]!.id, stuck.id);
+        expect(await finishedRun(planned[0]!.id, 3)).toMatchObject({ status: "stopped" });
+        expect(await dumps()).toBe("");
+
+        const restores = mysqlServers.map(({ restored }, index) => ({
+            id: randomUUID(),
+            kind: "mysql",
+            storage: planned[index]!.storage,
+            volume: restored,
+            snapshot: runs[index]!.snapshot,
+            source: runs[index]!.source,
+        }));
+
+        for (const { volume } of restores) await docker("volume", "create", volume);
+        await apply({
+            backups: [{ ...planned[0]!, request: "locked" }, planned[1]!],
+            restores,
+        });
+
+        for (const restore of restores)
+            expect(await finishedRestore(restore.id)).toEqual(
+                expect.objectContaining({ status: "completed" }),
+            );
+
+        await docker("rm", "-fv", names.mariadb, names.mysql);
+        await locked;
+        // With the original's settings and passwords, like the resource Clowder creates.
+        await Promise.all(mysqlServers.map((server) => startMysql(server, server.restored)));
+
+        for (const server of mysqlServers) {
+            expect(
+                await mysqlQuery(server, "select id, hex(note), hex(raw) from shop.orders"),
+            ).toBe("1\tF09F9880\t00FF0D0A27");
+            expect(
+                await docker(
+                    "exec",
+                    "-e",
+                    "MYSQL_PWD=app-secret",
+                    server.name,
+                    server.client,
+                    "-uapp",
+                    "-h127.0.0.1",
+                    "-BNe",
+                    "call shop.total()",
+                ),
+            ).toBe("1");
+        }
+
+        const [restored] = mysqlServers;
+
+        expect(
+            await mysqlQuery(
+                restored!,
+                "select count(*) from shop.versioned for system_time all; select count(*) from shop.wide",
+            ),
+        ).toBe("2\n0");
+
+        // Its password is in the data directory, which the restore created anew.
+        await docker("exec", names.mariadb, "healthcheck.sh", "--connect", "--innodb_initialized");
+    }, 240_000);
 
     it("deletes only backups older than they are kept for", async () => {
         const restic = (...args: string[]) =>

@@ -30,27 +30,11 @@ func (a *agent) backupVolume(ctx context.Context, backup Backup, run *Run) error
 		return fmt.Errorf("the volume %s isn't on this machine", backup.Volume)
 	}
 
-	run.Kind = "snapshot"
-	restic := func(volumes []string, args ...string) (string, error) {
-		return a.restic(ctx, backup.ID, backup.Storage, volumes, args...)
-	}
-
-	if _, err := restic(nil, "cat", "config"); err != nil {
-		// Exit code 10 means there is no repository yet.
-		if exitCode(err) != 10 {
-			return err
-		}
-		if _, err := restic(nil, "init"); err != nil {
-			return err
-		}
-	}
-	// Clears what a killed command left, once it's half an hour old. A restore's lock stays, and
-	// keeps its files from being pruned meanwhile.
-	if _, err := restic(nil, "unlock"); err != nil {
+	if err := a.openRepository(ctx, backup); err != nil {
 		return err
 	}
 
-	output, err := restic([]string{backup.Volume + ":/data:ro"},
+	output, err := a.restic(ctx, backup.ID, backup.Storage, []string{backup.Volume + ":/data:ro"},
 		"backup", "/data", "--host", resticHost, "--json")
 	if err != nil && exitCode(err) != resticIncomplete {
 		return err
@@ -58,12 +42,33 @@ func (a *agent) backupVolume(ctx context.Context, backup Backup, run *Run) error
 	if err != nil {
 		run.Error = "Some files changed or couldn't be read, so they're missing from this backup."
 	}
+	return run.saved(output)
+}
 
+// openRepository makes sure restic can write to the backup's place in the bucket.
+func (a *agent) openRepository(ctx context.Context, backup Backup) error {
+	if _, err := a.restic(ctx, backup.ID, backup.Storage, nil, "cat", "config"); err != nil {
+		// Exit code 10 means there is no repository yet.
+		if exitCode(err) != 10 {
+			return err
+		}
+		if _, err := a.restic(ctx, backup.ID, backup.Storage, nil, "init"); err != nil {
+			return err
+		}
+	}
+	// Clears what a killed command left, once it's half an hour old. A restore's lock stays, and
+	// keeps its files from being pruned meanwhile.
+	_, err := a.restic(ctx, backup.ID, backup.Storage, nil, "unlock")
+	return err
+}
+
+// saved notes the snapshot restic says it made.
+func (r *Run) saved(output string) error {
 	summary, err := resticSummary(output)
 	if err != nil {
 		return err
 	}
-	run.Snapshot, run.AddedBytes = summary.Snapshot, summary.Added
+	r.Snapshot, r.AddedBytes = summary.Snapshot, summary.Added
 	return nil
 }
 
@@ -96,8 +101,8 @@ func (k Keep) resticArgs() []string {
 	return args
 }
 
-// expireVolume removes snapshots older than the backup keeps, and says what is left.
-func (a *agent) expireVolume(ctx context.Context, backup Backup) (map[string]bool, int64, error) {
+// expireSnapshots removes restic's snapshots older than the backup keeps, and says what is left.
+func (a *agent) expireSnapshots(ctx context.Context, backup Backup) (map[string]bool, int64, error) {
 	// Counts back from the latest snapshot, so the last one always stays.
 	if _, err := a.restic(ctx, backup.ID, backup.Storage, nil,
 		append([]string{"forget", "--host", resticHost, "--prune"}, backup.Keep.resticArgs()...)...); err != nil {
