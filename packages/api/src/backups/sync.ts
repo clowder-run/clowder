@@ -641,7 +641,7 @@ const isStale = ({ createdAt }: typeof backupRestores.$inferSelect) =>
     Date.now() - createdAt.getTime() > RESTORE_LIMIT_MS;
 
 /** The machine that made each backup's latest run, and the database it's a backup of. */
-async function latestRuns(db: Database, backupIds: string[]) {
+export async function latestRuns(db: Database, backupIds: string[]) {
     const system = sql<string>`${backupRuns.source} ->> 'system'`;
 
     // From each backup's newest run back, as they keep the runs of all time.

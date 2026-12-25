@@ -898,6 +898,33 @@ describe("backups (PostgreSQL)", () => {
         expect((await stored(id)).problem).toContain("in use on several machines");
     });
 
+    it("restores to the machine that made the backup, not to an old copy's", async () => {
+        const { id } = await save(files, "uploads");
+        const at = new Date();
+
+        // Turned off and let go of, so only its runs know the machine.
+        await db.update(backups).set({ enabled: false }).where(eq(backups.id, id));
+        await db.insert(backupRuns).values({
+            id: "made",
+            backupId: id,
+            trigger: "schedule",
+            kind: "snapshot",
+            status: "completed",
+            startedAt: at,
+            finishedAt: at,
+            snapshot: "abc",
+            machineId: "m2",
+        });
+        cluster.volumes.set("files-abc123-uploads", "m1");
+
+        await call(
+            backupsRouter.restore,
+            { backupId: id, runId: "made", name: "beside" },
+            { context },
+        );
+        expect(await db.select().from(backupRestores)).toMatchObject([{ machine: "two" }]);
+    });
+
     it("starts over when another database took the old one's place", async () => {
         const { id } = await save(shop, "data");
 
