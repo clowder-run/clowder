@@ -1011,6 +1011,51 @@ describe("organization API keys (PostgreSQL)", () => {
 
             expect(ownerRows.find((row) => row.id === depId)).toBeDefined();
 
+            // Visibility is filtered in SQL before LIMIT, so older cluster-level deployments stay
+            // visible even when newer resource deployments exceed the requested limit.
+            const clusterDepId = randomUUID();
+            const otherResourceId = randomUUID();
+            const hiddenDepIds = Array.from({ length: 5 }, () => randomUUID());
+
+            await db.insert(resources).values({
+                id: otherResourceId,
+                projectId: projectBId,
+                environmentId: projectBId,
+                name: "noisy-b",
+            });
+            await db.insert(deployments).values([
+                {
+                    id: clusterDepId,
+                    jobId: clusterDepId,
+                    clusterId,
+                    resourceId: null,
+                    name: "InitializeCluster",
+                    status: "ready",
+                    createdAt: new Date(Date.now() - 60_000),
+                },
+                ...hiddenDepIds.map((id, index) => ({
+                    id,
+                    jobId: id,
+                    clusterId,
+                    resourceId: otherResourceId,
+                    name: "DeployResource",
+                    status: "ready" as const,
+                    createdAt: new Date(Date.now() + (index + 1) * 1000),
+                })),
+            ]);
+
+            const clusterLimitedRows = await call(
+                appRouter.cluster.listDeployments,
+                { clusterId, limit: 2 },
+                { context: clusterOnlyContext },
+            );
+
+            expect(clusterLimitedRows.map((row) => row.id)).toContain(clusterDepId);
+            expect(clusterLimitedRows.every((row) => row.resourceId === null)).toBe(true);
+
+            await db.delete(deployments).where(eq(deployments.id, clusterDepId));
+            await db.delete(deployments).where(eq(deployments.resourceId, otherResourceId));
+            await db.delete(resources).where(eq(resources.id, otherResourceId));
             await db.delete(deployments).where(eq(deployments.id, depId));
             await db.delete(resources).where(eq(resources.id, depResourceId));
         } finally {

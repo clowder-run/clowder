@@ -20,7 +20,7 @@ import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import { assertEnvironmentAccess, scope } from "../../scopes";
 import { assertValuesStayHidden, hideFileError } from "../../secrets";
-import { resourceEnv } from "@clowder/uncloud/compose";
+import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { unpinVolumeNames } from "@clowder/uncloud/compose-move";
 import { renameObjects, retargetNamespace } from "@clowder/kubernetes/copy";
 import { withoutExternalService } from "@clowder/kubernetes/databases";
@@ -310,7 +310,8 @@ export async function copyRow(
             type: resource.type,
             draftSpec,
             settings:
-                forcePrefix && resource.type !== "manifests"
+                resource.type !== "manifests" &&
+                (forkedFromId || (forcePrefix && !resourceComposePrefix(resource)))
                     ? Object.assign({}, settings, { prefixNames: true })
                     : settings,
             gitConnectionId: keepsGit ? resource.gitConnectionId : null,

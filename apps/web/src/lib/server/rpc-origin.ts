@@ -22,14 +22,17 @@ export function checkSocketOrigin(headers: Headers, appUrl?: string): Response |
             ?.trim()
             .toLowerCase();
 
-        if (forwardedProto === "http" || forwardedProto === "https") {
-            if (parsed.protocol !== `${forwardedProto}:`)
-                return new Response("Forbidden", { status: 403 });
-        } else if (appUrl) {
-            const expected = new URL(appUrl);
+        // Reject insecure http:// origins when the deployment is known to be HTTPS, without
+        // blocking legitimate https:// origins behind proxies that misreport X-Forwarded-Proto.
+        if (parsed.protocol === "http:") {
+            if (forwardedProto === "https") return new Response("Forbidden", { status: 403 });
 
-            if (expected.host === host && parsed.protocol !== expected.protocol)
-                return new Response("Forbidden", { status: 403 });
+            if (appUrl) {
+                const expected = new URL(appUrl);
+
+                if (expected.host === host && expected.protocol === "https:")
+                    return new Response("Forbidden", { status: 403 });
+            }
         }
 
         return undefined;

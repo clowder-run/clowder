@@ -1365,26 +1365,30 @@ describe("core project and resource isolation (PostgreSQL)", () => {
         async (operation) => {
             const row = await resource();
 
-            const updated = await client[operation]({
-                projectId,
-                resourceId: row.id,
-                prefixNames: false,
-                env: "  RAW='value'\n# keep formatting\n",
-            });
+            try {
+                const updated = await client[operation]({
+                    projectId,
+                    resourceId: row.id,
+                    prefixNames: false,
+                    env: "  RAW='value'\n# keep formatting\n",
+                });
 
-            const expectedSettings =
-                operation === "updateSettings"
-                    ? { ...settings, prefixNames: false }
-                    : { ...settings, env: "  RAW='value'\n# keep formatting\n" };
+                const expectedSettings =
+                    operation === "updateSettings"
+                        ? { ...settings, prefixNames: false }
+                        : { ...settings, env: "  RAW='value'\n# keep formatting\n" };
 
-            expect(updated).toEqual({
-                ...row,
-                settings: expectedSettings,
-                envRevision: updated.envRevision,
-                updatedAt: expect.any(Date),
-            });
-            expect(updated.updatedAt.getTime()).toBeGreaterThan(row.updatedAt.getTime());
-            expect(await storedResource(row.id)).toEqual(updated);
+                expect(updated).toEqual({
+                    ...row,
+                    settings: expectedSettings,
+                    envRevision: updated.envRevision,
+                    updatedAt: expect.any(Date),
+                });
+                expect(updated.updatedAt.getTime()).toBeGreaterThan(row.updatedAt.getTime());
+                expect(await storedResource(row.id)).toEqual(updated);
+            } finally {
+                await db.delete(resources).where(eq(resources.id, row.id));
+            }
         },
     );
 
@@ -1393,20 +1397,24 @@ describe("core project and resource isolation (PostgreSQL)", () => {
         async (operation) => {
             const row = await resource({ settings: null });
 
-            const updated = await client[operation]({
-                projectId,
-                resourceId: row.id,
-                prefixNames: false,
-                env: "",
-            });
+            try {
+                const updated = await client[operation]({
+                    projectId,
+                    resourceId: row.id,
+                    prefixNames: false,
+                    env: "",
+                });
 
-            expect(updated).toEqual({
-                ...row,
-                settings: operation === "updateSettings" ? { prefixNames: false } : { env: "" },
-                envRevision: updated.envRevision,
-                updatedAt: expect.any(Date),
-            });
-            expect(await storedResource(row.id)).toEqual(updated);
+                expect(updated).toEqual({
+                    ...row,
+                    settings: operation === "updateSettings" ? { prefixNames: false } : { env: "" },
+                    envRevision: updated.envRevision,
+                    updatedAt: expect.any(Date),
+                });
+                expect(await storedResource(row.id)).toEqual(updated);
+            } finally {
+                await db.delete(resources).where(eq(resources.id, row.id));
+            }
         },
     );
 
@@ -1456,16 +1464,20 @@ describe("core project and resource isolation (PostgreSQL)", () => {
                 await edits;
             }
 
-            expect((await edits).map((result) => result.status)).toEqual([
-                "fulfilled",
-                "fulfilled",
-            ]);
-            expect(await storedResource(row.id)).toEqual({
-                ...row,
-                settings: { ...initialSettings, prefixNames: false, env: "CONCURRENT=1\n" },
-                envRevision: 1,
-                updatedAt: expect.any(Date),
-            });
+            try {
+                expect((await edits).map((result) => result.status)).toEqual([
+                    "fulfilled",
+                    "fulfilled",
+                ]);
+                expect(await storedResource(row.id)).toEqual({
+                    ...row,
+                    settings: { ...initialSettings, prefixNames: false, env: "CONCURRENT=1\n" },
+                    envRevision: 1,
+                    updatedAt: expect.any(Date),
+                });
+            } finally {
+                await db.delete(resources).where(eq(resources.id, row.id));
+            }
         },
     );
 

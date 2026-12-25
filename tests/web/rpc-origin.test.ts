@@ -62,4 +62,9 @@ it("rejects cross-scheme and non-http(s) Origin headers", () => {
     expect(checkSocketOrigin(makeHeaders("ws://clowder.example", "clowder.example"))?.status).toBe(
         403,
     );
+
+    // An inner proxy reporting X-Forwarded-Proto: http must not reject a legitimate https:// origin.
+    const downgradedProxy = makeHeaders("https://clowder.example", "clowder.example");
+    downgradedProxy.set("x-forwarded-proto", "http");
+    expect(checkSocketOrigin(downgradedProxy)).toBeUndefined();
 });

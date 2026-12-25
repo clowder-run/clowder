@@ -466,6 +466,24 @@ metadata: { name: runner }
             spec: { selector: { app: "copy-debug" } },
         });
     });
+
+    it("preserves quoted literal << keys when the document also uses aliases", () => {
+        const spec = `apiVersion: v1
+kind: ConfigMap
+metadata: { name: cfg }
+data:
+  sample: &v "hello"
+  copy: *v
+  "<<": "literal"
+`;
+
+        const [configMap] = parseManifests(renameObjects(spec, "copy", "clowder-p"));
+
+        expect(configMap).toMatchObject({
+            metadata: { name: "copy-cfg" },
+            data: { sample: "hello", copy: "hello", "<<": "literal" },
+        });
+    });
 });
 
 describe("keepEnvValues", () => {

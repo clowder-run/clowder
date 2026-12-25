@@ -233,17 +233,25 @@ function expandDocumentAliases(document: Document) {
         },
     });
 
+    const isMergePair = (pair: YAML.Pair) =>
+        isScalar(pair.key) &&
+        pair.key.value === "<<" &&
+        pair.key.type === "PLAIN" &&
+        (!pair.key.tag || pair.key.tag === "tag:yaml.org,2002:merge") &&
+        (isMap(pair.value) ||
+            (isSeq(pair.value) && pair.value.items.length > 0 && pair.value.items.every(isMap)));
+
     YAML.visit(document, {
         Node: (_, node) => {
             if (!isAlias(node)) node.anchor = undefined;
 
-            if (!isMap(node) || !node.has("<<")) return;
+            if (!isMap(node) || !node.items.some(isMergePair)) return;
 
             const merged = new YAMLMap(document.schema);
             const entries = new Map<string, ReturnType<Node["clone"]> | Node | null>();
 
             for (const pair of node.items) {
-                if (isScalar(pair.key) && pair.key.value === "<<") {
+                if (isMergePair(pair)) {
                     const sources = isSeq(pair.value) ? pair.value.items : [pair.value];
 
                     for (const source of sources) {

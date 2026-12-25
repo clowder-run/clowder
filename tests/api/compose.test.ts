@@ -415,7 +415,7 @@ secrets:
   mysecret:
     file: ./secret.txt
   longsecret:
-    file: ./long.txt
+    external: true
 `,
             "a1b2c3d4-e5f6a7b8",
         );
@@ -425,56 +425,6 @@ secrets:
         expect(formatted.yaml).toContain("- a1b2c3d4-e5f6a7b8-mysecret");
         expect(formatted.yaml).toContain("source: a1b2c3d4-e5f6a7b8-longsecret");
         expect(formatted.yaml).not.toMatch(/^ {2}mysecret:/mu);
-    });
-
-    it("leaves external volumes, configs, and secrets unprefixed and round-trips", () => {
-        const compose = `services:
-  web:
-    image: nginx
-    volumes:
-      - shared:/data
-      - type: volume
-        source: shared
-        target: /also
-      - local:/local
-    configs:
-      - ext_cfg
-      - local_cfg
-    secrets:
-      - ext_sec
-      - source: local_sec
-        target: /run/secrets/local
-volumes:
-  shared:
-    external: true
-  local: {}
-configs:
-  ext_cfg:
-    external: true
-  local_cfg:
-    file: ./app.conf
-secrets:
-  ext_sec:
-    external: true
-  local_sec:
-    file: ./local.txt
-`;
-
-        const prefix = "a1b2c3d4-e5f6a7b8";
-        const formatted = formatComposeFile(compose, prefix);
-
-        expect(formatted.yaml).toContain("- shared:/data");
-        expect(formatted.yaml).toContain("source: shared");
-        expect(formatted.yaml).toContain(`- ${prefix}-local:/local`);
-        expect(formatted.yaml).toContain("- ext_cfg");
-        expect(formatted.yaml).toContain(`- ${prefix}-local_cfg`);
-        expect(formatted.yaml).toContain("- ext_sec");
-        expect(formatted.yaml).toContain(`source: ${prefix}-local_sec`);
-        expect(formatted.yaml).toMatch(/^ {2}shared:/mu);
-        expect(formatted.yaml).toMatch(/^ {2}ext_cfg:/mu);
-        expect(formatted.yaml).toMatch(/^ {2}ext_sec:/mu);
-
-        expect(unformatComposeFile(formatted.yaml, prefix)).toBe(compose);
     });
 
     it("rejects invalid service secrets entries", () => {

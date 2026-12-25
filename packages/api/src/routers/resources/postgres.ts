@@ -147,6 +147,7 @@ export async function postgresEnv(
     compose: string,
     service: string,
     access: Access,
+    deployed?: { prefix?: string; env?: string },
 ): Promise<Record<string, string | undefined>> {
     const { variables, environment } = await postgresVariables(
         db,
@@ -155,6 +156,7 @@ export async function postgresEnv(
         compose,
         service,
         access,
+        deployed,
     );
 
     // Compose `environment` wins over Variables in the container, e.g. `POSTGRES_PASSWORD: ${DB_PASSWORD}`.
@@ -214,6 +216,7 @@ async function postgresVariables(
     compose: string,
     service: string,
     access: Access,
+    deployed?: { prefix?: string; env?: string },
 ): Promise<{
     variables: Record<string, string | undefined>;
     environment: Record<string, string>;
@@ -222,7 +225,8 @@ async function postgresVariables(
     /** After a failure, the container's env interpolated with references left as `{{ }}` text. */
     unresolved?: Record<string, string>;
 }> {
-    const envText = resourceEnv(resource);
+    const envText = deployed?.env ?? resourceEnv(resource);
+    const prefix = deployed ? deployed.prefix : resourceComposePrefix(resource);
 
     const [project] = await db
         .select({ name: projects.name })
@@ -234,7 +238,7 @@ async function postgresVariables(
         const args = [
             compose,
             envText,
-            resourceComposePrefix(resource),
+            prefix,
             undefined,
             references,
             {
@@ -366,6 +370,7 @@ function uncloudPostgresExec(
                 .select({
                     spec: deployments.spec,
                     prefix: resourceDeploymentInputs.prefix,
+                    env: resourceDeploymentInputs.env,
                 })
                 .from(deployments)
                 .leftJoin(
@@ -402,7 +407,15 @@ function uncloudPostgresExec(
 
         if (reserved.has(name) || others.includes(name)) throw notDeployed();
 
-        const env = await postgresEnv(db, clusterId, resource, spec ?? "", service.name, access);
+        const env = await postgresEnv(
+            db,
+            clusterId,
+            resource,
+            spec ?? "",
+            service.name,
+            access,
+            snapshot ? { prefix, env: snapshot.env ?? undefined } : undefined,
+        );
 
         const { containers } = await unwrap(
             uc.GET("/api/v1/services/{id}", { params: { path: { id: name } } }),

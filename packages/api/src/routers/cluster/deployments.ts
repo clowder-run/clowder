@@ -22,7 +22,7 @@ import { interpolateComposeVariables } from "@clowder/uncloud/ingress";
 import { cancelDeploymentJob } from "@clowder/workflows/runtime";
 import type { Grant } from "@clowder/db/member-grants";
 import { markSandboxFailed } from "@clowder/db/sandboxes";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { parseEnv } from "@clowder/config/env-lines";
 import * as v from "valibot";
 import YAML from "yaml";
@@ -37,7 +37,6 @@ import {
     assertScope,
     canAccessEnvironment,
     hasScope,
-    hasScopeIn,
     scope,
     type Access,
     type ScopeMeta,
@@ -424,20 +423,38 @@ export const deploymentsRouter = {
         )
         .handler(async ({ context: { access, db, organizationId }, input }) => {
             const cluster = await requireOrgCluster(db, organizationId, input.clusterId);
-            const rows = await listDeployments(db, cluster.id, input.limit ?? 20);
+            const sandboxNames = ["ProvisionSandbox", "DestroySandbox"];
 
-            return rows.flatMap(({ projectId, environmentId, ...row }) => {
-                if (row.resourceId && projectId && environmentId) {
-                    const readScope: ScopeMeta =
-                        row.name === "ProvisionSandbox" || row.name === "DestroySandbox"
-                            ? { domain: "sandboxes", action: "read" }
-                            : { domain: "resources", action: "read" };
+            const resourceFilter = allowedEnvironmentColumns(
+                accessFor(access.grants, { domain: "resources", action: "read" }),
+                resources.projectId,
+                resources.environmentId,
+            );
 
-                    if (!hasScopeIn(access, readScope, { projectId, environmentId })) return [];
-                }
+            const sandboxFilter = allowedEnvironmentColumns(
+                accessFor(access.grants, { domain: "sandboxes", action: "read" }),
+                resources.projectId,
+                resources.environmentId,
+            );
 
-                return [hideDeploymentValues(access, row, { projectId, environmentId })];
-            });
+            const visibility =
+                resourceFilter || sandboxFilter
+                    ? or(
+                          isNull(deployments.resourceId),
+                          isNull(resources.id),
+                          and(inArray(deployments.name, sandboxNames), sandboxFilter ?? sql`true`),
+                          and(
+                              notInArray(deployments.name, sandboxNames),
+                              resourceFilter ?? sql`true`,
+                          ),
+                      )
+                    : undefined;
+
+            const rows = await listDeployments(db, cluster.id, input.limit ?? 20, visibility);
+
+            return rows.map(({ projectId, environmentId, ...row }) =>
+                hideDeploymentValues(access, row, { projectId, environmentId }),
+            );
         }),
 
     getDeployment: organizationProcedure
