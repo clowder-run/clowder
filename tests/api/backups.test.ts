@@ -1853,14 +1853,12 @@ volumes: { data: }
 
             const { id: _, ...columns } = (await db.select().from(backupRestores))[0]!;
 
-            await db
-                .insert(backupRestores)
-                .values({
-                    ...columns,
-                    id: restore.id,
-                    name: "mariadb-restored",
-                    status: "running",
-                });
+            await db.insert(backupRestores).values({
+                ...columns,
+                id: restore.id,
+                name: "mariadb-restored",
+                status: "running",
+            });
             cluster.accepts.push("mysql");
 
             cluster.restores = { [restore.id]: { status: "completed" } };
