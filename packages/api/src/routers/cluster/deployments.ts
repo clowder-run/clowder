@@ -16,14 +16,13 @@ import {
     projects,
     resourceDeploymentInputs,
     resources,
-    session as authSession,
     type DeploymentMetadata,
 } from "@clowder/db/schema/index";
 import { interpolateComposeVariables } from "@clowder/uncloud/ingress";
 import { cancelDeploymentJob } from "@clowder/workflows/runtime";
 import type { Grant } from "@clowder/db/member-grants";
 import { markSandboxFailed } from "@clowder/db/sandboxes";
-import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { parseEnv } from "@clowder/config/env-lines";
 import * as v from "valibot";
 import YAML from "yaml";
@@ -38,6 +37,7 @@ import {
     assertScope,
     canAccessEnvironment,
     hasScope,
+    hasScopeIn,
     scope,
     type Access,
     type ScopeMeta,
@@ -96,21 +96,7 @@ async function isStreamAuthorized(
 ): Promise<boolean> {
     const grants = await liveGrants({ apiKey, db, session }, organizationId);
 
-    if (!grants || !(await check(grants))) return false;
-
-    if (!apiKey && session?.session.id) {
-        const [active] = await db
-            .select({ id: authSession.id })
-            .from(authSession)
-            .where(
-                and(eq(authSession.id, session.session.id), gt(authSession.expiresAt, new Date())),
-            )
-            .limit(1);
-
-        if (!active) return false;
-    }
-
-    return true;
+    return Boolean(grants && (await check(grants)));
 }
 
 function isTerminalStatus(status: string) {
@@ -440,9 +426,18 @@ export const deploymentsRouter = {
             const cluster = await requireOrgCluster(db, organizationId, input.clusterId);
             const rows = await listDeployments(db, cluster.id, input.limit ?? 20);
 
-            return rows.map(({ projectId, environmentId, ...row }) =>
-                hideDeploymentValues(access, row, { projectId, environmentId }),
-            );
+            return rows.flatMap(({ projectId, environmentId, ...row }) => {
+                if (row.resourceId && projectId && environmentId) {
+                    const readScope: ScopeMeta =
+                        row.name === "ProvisionSandbox" || row.name === "DestroySandbox"
+                            ? { domain: "sandboxes", action: "read" }
+                            : { domain: "resources", action: "read" };
+
+                    if (!hasScopeIn(access, readScope, { projectId, environmentId })) return [];
+                }
+
+                return [hideDeploymentValues(access, row, { projectId, environmentId })];
+            });
         }),
 
     getDeployment: organizationProcedure

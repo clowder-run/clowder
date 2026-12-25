@@ -101,6 +101,48 @@ const isNamedVolumeSource = (source: string): boolean => {
 
 type Rename = (name: string) => string;
 
+type Renamers = {
+    service: Rename;
+    volume: Rename;
+    config: Rename;
+    secret: Rename;
+};
+
+const isExternalEntry = (value: YAMLMap): boolean => {
+    const external = value.get("external", true);
+
+    if (isMap(external)) {
+        return true;
+    }
+
+    return isScalar(external) && external.value === true;
+};
+
+const collectExternalNames = (doc: YAML.Document, section: string): Set<string> => {
+    const names = new Set<string>();
+    const entries = doc.get(section, true);
+
+    if (!isMap(entries)) {
+        return names;
+    }
+
+    for (const pair of entries.items) {
+        if (
+            isScalar(pair.key) &&
+            isString(pair.key.value) &&
+            isMap(pair.value) &&
+            isExternalEntry(pair.value)
+        ) {
+            names.add(pair.key.value);
+        }
+    }
+
+    return names;
+};
+
+const skipExternal = (rename: Rename, external: ReadonlySet<string>): Rename =>
+    external.size === 0 ? rename : (name) => (external.has(name) ? name : rename(name));
+
 const prefixShortVolumeSpec = (spec: string, rename: Rename): string => {
     const separatorIndex = spec.indexOf(":");
 
@@ -381,18 +423,18 @@ const prefixCaddyUpstreams = (
 
 const prefixServiceFragment = (
     service: YAMLMap,
-    rename: Rename,
+    renamers: Renamers,
     serviceNames: ReadonlySet<string>,
 ): void => {
-    prefixServiceVolumes(service, rename);
-    prefixServiceConfigs(service, rename);
-    prefixServiceSecrets(service, rename);
-    prefixDependsOn(service, rename);
-    prefixServiceLinks(service, rename);
-    prefixServiceExtends(service, rename);
-    prefixServiceVolumesFrom(service, rename);
-    prefixServiceNetworkMode(service, rename);
-    prefixCaddyUpstreams(service, rename, serviceNames);
+    prefixServiceVolumes(service, renamers.volume);
+    prefixServiceConfigs(service, renamers.config);
+    prefixServiceSecrets(service, renamers.secret);
+    prefixDependsOn(service, renamers.service);
+    prefixServiceLinks(service, renamers.service);
+    prefixServiceExtends(service, renamers.service);
+    prefixServiceVolumesFrom(service, renamers.service);
+    prefixServiceNetworkMode(service, renamers.service);
+    prefixCaddyUpstreams(service, renamers.service, serviceNames);
 };
 
 /**
@@ -403,7 +445,7 @@ const prefixServiceFragment = (
 const prefixMergedAnchors = (
     doc: ReturnType<typeof YAML.parseDocument>,
     serviceMap: YAMLMap,
-    rename: Rename,
+    renamers: Renamers,
     serviceNames: ReadonlySet<string>,
 ): void => {
     // Maps, not anchor names: a map can be reached through an alias and written inline under `<<`.
@@ -427,7 +469,7 @@ const prefixMergedAnchors = (
 
         seen.add(target);
 
-        if (!services.has(target)) prefixServiceFragment(target, rename, serviceNames);
+        if (!services.has(target)) prefixServiceFragment(target, renamers, serviceNames);
         const merged = target.get("<<", true);
 
         if (isNode(merged)) collectMergeAliases(merged);
@@ -530,6 +572,13 @@ function transformComposeNames(compose: string, rename: Rename): FormattedCompos
         rawNames.add(pair.key.value);
     }
 
+    const renamers: Renamers = {
+        service: rename,
+        volume: skipExternal(rename, collectExternalNames(doc, "volumes")),
+        config: skipExternal(rename, collectExternalNames(doc, "configs")),
+        secret: skipExternal(rename, collectExternalNames(doc, "secrets")),
+    };
+
     const serviceNames: string[] = [];
 
     for (const pair of serviceMap.items) {
@@ -537,21 +586,25 @@ function transformComposeNames(compose: string, rename: Rename): FormattedCompos
             throw new Error("Invalid service name");
         }
 
-        const serviceName = rename(pair.key.value);
+        const serviceName = renamers.service(pair.key.value);
         pair.key.value = serviceName;
         serviceNames.push(serviceName);
 
         if (isMap(pair.value)) {
-            prefixServiceFragment(pair.value, rename, rawNames);
+            prefixServiceFragment(pair.value, renamers, rawNames);
         }
     }
 
-    prefixMergedAnchors(doc, serviceMap, rename, rawNames);
+    prefixMergedAnchors(doc, serviceMap, renamers, rawNames);
 
-    for (const key of ["volumes", "configs", "secrets"]) {
+    for (const [key, sectionRename] of [
+        ["volumes", renamers.volume],
+        ["configs", renamers.config],
+        ["secrets", renamers.secret],
+    ] as const) {
         const entries = doc.get(key, true);
 
-        if (isMap(entries)) prefixTopLevelNames(entries, rename);
+        if (isMap(entries)) prefixTopLevelNames(entries, sectionRename);
     }
 
     return {

@@ -285,6 +285,36 @@ describe("addConnectionPooler", () => {
         expect(statements[1]).toBe(statements[0]);
         expect(statements[0]).toContain(`PASSWORD '${saved}'`);
     });
+
+    it("requires resources:secrets to add a connection pooler or database metrics exporter", async () => {
+        const noSecretsContext: Context = {
+            db,
+            session: null,
+            apiKey: {
+                id: randomUUID(),
+                name: "no-secrets",
+                organizationId: context.session!.session.activeOrganizationId!,
+                permissions: { resources: ["read", "write"] },
+                targets: { scope: "all" },
+            },
+        };
+
+        await expect(
+            call(
+                resourcesRouter.addConnectionPooler,
+                { clusterId, projectId, resourceId },
+                { context: noSecretsContext },
+            ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        await expect(
+            call(
+                resourcesRouter.addDatabaseMetrics,
+                { projectId, resourceId },
+                { context: noSecretsContext },
+            ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
 });
 
 describe("parsePsqlOutput", () => {

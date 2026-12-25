@@ -285,6 +285,7 @@ export async function copyRow(
     groupId: string | null,
     copies: Map<string, string>,
     forkedFromId: string | null = null,
+    forcePrefix = Boolean(forkedFromId),
 ) {
     // Its own names on the cluster, so the copy never takes over the original.
     const slug = resourceSlug(name);
@@ -309,7 +310,7 @@ export async function copyRow(
             type: resource.type,
             draftSpec,
             settings:
-                forkedFromId && resource.type !== "manifests"
+                forcePrefix && resource.type !== "manifests"
                     ? Object.assign({}, settings, { prefixNames: true })
                     : settings,
             gitConnectionId: keepsGit ? resource.gitConnectionId : null,
@@ -487,6 +488,8 @@ export const resourceTransferRouter = {
                     { id: environmentId, projectId: to.id },
                     null,
                     new Map([[resource.id, id]]),
+                    null,
+                    from.clusterId === to.clusterId,
                 ).catch((error) => {
                     throw hideFileError(access, resource, error);
                 });
@@ -639,6 +642,8 @@ export const resourceTransferRouter = {
                         environment,
                         copy!.id,
                         copies,
+                        null,
+                        from.clusterId === to.clusterId,
                     ).catch((error) => {
                         throw hideFileError(access, member, error);
                     });

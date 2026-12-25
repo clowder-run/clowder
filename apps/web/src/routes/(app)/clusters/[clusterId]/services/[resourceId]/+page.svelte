@@ -611,11 +611,13 @@
                     {/if}
                 {:else if active === "terminal"}
                     {#if terminalTab.current}
-                        <terminalTab.current
-                            projectId={resource.projectId}
-                            resourceId={resource.id}
-                            service={undefined}
-                        />
+                        {#key resource.id}
+                            <terminalTab.current
+                                projectId={resource.projectId}
+                                resourceId={resource.id}
+                                service={undefined}
+                            />
+                        {/key}
                     {/if}
                 {/if}
             </FramePanel>

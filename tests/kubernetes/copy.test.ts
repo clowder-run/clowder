@@ -392,6 +392,80 @@ subjects:
     it("refuses manifests Clowder can't deploy", () => {
         expect(() => renameObjects("kind: Service\n", "copy", "clowder-p")).toThrow(ManifestError);
     });
+
+    it("renames Job, Pod, and YAML alias references without losing isolation", () => {
+        const spec = `apiVersion: batch/v1
+kind: Job
+metadata: { name: migrate }
+spec:
+  selector:
+    matchLabels: &job-labels
+      job: migrate
+  template:
+    metadata:
+      labels: *job-labels
+    spec:
+      serviceAccountName: runner
+      containers:
+        - name: migrate
+          image: app:1
+          envFrom: [{ configMapRef: { name: cfg } }]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: debug
+  labels: { app: debug }
+spec:
+  serviceAccountName: runner
+  containers:
+    - name: debug
+      image: busybox
+      envFrom: [{ configMapRef: { name: cfg } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: debug-svc }
+spec:
+  selector: { app: debug }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: cfg }
+data: { A: "1" }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: runner }
+`;
+
+        const [job, pod, service] = parseManifests(renameObjects(spec, "copy", "clowder-p"));
+
+        expect(job).toMatchObject({
+            metadata: { name: "copy-migrate" },
+            spec: {
+                selector: { matchLabels: { job: "copy-migrate" } },
+                template: {
+                    metadata: { labels: { job: "copy-migrate" } },
+                    spec: {
+                        serviceAccountName: "copy-runner",
+                        containers: [{ envFrom: [{ configMapRef: { name: "copy-cfg" } }] }],
+                    },
+                },
+            },
+        });
+        expect(pod).toMatchObject({
+            metadata: { name: "copy-debug", labels: { app: "copy-debug" } },
+            spec: {
+                serviceAccountName: "copy-runner",
+                containers: [{ envFrom: [{ configMapRef: { name: "copy-cfg" } }] }],
+            },
+        });
+        expect(service).toMatchObject({
+            metadata: { name: "copy-debug-svc" },
+            spec: { selector: { app: "copy-debug" } },
+        });
+    });
 });
 
 describe("keepEnvValues", () => {

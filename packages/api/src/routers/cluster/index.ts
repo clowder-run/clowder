@@ -781,6 +781,7 @@ export const clusterRouter = {
     /** Clowder's monitoring components for a Kubernetes cluster, rendered with its GreptimeDB password. */
     getMonitoringComponents: organizationProcedure
         .meta(scope("clusters", "write"))
+        .meta(audit("cluster.reveal_monitoring", "cluster"))
         .input(clusterInput)
         .handler(async ({ context: { db, organizationId }, input }) => {
             const [cluster] = await db

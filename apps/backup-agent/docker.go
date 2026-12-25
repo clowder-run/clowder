@@ -254,7 +254,7 @@ func (d *docker) containers(ctx context.Context, label string, all bool) ([]stri
 
 // logs is the end of what a container printed, without Postgres turning away our own checks on it.
 func (d *docker) logs(ctx context.Context, name string, count int) string {
-	output, err := exec.CommandContext(ctx, "docker", "logs", name).CombinedOutput()
+	output, err := exec.CommandContext(ctx, "docker", "logs", "--tail", "200", name).CombinedOutput()
 	if err != nil {
 		return "its container is gone"
 	}

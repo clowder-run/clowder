@@ -23,6 +23,7 @@ import {
     type ComposeMove,
 } from "@clowder/uncloud/compose-move";
 import { assertReferencesKnown, settingsWithEnv } from "../../resources/variables";
+import { composeResourceTypes } from "../../databases";
 
 export const resourceMoveRouter = {
     // Drag a service onto another resource on the canvas: both drafts change, nothing deploys.
@@ -121,13 +122,19 @@ export const resourceMoveRouter = {
                 if (!from || (input.toResourceId && !existing))
                     throw new ORPCError("NOT_FOUND", { message: "Resource not found." });
 
+                if (existing && existing.resource.environmentId !== from.resource.environmentId)
+                    throw new ORPCError("BAD_REQUEST", {
+                        message:
+                            "Services can only move between resources in the same environment.",
+                    });
+
                 if (existing) assertValuesStayHidden(access, from.resource, existing.resource);
 
                 // A new resource starts empty and takes the service's name; it is only saved once the move works.
                 const to = existing?.resource ?? {
                     id: randomUUID(),
                     name: input.service,
-                    type: "compose",
+                    type: "compose" as const,
                     projectId: input.projectId,
                     spec: null,
                     draftSpec: "",
@@ -136,10 +143,13 @@ export const resourceMoveRouter = {
 
                 const fromSpec = from.resource.draftSpec ?? from.resource.spec;
                 const toSpec = existing ? (to.draftSpec ?? to.spec) : "";
+                const allowedTypes: readonly string[] = composeResourceTypes;
 
                 if (
-                    from.resource.type === "bucket" ||
-                    to.type === "bucket" ||
+                    !from.resource.type ||
+                    !to.type ||
+                    !allowedTypes.includes(from.resource.type) ||
+                    !allowedTypes.includes(to.type) ||
                     !fromSpec ||
                     toSpec === null
                 )

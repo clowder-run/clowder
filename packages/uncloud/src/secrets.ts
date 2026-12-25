@@ -15,9 +15,10 @@ export function encryptMonitoringPassword(password: string, secret: string, clus
 }
 
 export function decryptMonitoringPassword(value: string, secret: string, clusterId: string) {
-    const [version, nonce, tag, data] = value.split(".");
+    const parts = value.split(".");
+    const [version, nonce, tag, data] = parts;
 
-    if (version !== "v1" || !nonce || !tag || !data)
+    if (parts.length !== 4 || version !== "v1" || !nonce || !tag || !data)
         throw new Error("Invalid monitoring credential envelope.");
 
     try {

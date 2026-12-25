@@ -174,6 +174,8 @@ async function watchedCluster(db: Database, id: string) {
     return cluster;
 }
 
+const WATCH_CONCURRENCY = 8;
+
 /**
  * Checks every cluster that finished setting up, stores what it finds and notifies the organization
  * when a cluster gets a new problem or recovers. A change has to survive a second check, so a blip
@@ -185,25 +187,28 @@ export async function watchClusterHealth(
     recheckDelay = RECHECK_DELAY_MS,
 ) {
     const ids = await db.select({ id: clusters.id }).from(clusters);
+    let next = 0;
 
-    await Promise.all(
-        ids.map(async ({ id }) => {
+    const worker = async () => {
+        while (next < ids.length && !signal.aborted) {
+            const { id } = ids[next++]!;
+
             try {
                 // Read one by one: a token that can't be decrypted fails its own cluster only.
                 const cluster = await watchedCluster(db, id);
 
-                if (!cluster) return;
+                if (!cluster) continue;
 
                 const first = await clusterDiagnostics(db, cluster, signal);
 
-                if (matches(cluster.health, first)) return;
+                if (matches(cluster.health, first)) continue;
 
                 await sleep(recheckDelay, undefined, { signal });
 
                 // Its connection may have been fixed meanwhile, or a machine is being added now.
                 const current = await watchedCluster(db, id);
 
-                if (!current) return;
+                if (!current) continue;
 
                 const found = confirmed(
                     first,
@@ -217,8 +222,10 @@ export async function watchClusterHealth(
                 signal.throwIfAborted();
                 console.error(`Watching the health of cluster ${id} failed:`, error);
             }
-        }),
-    );
+        }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(WATCH_CONCURRENCY, ids.length) }, worker));
 }
 
 async function saveHealth(

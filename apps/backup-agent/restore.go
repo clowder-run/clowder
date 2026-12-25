@@ -185,11 +185,13 @@ func serveWAL(ctx context.Context, dir string) error {
 		}
 		for _, request := range wanted {
 			name := strings.TrimPrefix(filepath.Base(request), "want.")
-			if err := fetchWAL(ctx, dir, name, missing); err != nil {
-				_ = os.WriteFile(filepath.Join(dir, "failed"), nil, 0o600)
+			// Remove the request marker before publishing have/none so a fast repeat request for
+			// the same file is never deleted by this iteration.
+			if err := os.Remove(request); err != nil {
 				return err
 			}
-			if err := os.Remove(request); err != nil {
+			if err := fetchWAL(ctx, dir, name, missing); err != nil {
+				_ = os.WriteFile(filepath.Join(dir, "failed"), nil, 0o600)
 				return err
 			}
 		}

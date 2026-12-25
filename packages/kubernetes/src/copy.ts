@@ -1,4 +1,14 @@
-import { isMap, isNode, isScalar, isSeq, parseAllDocuments, type Document, type Node } from "yaml";
+import YAML, {
+    isAlias,
+    isMap,
+    isNode,
+    isScalar,
+    isSeq,
+    parseAllDocuments,
+    YAMLMap,
+    type Document,
+    type Node,
+} from "yaml";
 import { manifestDocuments, podSpecPath } from "./documents";
 import { ManifestError } from "./manifests";
 
@@ -178,16 +188,101 @@ export function retargetNamespace(spec: string, from: string, to: string) {
  * shortcut: a NetworkPolicy's `podSelector` keeps its labels, so it also picks the original's pods;
  * add its path once someone copies one.
  */
+/** Pod spec path for every Kubernetes kind that runs pods, including immutable Job and Pod. */
+function copyPodSpecPath(kind: string): string[] {
+    if (kind === "Job") return ["spec", "template", "spec"];
+
+    if (kind === "Pod") return ["spec"];
+
+    return podSpecPath(kind);
+}
+
+/** Label map path on the pods created by `kind`. */
+function copyPodLabelsPath(kind: string): string[] {
+    if (kind === "Pod") return ["metadata", "labels"];
+
+    const pod = copyPodSpecPath(kind);
+
+    return pod.length ? [...pod.slice(0, -1), "metadata", "labels"] : [];
+}
+
+function expandDocumentAliases(document: Document) {
+    let hasAliases = false;
+
+    YAML.visit(document, {
+        Alias: () => {
+            hasAliases = true;
+
+            return YAML.visit.BREAK;
+        },
+    });
+
+    if (!hasAliases) return;
+
+    try {
+        JSON.stringify(document.toJS({ maxAliasCount: 100 }));
+    } catch {
+        throw new ManifestError("Manifests contain cyclic or too many YAML aliases.");
+    }
+
+    YAML.visit(document, {
+        Alias: (_, alias) => {
+            const copy = alias.resolve(document)?.clone();
+
+            return isNode(copy) ? copy : undefined;
+        },
+    });
+
+    YAML.visit(document, {
+        Node: (_, node) => {
+            if (!isAlias(node)) node.anchor = undefined;
+
+            if (!isMap(node) || !node.has("<<")) return;
+
+            const merged = new YAMLMap(document.schema);
+            const entries = new Map<string, ReturnType<Node["clone"]> | Node | null>();
+
+            for (const pair of node.items) {
+                if (isScalar(pair.key) && pair.key.value === "<<") {
+                    const sources = isSeq(pair.value) ? pair.value.items : [pair.value];
+
+                    for (const source of sources) {
+                        if (!isMap(source)) continue;
+
+                        for (const item of source.items) {
+                            const key = isScalar(item.key) ? String(item.key.value) : null;
+
+                            if (key !== null && !entries.has(key))
+                                entries.set(key, isNode(item.value) ? item.value.clone() : null);
+                        }
+                    }
+
+                    continue;
+                }
+
+                const key = isScalar(pair.key) ? String(pair.key.value) : null;
+
+                if (key !== null) entries.set(key, isNode(pair.value) ? pair.value : null);
+            }
+
+            for (const [key, value] of entries) merged.set(document.createNode(key), value);
+
+            return merged;
+        },
+    });
+}
+
 export function renameObjects(spec: string, prefix: string, namespace: string) {
     const documents = manifestDocuments(spec);
+
+    for (const { document } of documents) expandDocumentAliases(document);
+
     const names = new Set(documents.map(({ kind, name }) => `${kind}/${name}`));
 
     const templates = documents.flatMap(({ kind, document }) => {
-        const pod = podSpecPath(kind);
+        const labelsPath = copyPodLabelsPath(kind);
 
-        return pod.length
-            ? nodesAt(document.contents, [...pod.slice(0, -1), "metadata", "labels"])
-            : [];
+        return labelsPath.length ? nodesAt(document.contents, labelsPath) : [];
     });
 
     // A claim's selector picks PersistentVolumes, not pods.
@@ -219,7 +314,7 @@ export function renameObjects(spec: string, prefix: string, namespace: string) {
 
     // Scheduling labels tie too, so a copy spreads its own pods, not the original's.
     const scheduling = documents.flatMap(({ kind, document }) => {
-        const pod = podSpecPath(kind);
+        const pod = copyPodSpecPath(kind);
 
         const labelSelectors = pod.length
             ? POD_SELECTOR_TERMS.flatMap((path) =>
@@ -252,7 +347,7 @@ export function renameObjects(spec: string, prefix: string, namespace: string) {
         }
 
     for (const { kind, name, document } of documents) {
-        const pod = podSpecPath(kind);
+        const pod = copyPodSpecPath(kind);
 
         const references = [
             ...(REFERENCES.get(kind) ?? []),

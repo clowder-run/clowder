@@ -21,13 +21,25 @@ const apiHandler = new OpenAPIHandler(appRouter, {
     ],
 });
 
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
 const handle: RequestHandler = async (event) => {
     // Browsers attach session cookies to cross-site requests, and SvelteKit's own CSRF check only
     // covers form content types. API keys are not ambient, so only cookie callers are checked.
-    const origin = event.request.headers.get("origin");
+    if (!extractApiKey(event.request.headers)) {
+        const origin = event.request.headers.get("origin");
+        const fetchSite = event.request.headers.get("sec-fetch-site");
 
-    if (!extractApiKey(event.request.headers) && origin && origin !== event.url.origin)
-        return new Response("Cross-origin requests need an API key.", { status: 403 });
+        if ((origin && origin !== event.url.origin) || (fetchSite && fetchSite !== "same-origin"))
+            return new Response("Cross-origin requests need an API key.", { status: 403 });
+
+        if (MUTATING_METHODS.has(event.request.method)) {
+            const contentType = event.request.headers.get("content-type")?.toLowerCase() ?? "";
+
+            if (!contentType.startsWith("application/json"))
+                return new Response("JSON content type is required.", { status: 415 });
+        }
+    }
 
     const context = await createContext(event);
 

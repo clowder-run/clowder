@@ -85,6 +85,8 @@ export function dockerfileOptions(
     ];
 }
 
+const SECRET_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+
 /**
  * The options that build a Railpack plan in `planDirectory`. `cacheKey` keeps its cache mounts
  * apart from other resources' on the same builder, which could otherwise poison them.
@@ -95,6 +97,9 @@ export function railpackOptions(
     cacheKey: string,
     secrets: Record<string, string>,
 ) {
+    for (const key of Object.keys(secrets))
+        if (!SECRET_KEY.test(key)) throw new Error(`Invalid build secret name "${key}".`);
+
     return [
         "--frontend=gateway.v0",
         `--opt=source=${RAILPACK_IMAGE}`,

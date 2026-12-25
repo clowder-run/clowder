@@ -21,11 +21,11 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/volume"
-	"github.com/goccy/go-yaml"
 	"github.com/gofiber/fiber/v3"
 	"github.com/psviderski/uncloud/pkg/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -687,7 +687,9 @@ func TestHealthOpenAPIScalarAndCORS(t *testing.T) {
 	yamlSpec := readBody(t, response)
 	assert.Contains(t, yamlSpec, "openapi: 3.1.0")
 	assert.Contains(t, yamlSpec, "/api/v1/services")
-	yamlJSON, err := yaml.YAMLToJSON([]byte(yamlSpec))
+	var rawYAML any
+	require.NoError(t, yaml.Unmarshal([]byte(yamlSpec), &rawYAML))
+	yamlJSON, err := json.Marshal(rawYAML)
 	require.NoError(t, err)
 	var yamlDocument map[string]any
 	require.NoError(t, json.Unmarshal(yamlJSON, &yamlDocument))

@@ -43,8 +43,15 @@ configs: {conf: {file: "${UNSET:-/etc/passwd}"}}`,
 services: {app: {image: nginx, x-caddy: /etc/passwd}}`,
 		"single-line x-caddy config": `
 services: {app: {image: nginx, x-caddy: {config: /etc/passwd}}}`,
+		"mixed-case x-caddy Config key": `
+services: {app: {image: nginx, x-caddy: {Config: /proc/self/environ}}}`,
+		"uppercase x-caddy CONFIG key": `
+services: {app: {image: nginx, x-caddy: {CONFIG: /proc/self/environ}}}`,
 		"x-caddy single-line after interpolation": `
 services: {app: {image: nginx, x-caddy: "${UNSET:+\n}/etc/passwd"}}`,
+		"x-caddy single-line via COMPOSE_PROJECT_NAME": `
+name: environ
+services: {app: {image: nginx, x-caddy: "${COMPOSE_PROJECT_NAME:+/proc/self/}${COMPOSE_PROJECT_NAME:-a\nb}"}}`,
 		"label_file": `
 services: {app: {image: nginx, label_file: /etc/passwd}}`,
 		"extends file": `

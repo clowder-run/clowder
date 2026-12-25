@@ -19,7 +19,8 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { organizationProcedure, resourceMiddleware } from "../..";
-import { scope } from "../../scopes";
+import { assertWrittenReferencesAllowed, scope } from "../../scopes";
+import { canReadSecrets } from "../../secrets";
 import { databaseExporter } from "../../database-metrics";
 import { databaseExporterEngine, type MetricsEngine } from "../../observability";
 import { composeServices } from "../../project-graph";
@@ -55,7 +56,13 @@ export const resourceMetricsRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, resource } }) => {
+        .handler(async ({ context: { access, db, resource } }) => {
+            // The exporter references the database's credentials and interpolates its Variables.
+            if (!canReadSecrets(access, resource))
+                throw new ORPCError("FORBIDDEN", {
+                    message: "Adding database metrics needs the Secrets permission.",
+                });
+
             const [project] = await db
                 .select({ clusterId: projects.clusterId })
                 .from(projects)
@@ -89,6 +96,8 @@ export const resourceMetricsRouter = {
 
             if ("error" in exporter)
                 throw new ORPCError("BAD_REQUEST", { message: exporter.error });
+
+            await assertWrittenReferencesAllowed(db, access, resource.projectId, exporter.env);
 
             return db.transaction(async (tx) => {
                 // Locking the database serializes concurrent adds, so only one passes the duplicate check.

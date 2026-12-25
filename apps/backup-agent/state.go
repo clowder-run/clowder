@@ -106,7 +106,8 @@ type store struct {
 	mutex sync.Mutex
 	state State
 	// plan is the one followed now, which may be newer than what a job started with.
-	plan Plan
+	plan        Plan
+	planVersion uint64
 }
 
 func openStore(dir string) (*store, error) {
@@ -178,11 +179,20 @@ func (s *store) setRestore(id string, state RestoreState) error {
 	return s.save()
 }
 
+// currentPlanVersion identifies the latest plan adopted, so a cleanup pass started under an
+// earlier plan never releases a backup added to Leaving afterwards.
+func (s *store) currentPlanVersion() uint64 {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	return s.planVersion
+}
+
 // adopt notes the schedules of a new plan, and since when they apply.
 func (s *store) adopt(plan Plan, now time.Time) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	s.plan = plan
+	s.planVersion++
 	for _, backup := range plan.Backups {
 		if state := s.state.Backups[backup.ID]; state.Schedule != backup.Schedule || state.Released {
 			state.Schedule, state.ScheduledAt, state.Released = backup.Schedule, now, false
@@ -193,10 +203,13 @@ func (s *store) adopt(plan Plan, now time.Time) error {
 }
 
 // letGo releases the backups that are leaving, and drops what the plan doesn't list at all, unless
-// something still works on them.
-func (s *store) letGo(busy func(string) bool) error {
+// something still works on them. A pass whose planVersion is stale does nothing; the next tick runs again.
+func (s *store) letGo(planVersion uint64, busy func(string) bool) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
+	if s.planVersion != planVersion {
+		return nil
+	}
 	plan := s.plan
 	changed := false
 	for _, id := range plan.Leaving {
