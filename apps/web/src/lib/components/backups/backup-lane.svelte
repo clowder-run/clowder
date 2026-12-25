@@ -46,23 +46,19 @@
             : [
                   block.failed && count(block.failed, "failed"),
                   block.running && count(block.running, "running"),
-                  block.volumes > block.failed + block.running &&
-                      count(
-                          block.volumes -
-                              block.failed -
-                              block.running,
-                          block.done ? "backed up" : "stopped",
-                      ),
+                  block.completed &&
+                      count(block.completed, "backed up"),
+                  block.stopped && count(block.stopped, "stopped"),
               ].filter(Boolean);
 
         return `${clock(block.start)}: ${parts.join(", ")}`;
     }
 
     /** Red for the share that failed. */
-    function fill({ failed, running, volumes, done }: Block) {
+    function fill({ failed, running, volumes, completed }: Block) {
         const rest = running
             ? "var(--primary)"
-            : done
+            : completed || failed
               ? "var(--success)"
               : "var(--muted-foreground)";
 

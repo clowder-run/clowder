@@ -49,6 +49,7 @@
     import Plus from "phosphor-svelte/lib/PlusIcon";
     import { volumeNodeId } from "$lib/components/canvas/graph";
     import AddBucketDialog from "./add-bucket-dialog.svelte";
+    import type { ClusterVolume } from "./backup-clock";
     import BackupDialog from "./backup-dialog.svelte";
     import BackupManyDialog from "./backup-many-dialog.svelte";
     import ClusterBackupsTable from "./cluster-backups-table.svelte";
@@ -139,21 +140,14 @@
         ),
     );
 
-    const restore = $derived(
-        volumes
-            .flatMap((item) =>
-                item.runs.map((run) => ({ item, run })),
-            )
-            .find(
-                ({ run }) =>
-                    run.status === "completed" &&
-                    !run.expired &&
-                    view.dialog.current === `restore-run-${run.id}`,
-            ),
-    );
+    // Kept while its dialog is open: a newer backup takes its place in the list.
+    let restore = $state.raw<{
+        volume: ClusterVolume;
+        run: ClusterVolume["runs"][number];
+    }>();
 
     // As its own Backups tab calls it.
-    const nameOf = (item: (typeof volumes)[number]) =>
+    const nameOf = (item: ClusterVolume) =>
         item.type === "database" ? item.resource : item.volume;
 
     const legend = $derived([
@@ -202,8 +196,10 @@
             now={query.dataUpdatedAt}
             onsetup={(key) =>
                 void view.set({ dialog: `backup-${key}` })}
-            onrestore={(runId) =>
-                void view.set({ dialog: `restore-run-${runId}` })}
+            onrestore={(volume, run) => {
+                restore = { volume, run };
+                void view.set({ dialog: "restore" });
+            }}
         >
             {#each former as item (item.id)}
                 <TableRow>
@@ -497,10 +493,10 @@
         enabled={setup.backup !== null}
         onclose={close}
     />
-{:else if restore?.item.backup}
+{:else if view.dialog.current === "restore" && restore?.volume.backup}
     <RestoreDialog
-        name={nameOf(restore.item)}
-        backup={restore.item.backup}
+        name={nameOf(restore.volume)}
+        backup={restore.volume.backup}
         runs={[restore.run]}
         runId={restore.run.id}
         onclose={close}

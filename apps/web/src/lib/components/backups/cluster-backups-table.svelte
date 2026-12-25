@@ -51,7 +51,10 @@
         volumes: ClusterVolume[];
         now: number;
         onsetup: (key: string) => void;
-        onrestore: (runId: string) => void;
+        onrestore: (
+            volume: ClusterVolume,
+            run: ClusterVolume["runs"][number],
+        ) => void;
         /** More rows, under the volumes. */
         children?: Snippet;
     } = $props();
@@ -250,7 +253,7 @@
                     <Button
                         size="xs"
                         variant="outline"
-                        onclick={() => onrestore(run.id)}
+                        onclick={() => onrestore(row, run)}
                     >
                         Restore
                     </Button>

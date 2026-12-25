@@ -28,7 +28,7 @@ describe("the backup clock", () => {
         );
 
         expect(blocks).toMatchObject([
-            { volumes: 2, failed: 1, done: true, upcoming: false, start: at(-5).getTime() },
+            { volumes: 2, failed: 1, completed: 2, upcoming: false, start: at(-5).getTime() },
             { volumes: 2, failed: 0, upcoming: true, start: at(3).getTime() },
             { volumes: 1, upcoming: true },
         ]);
@@ -48,7 +48,7 @@ describe("the backup clock", () => {
 
     it("tells hours in which everything was stopped", () => {
         expect(clockBlocks([{ runs: [run(-1, "stopped")], upcoming: [] }], now)).toMatchObject([
-            { volumes: 1, failed: 0, done: false },
+            { volumes: 1, stopped: 1, completed: 0 },
         ]);
     });
 

@@ -16,18 +16,17 @@ export type ClockRun = Pick<
     "id" | "status" | "startedAt" | "finishedAt"
 >;
 
-/** One hour of a row: what ran in it, or is about to. */
-export type Block<Run extends ClockRun = ClockRun> = {
+/**
+ * One hour of a row: what ran in it, or is about to. Each status counts the volumes with such a
+ * run, so one that failed and then worked is in both.
+ */
+export type Block<Run extends ClockRun = ClockRun> = Record<ClockRun["status"], number> & {
     key: string;
     start: number;
     end: number;
     upcoming: boolean;
     /** How many volumes were backed up in it, or will be. */
     volumes: number;
-    failed: number;
-    running: number;
-    /** False when every run was stopped before it finished. */
-    done: boolean;
     runs: Run[];
 };
 
@@ -61,9 +60,10 @@ export function clockBlocks<Run extends ClockRun>(
             end,
             upcoming: ahead,
             volumes: 0,
-            failed: 0,
             running: 0,
-            done: false,
+            completed: 0,
+            failed: 0,
+            stopped: 0,
             runs: [],
         };
 
@@ -75,8 +75,7 @@ export function clockBlocks<Run extends ClockRun>(
     };
 
     for (const { runs, upcoming: times } of volumes) {
-        const seen = new Set<Block<Run>>();
-        const failed = new Set<Block<Run>>();
+        const seen = new Map<Block<Run>, Set<ClockRun["status"]>>();
 
         for (const run of runs) {
             const started = run.startedAt.getTime();
@@ -90,20 +89,16 @@ export function clockBlocks<Run extends ClockRun>(
             const block = place(start, Math.min(now, Math.max(start, ended)), false);
 
             block.runs.push(run);
-            seen.add(block);
-
-            if (run.status === "failed") failed.add(block);
-
-            if (run.status === "running") block.running += 1;
-
-            if (run.status !== "stopped") block.done = true;
+            seen.set(block, (seen.get(block) ?? new Set()).add(run.status));
         }
 
-        for (const time of times) seen.add(place(time, time, true));
+        for (const time of times) seen.set(place(time, time, true), new Set());
 
-        for (const block of seen) block.volumes += 1;
+        for (const [block, statuses] of seen) {
+            block.volumes += 1;
 
-        for (const block of failed) block.failed += 1;
+            for (const status of statuses) block[status] += 1;
+        }
     }
 
     return [...blocks.values()].sort((a, b) => a.start - b.start);

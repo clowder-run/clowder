@@ -141,7 +141,7 @@ test("a database's backup logs stack on its panel", async ({ page }) => {
 });
 
 /** A cluster's volumes, `count` of them, the first one failing and the second not backed up. */
-const clusterBackups = (count: number) => {
+const clusterBackups = (count: number, answered: number) => {
     const [backup] = backups("data", "volume").backups;
 
     return {
@@ -163,14 +163,15 @@ const clusterBackups = (count: number) => {
                     ? null
                     : { ...backup, problem: index ? null : "The bucket refused the upload" },
             previous: null,
-            running: false,
+            // Polled every two seconds, with a newer backup each time.
+            running: index === 2,
             lastBackupAt: index === 1 ? null : minutesAgo(300),
             runs:
                 index === 1
                     ? []
                     : [
                           {
-                              id: `${index}-run`,
+                              id: index === 2 ? `2-run-${answered}` : `${index}-run`,
                               backupId: run.backupId,
                               status: index ? "completed" : "failed",
                               startedAt: minutesAgo(300),
@@ -189,9 +190,10 @@ test("a cluster's backups open from its clock, by project once there are many", 
     page,
 }) => {
     let count = 3;
+    let answered = 0;
 
     await routeRpc(page, "backups/list", (route) => {
-        route.fulfill(200, answer(clusterBackups(count)));
+        route.fulfill(200, answer(clusterBackups(count, ++answered)));
     });
 
     await page.goto(`/clusters/${ids.mainCluster}?tab=backups`);
@@ -206,6 +208,10 @@ test("a cluster's backups open from its clock, by project once there are many", 
 
     await page.getByRole("button", { name: /volume-2, .*: backed up/u }).click();
     await page.getByRole("button", { name: "Restore", exact: true }).click();
+
+    // Stays open when a newer backup takes that one's place in the list.
+    const before = answered;
+    await expect.poll(() => answered).toBeGreaterThan(before + 1);
     await expect(page.getByRole("dialog")).toContainText("volume-2");
     await page.keyboard.press("Escape");
 
