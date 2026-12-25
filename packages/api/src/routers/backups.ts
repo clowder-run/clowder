@@ -21,7 +21,7 @@ import { unwrap } from "@clowder/uncloud";
 import { backupAgents, backupLog, stopBackup } from "@clowder/uncloud/backup-agent";
 import { prefixName } from "@clowder/uncloud/compose";
 import { queueBackupSync, queueBucketReconcile } from "@clowder/workflows/runtime";
-import { and, asc, count, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { audit } from "../audit";
@@ -815,7 +815,9 @@ export const backupsRouter = {
             const readable = (place: { projectId: string; environmentId: string }) =>
                 hasScopeIn(access, { domain: "volumes", action: "read" }, place);
 
-            const [buckets, owners, saved, lastRuns] = await Promise.all([
+            const hour = sql`date_trunc('hour', ${backupRuns.startedAt})`;
+
+            const [buckets, owners, saved, lastRuns, recentRuns] = await Promise.all([
                 clusterBuckets(db, input.clusterId),
                 db
                     .select({
@@ -857,6 +859,40 @@ export const backupsRouter = {
                         ),
                     )
                     .orderBy(backupRuns.backupId, desc(backupRuns.startedAt)),
+                // The last one of each hour that ended the same way, so running every minute
+                // doesn't list thousands.
+                db
+                    .selectDistinctOn([backupRuns.backupId, hour, backupRuns.status], {
+                        id: backupRuns.id,
+                        backupId: backupRuns.backupId,
+                        status: backupRuns.status,
+                        startedAt: backupRuns.startedAt,
+                        finishedAt: backupRuns.finishedAt,
+                        addedBytes: backupRuns.addedBytes,
+                        error: backupRuns.error,
+                        expired: backupRuns.expired,
+                        count: sql<number>`count(*) over (
+                            partition by ${backupRuns.backupId}, ${hour}, ${backupRuns.status}
+                        )::int`,
+                    })
+                    .from(backupRuns)
+                    .innerJoin(backups, eq(backups.id, backupRuns.backupId))
+                    .where(
+                        and(
+                            eq(backups.clusterId, input.clusterId),
+                            eq(backups.enabled, true),
+                            or(
+                                gte(backupRuns.startedAt, new Date(Date.now() - 86_400_000)),
+                                eq(backupRuns.status, "running"),
+                            ),
+                        ),
+                    )
+                    .orderBy(
+                        backupRuns.backupId,
+                        hour,
+                        backupRuns.status,
+                        desc(backupRuns.startedAt),
+                    ),
             ]);
 
             const deployed = await deployedInputs(
@@ -880,28 +916,34 @@ export const backupsRouter = {
             const volumes = owners.flatMap(({ resource, project, environment }) =>
                 readable(resource)
                     ? (found.get(resource.id) ?? []).map((volume) => {
-                          const backup =
-                              saved.find(
-                                  (item) =>
-                                      item.enabled &&
-                                      item.resourceId === resource.id &&
-                                      item.volume === volume.name,
-                              ) ?? null;
+                          // The one that runs, or the last one that did.
+                          const latest = saved.find(
+                              (item) =>
+                                  item.resourceId === resource.id && item.volume === volume.name,
+                          );
+
+                          const backup = latest?.enabled ? latest : null;
 
                           return {
                               projectId: resource.projectId,
                               environmentId: resource.environmentId,
                               resourceId: resource.id,
                               resource: resource.name,
+                              type: resource.type,
                               project,
                               environment,
                               volume: volume.name,
                               kind: volume.kind,
                               unsupported: volume.unsupported,
                               backup,
+                              // How it was backed up before it was turned off.
+                              previous: latest && !backup && !latest.expiresAt ? latest : null,
                               running: backup?.running ?? false,
                               lastBackupAt:
                                   backup && (lastBackup.get(backup.id)?.startedAt ?? null),
+                              runs: backup
+                                  ? recentRuns.filter((run) => run.backupId === backup.id)
+                                  : [],
                           };
                       })
                     : [],

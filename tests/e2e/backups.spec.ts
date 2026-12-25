@@ -63,7 +63,7 @@ const backups = (volume: string, kind: "volume" | "postgres") => ({
 });
 
 /** What the server would send, dates included. */
-function answer(value: ReturnType<typeof backups>): Json {
+function answer(value: ReturnType<typeof backups> | ReturnType<typeof clusterBackups>): Json {
     return JSON.parse(JSON.stringify(new RPCJsonSerializer().serializeJson(value)));
 }
 
@@ -138,4 +138,86 @@ test("a database's backup logs stack on its panel", async ({ page }) => {
     await logs.getByRole("button", { name: "Close backup logs" }).click();
     await expect(logs).toHaveCount(0);
     await expect(page.getByRole("complementary", { name: "postgres details" })).toBeVisible();
+});
+
+/** A cluster's volumes, `count` of them, the first one failing and the second not backed up. */
+const clusterBackups = (count: number) => {
+    const [backup] = backups("data", "volume").backups;
+
+    return {
+        buckets: [],
+        former: [],
+        volumes: Array.from({ length: count }, (_, index) => ({
+            projectId: index % 2 ? ids.jobs : ids.shop,
+            environmentId: index % 2 ? ids.jobs : ids.shop,
+            resourceId: ids.api,
+            resource: "api",
+            type: "compose",
+            project: index % 2 ? "Jobs" : "Shop",
+            environment: "production",
+            volume: `volume-${index}`,
+            kind: "volume",
+            unsupported: null,
+            backup:
+                index === 1
+                    ? null
+                    : { ...backup, problem: index ? null : "The bucket refused the upload" },
+            previous: null,
+            running: false,
+            lastBackupAt: index === 1 ? null : minutesAgo(300),
+            runs:
+                index === 1
+                    ? []
+                    : [
+                          {
+                              id: `${index}-run`,
+                              backupId: run.backupId,
+                              status: index ? "completed" : "failed",
+                              startedAt: minutesAgo(300),
+                              finishedAt: minutesAgo(290),
+                              addedBytes: 18_900_000,
+                              error: index ? null : "AccessDenied",
+                              expired: false,
+                              count: 1,
+                          },
+                      ],
+        })),
+    };
+};
+
+test("a cluster's backups open from its clock, by project once there are many", async ({
+    page,
+}) => {
+    let count = 3;
+
+    await routeRpc(page, "backups/list", (route) => {
+        route.fulfill(200, answer(clusterBackups(count)));
+    });
+
+    await page.goto(`/clusters/${ids.mainCluster}?tab=backups`);
+
+    await page.getByRole("button", { name: /volume-0, .*: failed/u }).click();
+    await expect(page.getByText("AccessDenied")).toBeVisible();
+    await expect(page.getByText("The bucket refused the upload")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Logs" })).toHaveAttribute(
+        "href",
+        /node=[\w-]+%2Fvolume-0&tab=backups&backup=0-run/u,
+    );
+
+    await page.getByRole("button", { name: /volume-2, .*: backed up/u }).click();
+    await page.getByRole("button", { name: "Restore", exact: true }).click();
+    await expect(page.getByRole("dialog")).toContainText("volume-2");
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "Set up backups of api / volume-1" }).click();
+    await expect(page.getByRole("dialog")).toContainText("Back up volume-1");
+
+    count = 20;
+    await page.goto(`/clusters/${ids.mainCluster}?tab=backups`);
+
+    // Only what fails is listed under a closed project.
+    await expect(page.getByRole("link", { name: "api / volume-0" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "api / volume-2", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Shop 10 volumes" }).click();
+    await expect(page.getByRole("link", { name: "api / volume-2", exact: true })).toBeVisible();
 });
