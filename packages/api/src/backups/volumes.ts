@@ -188,18 +188,18 @@ export function backupVolumes(
 
         for (const mount of mounts) {
             const owner = services[mount.service];
+            const target = mount.target.replace(/\/+$/u, "");
             const image = owner?.image ?? "";
             const engine = parseDatabaseEngine(owner?.["x-clowder"]?.engine ?? "");
 
             if (engine === "postgresql" || (!engine && POSTGRES.test(image))) {
-                if (!holdsPostgres(mount.target, owner?.environment, owner?.command ?? ""))
-                    continue;
+                if (!holdsPostgres(target, owner?.environment, owner?.command ?? "")) continue;
 
                 kind = "postgres";
                 service = prefixName(mount.service, prefix);
             } else if (
                 (engine === "mariadb" || (!engine && MYSQL.test(image))) &&
-                holdsMySQL(mount.target, owner?.command ?? "")
+                holdsMySQL(target, owner?.command ?? "")
             ) {
                 kind = "mysql";
                 service = prefixName(mount.service, prefix);

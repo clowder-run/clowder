@@ -232,7 +232,8 @@ const mysqlServers = [
             "1000:1000",
         ],
         password: "secret",
-        setup: "create table plain (id int)",
+        setup: `create tablespace \`own space\` add datafile 'own.ibd' file_block_size = 8192;
+            create table packed (id int) tablespace \`own space\` row_format = compressed key_block_size = 8`,
     },
 ];
 

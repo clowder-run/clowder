@@ -297,7 +297,10 @@ describe("which volumes can be backed up", () => {
         ],
         // Only its configuration is there, which may point back here.
         ["postgres:18", "/var/lib/postgresql", "command: postgres -D /etc/postgresql", "postgres"],
+        ["postgres:18", "/var/lib/postgresql/", "", "postgres"],
+        ["postgres:18", "/custom/", "environment: { PGDATA: /custom }", "postgres"],
         ["mysql:8.4", "/var/lib/mysql", "", "mysql"],
+        ["mysql:8.4", "/var/lib/mysql/", "", "mysql"],
         ["mariadb:11", "/custom", "command: --datadir=/custom/data", "mysql"],
         ["registry.test/db", "/var/lib/mysql", "x-clowder: { engine: mariadb }", "mysql"],
     ])("tells what %s keeps at %s", (image, target, environment, kind) => {

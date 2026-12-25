@@ -116,6 +116,24 @@ func dumpArgs(version string) []string {
 	return append(args, "--set-gtid-purged=OFF")
 }
 
+// dumpHeader is what a dump needs to load into any new server, and the server's own tool leaves out.
+func (a *agent) dumpHeader(ctx context.Context, container, version string) (string, error) {
+	// The original may have tables that are only allowed without it.
+	header := "SET SESSION innodb_strict_mode = OFF;"
+	spaces := "innodb_tablespaces"
+	if strings.HasPrefix(version, "5.7.") {
+		spaces = "innodb_sys_tablespaces"
+	} else if strings.Contains(version, "MariaDB") || strings.HasPrefix(version, "5.") {
+		// They have no tablespaces of the user's own.
+		return header, nil
+	}
+	created, err := a.mysqlQuery(ctx, container, fmt.Sprintf(
+		"select concat('CREATE TABLESPACE `', replace(name, '`', '``'), '` ADD DATAFILE ''clowder_', space, '.ibd''', "+
+			"if(zip_page_size > 0, concat(' FILE_BLOCK_SIZE = ', zip_page_size), ''), ' ENGINE = InnoDB;') "+
+			"from information_schema.%s where space_type = 'General' and name <> 'mysql'", spaces))
+	return header + "\n" + created, err
+}
+
 // backupMySQL streams a dump by the server's own tool into restic, which saves nothing if it fails.
 func (a *agent) backupMySQL(ctx context.Context, backup Backup, run *Run) error {
 	container, version, source, err := a.mysql(ctx, backup.Service, backup.Volume)
@@ -127,12 +145,18 @@ func (a *agent) backupMySQL(ctx context.Context, backup Backup, run *Run) error 
 		return err
 	}
 
+	header, err := a.dumpHeader(ctx, container, version)
+	if err != nil {
+		return err
+	}
+
 	marker := dumpMarker + backup.ID
 	// One can be left from an agent that was killed.
 	a.endDump(ctx, container, marker)
 	output, err := a.restic(ctx, backup.ID, backup.Storage, []string{dockerSocket}, append([]string{
 		"backup", "--host", resticHost, "--json", "--stdin-filename", dumpFile, "--stdin-from-command", "--",
 		"docker", "exec", "--env", marker, container,
+		"sh", "-c", `printf '%s\n' "$1"; shift; exec "$@"`, "sh", header,
 	}, mysqlTool(dumpArgs(version)...)...)...)
 	if err != nil {
 		a.endDump(context.WithoutCancel(ctx), container, marker)
@@ -167,8 +191,6 @@ func (a *agent) restoreMySQL(ctx context.Context, restore Restore) error {
 		"--volume", restore.Volume + ":" + source.Mount,
 		"--env", "MARIADB_ROOT_PASSWORD", "--env", "MYSQL_ROOT_PASSWORD", source.Image,
 		"--datadir=" + source.Data, "--skip-log-bin", "--event-scheduler=OFF", maxPacket,
-		// The original may have tables that are only allowed without it.
-		"--innodb-strict-mode=OFF",
 	}, source.Options...)
 	if _, err := a.docker.run(ctx, map[string]string{
 		"MARIADB_ROOT_PASSWORD": password, "MYSQL_ROOT_PASSWORD": password,
