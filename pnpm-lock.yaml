@@ -475,18 +475,6 @@ importers:
       '@fontsource/maple-mono':
         specifier: ^5.3.0
         version: 5.3.1
-      '@headless-tree/core':
-        specifier: ^1.7.0
-        version: 1.8.1
-      '@hueycolor/core':
-        specifier: ^1.0.1
-        version: 1.0.1
-      '@hueycolor/svelte':
-        specifier: ^1.0.1
-        version: 1.0.1(svelte@5.61.1)
-      '@internationalized/date':
-        specifier: ^3.12.4
-        version: 3.12.4
       '@lezer/highlight':
         specifier: ^1.2.3
         version: 1.2.5
@@ -538,9 +526,6 @@ importers:
       '@types/d3-shape':
         specifier: 3.2.0
         version: 3.2.0
-      '@types/geojson':
-        specifier: ^7946.0.16
-        version: 7946.0.16
       '@varlock/vite-integration':
         specifier: 1.5.1
         version: 1.5.1(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(varlock@1.18.0)
@@ -571,18 +556,12 @@ importers:
       d3-shape:
         specifier: 3.2.0
         version: 3.2.0
-      effect:
-        specifier: 4.2.1
-        version: 4.2.1
       evlog:
         specifier: ^2.28.1
         version: 2.40.1(@orpc/server@2.0.0-beta.55(crossws@0.3.5))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(ai@7.1.5(zod@4.6.7))(effect@4.2.1)(h3@1.15.11)(ofetch@1.5.1)(react@19.3.1)
       jsrepo:
         specifier: ^3.8.1
         version: 3.8.5(svelte@5.61.1)(vue@3.5.47(typescript@6.0.3))
-      maplibre-gl:
-        specifier: ^6.10.0
-        version: 6.22.0(@types/react@19.3.4)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))
       nuqs-svelte:
         specifier: ^1.2.2
         version: 1.2.2(patch_hash=8821d8dee4c7ee2a25e7751318053e2b8bd4a06c82f7da7b7bac6247f63b749f)(@sveltejs/kit@2.70.4(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@7.3.3(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(jiti@2.7.0)(typescript@6.0.3)(yaml@2.9.1))(svelte@5.61.1)(typescript@6.0.3))(svelte@5.61.1)
@@ -1930,9 +1909,6 @@ packages:
     engines: {node: '>=6'}
     hasBin: true
 
-  '@headless-tree/core@1.8.1':
-    resolution: {integrity: sha512-SdHt9wuKpdenb4HT3d07alT3lor/8qStUNnCx1uw9z4ATghfnpC6JkpBeziWWtB7r/d0DC04oVcrVS/aq17h2Q==}
-
   '@headlessui/tailwindcss@0.2.2':
     resolution: {integrity: sha512-xNe42KjdyA4kfUKLLPGzME9zkH7Q3rOZ5huFihWNWOQFxnItxPB3/67yBI8/qBfY8nwBRx5GHn4VprsoluVMGw==}
     engines: {node: '>=10'}
@@ -1944,14 +1920,6 @@ packages:
     engines: {node: '>=10'}
     peerDependencies:
       vue: ^3.2.0
-
-  '@hueycolor/core@1.0.1':
-    resolution: {integrity: sha512-P0Tnjj1qt0Uwy3loWuvgPiFFDvmivW+Cov3nbLSSUuTPp67Ma6wGs7bintmdVnk0x7XQezVn8vIFcSabkZMSKw==}
-
-  '@hueycolor/svelte@1.0.1':
-    resolution: {integrity: sha512-5H+Xi++GBjijt9aHMDgvcU1C3VzZ+WAUaVhMjzkhYWaXKymIwQuyy6dEMMrp/dt7pvk6cbpDSAyyvx6akqFNDA==}
-    peerDependencies:
-      svelte: ^5.0.0
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -2186,35 +2154,6 @@ packages:
 
   '@lezer/yaml@1.1.0':
     resolution: {integrity: sha512-BQYEPmT/2aOJM5mJ0dwDmGp33CyQb9XBAEh389zSnsvO/4WgPx1HGNqz5ZwP8hYkZaDNf757XyHIjAf2gUu49w==}
-
-  '@mapbox/jsonlint-lines-primitives@2.0.3':
-    resolution: {integrity: sha512-0SElaV0uMxEnxzBhhX9WTuPyUeMsAN/SS0i16tjuba4/mio63MG9khjC1a0JAiPGXAwvwm4UfHJURCN7nyudQg==}
-    engines: {node: '>= 22'}
-
-  '@mapbox/point-geometry@1.1.0':
-    resolution: {integrity: sha512-YGcBz1cg4ATXDCM/71L9xveh4dynfGmcLDqufR+nQQy3fKwsAZsWd/x4621/6uJaeB9mwOHE6hPeDgXz9uViUQ==}
-
-  '@mapbox/tiny-sdf@2.3.0':
-    resolution: {integrity: sha512-gBvcNDBBB66bgQYvnaJ6Jk+VCaMmVq5+IZR2kWPisT88Z8s0kBQt6hfVi8QgRW8Vpg0UWZzBA4ZSyzHHC+VeRA==}
-
-  '@mapbox/unitbezier@1.0.0':
-    resolution: {integrity: sha512-fqd515fjBmANKGGsQ286E2Wvj/XvDFpGzwJxq4CI6jMQue6Oy04uCKp+JWKF00xRTmk6cEu1jPJ9p3xqH8YWqQ==}
-
-  '@mapbox/vector-tile@3.0.0':
-    resolution: {integrity: sha512-Qf10S1uIHMk20ri/IVBnpS+esUEkVaR5Hftmz88jTInrpmWgPGJfPe3LVjjlE77trLx8tH6qjTG7uWH9hIq/0Q==}
-
-  '@maplibre/geojson-vt@7.1.1':
-    resolution: {integrity: sha512-o6uB4Sa/6FcY6xH07Y5zY7mHfDlnR+EDxB1jtAoyu+M/pPhdxTfBG87TsMakF+yO99cOy7SZJcSKqk/K+Qhr4g==}
-
-  '@maplibre/maplibre-gl-style-spec@27.5.0':
-    resolution: {integrity: sha512-fE+wW85g50ZEtL52LUqE1Nvk83aP1o+m3+GGyFCeK2vROF4NDP84gqzZdpNzvbaOozK6B+tLsCb2xwSCgfMpaw==}
-    hasBin: true
-
-  '@maplibre/mlt@1.6.0':
-    resolution: {integrity: sha512-1AN+yXM6iHkyvvK2x9muI42g4o2yqBxScEkKjS2kIAg9SuAtjwQdTZlOJbY3tl5gxjplIEmDXCe0WC3Z/Nwl8g==}
-
-  '@maplibre/vt-pbf@4.3.5':
-    resolution: {integrity: sha512-2loiHy9DHRxNihvx59J1S8xl2xf75DztBQjkrWeBiO7sv7yP0i8CrPH9zN/x594APWnQMxWe7dnmJaG8MeeXvA==}
 
   '@marijn/find-cluster-break@1.0.4':
     resolution: {integrity: sha512-Wy0V7+SGUjnF9/TkiM1hKVDPj7jKXduPNboMVtHTA8dySMURWqfg/JZ9E2Sq8JgSJmkl7k7Qe9FLeMSrSraWmQ==}
@@ -5617,9 +5556,6 @@ packages:
     resolution: {integrity: sha512-2QF/g9/zTaPDc3BjNcVTGoBbXBgYfMTTceLaYcFJ/W9kggFUkhxD/hMEeuLKbugyef9SqAx8cpgwlIP/jinUTA==}
     engines: {node: '>=4'}
 
-  earcut@3.2.5:
-    resolution: {integrity: sha512-JCdBMrEv2uwB6KF3cX8SHsJNuMEY5KGrDxwYhTnLijK0TFLg6MfigJQSHAyrOMYaQk+T7FTSvlqWvW3OQZXCcA==}
-
   effect-mq@0.8.0:
     resolution: {integrity: sha512-8WgqkpXgmXEr+gJogfarxC3vsQ66S53+I65PmZXMuUeTFIZIINvqYWB1k7XG4l8uqJ/h8DEr4isC9EzDaLLeEA==}
     peerDependencies:
@@ -5992,9 +5928,6 @@ packages:
   github-slugger@2.0.0:
     resolution: {integrity: sha512-IaOQ9puYtjrkq7Y0Ygl9KDZnrf/aiUJYUpVf89y8kyaxbRG7Y1SrX/jaumrv81vc61+kiMempujsM3Yw7w5qcw==}
 
-  gl-matrix@3.4.4:
-    resolution: {integrity: sha512-latSnyDNt/8zYUB6VIJ6PCh2jBjJX6gnDsoCZ7LyW7GkqrD51EWwa9qCoGixj8YqBtETQK/xY7OmpTF8xz1DdQ==}
-
   graceful-fs@4.2.12:
     resolution: {integrity: sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw==}
 
@@ -6206,9 +6139,6 @@ packages:
   json-schema@0.4.0:
     resolution: {integrity: sha512-es94M3nTIfsEPisRafak+HDLfHXnKBhV3vU5eqPcS3flIWqcxJWgXHXiey3YrpaNsanY5ei1VoYEbOzijuq9BA==}
 
-  json-stringify-pretty-compact@4.0.0:
-    resolution: {integrity: sha512-3CNZ2DnrpByG9Nqj6Xo8vqbjT4F6N+tb4Gb28ESAZjYZ5yqvmc56J+/kuIwkaAMOyblTQhUW7PxMkUb8Q36N3Q==}
-
   jsonc-parser@3.3.1:
     resolution: {integrity: sha512-HUgH65KyejrUFPvHFPbqOY0rsFip3Bo5wb4ngvdi1EpCYWUQDC5V+Y7mZws+DLkr4M//zQJoanu1SP+87Dv1oQ==}
 
@@ -6227,9 +6157,6 @@ packages:
   katex@0.19.1:
     resolution: {integrity: sha512-jG8uKntjSEcm2EpQOh0XturpPuuC9r3Sq5HLHdsFdWZT27E672SF19QEi+of0/YeOy15lDgRhKvr5614uRrEfA==}
     hasBin: true
-
-  kdbush@4.1.0:
-    resolution: {integrity: sha512-e9vurzrXJQrFX6ckpHP3bvj5l+9CnYzkxDNnNQ1h2QTqdWsUAJgXiKdGNcOa1EY85dU8KbQ+z/FdQdB7P+9yfQ==}
 
   kleur@4.1.5:
     resolution: {integrity: sha512-o+NO+8WrRiQEE4/7nwRJhN1HWpVmJm511pBHUxPLtp0BUISzlBplORYSmTclCnJvQq2tKu/sgl3xVpkc7ZWuQQ==}
@@ -6350,10 +6277,6 @@ packages:
 
   magicast@0.5.5:
     resolution: {integrity: sha512-UicdXN8zQ3JHlxVq+28afMXPr1z7WNY6+7EJnzTdQWkTAlMLF5fNCCKxJHBQwGaNGR11581EiQmQzx73+MvszA==}
-
-  maplibre-gl@6.22.0:
-    resolution: {integrity: sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==}
-    engines: {node: '>=16.14.0', npm: '>=8.1.0'}
 
   markdown-table@3.1.0:
     resolution: {integrity: sha512-xpeSCdM+B+6P3ncfgaB7FoDbtJ30xAe6Z18TGT7AgXJsHqCElCICZovQqdRMm7kHgpTyYv36EupqewoFFSB8vw==}
@@ -6506,9 +6429,6 @@ packages:
     resolution: {integrity: sha512-7o1wEA2RyMP7Iu7GNba9vc0RWWGACJOCZBJX2GJWip0ikV+wcOsgVuY9uE8CPiyQhkGFSlhuSkZPavN7u1c2Fw==}
     engines: {node: '>=10'}
 
-  minimist@1.2.8:
-    resolution: {integrity: sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==}
-
   mitt@3.0.1:
     resolution: {integrity: sha512-vKivATfr97l2/QBCYAkXYDbrIWPM2IIKEl7YPhjCvKlG3kE2gm+uBo6nEXK3M5/Ffh/FLpKExzOQ3JJoJGFKBw==}
 
@@ -6550,9 +6470,6 @@ packages:
 
   ms@2.1.3:
     resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
-
-  murmurhash-js@1.0.0:
-    resolution: {integrity: sha512-TvmkNhkv8yct0SVBSy+o8wYzXjE4Zz3PCesbfs8HiCXXdcTuocApFv11UWlNFWKYsP2okqrhb7JNlSm9InBhIw==}
 
   nan@2.30.0:
     resolution: {integrity: sha512-P5mokDkSvCGBz6mZDD/2l+w9QoICRXdCyZ9ONGmTePr40oihJg3Kpn0YU3twKd6PJnwSlLBWNQeOT6yWEV2c4A==}
@@ -6726,10 +6643,6 @@ packages:
   pathe@2.0.3:
     resolution: {integrity: sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==}
 
-  pbf@5.2.1:
-    resolution: {integrity: sha512-5s6y6g3akGMF98eemb+3QZAWTCUHyox40TJOwcY4M1w40RvoXrfbRUVmY02RlRiEPyE6KVaM0xxfF4+4vjSJTQ==}
-    hasBin: true
-
   pg-cloudflare@1.4.1:
     resolution: {integrity: sha512-6PQbsFWZcp9EmJEwy5cGQ2La+AMWpP46lgbb8X+U/XsHIUweYDNCpeuKck5RxL2MdVFi7krbbEi5nX4Zh7JhrQ==}
 
@@ -6829,9 +6742,6 @@ packages:
     resolution: {integrity: sha512-9ZhXKM/rw350N1ovuWHbGxnGh/SNJ4cnxHiM0rxE4VN41wsg8P8zWn9hv/buK00RP4WvlOyr/RBDiptyxVbkZQ==}
     engines: {node: '>=0.10.0'}
 
-  potpack@2.1.0:
-    resolution: {integrity: sha512-pcaShQc1Shq0y+E7GqJqvZj8DTthWV1KeHGdi0Z6IAin2Oi3JnLCOfwnCo84qc+HAp52wT9nK9H7FAJp5a44GQ==}
-
   preact-render-to-string@6.6.5:
     resolution: {integrity: sha512-O6MHzYNIKYaiSX3bOw0gGZfEbOmlIDtDfWwN1JJdc/T3ihzRT6tGGSEWE088dWrEDGa1u7101q+6fzQnO9XCPA==}
     peerDependencies:
@@ -6870,9 +6780,6 @@ packages:
     resolution: {integrity: sha512-dYDWdjSl5RNb7SgPxGQcRU+GtvP7s2fpkrY0r432PcOIaZ0/rBcxEZnQN67iJhFuQiVw754JDoPruPCNdGsbjg==}
     engines: {node: '>=12.0.0'}
 
-  protocol-buffers-schema@3.6.1:
-    resolution: {integrity: sha512-VG2K63Igkiv9p76tk1lilczEK1cT+kCjKtkdhw1dQZV3k3IXJbd3o6Ho8b9zJZaHSnT2hKe4I+ObmX9w6m5SmQ==}
-
   pump@3.0.4:
     resolution: {integrity: sha512-VS7sjc6KR7e1ukRFhQSY5LM2uBWAUPiOPa/A3mkKmiMwSmRFUITt0xuj+/lesgnCv+dPIEYlkzrcyXgquIHMcA==}
 
@@ -6892,9 +6799,6 @@ packages:
 
   quansync@1.0.0:
     resolution: {integrity: sha512-5xZacEEufv3HSTPQuchrvV6soaiACMFnq1H8wkVioctoH3TRha9Sz66lOxRwPK/qZj7HPiSveih9yAyh98gvqA==}
-
-  quickselect@3.0.0:
-    resolution: {integrity: sha512-XdjUArbK4Bm5fLLvlm5KpTFOiOThgfWWI4axAZDWg4E/0mKdZyI9tNEfds27qCi1ze/vwTR16kvmmGhRra3c2g==}
 
   radix-vue@1.9.17:
     resolution: {integrity: sha512-mVCu7I2vXt1L2IUYHTt0sZMz7s1K2ZtqKeTIxG3yC5mMFfLBG4FtE1FDeRMpDd+Hhg/ybi9+iXmAP1ISREndoQ==}
@@ -7398,9 +7302,6 @@ packages:
     resolution: {integrity: sha512-nTv2raKFMzGG6JJp0lpNDsRPdfFE6UHlu2rVEjXo8vkx1ZS3LW2CVXqIaLu8xZlu+6tbFs9V58Qc/Jmk/Ii7wA==}
     engines: {node: ^16.14.0 || >= 17.3.0}
 
-  tinycolor2@1.6.0:
-    resolution: {integrity: sha512-XPaBkWQJdsf3pLKJV9p4qN/S+fm2Oj8AIPo1BTUhg5oxkvm9+SVEGFdhyOz7tTdUTfvxMiAs4sp6/eZO2Ew+pw==}
-
   tinyexec@1.5.1:
     resolution: {integrity: sha512-ncVVchJeBcLMSNzA59tp8kx2Z6KYoQxMexzwWxBAA5NctPBN2iJxAlfRAgIGAnnTCevY3MPO0MA2aPE070LYfw==}
     engines: {node: '>=18'}
@@ -7415,9 +7316,6 @@ packages:
 
   tinyps@0.5.2:
     resolution: {integrity: sha512-sYhvdbpuo2rGE7u/jPUMiZz4H2LCaOodUtRD9ot4DLNFQbr884g9zozoJnxLI+1r4hXqWkmdHUl8Yig2Rllxxw==}
-
-  tinyqueue@3.0.0:
-    resolution: {integrity: sha512-gRa9gwYU3ECmQYv3lslts5hxuIa90veaEcxDYuu3QGOIAEM2mOZkVHp48ANJuu1CURtRdHKUBY5Lm1tHV+sD4g==}
 
   tinyrainbow@3.2.1:
     resolution: {integrity: sha512-r3yUlyWK2Y942xGPwo7OOb0Qsb6/XtFfcyZxbCbvHjhg5BsyjbWwaWIrubnOprzT22aJQo5JgC4ChRlg6AscgA==}
@@ -7933,24 +7831,6 @@ packages:
 
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
-
-  zustand@5.1.0:
-    resolution: {integrity: sha512-ciJZlP48M1PTQbVQq81CGVFxHTLpZNrFjKqwjtCU34AWuXTZT/jrF3p9+fI84Cf1eSCMLapxqBy/SNTfwOBuqA==}
-    engines: {node: '>=12.20.0'}
-    peerDependencies:
-      '@types/react': '>=18.0.0'
-      immer: '>=9.0.6'
-      react: '>=18.0.0'
-      use-sync-external-store: '>=1.2.0'
-    peerDependenciesMeta:
-      '@types/react':
-        optional: true
-      immer:
-        optional: true
-      react:
-        optional: true
-      use-sync-external-store:
-        optional: true
 
   zwitch@2.0.4:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
@@ -9021,8 +8901,6 @@ snapshots:
       protobufjs: 7.6.6
       yargs: 17.7.3
 
-  '@headless-tree/core@1.8.1': {}
-
   '@headlessui/tailwindcss@0.2.2(tailwindcss@4.3.5)':
     dependencies:
       tailwindcss: 4.3.5
@@ -9033,15 +8911,6 @@ snapshots:
       '@tanstack/vue-virtual': 3.14.3(vue@3.5.47(typescript@6.0.3))
       vue: 3.5.47(typescript@6.0.3)
     optional: true
-
-  '@hueycolor/core@1.0.1':
-    dependencies:
-      tinycolor2: 1.6.0
-
-  '@hueycolor/svelte@1.0.1(svelte@5.61.1)':
-    dependencies:
-      '@hueycolor/core': 1.0.1
-      svelte: 5.61.1
 
   '@img/colour@1.1.0': {}
 
@@ -9152,6 +9021,7 @@ snapshots:
   '@internationalized/date@3.12.4':
     dependencies:
       '@swc/helpers': 0.5.24
+    optional: true
 
   '@internationalized/number@3.6.10':
     dependencies:
@@ -9262,44 +9132,6 @@ snapshots:
       '@lezer/common': 1.5.7
       '@lezer/highlight': 1.2.5
       '@lezer/lr': 1.4.14
-
-  '@mapbox/jsonlint-lines-primitives@2.0.3': {}
-
-  '@mapbox/point-geometry@1.1.0': {}
-
-  '@mapbox/tiny-sdf@2.3.0': {}
-
-  '@mapbox/unitbezier@1.0.0': {}
-
-  '@mapbox/vector-tile@3.0.0':
-    dependencies:
-      '@mapbox/point-geometry': 1.1.0
-      '@types/geojson': 7946.0.16
-      pbf: 5.2.1
-
-  '@maplibre/geojson-vt@7.1.1':
-    dependencies:
-      '@mapbox/point-geometry': 1.1.0
-      kdbush: 4.1.0
-
-  '@maplibre/maplibre-gl-style-spec@27.5.0':
-    dependencies:
-      '@mapbox/jsonlint-lines-primitives': 2.0.3
-      '@mapbox/unitbezier': 1.0.0
-      json-stringify-pretty-compact: 4.0.0
-      minimist: 1.2.8
-      quickselect: 3.0.0
-      tinyqueue: 3.0.0
-
-  '@maplibre/mlt@1.6.0':
-    dependencies:
-      '@mapbox/point-geometry': 1.1.0
-
-  '@maplibre/vt-pbf@4.3.5':
-    dependencies:
-      '@mapbox/point-geometry': 1.1.0
-      '@types/geojson': 7946.0.16
-      pbf: 5.2.1
 
   '@marijn/find-cluster-break@1.0.4': {}
 
@@ -12799,8 +12631,6 @@ snapshots:
 
   dset@3.1.4: {}
 
-  earcut@3.2.5: {}
-
   effect-mq@0.8.0(@effect/sql-pg@4.2.1(effect@4.2.1))(@effect/vitest@4.2.1(effect@4.2.1)(vitest@5.1.2))(drizzle-orm@1.0.0-rc.5-5935859(@effect/sql-pg@4.2.1(effect@4.2.1))(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(effect@4.2.1)(pg@8.23.1)(valibot@1.6.0(typescript@6.0.3))(zod@4.6.7))(effect@4.2.1):
     dependencies:
       effect: 4.2.1
@@ -13053,8 +12883,6 @@ snapshots:
       resolve-pkg-maps: 1.0.0
 
   github-slugger@2.0.0: {}
-
-  gl-matrix@3.4.4: {}
 
   graceful-fs@4.2.12: {}
 
@@ -13399,8 +13227,6 @@ snapshots:
   json-schema@0.4.0:
     optional: true
 
-  json-stringify-pretty-compact@4.0.0: {}
-
   jsonc-parser@3.3.1: {}
 
   jsrepo@3.8.5(svelte@5.61.1)(vue@3.5.47(typescript@6.0.3)):
@@ -13415,8 +13241,6 @@ snapshots:
   katex@0.19.1:
     dependencies:
       commander: 15.1.0
-
-  kdbush@4.1.0: {}
 
   kleur@4.1.5: {}
 
@@ -13502,33 +13326,6 @@ snapshots:
       '@babel/parser': 7.29.20
       '@babel/types': 7.29.20
       source-map-js: 1.3.0
-
-  maplibre-gl@6.22.0(@types/react@19.3.4)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1)):
-    dependencies:
-      '@mapbox/point-geometry': 1.1.0
-      '@mapbox/tiny-sdf': 2.3.0
-      '@mapbox/unitbezier': 1.0.0
-      '@mapbox/vector-tile': 3.0.0
-      '@maplibre/geojson-vt': 7.1.1
-      '@maplibre/maplibre-gl-style-spec': 27.5.0
-      '@maplibre/mlt': 1.6.0
-      '@maplibre/vt-pbf': 4.3.5
-      '@types/geojson': 7946.0.16
-      bidi-js: 1.1.0
-      earcut: 3.2.5
-      gl-matrix: 3.4.4
-      kdbush: 4.1.0
-      murmurhash-js: 1.0.0
-      pbf: 5.2.1
-      potpack: 2.1.0
-      quickselect: 3.0.0
-      tinyqueue: 3.0.0
-      zustand: 5.1.0(@types/react@19.3.4)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))
-    transitivePeerDependencies:
-      - '@types/react'
-      - immer
-      - react
-      - use-sync-external-store
 
   markdown-table@3.1.0: {}
 
@@ -13907,8 +13704,6 @@ snapshots:
     dependencies:
       brace-expansion: 2.1.8
 
-  minimist@1.2.8: {}
-
   mitt@3.0.1: {}
 
   mkdirp-classic@0.5.3: {}
@@ -13934,8 +13729,6 @@ snapshots:
   mrmime@2.0.1: {}
 
   ms@2.1.3: {}
-
-  murmurhash-js@1.0.0: {}
 
   nan@2.30.0:
     optional: true
@@ -14134,10 +13927,6 @@ snapshots:
 
   pathe@2.0.3: {}
 
-  pbf@5.2.1:
-    dependencies:
-      protocol-buffers-schema: 3.6.1
-
   pg-cloudflare@1.4.1:
     optional: true
 
@@ -14234,8 +14023,6 @@ snapshots:
     dependencies:
       xtend: 4.0.2
 
-  potpack@2.1.0: {}
-
   preact-render-to-string@6.6.5(preact@11.0.0-beta.0):
     dependencies:
       preact: 11.0.0-beta.0
@@ -14284,8 +14071,6 @@ snapshots:
       '@types/node': 26.6.12
       long: 5.3.2
 
-  protocol-buffers-schema@3.6.1: {}
-
   pump@3.0.4:
     dependencies:
       end-of-stream: 1.4.5
@@ -14302,8 +14087,6 @@ snapshots:
   pvutils@1.2.0: {}
 
   quansync@1.0.0: {}
-
-  quickselect@3.0.0: {}
 
   radix-vue@1.9.17(vue@3.5.47(typescript@6.0.3)):
     dependencies:
@@ -15055,8 +14838,6 @@ snapshots:
 
   tinyclip@1.0.3: {}
 
-  tinycolor2@1.6.0: {}
-
   tinyexec@1.5.1: {}
 
   tinyglobby@0.2.17:
@@ -15067,8 +14848,6 @@ snapshots:
   tinypool@2.2.0: {}
 
   tinyps@0.5.2: {}
-
-  tinyqueue@3.0.0: {}
 
   tinyrainbow@3.2.1: {}
 
@@ -15602,11 +15381,5 @@ snapshots:
   zimmerframe@1.1.5: {}
 
   zod@4.6.7: {}
-
-  zustand@5.1.0(@types/react@19.3.4)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1)):
-    optionalDependencies:
-      '@types/react': 19.3.4
-      react: 19.3.1
-      use-sync-external-store: 1.7.0(react@19.3.1)
 
   zwitch@2.0.4: {}

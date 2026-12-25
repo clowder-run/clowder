@@ -39,3 +39,32 @@ it("returns 403 for missing or cross-origin headers", () => {
         403,
     );
 });
+
+it("rejects cross-scheme and non-http(s) Origin headers", () => {
+    const forwarded = makeHeaders("http://clowder.example", "clowder.example");
+    forwarded.set("x-forwarded-proto", "https");
+    expect(checkSocketOrigin(forwarded)?.status).toBe(403);
+
+    expect(
+        checkSocketOrigin(
+            makeHeaders("http://clowder.example", "clowder.example"),
+            "https://clowder.example",
+        )?.status,
+    ).toBe(403);
+
+    expect(
+        checkSocketOrigin(
+            makeHeaders("https://clowder.example", "clowder.example"),
+            "https://clowder.example",
+        ),
+    ).toBeUndefined();
+
+    expect(checkSocketOrigin(makeHeaders("ws://clowder.example", "clowder.example"))?.status).toBe(
+        403,
+    );
+
+    // An inner proxy reporting X-Forwarded-Proto: http must not reject a legitimate https:// origin.
+    const downgradedProxy = makeHeaders("https://clowder.example", "clowder.example");
+    downgradedProxy.set("x-forwarded-proto", "http");
+    expect(checkSocketOrigin(downgradedProxy)).toBeUndefined();
+});

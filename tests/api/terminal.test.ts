@@ -2,7 +2,14 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
-import { clusters, projects, resources } from "@clowder/db/schema/index";
+import {
+    builders,
+    clusters,
+    deployments,
+    projects,
+    resourceDeploymentInputs,
+    resources,
+} from "@clowder/db/schema/index";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import type { Context } from "../../packages/api/src/context";
@@ -132,6 +139,113 @@ describe("terminal API", () => {
         );
 
         await expect(open(owner, id)).rejects.toThrow("only accepts SSH keys");
+    });
+
+    it("never lets a user resource open a shell into a builder or another resource's service", async () => {
+        const internalProjectId = randomUUID();
+        const builderResourceId = randomUUID();
+        const builderSlug = "builder-abc123";
+
+        await db
+            .insert(projects)
+            .values({ id: internalProjectId, name: "Internal", clusterId, isInternal: true });
+        await db.insert(resources).values({
+            id: builderResourceId,
+            projectId: internalProjectId,
+            environmentId: internalProjectId,
+            name: "Builder",
+            slug: builderSlug,
+            spec: "services:\n  buildkit:\n    image: moby/buildkit\n",
+        });
+        await db.insert(builders).values({
+            clusterId,
+            resourceId: builderResourceId,
+            machine: "m1",
+        });
+
+        // A user resource naming the builder's service directly is refused.
+        const sneakyBuilder = randomUUID();
+        await db.insert(resources).values({
+            id: sneakyBuilder,
+            projectId,
+            environmentId: projectId,
+            name: "SneakyBuilder",
+            spec: `services:\n  ${builderSlug}-buildkit:\n    image: nginx\n`,
+            settings: { prefixNames: false },
+        });
+        await expect(open(owner, sneakyBuilder, `${builderSlug}-buildkit`)).rejects.toThrow(
+            "This resource has no service to open a shell in.",
+        );
+
+        // A resource deployed with a prefix cannot retarget another resource's unprefixed service
+        // by toggling prefixNames off without redeploying.
+        const victimId = randomUUID();
+        const attackerId = randomUUID();
+        const victimDepId = randomUUID();
+        const attackerDepId = randomUUID();
+
+        await db.insert(resources).values([
+            {
+                id: victimId,
+                projectId,
+                environmentId: projectId,
+                name: "Victim",
+                spec: "services:\n  db:\n    image: postgres:18\n",
+                settings: { prefixNames: false },
+            },
+            {
+                id: attackerId,
+                projectId,
+                environmentId: projectId,
+                name: "Attacker",
+                slug: "attacker-abc123",
+                spec: "services:\n  db:\n    image: nginx\n",
+                settings: { prefixNames: false },
+            },
+        ]);
+        await db.insert(deployments).values([
+            {
+                id: victimDepId,
+                jobId: victimDepId,
+                clusterId,
+                resourceId: victimId,
+                name: "DeployResource",
+                status: "ready",
+                spec: "services:\n  db:\n    image: postgres:18\n",
+            },
+            {
+                id: attackerDepId,
+                jobId: attackerDepId,
+                clusterId,
+                resourceId: attackerId,
+                name: "DeployResource",
+                status: "ready",
+                spec: "services:\n  db:\n    image: nginx\n",
+            },
+        ]);
+        await db.insert(resourceDeploymentInputs).values([
+            { deploymentId: victimDepId, prefix: "" },
+            { deploymentId: attackerDepId, prefix: "attacker-abc123" },
+        ]);
+
+        // Even asking for the unprefixed name fails because attacker's snapshot prefix is enforced.
+        await expect(open(owner, attackerId, "attacker-abc123-db")).rejects.toThrow(
+            "This resource has no service to open a shell in.",
+        );
+
+        // And a brand-new undeployed resource with prefixNames: false cannot target victim's `db`.
+        const unprefixed = randomUUID();
+        await db.insert(resources).values({
+            id: unprefixed,
+            projectId,
+            environmentId: projectId,
+            name: "Unprefixed",
+            spec: "services:\n  db:\n    image: nginx\n",
+            settings: { prefixNames: false },
+        });
+        await expect(open(owner, unprefixed, "db")).rejects.toThrow(
+            "This resource has no service to open a shell in.",
+        );
     });
 
     it("only takes input for an open shell", async () => {

@@ -11,6 +11,7 @@ import {
     backupRuns,
     backups,
     deployments,
+    environments,
     resourceDeploymentInputs,
     resources,
     s3Buckets,
@@ -55,7 +56,6 @@ import {
 import * as v from "valibot";
 import YAML, { isMap, isScalar, isSeq, type YAMLMap } from "yaml";
 
-import { isPreview } from "../environment-kind";
 import { insertResourceDeployment } from "../resources/deployment";
 import {
     type BackupVolume,
@@ -855,9 +855,14 @@ async function retireBackups(db: Database, clusterId: string) {
  */
 async function refreshResources(db: Database, clusterId: string) {
     const rows = await db
-        .select({ backup: backups, resource: resources })
+        .select({
+            backup: backups,
+            resource: resources,
+            preview: sql<boolean>`${environments.pullRequest} is not null`,
+        })
         .from(backups)
         .innerJoin(resources, eq(resources.id, backups.resourceId))
+        .innerJoin(environments, eq(environments.id, resources.environmentId))
         .where(and(eq(backups.clusterId, clusterId), eq(backups.enabled, true)));
 
     const problems = new Map<string, string>();
@@ -869,16 +874,9 @@ async function refreshResources(db: Database, clusterId: string) {
 
     const parsed = new Map<string, BackupVolume[]>();
 
-    for (const { resource } of rows)
+    for (const { resource, preview } of rows)
         if (!parsed.has(resource.id))
-            parsed.set(
-                resource.id,
-                backupVolumes(
-                    resource,
-                    await isPreview(db, resource.environmentId),
-                    deployed.get(resource.id),
-                ),
-            );
+            parsed.set(resource.id, backupVolumes(resource, preview, deployed.get(resource.id)));
 
     // A volume dropped from the Compose file is still on the machine, and may be another's by now.
     const dropped = new Set<string>();
@@ -1158,6 +1156,29 @@ async function saveUnreachable(db: Database, clusterId: string, message: string)
 
 /** Stores a backup's problem, and tells the organization when it gets one or is fine again. */
 async function saveProblem(db: Database, backupId: string, found?: string) {
+    // Avoid opening a row-locking write transaction on every sync pass when nothing changed.
+    const [current] = await db.select().from(backups).where(eq(backups.id, backupId)).limit(1);
+
+    if (!current?.enabled) return;
+
+    const preview =
+        found ??
+        backupProblem(
+            current,
+            await db
+                .select({
+                    status: backupRuns.status,
+                    startedAt: backupRuns.startedAt,
+                    error: backupRuns.error,
+                })
+                .from(backupRuns)
+                .where(eq(backupRuns.backupId, backupId))
+                .orderBy(desc(backupRuns.startedAt))
+                .limit(50),
+        );
+
+    if (preview === current.problem) return;
+
     await db.transaction(async (tx) => {
         const [backup] = await tx
             .select()

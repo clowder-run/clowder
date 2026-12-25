@@ -17,11 +17,14 @@ export function seal(key: CipherKey, plaintext: string, aad?: Buffer) {
 }
 
 /**
- * Throws Node's own error when the key, AAD or bytes don't match. Callers check the tag length:
- * GCM also accepts shortened tags.
+ * Throws when the nonce/tag length is wrong or when the key, AAD or bytes don't match.
+ * Enforces 12-byte nonces and 16-byte GCM authentication tags so shortened tags are rejected.
  */
 export function open(key: CipherKey, nonce: Buffer, tag: Buffer, ciphertext: Buffer, aad?: Buffer) {
-    const decipher = createDecipheriv("aes-256-gcm", key, nonce);
+    if (nonce.length !== 12 || tag.length !== 16)
+        throw new Error("Invalid AES-256-GCM nonce or auth tag length.");
+
+    const decipher = createDecipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
 
     if (aad) decipher.setAAD(aad);
 

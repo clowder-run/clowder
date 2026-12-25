@@ -9,7 +9,6 @@ require (
 	github.com/danielgtaylor/huma/v2 v2.39.1
 	github.com/docker/compose/v2 v2.40.0
 	github.com/docker/docker v28.5.0+incompatible
-	github.com/goccy/go-yaml v1.19.2
 	github.com/gofiber/fiber/v3 v3.6.1
 	github.com/psviderski/uncloud v0.22.0
 	github.com/spf13/cobra v1.10.2

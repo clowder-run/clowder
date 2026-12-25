@@ -13,6 +13,7 @@ import {
     withBuiltImages,
 } from "../../packages/uncloud/src/build-spec";
 import { builderCompose } from "../../packages/uncloud/src/builder";
+import { railpackOptions } from "../../packages/uncloud/src/buildctl";
 import { formatComposeFile, interpolateCompose } from "../../packages/uncloud/src/compose";
 
 describe("composeBuilds", () => {
@@ -355,5 +356,24 @@ describe("push targets", () => {
         const compose = `services:\n  web:\n    build: .\n    ${placement}\n`;
 
         expect(serviceMachines(compose, "web", machines).map(({ name }) => name)).toEqual(names);
+    });
+
+    it("rejects malicious build.args and Railpack secret names", () => {
+        for (const badKey of [
+            "FOO,type=file,src=/proc/1/environ,env=",
+            "BAD=NAME",
+            "1LEADING_DIGIT",
+            "BAD-DASH",
+        ]) {
+            expect(() =>
+                composeBuilds(
+                    `services:\n  web:\n    build:\n      context: .\n      args:\n        ${JSON.stringify(badKey)}: val\n`,
+                ),
+            ).toThrow("invalid build argument name");
+
+            expect(() =>
+                railpackOptions(".", "/tmp/plan", "cache-key", { [badKey]: "val" }),
+            ).toThrow("Invalid build secret name");
+        }
     });
 });

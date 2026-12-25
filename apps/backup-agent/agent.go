@@ -123,6 +123,7 @@ func (a *agent) follow(ctx context.Context, plan Plan) {
 	}
 	// Taken before looking for receivers, since one of these may be about to start one. Nothing new
 	// starts for a backup that left the plan.
+	planVersion := a.store.currentPlanVersion()
 	working := a.working()
 	a.job(ctx, "cleanup", false, func(ctx context.Context) {
 		streaming, err := a.stopOldReceivers(ctx, archived, working)
@@ -132,7 +133,7 @@ func (a *agent) follow(ctx context.Context, plan Plan) {
 		}
 		// A backup is only let go of once nothing of it writes to its bucket anymore: Clowder
 		// deletes what's in there after that.
-		if err := a.store.letGo(func(id string) bool { return working[id] || streaming[id] || a.isBusy(id) }); err != nil {
+		if err := a.store.letGo(planVersion, func(id string) bool { return working[id] || streaming[id] || a.isBusy(id) }); err != nil {
 			a.log("Saving the state failed: %v", err)
 		}
 	})

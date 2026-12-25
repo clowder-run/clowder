@@ -1,23 +1,34 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
-import { loadMemberGrants, type Grant } from "@clowder/db/member-grants";
+import { liveDeploymentFirst } from "@clowder/db/deployments";
+import type { Grant } from "@clowder/db/member-grants";
 import { getSandboxWork, SANDBOX_PREFIX } from "@clowder/db/sandboxes";
 import { kubernetesCredentials } from "@clowder/db/clusters";
-import { clusters, kubernetesClusters, projects, resources } from "@clowder/db/schema/index";
+import {
+    clusters,
+    deployments,
+    kubernetesClusters,
+    projects,
+    resourceDeploymentInputs,
+    resources,
+} from "@clowder/db/schema/index";
 import { kubernetesClient } from "@clowder/kubernetes/client";
 import { podShell } from "@clowder/kubernetes/exec";
 import { namespaceOf } from "../environment-kind";
 import { runningPod, workloadNames } from "@clowder/kubernetes/pods";
 import { hasSidecar, openTerminal } from "@clowder/uncloud";
 import { BACKUP_AGENT_SERVICE } from "@clowder/uncloud/backup-agent";
-import { prefixName } from "@clowder/uncloud/compose";
-import { eq } from "drizzle-orm";
+import { formatComposeFile, prefixName, resourceComposePrefix } from "@clowder/uncloud/compose";
+import { clusterReservedServices, deployedServiceNames } from "@clowder/uncloud/stale-services";
+import { and, eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import type { Duplex } from "node:stream";
 import type { ClientChannel } from "ssh2";
 import * as v from "valibot";
 
 import { audit } from "../audit";
+import type { Context } from "../context";
+import { liveGrants } from "../grants";
 import {
     capabilityMissing,
     organizationProcedure,
@@ -27,7 +38,6 @@ import {
     uncloudOnly,
 } from "..";
 import { accessFor, assertEnvironmentAccess, unscoped, type ScopeMeta } from "../scopes";
-import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { cancellableStream } from "../stream";
 
 export type TerminalEvent = { type: "open"; id: string } | { type: "output"; data: string };
@@ -41,7 +51,12 @@ type Shell = {
 
 type TerminalResource = Pick<typeof resources.$inferSelect, "type" | "projectId" | "environmentId">;
 
-type TerminalOwner = { userId: string; organizationId: string; resourceId: string };
+type TerminalOwner = {
+    userId: string;
+    organizationId: string;
+    resourceId: string;
+    session: Context["session"];
+};
 
 /** Rejects unless `grants` allow running commands in the resource, or in the sandbox it is. */
 function assertTerminalAccess(
@@ -56,13 +71,13 @@ function assertTerminalAccess(
     assertEnvironmentAccess(accessFor(grants, exec), projectId, environmentId);
 }
 
-/** `assertTerminalAccess` as things are now: grants change, and a move takes the resource elsewhere. */
+/** `assertTerminalAccess` as things are now: grants change, sessions expire, and a move takes the resource elsewhere. */
 async function assertLiveTerminalAccess(
     db: Database,
-    { userId, organizationId, resourceId }: TerminalOwner,
+    { organizationId, resourceId, session }: TerminalOwner,
 ) {
     const [grants, [resource]] = await Promise.all([
-        loadMemberGrants(db, userId, organizationId),
+        liveGrants({ db, session }, organizationId),
         db
             .select({
                 type: resources.type,
@@ -88,13 +103,11 @@ const MAX_USER_TERMINAL_SESSIONS = 10;
 // sessions across processes before running several web replicas.
 const sessions = new Map<
     string,
-    Shell & {
-        userId: string;
-        organizationId: string;
-        resourceId: string;
-        touch: () => void;
-        writeQueue: Promise<void>;
-    }
+    Shell &
+        TerminalOwner & {
+            touch: () => void;
+            writeQueue: Promise<void>;
+        }
 >();
 
 // Tracks both in-flight opens and active sessions synchronously so concurrent opens
@@ -135,11 +148,13 @@ async function containerShell(
     service: string | undefined,
     cols: number,
     rows: number,
+    orgWideExec: boolean,
 ): Promise<Shell> {
     const [cluster] = await db
         .select({
             id: clusters.id,
             kind: clusters.kind,
+            isInternal: projects.isInternal,
             sidecarUrl: clusters.sidecarUrl,
             sidecarToken: clusters.sidecarToken,
             sidecarCertificate: clusters.sidecarCertificate,
@@ -152,6 +167,12 @@ async function containerShell(
 
     if (!cluster) throw new ORPCError("NOT_FOUND", { message: "Cluster not found." });
 
+    // Internal projects hold cluster-managed services (e.g. Builders): only org-wide exec may reach them.
+    if (cluster.isInternal && !orgWideExec)
+        throw new ORPCError("FORBIDDEN", {
+            message: "Opening a terminal in a cluster service needs organization-wide exec access.",
+        });
+
     if (cluster.kind === "kubernetes") {
         capabilityMissing(cluster.capabilities, "exec");
 
@@ -160,25 +181,53 @@ async function containerShell(
 
     if (!hasSidecar(cluster)) throw uncloudOnly();
 
-    // Only the resource's own services: any other name could reach Clowder's or root's containers.
-    const prefix = resourceComposePrefix(resource);
+    // Resolve against the latest deployed snapshot when present, so changing `prefixNames` after
+    // deploy cannot retarget a shell onto unprefixed cluster or sibling services.
+    const [[snapshot], reserved, { others }] = await Promise.all([
+        db
+            .select({
+                spec: deployments.spec,
+                prefix: resourceDeploymentInputs.prefix,
+            })
+            .from(deployments)
+            .leftJoin(
+                resourceDeploymentInputs,
+                eq(resourceDeploymentInputs.deploymentId, deployments.id),
+            )
+            .where(
+                and(
+                    eq(deployments.resourceId, resource.id),
+                    eq(deployments.name, "DeployResource"),
+                    eq(deployments.status, "ready"),
+                ),
+            )
+            .orderBy(...liveDeploymentFirst)
+            .limit(1),
+        clusterReservedServices(db, cluster.id, resource.id),
+        deployedServiceNames(db, cluster.id, resource.id),
+    ]);
 
-    const names = resource.spec?.trim()
-        ? formatComposeFile(resource.spec, prefix).serviceNames
-        : [];
+    const spec = snapshot?.spec ?? resource.spec;
+    const prefix = snapshot ? (snapshot.prefix ?? undefined) : resourceComposePrefix(resource);
 
+    const names = spec?.trim() ? formatComposeFile(spec, prefix).serviceNames : [];
     const name = service === undefined ? names[0] : prefixName(service, prefix);
+    const otherServices = new Set(others);
 
     // Unprefixed Compose can take these names, and their containers hold the sidecar's root
-    // access to the hosts, the certificates, monitoring data or another user's sandbox.
-    const clowders =
+    // access to the hosts, certificates, monitoring data, or another resource's service.
+    const blocked =
+        !name ||
+        !names.includes(name) ||
+        reserved.has(name) ||
+        otherServices.has(name) ||
         name === "sidecar" ||
         name === "caddy" ||
         name === BACKUP_AGENT_SERVICE ||
-        name?.startsWith("clowder-monitoring-") ||
-        name?.startsWith(SANDBOX_PREFIX);
+        name.startsWith("clowder-monitoring-") ||
+        name.startsWith(SANDBOX_PREFIX);
 
-    if (!name || !names.includes(name) || clowders)
+    if (blocked)
         throw new ORPCError("NOT_FOUND", {
             message: "This resource has no service to open a shell in.",
         });
@@ -333,7 +382,7 @@ async function sandboxShell(db: Database, resourceId: string, cols: number, rows
 async function* shellEvents(
     db: Database,
     shell: Shell,
-    { userId, organizationId, resourceId }: TerminalOwner,
+    owner: TerminalOwner,
     signal: AbortSignal,
     onAbort: () => void,
     releaseSlot: () => void,
@@ -352,9 +401,7 @@ async function* shellEvents(
 
     sessions.set(sessionId, {
         ...shell,
-        userId,
-        organizationId,
-        resourceId,
+        ...owner,
         touch,
         writeQueue: Promise.resolve(),
     });
@@ -362,9 +409,7 @@ async function* shellEvents(
 
     // Output keeps coming without the user typing, which is what `send` checks.
     const recheck = setInterval(() => {
-        void assertLiveTerminalAccess(db, { userId, organizationId, resourceId }).catch(() =>
-            shell.close(),
-        );
+        void assertLiveTerminalAccess(db, owner).catch(() => shell.close());
     }, ACCESS_RECHECK_MS);
 
     recheck.unref();
@@ -425,11 +470,22 @@ export const terminalRouter = {
             let shell: Shell;
 
             try {
+                const orgWideExec =
+                    accessFor(access.grants, { domain: "resources", action: "exec" }).targets
+                        .scope === "all";
+
                 // Opened before streaming, so a failure fails the call, which is what gets audited.
                 shell =
                     resource.type === "sandbox"
                         ? await sandboxShell(db, resource.id, input.cols, input.rows)
-                        : await containerShell(db, resource, input.service, input.cols, input.rows);
+                        : await containerShell(
+                              db,
+                              resource,
+                              input.service,
+                              input.cols,
+                              input.rows,
+                              orgWideExec,
+                          );
             } catch (error) {
                 releaseSlot();
                 throw error;
@@ -449,7 +505,7 @@ export const terminalRouter = {
                 return shellEvents(
                     db,
                     shell,
-                    { userId: session.user.id, organizationId, resourceId: resource.id },
+                    { userId: session.user.id, organizationId, resourceId: resource.id, session },
                     streamSignal,
                     onAbort,
                     releaseSlot,

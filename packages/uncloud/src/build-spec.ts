@@ -77,6 +77,8 @@ const buildSection = v.union([
 ]);
 
 /** Build arguments as a map; each needs a value, since the worker has no environment to take it from. */
+const BUILD_ARG_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+
 function buildArgs(service: string, args: v.InferOutput<typeof buildArguments>) {
     const entries = Array.isArray(args)
         ? args.map((entry) => {
@@ -90,6 +92,11 @@ function buildArgs(service: string, args: v.InferOutput<typeof buildArguments>) 
 
     return Object.fromEntries(
         entries.map(([key, value]) => {
+            if (!BUILD_ARG_KEY.test(key))
+                throw new ComposeVariableError(
+                    `Service ${service} has an invalid build argument name "${key}". Use letters, digits and underscores only.`,
+                );
+
             if (value === null)
                 throw new ComposeVariableError(
                     `Service ${service} sets no value for the build argument ${key}. Write it as ${key}: \${${key}} and add ${key} to the resource's Variables.`,

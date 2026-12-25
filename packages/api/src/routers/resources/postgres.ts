@@ -1,5 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
+import { liveDeploymentFirst } from "@clowder/db/deployments";
 import {
     deployments,
     projects,
@@ -17,6 +18,7 @@ import {
     serviceVariable,
     type VariableReferences,
 } from "@clowder/uncloud/compose";
+import { clusterReservedServices, deployedServiceNames } from "@clowder/uncloud/stale-services";
 import { parseEnv, parseEnvLines, setEnvVariable } from "@clowder/config/env-lines";
 import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import {
@@ -32,7 +34,7 @@ import { manifestDatabase } from "@clowder/kubernetes/databases";
 import { podRun, type ExecResult } from "@clowder/kubernetes/exec";
 import { namespaceOf } from "../../environment-kind";
 import { runningPod, workloadNames } from "@clowder/kubernetes/pods";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
 import * as v from "valibot";
 import YAML, { isSeq } from "yaml";
@@ -48,7 +50,12 @@ import {
     uncloudOnly,
     type ClusterTarget,
 } from "../..";
-import { assertReferenceTargetsAccessible, scope, type Access } from "../../scopes";
+import {
+    assertReferenceTargetsAccessible,
+    assertWrittenReferencesAllowed,
+    scope,
+    type Access,
+} from "../../scopes";
 import { postgresService } from "@clowder/uncloud/compose-ports";
 import { databaseEngine } from "../../databases";
 import { composeServices } from "../../project-graph";
@@ -140,6 +147,7 @@ export async function postgresEnv(
     compose: string,
     service: string,
     access: Access,
+    deployed?: { prefix?: string; env?: string },
 ): Promise<Record<string, string | undefined>> {
     const { variables, environment } = await postgresVariables(
         db,
@@ -148,6 +156,7 @@ export async function postgresEnv(
         compose,
         service,
         access,
+        deployed,
     );
 
     // Compose `environment` wins over Variables in the container, e.g. `POSTGRES_PASSWORD: ${DB_PASSWORD}`.
@@ -207,6 +216,7 @@ async function postgresVariables(
     compose: string,
     service: string,
     access: Access,
+    deployed?: { prefix?: string; env?: string },
 ): Promise<{
     variables: Record<string, string | undefined>;
     environment: Record<string, string>;
@@ -215,7 +225,8 @@ async function postgresVariables(
     /** After a failure, the container's env interpolated with references left as `{{ }}` text. */
     unresolved?: Record<string, string>;
 }> {
-    const envText = resourceEnv(resource);
+    const envText = deployed?.env ?? resourceEnv(resource);
+    const prefix = deployed ? deployed.prefix : resourceComposePrefix(resource);
 
     const [project] = await db
         .select({ name: projects.name })
@@ -227,7 +238,7 @@ async function postgresVariables(
         const args = [
             compose,
             envText,
-            resourceComposePrefix(resource),
+            prefix,
             undefined,
             references,
             {
@@ -354,26 +365,77 @@ function uncloudPostgresExec(
     access: Access,
 ): PostgresExec {
     return async (resource, script, stdin) => {
+        const [[snapshot], reserved, { others }] = await Promise.all([
+            db
+                .select({
+                    spec: deployments.spec,
+                    prefix: resourceDeploymentInputs.prefix,
+                    env: resourceDeploymentInputs.env,
+                })
+                .from(deployments)
+                .leftJoin(
+                    resourceDeploymentInputs,
+                    eq(resourceDeploymentInputs.deploymentId, deployments.id),
+                )
+                .where(
+                    and(
+                        eq(deployments.resourceId, resource.id),
+                        eq(deployments.name, "DeployResource"),
+                        eq(deployments.status, "ready"),
+                    ),
+                )
+                .orderBy(...liveDeploymentFirst)
+                .limit(1),
+            clusterReservedServices(db, clusterId, resource.id),
+            deployedServiceNames(db, clusterId, resource.id),
+        ]);
+
+        const spec = snapshot?.spec ?? resource.spec;
+        const prefix = snapshot ? (snapshot.prefix ?? undefined) : resourceComposePrefix(resource);
+
         let service;
 
         try {
-            service = resource.spec ? postgresService(resource.spec) : undefined;
+            service = spec ? postgresService(spec) : undefined;
         } catch {
             service = undefined;
         }
 
         if (!service) throw notDeployed();
 
-        const name = prefixName(service.name, resourceComposePrefix(resource));
+        const name = prefixName(service.name, prefix);
 
-        const env = await postgresEnv(
-            db,
-            clusterId,
-            resource,
-            resource.spec ?? "",
-            service.name,
-            access,
-        );
+        if (reserved.has(name) || others.includes(name)) throw notDeployed();
+
+        // `renameRole` takes the target Variable user as `$1` and tries older roles after it;
+        // other scripts try the deployed user first so unsaved Variable edits don't break queries.
+        const primary =
+            script === renameRole || !snapshot
+                ? await postgresEnv(db, clusterId, resource, spec ?? "", service.name, access, {
+                      prefix,
+                  })
+                : await postgresEnv(db, clusterId, resource, spec ?? "", service.name, access, {
+                      prefix,
+                      env: snapshot.env ?? undefined,
+                  });
+
+        // The secondary lookup is best-effort so an unreadable draft or stale snapshot reference
+        // never blocks a command whose primary login already resolved.
+        const fallback =
+            snapshot && snapshot.env !== null
+                ? await postgresEnv(db, clusterId, resource, spec ?? "", service.name, access, {
+                      prefix,
+                      env: script === renameRole ? snapshot.env : undefined,
+                  }).catch(() => undefined)
+                : undefined;
+
+        const users = [primary.POSTGRES_USER || "postgres"];
+
+        if (fallback) users.push(fallback.POSTGRES_USER || "postgres");
+
+        users.push(name);
+
+        const uniqueUsers = [...new Set(users)];
 
         const { containers } = await unwrap(
             uc.GET("/api/v1/services/{id}", { params: { path: { id: name } } }),
@@ -389,7 +451,7 @@ function uncloudPostgresExec(
             uc.POST("/api/v1/services/{id}/containers/{container}/exec", {
                 params: { path: { id: name, container: container.Id } },
                 body: {
-                    command: ["sh", "-c", script, "sh", env.POSTGRES_USER || "postgres", name],
+                    command: ["sh", "-c", script, "sh", ...uniqueUsers],
                     stdin,
                 },
                 signal: AbortSignal.timeout(60_000),
@@ -804,7 +866,7 @@ export const resourcePostgresRouter = {
         .meta(audit("resource.add_pooler", "resource"))
         .input(postgresInput)
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, resource }, input }) => {
+        .handler(async ({ context: { access, db, resource }, input }) => {
             // PgDog is a Compose resource, which Kubernetes projects can't hold.
             if (resource.type === "manifests") throw uncloudOnly();
 
@@ -841,6 +903,9 @@ export const resourcePostgresRouter = {
                 // What apps reference to connect through the pooler: {{ PgDog.DATABASE_URL }}.
                 "DATABASE_URL=postgresql://pgdog:${POOLER_PASSWORD}@${PGDOG_INTERNAL_HOST}:6432/pgdog",
             ].join("\n");
+
+            // The pooler references the database's credentials, so creating it needs Secrets access.
+            await assertWrittenReferencesAllowed(db, access, resource.projectId, env);
 
             return db.transaction(async (tx) => {
                 // Locking the database serializes concurrent adds, so only one passes the duplicate check.

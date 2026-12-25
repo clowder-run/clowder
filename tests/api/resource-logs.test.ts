@@ -1149,7 +1149,6 @@ describe("resource logs backend", () => {
         "expiry",
         "token rotation",
         "resource",
-        "internal",
         "banned",
         "active organization",
     ])(
@@ -1185,12 +1184,6 @@ describe("resource logs backend", () => {
                 if (change === "resource")
                     await db.delete(resources).where(eq(resources.id, resourceId));
 
-                if (change === "internal")
-                    await db
-                        .update(projects)
-                        .set({ isInternal: true })
-                        .where(eq(projects.id, projectId));
-
                 if (change === "banned")
                     await db.$client.query(`UPDATE "user" SET banned = true WHERE id = 'logger'`);
                 await vi.advanceTimersByTimeAsync(15_000);
@@ -1202,6 +1195,52 @@ describe("resource logs backend", () => {
         },
         20_000,
     );
+
+    it("streams live logs for internal cluster resources to org-wide callers, but revokes project-scoped members", async () => {
+        await db.update(projects).set({ isInternal: true }).where(eq(projects.id, projectId));
+        await deployment("ready", "services:\n  web:\n    image: nginx\n");
+        const controller = new AbortController();
+
+        const ownerStream = await call(
+            resourcesRouter.streamLogs,
+            { ...input, serviceIds: ["web-id"] },
+            { context, signal: controller.signal },
+        );
+
+        try {
+            expect((await ownerStream.next()).value).toMatchObject({
+                type: "status",
+                serviceId: "web-id",
+                state: "connected",
+            });
+        } finally {
+            controller.abort();
+            await ownerStream.return(undefined);
+        }
+
+        // A member with only a project-scoped grant cannot stream logs of an internal project.
+        await db.$client.query(`UPDATE member SET role = 'member' WHERE user_id = 'logger'`);
+        await db.$client.query(
+            `DELETE FROM member_grants WHERE member_id IN (SELECT id FROM member WHERE user_id = 'logger')`,
+        );
+        await db.$client.query(
+            `INSERT INTO member_grants (id, member_id, permissions, project_id)
+             SELECT $1, m.id, '{"resources":["read"]}'::jsonb, $2
+             FROM member m WHERE m.user_id = 'logger' AND m.organization_id = $3`,
+            [randomUUID(), projectId, organizationId],
+        );
+
+        try {
+            await expect(
+                call(resourcesRouter.streamLogs, { ...input, serviceIds: ["web-id"] }, { context }),
+            ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        } finally {
+            await db.$client.query(
+                `DELETE FROM member_grants WHERE member_id IN (SELECT id FROM member WHERE user_id = 'logger')`,
+            );
+            await db.$client.query(`UPDATE member SET role = 'owner' WHERE user_id = 'logger'`);
+        }
+    });
 
     it.each(["before discovery", "after metadata", "live"])(
         "rejects automatic streams when membership is revoked %s",

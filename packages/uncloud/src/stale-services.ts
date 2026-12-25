@@ -111,8 +111,10 @@ export async function clusterReservedServices(db: Database, clusterId: string, r
 
 /** The latest successful deployment's snapshot for each resource on a cluster. */
 async function latestSnapshots(db: Database, clusterId: string) {
-    const { rows } = await db.$client.query<Snapshot & { resource_id: string }>(
-        `SELECT DISTINCT ON (d.resource_id) d.resource_id, d.spec, i.prefix
+    const { rows } = await db.$client.query<
+        Snapshot & { resource_id: string; slug: string; settings: unknown }
+    >(
+        `SELECT DISTINCT ON (d.resource_id) d.resource_id, d.spec, i.prefix, r.slug, r.settings
          FROM deployments d
          JOIN resources r ON r.id = d.resource_id
          JOIN projects p ON p.id = r.project_id
@@ -139,6 +141,12 @@ export async function deployedServiceNames(db: Database, clusterId: string, reso
         own: own?.prefix === null ? [] : snapshotServices(own),
         others: snapshots
             .filter((row) => row.resource_id !== resourceId)
-            .flatMap((row) => snapshotServices(row)),
+            .flatMap((row) =>
+                snapshotServices({
+                    spec: row.spec,
+                    // Legacy deployments without an inputs row used the resource's prefix setting.
+                    prefix: row.prefix === null ? (resourceComposePrefix(row) ?? "") : row.prefix,
+                }),
+            ),
     };
 }

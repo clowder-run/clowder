@@ -10,7 +10,6 @@ import (
 	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/docker/compose/v2/pkg/progress"
 	"github.com/psviderski/uncloud/pkg/client/compose"
-	"github.com/psviderski/uncloud/pkg/client/deploy"
 	deployop "github.com/psviderski/uncloud/pkg/client/operation"
 )
 
@@ -305,31 +304,7 @@ func runComposeDeployment(
 	})
 }
 
-// runServiceDeployment streams a single-service deployment as Compose deploy
-// events, so callers consume both the same way.
-func runServiceDeployment(
-	ctx context.Context,
-	cli deploy.Client,
-	serviceDeploy *deploy.Deployment,
-	events chan<- DeployComposeEvent,
-) {
-	emit := newDeployComposeEmitter(ctx, events, stripansi.Strip)
-	plan, err := serviceDeploy.Plan(ctx)
-	if err != nil {
-		emit(DeployComposeEvent{Type: "error", Error: err.Error()})
-		return
-	}
-	if len(plan.Operations) == 0 {
-		emit(DeployComposeEvent{Type: "complete", DeployStatus: "up to date"})
-		return
-	}
-
-	executePlan(ctx, emit, planOperationsFromOperations(plan.Operations), func(ctx context.Context) error {
-		return plan.Execute(ctx, cli)
-	})
-}
-
-// runOperations streams planned operations as Compose deploy events, like runServiceDeployment.
+// runOperations streams planned operations as Compose deploy events.
 func runOperations(
 	ctx context.Context,
 	cli deployop.Client,

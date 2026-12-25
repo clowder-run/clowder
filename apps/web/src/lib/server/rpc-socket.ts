@@ -54,7 +54,7 @@ const sockets = crossws({
     serverOptions: { perMessageDeflate: { threshold: 1024 }, maxPayload: 8 * 1024 * 1024 },
     hooks: {
         upgrade(request) {
-            const rejected = checkSocketOrigin(request.headers);
+            const rejected = checkSocketOrigin(request.headers, env.APP_URL);
 
             if (rejected) throw rejected;
         },

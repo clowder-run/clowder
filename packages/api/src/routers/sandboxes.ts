@@ -29,7 +29,7 @@ import * as v from "valibot";
 
 import { audit } from "../audit";
 import { organizationProcedure, readyCluster, uncloudClient } from "..";
-import { assertEnvironmentAccess, assertScope, scope, type Access } from "../scopes";
+import { assertEnvironmentAccess, assertScope, hasScopeIn, scope, type Access } from "../scopes";
 import { parseImageReference } from "../image-reference";
 import { pinImageDigest } from "../registry";
 import { environmentIdInput, projectEnvironment } from "../environments";
@@ -261,8 +261,19 @@ async function getFreeVolume(db: Database, clusterId: string, volumeId: string, 
     if (!volume.card || !volume.cardProjectId || !volume.cardEnvironmentId)
         throw new ORPCError("CONFLICT", { message: "Another sandbox is using this volume." });
 
-    // Mounting a volume hands over its data.
+    // Mounting a volume claims its card and hands over its data, which takes volumes:write.
     assertEnvironmentAccess(access, volume.cardProjectId, volume.cardEnvironmentId);
+
+    if (
+        !hasScopeIn(
+            access,
+            { domain: "volumes", action: "write" },
+            { projectId: volume.cardProjectId, environmentId: volume.cardEnvironmentId },
+        )
+    )
+        throw new ORPCError("FORBIDDEN", {
+            message: "Mounting a volume needs the volumes:write permission.",
+        });
 
     return { ...volume, card: volume.card, cardProjectId: volume.cardProjectId };
 }

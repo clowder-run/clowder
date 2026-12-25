@@ -16,14 +16,13 @@ import {
     projects,
     resourceDeploymentInputs,
     resources,
-    session as authSession,
     type DeploymentMetadata,
 } from "@clowder/db/schema/index";
 import { interpolateComposeVariables } from "@clowder/uncloud/ingress";
 import { cancelDeploymentJob } from "@clowder/workflows/runtime";
 import type { Grant } from "@clowder/db/member-grants";
 import { markSandboxFailed } from "@clowder/db/sandboxes";
-import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { parseEnv } from "@clowder/config/env-lines";
 import * as v from "valibot";
 import YAML from "yaml";
@@ -96,21 +95,7 @@ async function isStreamAuthorized(
 ): Promise<boolean> {
     const grants = await liveGrants({ apiKey, db, session }, organizationId);
 
-    if (!grants || !(await check(grants))) return false;
-
-    if (!apiKey && session?.session.id) {
-        const [active] = await db
-            .select({ id: authSession.id })
-            .from(authSession)
-            .where(
-                and(eq(authSession.id, session.session.id), gt(authSession.expiresAt, new Date())),
-            )
-            .limit(1);
-
-        if (!active) return false;
-    }
-
-    return true;
+    return Boolean(grants && (await check(grants)));
 }
 
 function isTerminalStatus(status: string) {
@@ -438,7 +423,34 @@ export const deploymentsRouter = {
         )
         .handler(async ({ context: { access, db, organizationId }, input }) => {
             const cluster = await requireOrgCluster(db, organizationId, input.clusterId);
-            const rows = await listDeployments(db, cluster.id, input.limit ?? 20);
+            const sandboxNames = ["ProvisionSandbox", "DestroySandbox"];
+
+            const resourceFilter = allowedEnvironmentColumns(
+                accessFor(access.grants, { domain: "resources", action: "read" }),
+                resources.projectId,
+                resources.environmentId,
+            );
+
+            const sandboxFilter = allowedEnvironmentColumns(
+                accessFor(access.grants, { domain: "sandboxes", action: "read" }),
+                resources.projectId,
+                resources.environmentId,
+            );
+
+            const visibility =
+                resourceFilter || sandboxFilter
+                    ? or(
+                          isNull(deployments.resourceId),
+                          isNull(resources.id),
+                          and(inArray(deployments.name, sandboxNames), sandboxFilter ?? sql`true`),
+                          and(
+                              notInArray(deployments.name, sandboxNames),
+                              resourceFilter ?? sql`true`,
+                          ),
+                      )
+                    : undefined;
+
+            const rows = await listDeployments(db, cluster.id, input.limit ?? 20, visibility);
 
             return rows.map(({ projectId, environmentId, ...row }) =>
                 hideDeploymentValues(access, row, { projectId, environmentId }),

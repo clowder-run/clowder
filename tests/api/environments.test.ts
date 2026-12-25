@@ -298,6 +298,25 @@ describe("environments API (PostgreSQL)", () => {
                 { context },
             ),
         ).rejects.toMatchObject({ code: "CONFLICT" });
+
+        // The same collision check applies to non-forked (production) resources as well.
+        const secondId = randomUUID();
+        await db.insert(resources).values({
+            id: secondId,
+            projectId: project,
+            environmentId: project,
+            name: "api-two",
+            spec: "services:\n  api:\n    image: api\n",
+            settings: { prefixNames: true },
+        });
+
+        await expect(
+            call(
+                resourcesRouter.updateSettings,
+                { projectId: project, resourceId: secondId, prefixNames: false },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
     });
 
     it("names the resource whose broken manifests stop a sync", async () => {

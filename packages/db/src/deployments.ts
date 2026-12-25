@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, gt, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, inArray, ne, sql, type SQL } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { watchChannel } from "./channel";
 import type { Database } from "./index";
@@ -291,7 +291,7 @@ export function createDeploymentLogBatcher(
     };
 }
 
-export function listDeployments(db: Database, clusterId: string, limit = 20) {
+export function listDeployments(db: Database, clusterId: string, limit = 20, visibility?: SQL) {
     return db
         .select({
             ...getTableColumns(deployments),
@@ -300,7 +300,7 @@ export function listDeployments(db: Database, clusterId: string, limit = 20) {
         })
         .from(deployments)
         .leftJoin(resources, eq(deployments.resourceId, resources.id))
-        .where(eq(deployments.clusterId, clusterId))
+        .where(and(eq(deployments.clusterId, clusterId), visibility))
         .orderBy(desc(deployments.createdAt))
         .limit(limit);
 }

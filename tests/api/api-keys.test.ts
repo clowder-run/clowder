@@ -8,6 +8,7 @@ import {
     apikey,
     auditLogs,
     clusters,
+    deployments,
     environments,
     projects,
     resources,
@@ -861,11 +862,26 @@ describe("organization API keys (PostgreSQL)", () => {
             { id: otherVolumeId, clusterId, resourceId: otherCardId, name: "b-data" },
         ]);
 
+        const readOnlyVolumeKey = await call(
+            appRouter.apiKeys.create,
+            {
+                name: "Alpha sandboxes (volumes read-only)",
+                permissions: { sandboxes: ["read", "write"], volumes: ["read"] },
+                targets: {
+                    scope: "selected",
+                    projects: [{ projectId: projectAId, environmentIds: null }],
+                },
+            },
+            { context: ownerContext },
+        );
+
+        const readOnlyVolumeContext = await keyContext(readOnlyVolumeKey.key);
+
         const key = await call(
             appRouter.apiKeys.create,
             {
                 name: "Alpha sandboxes",
-                permissions: { sandboxes: ["read", "write"], volumes: ["read"] },
+                permissions: { sandboxes: ["read", "write"], volumes: ["read", "write"] },
                 targets: {
                     scope: "selected",
                     projects: [{ projectId: projectAId, environmentIds: null }],
@@ -883,6 +899,15 @@ describe("organization API keys (PostgreSQL)", () => {
             image: `pkg.bar/sandbox:latest@sha256:${"a".repeat(64)}`,
             password: "test-password",
         };
+
+        // Without volumes:write, even the project's own unused volume cannot be claimed.
+        await expect(
+            call(
+                appRouter.sandboxes.create,
+                { ...input, volumeId: ownVolumeId },
+                { context: readOnlyVolumeContext },
+            ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
         const taken = { ...input, volumeId: otherVolumeId };
 
@@ -911,6 +936,139 @@ describe("organization API keys (PostgreSQL)", () => {
             call(publicRouter.sandboxes.create, { ...input, volumeId: ownVolumeId }, { context }),
         ).resolves.toMatchObject({ projectId: projectAId });
 
+        await call(
+            appRouter.apiKeys.delete,
+            { keyId: readOnlyVolumeKey.id },
+            { context: ownerContext },
+        );
         await call(appRouter.apiKeys.delete, { keyId: key.id }, { context: ownerContext });
+    });
+
+    it("requires resources:read to fork an environment and filters cluster.listDeployments by resource read access", async () => {
+        const envOnlyKey = await call(
+            appRouter.apiKeys.create,
+            {
+                name: "Environments write only",
+                permissions: { environments: ["read", "write"] },
+                targets: { scope: "all" },
+            },
+            { context: ownerContext },
+        );
+
+        const clusterOnlyKey = await call(
+            appRouter.apiKeys.create,
+            {
+                name: "Clusters read only",
+                permissions: { clusters: ["read"] },
+                targets: { scope: "all" },
+            },
+            { context: ownerContext },
+        );
+
+        const envOnlyContext = await keyContext(envOnlyKey.key);
+        const clusterOnlyContext = await keyContext(clusterOnlyKey.key);
+
+        try {
+            await expect(
+                call(
+                    appRouter.environments.createEnvironment,
+                    { projectId: projectAId, name: "fork-denied", forkFromId: projectAId },
+                    { context: envOnlyContext },
+                ),
+            ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+            const depResourceId = randomUUID();
+            const depId = randomUUID();
+            await db.insert(resources).values({
+                id: depResourceId,
+                projectId: projectAId,
+                environmentId: projectAId,
+                name: "hidden-deploy",
+            });
+            await db.insert(deployments).values({
+                id: depId,
+                jobId: depId,
+                clusterId,
+                resourceId: depResourceId,
+                name: "DeployResource",
+                status: "ready",
+                spec: "services:\n  app:\n    image: nginx\n",
+            });
+
+            const clusterOnlyRows = await call(
+                appRouter.cluster.listDeployments,
+                { clusterId },
+                { context: clusterOnlyContext },
+            );
+
+            expect(clusterOnlyRows.find((row) => row.id === depId)).toBeUndefined();
+
+            const ownerRows = await call(
+                appRouter.cluster.listDeployments,
+                { clusterId },
+                { context: ownerContext },
+            );
+
+            expect(ownerRows.find((row) => row.id === depId)).toBeDefined();
+
+            // Visibility is filtered in SQL before LIMIT, so older cluster-level deployments stay
+            // visible even when newer resource deployments exceed the requested limit.
+            const clusterDepId = randomUUID();
+            const otherResourceId = randomUUID();
+            const hiddenDepIds = Array.from({ length: 5 }, () => randomUUID());
+
+            await db.insert(resources).values({
+                id: otherResourceId,
+                projectId: projectBId,
+                environmentId: projectBId,
+                name: "noisy-b",
+            });
+            await db.insert(deployments).values([
+                {
+                    id: clusterDepId,
+                    jobId: clusterDepId,
+                    clusterId,
+                    resourceId: null,
+                    name: "InitializeCluster",
+                    status: "ready",
+                    createdAt: new Date(Date.now() - 60_000),
+                },
+                ...hiddenDepIds.map((id, index) => ({
+                    id,
+                    jobId: id,
+                    clusterId,
+                    resourceId: otherResourceId,
+                    name: "DeployResource",
+                    status: "ready" as const,
+                    createdAt: new Date(Date.now() + (index + 1) * 1000),
+                })),
+            ]);
+
+            const clusterLimitedRows = await call(
+                appRouter.cluster.listDeployments,
+                { clusterId, limit: 2 },
+                { context: clusterOnlyContext },
+            );
+
+            expect(clusterLimitedRows.map((row) => row.id)).toContain(clusterDepId);
+            expect(clusterLimitedRows.every((row) => row.resourceId === null)).toBe(true);
+
+            await db.delete(deployments).where(eq(deployments.id, clusterDepId));
+            await db.delete(deployments).where(eq(deployments.resourceId, otherResourceId));
+            await db.delete(resources).where(eq(resources.id, otherResourceId));
+            await db.delete(deployments).where(eq(deployments.id, depId));
+            await db.delete(resources).where(eq(resources.id, depResourceId));
+        } finally {
+            await call(
+                appRouter.apiKeys.delete,
+                { keyId: envOnlyKey.id },
+                { context: ownerContext },
+            );
+            await call(
+                appRouter.apiKeys.delete,
+                { keyId: clusterOnlyKey.id },
+                { context: ownerContext },
+            );
+        }
     });
 });

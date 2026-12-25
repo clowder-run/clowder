@@ -112,6 +112,13 @@ describe("audit tags", () => {
     it("only keeps details the input has", () => {
         expect(unknownDetails).toEqual([]);
     });
+
+    it("audits credential-revealing get procedures", () => {
+        expect(getAuditMeta(appRouter.cluster.getMonitoringComponents)).toMatchObject({
+            action: "cluster.reveal_monitoring",
+            target: "cluster",
+        });
+    });
 });
 
 describe("audit log (PostgreSQL)", () => {

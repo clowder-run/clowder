@@ -44,6 +44,7 @@ import {
 } from "../..";
 import { accessFor, canAccessEnvironment, scope } from "../../scopes";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
+import { clusterReservedServices, deployedServiceNames } from "@clowder/uncloud/stale-services";
 import { greptimeProxy } from "@clowder/kubernetes/monitoring";
 import { describePod, resourcePods, workloadOf } from "@clowder/kubernetes/pods";
 import { cancellableStream } from "../../stream";
@@ -259,9 +260,9 @@ async function deployedServices(
     const names = new Set<string>(monitoring ? [GREPTIME_SERVICE, ALLOY_SERVICE] : []);
 
     // Services can exist before Clowder deploys them (deployed outside Clowder, or a deployment
-    // that is queued or failed early). Resolve the saved Compose names just like Overview,
-    // then accept only services that exist.
-    if (resource.spec?.trim())
+    // that is queued or failed early). Only fall back to the mutable saved prefix when there are
+    // no deployment snapshots yet, so flipping `prefixNames` after deploy can't reach other services.
+    if (candidates.length === 0 && resource.spec?.trim())
         for (const name of formatComposeFile(resource.spec, resourceComposePrefix(resource))
             .serviceNames)
             names.add(name);
@@ -304,11 +305,24 @@ async function deployedServices(
 
     const services: LogService[] = [];
 
-    // User resources must never reach monitoring services by naming them.
+    // User resources must never reach Clowder's own services or another resource's deployed services.
+    const emptyOthers: string[] = [];
+
+    const [reserved, { others }] = monitoring
+        ? [new Set<string>(), { others: emptyOthers }]
+        : await Promise.all([
+              clusterReservedServices(db, cluster.id, resource.id),
+              deployedServiceNames(db, cluster.id, resource.id),
+          ]);
+
+    const otherServices = new Set(others);
+
     const serviceNames = [...names].filter(
         (name) =>
             monitoring ||
-            (name !== GREPTIME_SERVICE &&
+            (!reserved.has(name) &&
+                !otherServices.has(name) &&
+                name !== GREPTIME_SERVICE &&
                 name !== ALLOY_SERVICE &&
                 !name.startsWith("clowder-monitoring-")),
     );
@@ -549,11 +563,12 @@ async function requireLiveAccess(
 
                 const result = await tx.execute<{
                     environmentId: string;
-                }>(sql`SELECT r.environment_id AS "environmentId" FROM session s
+                    isInternal: boolean | null;
+                }>(sql`SELECT r.environment_id AS "environmentId", p.is_internal AS "isInternal" FROM session s
             JOIN "user" u ON u.id = s.user_id
             JOIN member m ON m.user_id = u.id AND m.organization_id = ${organizationId}
             JOIN clusters c ON c.organization_id = m.organization_id AND c.id = ${clusterId}
-            JOIN projects p ON p.cluster_id = c.id AND p.id = ${projectId} AND p.is_internal IS NOT TRUE
+            JOIN projects p ON p.cluster_id = c.id AND p.id = ${projectId}
             JOIN resources r ON r.project_id = p.id AND r.id = ${resourceId} AND r.type IN ('compose', 'database', 'manifests')
             WHERE s.id = ${sessionId} AND s.user_id = ${userId} AND s.active_organization_id = ${organizationId}
             AND s.token = ${sessionToken}
@@ -569,7 +584,10 @@ async function requireLiveAccess(
                     { domain: "resources", action: "read" },
                 );
 
-                if (!canAccessEnvironment(access, projectId, resource.environmentId))
+                if (
+                    (resource.isInternal && access.targets.scope !== "all") ||
+                    !canAccessEnvironment(access, projectId, resource.environmentId)
+                )
                     throw forbidden();
             }),
         ]);
@@ -969,6 +987,7 @@ const logProcedure = organizationProcedure
         const [cluster] = await context.db
             .select({
                 id: clusters.id,
+                isInternal: projects.isInternal,
                 sidecarUrl: clusters.sidecarUrl,
                 sidecarToken: clusters.sidecarToken,
                 sidecarCertificate: clusters.sidecarCertificate,
@@ -985,6 +1004,11 @@ const logProcedure = organizationProcedure
             );
 
         if (!cluster) throw new ORPCError("NOT_FOUND");
+
+        if (cluster.isInternal && context.access.targets.scope !== "all")
+            throw new ORPCError("FORBIDDEN", {
+                message: "Reading internal cluster logs needs organization-wide access.",
+            });
 
         // Kubernetes clusters have no sidecar: their live logs come from pods/log instead.
         return next({

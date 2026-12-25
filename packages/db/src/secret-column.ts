@@ -21,12 +21,13 @@ export function decryptColumnValue(purpose: string, stored: string, label = "sto
     // Rows written before encryption hold the plaintext and keep working until rewritten.
     if (!stored.startsWith(PREFIX)) return stored;
 
-    const [salt, nonce, tag, ciphertext] = stored
-        .slice(PREFIX.length)
-        .split(".")
-        .map((part) => Buffer.from(part, "base64url"));
+    const parts = stored.slice(PREFIX.length).split(".");
 
-    if (!salt || !nonce || !tag || !ciphertext)
+    if (parts.length !== 4) throw new Error(`Stored ${purpose} is not a valid encrypted value.`);
+
+    const [salt, nonce, tag, ciphertext] = parts.map((part) => Buffer.from(part, "base64url"));
+
+    if (!salt?.length || nonce?.length !== 12 || tag?.length !== 16 || !ciphertext)
         throw new Error(`Stored ${purpose} is not a valid encrypted value.`);
 
     const openUnder = (keyLabel: string) =>

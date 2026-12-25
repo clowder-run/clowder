@@ -175,16 +175,11 @@ async function unprefixedCollision(db: Locking, clusterId: string, resource: Res
     );
 }
 
-/** Refuses unprefixed names in a forked environment when another resource on the cluster has them. */
+/** Refuses unprefixed names when another resource on the cluster already uses them. */
 export async function assertPrefixFree(db: Locking, clusterId: string, resource: Resource) {
-    const [environment] = await db
-        .select({ parentId: environments.parentId })
-        .from(environments)
-        .where(eq(environments.id, resource.environmentId));
+    if (resourceComposePrefix(resource)) return;
 
-    if (!environment?.parentId || resourceComposePrefix(resource)) return;
-
-    // Two forks dropping their prefix at once would each miss the other's uncommitted change.
+    // Two resources dropping their prefix at once would each miss the other's uncommitted change.
     await db.execute(
         sql`SELECT pg_advisory_xact_lock(hashtextextended(${`clowder/unprefixed/${clusterId}`}, 0))`,
     );
@@ -528,6 +523,15 @@ export const environmentsRouter = {
                           input.forkFromId,
                       )
                     : production;
+
+                if (input.forkFromId) {
+                    const sourcePlace = { projectId: input.projectId, environmentId: source.id };
+
+                    if (!hasScopeIn(access, { domain: "resources", action: "read" }, sourcePlace))
+                        throw new ORPCError("FORBIDDEN", {
+                            message: "You don't have access to the parent environment's resources.",
+                        });
+                }
 
                 await assertNameFree(tx, input.projectId, input.name);
 

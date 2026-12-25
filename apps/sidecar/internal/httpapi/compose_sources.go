@@ -9,6 +9,7 @@ import (
 
 	"github.com/compose-spec/compose-go/v2/cli"
 	"github.com/compose-spec/compose-go/v2/interpolation"
+	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/psviderski/uncloud/pkg/client/compose"
 	"go.yaml.in/yaml/v3"
@@ -42,15 +43,33 @@ func checkComposeSources(content string) error {
 		if err != nil {
 			return err
 		}
-		// Check values as the loader sees them: anchors merged, variables substituted (with no environment).
-		document, err = interpolation.Interpolate(document, interpolation.Options{
-			LookupValue: func(string) (string, bool) { return "", false },
-		})
-		if err != nil {
-			return err
+		projectName := "clowder"
+		if rawName, ok := document["name"].(string); ok {
+			if normalized := loader.NormalizeProjectName(rawName); normalized != "" {
+				projectName = normalized
+			}
 		}
-		if err := checkDocumentSources(document); err != nil {
-			return err
+		// Check both with an empty environment and with COMPOSE_PROJECT_NAME set, since compose-go
+		// injects COMPOSE_PROJECT_NAME (from `name:` or the temp dir) before interpolating.
+		lookups := []func(string) (string, bool){
+			func(string) (string, bool) { return "", false },
+			func(key string) (string, bool) {
+				if key == "COMPOSE_PROJECT_NAME" {
+					return projectName, true
+				}
+				return "", false
+			},
+		}
+		for _, lookup := range lookups {
+			resolved, err := interpolation.Interpolate(document, interpolation.Options{
+				LookupValue: lookup,
+			})
+			if err != nil {
+				return err
+			}
+			if err := checkDocumentSources(resolved); err != nil {
+				return err
+			}
 		}
 	}
 }
@@ -83,14 +102,29 @@ func checkDocumentSources(document map[string]any) error {
 		if _, ok := mapOf(service["extends"])["file"]; ok {
 			return fmt.Errorf("service '%s': 'extends.file' is not supported", name)
 		}
-		caddy := service["x-caddy"]
-		if config, ok := mapOf(caddy)["config"]; ok {
-			caddy = config
-		}
-		// Uncloud reads a single-line x-caddy as a file path.
-		text, _ := caddy.(string)
-		if text = strings.TrimSpace(text); text != "" && !strings.Contains(text, "\n") {
-			return fmt.Errorf("service '%s': x-caddy must be an inline multi-line Caddyfile", name)
+		caddy, hasCaddy := service["x-caddy"]
+		if hasCaddy && caddy != nil {
+			if caddyMap := mapOf(caddy); caddyMap != nil {
+				var configValue any
+				for k, v := range caddyMap {
+					// mapstructure decodes keys case-insensitively (e.g. `Config:` -> Caddy.Config).
+					if k != "config" {
+						return fmt.Errorf("service '%s': unsupported x-caddy field '%s'", name, k)
+					}
+					configValue = v
+				}
+				caddy = configValue
+			}
+			if caddy != nil {
+				text, ok := caddy.(string)
+				if !ok {
+					return fmt.Errorf("service '%s': x-caddy must be an inline multi-line Caddyfile", name)
+				}
+				// Uncloud reads a single-line x-caddy as a file path.
+				if text = strings.TrimSpace(text); text != "" && !strings.Contains(text, "\n") {
+					return fmt.Errorf("service '%s': x-caddy must be an inline multi-line Caddyfile", name)
+				}
+			}
 		}
 	}
 	return nil

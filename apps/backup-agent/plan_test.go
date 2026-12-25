@@ -299,13 +299,20 @@ func TestLetGo(t *testing.T) {
 	if err := store.adopt(Plan{Leaving: []string{"a", "never-ran"}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.letGo(func(id string) bool { return id == "a" }); err != nil {
+	staleVersion := store.currentPlanVersion() - 1
+	if err := store.letGo(staleVersion, func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if store.backup("a").Released || store.backup("never-ran").Released {
+		t.Error("a stale cleanup pass must not release backups from a newer plan")
+	}
+	if err := store.letGo(store.currentPlanVersion(), func(id string) bool { return id == "a" }); err != nil {
 		t.Fatal(err)
 	}
 	if store.backup("a").Released || !store.backup("never-ran").Released {
 		t.Error("a busy backup was let go of, or an idle one wasn't")
 	}
-	if err := store.letGo(func(string) bool { return false }); err != nil {
+	if err := store.letGo(store.currentPlanVersion(), func(string) bool { return false }); err != nil {
 		t.Fatal(err)
 	}
 	if !store.backup("a").Released {
@@ -318,13 +325,13 @@ func TestLetGo(t *testing.T) {
 	if state := store.backup("a"); state.Released || state.ScheduledAt.Equal(set) {
 		t.Errorf("got %+v", state)
 	}
-	if err := store.letGo(func(string) bool { return false }); err != nil || len(store.state.Backups) != 1 {
+	if err := store.letGo(store.currentPlanVersion(), func(string) bool { return false }); err != nil || len(store.state.Backups) != 1 {
 		t.Errorf("one in the plan stays: %v", err)
 	}
 	if err := store.adopt(Plan{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.letGo(func(string) bool { return false }); err != nil {
+	if err := store.letGo(store.currentPlanVersion(), func(string) bool { return false }); err != nil {
 		t.Fatal(err)
 	}
 	if left := len(store.state.Backups); left != 0 {
