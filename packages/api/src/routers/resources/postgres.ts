@@ -407,25 +407,35 @@ function uncloudPostgresExec(
 
         if (reserved.has(name) || others.includes(name)) throw notDeployed();
 
-        const [deployedEnv, currentEnv] = await Promise.all([
-            snapshot
-                ? postgresEnv(db, clusterId, resource, spec ?? "", service.name, access, {
-                      prefix,
-                      env: snapshot.env ?? undefined,
-                  })
-                : undefined,
-            postgresEnv(db, clusterId, resource, spec ?? "", service.name, access, { prefix }),
-        ]);
-
-        const currentUser = currentEnv.POSTGRES_USER || "postgres";
-        const deployedUser = deployedEnv ? deployedEnv.POSTGRES_USER || "postgres" : currentUser;
-
         // `renameRole` takes the target Variable user as `$1` and tries older roles after it;
         // other scripts try the deployed user first so unsaved Variable edits don't break queries.
-        const users =
-            script === renameRole
-                ? [...new Set([currentUser, deployedUser, name])]
-                : [...new Set([deployedUser, currentUser, name])];
+        const primary =
+            script === renameRole || !snapshot
+                ? await postgresEnv(db, clusterId, resource, spec ?? "", service.name, access, {
+                      prefix,
+                  })
+                : await postgresEnv(db, clusterId, resource, spec ?? "", service.name, access, {
+                      prefix,
+                      env: snapshot.env ?? undefined,
+                  });
+
+        // The secondary lookup is best-effort so an unreadable draft or stale snapshot reference
+        // never blocks a command whose primary login already resolved.
+        const fallback =
+            snapshot && snapshot.env !== null
+                ? await postgresEnv(db, clusterId, resource, spec ?? "", service.name, access, {
+                      prefix,
+                      env: script === renameRole ? snapshot.env : undefined,
+                  }).catch(() => undefined)
+                : undefined;
+
+        const users = [primary.POSTGRES_USER || "postgres"];
+
+        if (fallback) users.push(fallback.POSTGRES_USER || "postgres");
+
+        users.push(name);
+
+        const uniqueUsers = [...new Set(users)];
 
         const { containers } = await unwrap(
             uc.GET("/api/v1/services/{id}", { params: { path: { id: name } } }),
@@ -441,7 +451,7 @@ function uncloudPostgresExec(
             uc.POST("/api/v1/services/{id}/containers/{container}/exec", {
                 params: { path: { id: name, container: container.Id } },
                 body: {
-                    command: ["sh", "-c", script, "sh", ...users],
+                    command: ["sh", "-c", script, "sh", ...uniqueUsers],
                     stdin,
                 },
                 signal: AbortSignal.timeout(60_000),
