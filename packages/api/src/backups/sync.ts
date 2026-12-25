@@ -90,6 +90,11 @@ const GRACE_MS = 2 * 60 * 60_000;
 
 export const dockerVolume = v.object({ Name: v.string() });
 
+const mountingContainer = v.object({
+    State: v.object({ Running: v.optional(v.boolean(), false) }),
+    Mounts: v.nullish(v.array(v.object({ Name: v.optional(v.string()) }))),
+});
+
 /** What a restored Postgres is created from: its resource as it was last backed up. */
 const backupResource = v.object({
     icon: v.nullable(v.string()),
@@ -306,48 +311,76 @@ async function syncOnce(
         active.map(({ backup }) => backup.id),
     );
 
+    const placed = active.map((row) => ({
+        ...row,
+        machineIds: new Set(homes.get(row.backup.dockerVolume)?.map((item) => item.machineId)),
+        owner: row.backup.machineId ?? latest.machines.get(row.backup.id),
+    }));
+
+    // Machines keep the volumes of services that moved away, so where one is doesn't say which
+    // copy counts.
+    const isUnclear = ({
+        machineIds,
+        owner,
+    }: Pick<(typeof placed)[number], "machineIds" | "owner">) =>
+        machineIds.size > 1 || (machineIds.size === 1 && !!owner && !machineIds.has(owner));
+
+    const users = placed.some(isUnclear) ? await volumeUsers(uc, signal) : null;
+
     // Whether an agent is still letting go of a backup, which is over in a moment.
     let letting = false;
 
-    for (const { backup, bucket, connection } of active) {
+    for (const { backup, bucket, connection, machineIds, owner } of placed) {
         // Copying a server's files would look like a backup and not be one.
         if (changed.has(backup.id)) continue;
 
-        const machineIds = new Set(homes.get(backup.dockerVolume)?.map((item) => item.machineId));
-        const owner = backup.machineId ?? latest.machines.get(backup.id);
-        // A machine can leave its volumes out of one listing. Its agent would start over without
-        // it, and fails the next backup if the volume is really gone.
-        const home = [...machineIds][0] ?? owner;
+        const unclear = isUnclear({ machineIds, owner });
+        const usedOn = [...(users?.get(backup.dockerVolume) ?? [])];
 
-        if (!home || (!machineIds.size && !plans.has(home))) {
+        if (unclear && usedOn.length > 1) {
+            problems.set(
+                backup.id,
+                "The volume is in use on several machines, which backups don't support yet.",
+            );
+            continue;
+        }
+
+        // A machine can leave its volumes out of one listing, or be off while another still has an
+        // old copy. Its agent would start over without it, and fails the next backup if the volume
+        // is really gone.
+        const home = unclear ? (usedOn[0] ?? owner) : ([...machineIds][0] ?? owner);
+
+        if (!home && machineIds.size) {
+            problems.set(
+                backup.id,
+                "The volume is on several machines, and no running service shows which one to back up.",
+            );
+            continue;
+        }
+
+        if (!home || !(machineIds.has(home) || plans.has(home))) {
             problems.set(backup.id, "The volume isn't on any machine that answers.");
             continue;
         }
 
-        if (machineIds.size === 1 && owner && home !== owner) {
+        if (owner && home !== owner) {
             await startOver(db, backup);
             letting = true;
             continue;
         }
 
-        if (machineIds.size > 1)
-            problems.set(
-                backup.id,
-                "The volume is on several machines, which backups don't support yet.",
-            );
-        else
-            plans.get(home)?.backups.push({
-                id: backup.id,
-                kind: backup.kind,
-                storage: storage(backup, bucket, connection),
-                volume: backup.dockerVolume,
-                service: backup.service ?? undefined,
-                system: latest.systems.get(backup.id),
-                schedule: { cron: backup.cron, timeZone: backup.timeZone },
-                keep: { ...backup.keep, days: backup.keepDays },
-                pitr: backup.pitr,
-                request: backup.request ?? undefined,
-            });
+        plans.get(home)?.backups.push({
+            id: backup.id,
+            kind: backup.kind,
+            storage: storage(backup, bucket, connection),
+            volume: backup.dockerVolume,
+            service: backup.service ?? undefined,
+            system: latest.systems.get(backup.id),
+            schedule: { cron: backup.cron, timeZone: backup.timeZone },
+            keep: { ...backup.keep, days: backup.keepDays },
+            pitr: backup.pitr,
+            request: backup.request ?? undefined,
+        });
     }
 
     for (const { id, machineId } of held) {
@@ -572,6 +605,23 @@ async function syncOnce(
     return letting || waiting || requested.size > 0 ? "waiting" : null;
 }
 
+/** The machines where a running service mounts each volume, by the volume's name. */
+async function volumeUsers(uc: UcClient, signal: AbortSignal) {
+    const { items } = await unwrap(uc.GET("/api/v1/services", { signal: bounded(signal, 30_000) }));
+    const users = new Map<string, Set<string>>();
+
+    for (const { machineId, container } of items.flatMap(({ containers }) => containers)) {
+        const { State, Mounts } = v.parse(mountingContainer, container);
+
+        if (!State.Running) continue;
+
+        for (const { Name } of Mounts ?? [])
+            if (Name) users.set(Name, (users.get(Name) ?? new Set()).add(machineId));
+    }
+
+    return users;
+}
+
 /** What an agent did, with all the runs of the backups in `ids` even when not everything fits. */
 async function wholeStatus(uc: UcClient, agent: string, ids: string[], signal: AbortSignal) {
     const status = await backupStatus(uc, agent, bounded(signal, 60_000));
@@ -591,7 +641,7 @@ const isStale = ({ createdAt }: typeof backupRestores.$inferSelect) =>
     Date.now() - createdAt.getTime() > RESTORE_LIMIT_MS;
 
 /** The machine that made each backup's latest run, and the database it's a backup of. */
-async function latestRuns(db: Database, backupIds: string[]) {
+export async function latestRuns(db: Database, backupIds: string[]) {
     const system = sql<string>`${backupRuns.source} ->> 'system'`;
 
     // From each backup's newest run back, as they keep the runs of all time.

@@ -75,7 +75,7 @@ Open **Recovery key** in the **⋯** menu of the Backups tab and save the file s
 - **Files are read while your app runs.** A file that changes during a backup may be saved half-written, so SQLite databases may not open after a restore. Stop the app first when it matters.
 - **Other databases aren't supported yet**: MariaDB, MySQL, MongoDB, Redis, Dragonfly and ClickHouse. Clowder refuses them rather than copy files that may not open again. Use the [engine's own tools](/docs/deploy/databases#other-databases).
 - **A database restores as a whole**, into the same major version.
-- **A volume that is on several machines** can't be backed up yet, like one of a global service.
+- **A volume that is on several machines** is backed up from the one where a running service uses it. One in use on several can't be backed up yet, like that of a global service.
 - **A volume that is on another machine now, or a database created anew,** starts over with a full backup. The earlier ones can still be restored until they're too old.
 - **Wipe a machine you removed while it was off** before you start it again. Its agent never heard that it left, and would go on backing up to your bucket.
 - **Turning backups off** keeps the ones you have. Deleting a resource, or moving its backups to another bucket, keeps what it has for as long as your longest rule or as long as the oldest one was kept already, whichever is longer. Restore a deleted resource's from the cluster's **Backups** tab.

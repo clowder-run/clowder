@@ -26,7 +26,7 @@ import * as v from "valibot";
 
 import { audit } from "../audit";
 import { organizationProcedure, readyCluster, uncloudClient } from "..";
-import { backupPrefix, dockerVolume, keptUntil, packResource } from "../backups/sync";
+import { backupPrefix, dockerVolume, keptUntil, latestRuns, packResource } from "../backups/sync";
 import { backupVolumes, deployedInputs, refuseShared } from "../backups/volumes";
 import { composeResourceTypes } from "../databases";
 import { isPreview } from "../environment-kind";
@@ -728,10 +728,16 @@ export const backupsRouter = {
                 throw new ORPCError("BAD_GATEWAY", { message: error.message, cause: error });
             });
 
+            // Another machine may still have an old copy, so the one that made the backups goes first.
+            const owner =
+                backup.machineId ?? (await latestRuns(db, [backup.id])).machines.get(backup.id);
+
             const machine =
+                machines.find((item) => item.id === owner)?.name ??
                 volumes.find(
                     ({ volume }) => v.parse(dockerVolume, volume).Name === backup.dockerVolume,
-                )?.machineName ?? machines[0]?.name;
+                )?.machineName ??
+                machines[0]?.name;
 
             if (!machine)
                 throw new ORPCError("PRECONDITION_FAILED", {
