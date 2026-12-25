@@ -728,10 +728,13 @@ export const backupsRouter = {
                 throw new ORPCError("BAD_GATEWAY", { message: error.message, cause: error });
             });
 
-            const machine =
-                volumes.find(
-                    ({ volume }) => v.parse(dockerVolume, volume).Name === backup.dockerVolume,
-                )?.machineName ?? machines[0]?.name;
+            const homes = volumes.filter(
+                ({ volume }) => v.parse(dockerVolume, volume).Name === backup.dockerVolume,
+            );
+
+            // Another machine may still have an old copy.
+            const home = homes.find(({ machineId }) => machineId === backup.machineId) ?? homes[0];
+            const machine = home?.machineName ?? machines[0]?.name;
 
             if (!machine)
                 throw new ORPCError("PRECONDITION_FAILED", {

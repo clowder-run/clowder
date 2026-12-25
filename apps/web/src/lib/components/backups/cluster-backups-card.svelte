@@ -75,8 +75,13 @@
 
     const query = createQuery(() => ({
         ...orpc.backups.list.queryOptions({ input: { clusterId } }),
+        // Follows backups that run or are about to, and buckets being set up.
         refetchInterval: ({ state: { data } }) =>
-            data?.volumes.some(({ running }) => running) ||
+            data?.volumes.some(
+                ({ backup, lastBackupAt, running }) =>
+                    running ||
+                    (backup && !backup.problem && !lastBackupAt),
+            ) ||
             data?.buckets.some(
                 ({ status }) =>
                     status === "provisioning" ||

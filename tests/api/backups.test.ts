@@ -73,6 +73,10 @@ type AgentState = Record<string, Partial<Record<string, unknown>>>;
 /** The sidecar as the sync sees it: two machines, what volumes they have, and an agent on each. */
 const cluster: {
     volumes: Map<string, string>;
+    /** Old copies of volumes on other machines, by volume and machine. */
+    copies: [string, string][];
+    /** Services that mount a volume, and whether they run. */
+    services: { volume: string; machineId: string; running: boolean }[];
     deployed: number;
     plans: Map<string, string>;
     backups: AgentState;
@@ -92,6 +96,8 @@ const cluster: {
     next: {},
     commands: [],
     volumes: new Map(),
+    copies: [],
+    services: [],
     deployed: 0,
     plans: new Map(),
     backups: {},
@@ -120,10 +126,25 @@ const client = {
 
         if (path === "/api/v1/volumes")
             return ok({
-                items: [...cluster.volumes].map(([Name, machineId]) => ({
+                items: [...cluster.volumes, ...cluster.copies].map(([Name, machineId]) => ({
                     machineId,
                     machineName: machines.find(({ id }) => id === machineId)!.name,
                     volume: { Name },
+                })),
+            });
+
+        if (path === "/api/v1/services")
+            return ok({
+                items: cluster.services.map(({ volume, machineId, running }) => ({
+                    containers: [
+                        {
+                            machineId,
+                            container: {
+                                State: { Running: running },
+                                Mounts: [{ Type: "volume", Name: volume }, { Type: "bind" }],
+                            },
+                        },
+                    ],
                 })),
             });
 
@@ -489,6 +510,8 @@ describe("backups (PostgreSQL)", () => {
             ["shop-abc123-data", "m1"],
             ["files-abc123-uploads", "m2"],
         ]);
+        cluster.copies = [];
+        cluster.services = [];
         cluster.deployed = 0;
         cluster.plans.clear();
         cluster.backups = {};
@@ -829,6 +852,7 @@ describe("backups (PostgreSQL)", () => {
         expect(await stored(id)).toMatchObject({ machineId: "m2" });
 
         cluster.volumes.set("files-abc123-uploads", "m1");
+        cluster.services = [{ volume: "files-abc123-uploads", machineId: "m1", running: true }];
         await syncBackups(db, signal);
         await syncBackups(db, signal);
 
@@ -844,6 +868,34 @@ describe("backups (PostgreSQL)", () => {
         // Still that machine's until it says it let go.
         expect(plan("m2")).toMatchObject({ backups: [], leaving: [id] });
         expect(old).toMatchObject({ enabled: false, machineId: "m2", expiresAt: expect.any(Date) });
+    });
+
+    it("backs up the copy a running service uses when several machines have one", async () => {
+        const volume = "files-abc123-uploads";
+        const { id } = await save(files, "uploads");
+
+        cluster.copies = [[volume, "m1"]];
+        cluster.services = [{ volume, machineId: "m1", running: false }];
+        await syncBackups(db, signal);
+        expect((await stored(id)).problem).toContain("no running service");
+
+        cluster.services.push({ volume, machineId: "m2", running: true });
+        await syncBackups(db, signal);
+        expect(await stored(id)).toMatchObject({ problem: null, machineId: "m2" });
+        expect(plan("m2").backups).toMatchObject([{ id }]);
+        expect(plan("m1").backups ?? []).toEqual([]);
+
+        // Stopping the service, or its machine going quiet, doesn't make the old copy count.
+        cluster.services = [];
+        await syncBackups(db, signal);
+        cluster.volumes.delete(volume);
+        await syncBackups(db, signal);
+        expect(await stored(id)).toMatchObject({ enabled: true, problem: null, machineId: "m2" });
+
+        cluster.volumes.set(volume, "m2");
+        cluster.services = ["m1", "m2"].map((machineId) => ({ volume, machineId, running: true }));
+        await syncBackups(db, signal);
+        expect((await stored(id)).problem).toContain("in use on several machines");
     });
 
     it("starts over when another database took the old one's place", async () => {
@@ -1208,6 +1260,7 @@ volumes: { data: }
 
         await syncBackups(db, signal);
         cluster.volumes.set("files-abc123-uploads", "m1");
+        cluster.services = [{ volume: "files-abc123-uploads", machineId: "m1", running: true }];
         await syncBackups(db, signal);
 
         const days = async () =>
