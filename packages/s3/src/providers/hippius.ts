@@ -37,7 +37,10 @@ async function hippiusRequest(token: string, path: string, init: RequestInit = {
         signal: init.signal ?? AbortSignal.timeout(10_000),
     });
 
-    if (!response.ok) throw new Error(await hippiusErrorMessage(response));
+    // What isn't there counts as deleted, so retries can finish.
+    const gone = init.method === "DELETE" && response.status === 404;
+
+    if (!response.ok && !gone) throw new Error(await hippiusErrorMessage(response));
 
     return response;
 }
@@ -63,6 +66,17 @@ export async function createHippiusBucket(token: string, bucket: string) {
         method: "POST",
         body: JSON.stringify({ name: bucket }),
     });
+
+    await response.text();
+}
+
+/** Refused while the bucket has files. Also makes the API forget one deleted over S3, whose name it keeps taken. */
+export async function deleteHippiusBucket(token: string, bucket: string) {
+    const response = await hippiusRequest(
+        token,
+        `/objectstore/buckets/${encodeURIComponent(bucket)}/`,
+        { method: "DELETE" },
+    );
 
     await response.text();
 }
