@@ -71,7 +71,8 @@ func (a *agent) mysql(ctx context.Context, service, volume string) (id, version 
 	if err != nil {
 		return "", "", nil, err
 	}
-	answer, err := a.mysqlQuery(ctx, info.ID, "select @@version, @@datadir, @@lower_case_table_names, @@innodb_page_size")
+	answer, err := a.mysqlQuery(ctx, info.ID,
+		"select @@version, @@datadir, @@lower_case_table_names, @@innodb_page_size, @@innodb_data_file_path")
 	if err != nil {
 		if strings.Contains(err.Error(), "Access denied") {
 			err = fmt.Errorf("%s doesn't let root in with the password in MARIADB_ROOT_PASSWORD or MYSQL_ROOT_PASSWORD", service)
@@ -79,7 +80,7 @@ func (a *agent) mysql(ctx context.Context, service, volume string) (id, version 
 		return "", "", nil, err
 	}
 	fields := strings.Split(answer, "\t")
-	if len(fields) != 4 {
+	if len(fields) != 5 {
 		return "", "", nil, fmt.Errorf("unexpected answer from %s", service)
 	}
 	data := strings.TrimSuffix(fields[1], "/")
@@ -87,10 +88,18 @@ func (a *agent) mysql(ctx context.Context, service, volume string) (id, version 
 	if err != nil {
 		return "", "", nil, err
 	}
+	// Of what the server wrote. The directory itself may still belong to the image's user.
+	owner, err := a.docker.run(ctx, nil, "exec", info.ID, "stat", "-c", "%u:%g", data+"/mysql")
+	if err != nil {
+		return "", "", nil, err
+	}
 	return info.ID, fields[0], &Source{
-		Image: a.imageReference(ctx, info), Mount: mount, Data: data,
+		Image: a.imageReference(ctx, info), Mount: mount, Data: data, Owner: strings.TrimSpace(owner),
 		// Fixed when a data directory is created. With others, the original's configuration can't open it.
-		Options: []string{"--lower-case-table-names=" + fields[2], "--innodb-page-size=" + fields[3]},
+		Options: []string{
+			"--lower-case-table-names=" + fields[2], "--innodb-page-size=" + fields[3],
+			"--innodb-data-file-path=" + fields[4],
+		},
 	}, nil
 }
 
@@ -99,11 +108,12 @@ func dumpArgs(version string) []string {
 		"mariadb-dump", "mysqldump", "--all-databases", "--single-transaction", "--quick",
 		"--routines", "--events", "--triggers", "--hex-blob", "--flush-privileges", charset, maxPacket,
 	}
-	if !strings.Contains(version, "MariaDB") {
-		// A new server has no replicas, and refuses the ids unless it's set up for them.
-		args = append(args, "--set-gtid-purged=OFF")
+	if strings.Contains(version, "MariaDB") {
+		// The old rows of system-versioned tables. Before 10.11 it can't, and only warns.
+		return append(args, "--loose-dump-history")
 	}
-	return args
+	// A new server has no replicas, and refuses the ids unless it's set up for them.
+	return append(args, "--set-gtid-purged=OFF")
 }
 
 // backupMySQL streams a dump by the server's own tool into restic, which saves nothing if it fails.
@@ -157,6 +167,8 @@ func (a *agent) restoreMySQL(ctx context.Context, restore Restore) error {
 		"--volume", restore.Volume + ":" + source.Mount,
 		"--env", "MARIADB_ROOT_PASSWORD", "--env", "MYSQL_ROOT_PASSWORD", source.Image,
 		"--datadir=" + source.Data, "--skip-log-bin", "--event-scheduler=OFF", maxPacket,
+		// The original may have tables that are only allowed without it.
+		"--innodb-strict-mode=OFF",
 	}, source.Options...)
 	if _, err := a.docker.run(ctx, map[string]string{
 		"MARIADB_ROOT_PASSWORD": password, "MYSQL_ROOT_PASSWORD": password,
@@ -176,7 +188,14 @@ func (a *agent) restoreMySQL(ctx context.Context, restore Restore) error {
 		restore.Storage.resticArgs("dump", restore.Snapshot, "/"+dumpFile)...)...); err != nil {
 		return err
 	}
-	return a.stopServer(ctx, server)
+	if err := a.stopServer(ctx, server); err != nil {
+		return err
+	}
+	// The original may run as another user than the image's.
+	_, err := a.docker.start(ctx, helper{
+		name: prefix, entrypoint: "chown", volumes: []string{restore.Volume + ":/data"},
+	}, "-R", source.Owner, "/data")
+	return err
 }
 
 func (a *agent) waitMySQL(ctx context.Context, server string) error {

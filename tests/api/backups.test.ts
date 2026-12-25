@@ -1835,6 +1835,34 @@ volumes: { data: }
                 { id: restore.id, kind: "mysql", snapshot: "abc", source },
             ]);
 
+            // One that can't restore it would never be idle enough to be replaced.
+            cluster.accepts = ["leaving", "system"];
+
+            const early = await call(
+                backupsRouter.restore,
+                { backupId, runId: "dump", name: "too-early" },
+                { context },
+            );
+
+            await db.delete(backupRestores).where(eq(backupRestores.id, restore.id));
+            await syncBackups(db, signal);
+            expect(plan("m1").restores).toEqual([]);
+            expect(await db.select().from(backupRestores)).toMatchObject([
+                { id: early.id, status: "failed", error: expect.stringContaining("updated") },
+            ]);
+
+            const { id: _, ...columns } = (await db.select().from(backupRestores))[0]!;
+
+            await db
+                .insert(backupRestores)
+                .values({
+                    ...columns,
+                    id: restore.id,
+                    name: "mariadb-restored",
+                    status: "running",
+                });
+            cluster.accepts.push("mysql");
+
             cluster.restores = { [restore.id]: { status: "completed" } };
             await syncBackups(db, signal);
 

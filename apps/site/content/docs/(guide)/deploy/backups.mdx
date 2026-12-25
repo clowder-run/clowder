@@ -59,6 +59,7 @@ A backup is a dump of the whole server, accounts included, made by the server's 
 - InnoDB tables are saved as they were when the backup started. MyISAM and Aria tables that change meanwhile may not match each other, and changing a table's structure can make the backup fail.
 - A view whose table is gone makes every backup fail until you drop or fix it. The Backups tab says which one.
 - The restored database has the accounts and passwords from the time of the backup.
+- The history of system-versioned tables is only included from MariaDB 10.11 on.
 
 ## Buckets
 

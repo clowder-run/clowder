@@ -87,7 +87,7 @@ type Source struct {
 	// Mount is where the volume was mounted, and Data is the data directory inside it.
 	Mount string `json:"mount"`
 	Data  string `json:"data"`
-	// Owner is the "uid:gid" of the files in it, for Postgres.
+	// Owner is the "uid:gid" of the files in it.
 	Owner string `json:"owner"`
 	// Options are what a new MySQL has to start with to be like it.
 	Options []string `json:"options,omitempty"`

@@ -215,6 +215,7 @@ const mysqlServers = [
         client: "mariadb",
         env: ["-e", "MARIADB_ROOT_PASSWORD=it's secret"],
         password: "it's secret",
+        setup: "create table versioned (id int) with system versioning; insert into versioned values (1); update versioned set id = 2",
     },
     {
         name: names.mysql,
@@ -222,8 +223,16 @@ const mysqlServers = [
         volume: volumes.mysql,
         restored: volumes.restoredMysql,
         client: "mysql",
-        env: ["-e", "MYSQL_ROOT_PASSWORD_FILE=/etc/hostname", "--hostname", "secret"],
+        env: [
+            "-e",
+            "MYSQL_ROOT_PASSWORD_FILE=/etc/hostname",
+            "--hostname",
+            "secret",
+            "--user",
+            "1000:1000",
+        ],
         password: "secret",
+        setup: "create table plain (id int)",
     },
 ];
 
@@ -242,7 +251,7 @@ const mysqlQuery = ({ name, client, password }: MysqlServer, query: string) =>
         query,
     );
 
-/** Starts a MySQL or MariaDB with a setting its data directory can only be created with. */
+/** Starts a MySQL or MariaDB with settings its data directory can only be created with. */
 async function startMysql(server: MysqlServer, volume = server.volume) {
     await docker(
         "run",
@@ -258,6 +267,7 @@ async function startMysql(server: MysqlServer, volume = server.volume) {
         `${volume}:/var/lib/mysql`,
         server.image,
         "--lower-case-table-names=1",
+        "--innodb-data-file-path=ibdata1:16M:autoextend",
     );
     await until(() =>
         mysqlQuery(server, "select 1").then(
@@ -518,7 +528,11 @@ describe("the backup agent", () => {
                     create table Orders (id int, note text character set utf8mb4, raw blob);
                     insert into Orders values (1, x'f09f9880', x'00ff0d0a27');
                     create procedure total() select count(*) from Orders;
-                    create user app@'%' identified by 'app-secret'; grant all on shop.* to app@'%'`,
+                    create user app@'%' identified by 'app-secret'; grant all on shop.* to app@'%';
+                    set innodb_strict_mode = off;
+                    create table wide (${Array.from({ length: 40 }, (_, column) => `c${column} char(255)`).join()})
+                        row_format = compact, character set latin1;
+                    ${server.setup}`,
                 ),
             ),
         );
@@ -622,6 +636,15 @@ describe("the backup agent", () => {
                 ),
             ).toBe("1");
         }
+
+        const [restored] = mysqlServers;
+
+        expect(
+            await mysqlQuery(
+                restored!,
+                "select count(*) from shop.versioned for system_time all; select count(*) from shop.wide",
+            ),
+        ).toBe("2\n0");
 
         // Its password is in the data directory, which the restore created anew.
         await docker("exec", names.mariadb, "healthcheck.sh", "--connect", "--innodb_initialized");

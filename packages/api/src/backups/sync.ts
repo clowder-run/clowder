@@ -537,8 +537,18 @@ async function syncOnce(
             const state = status.restores[id];
             const row = restores.find(({ restore }) => restore.id === id);
 
+            // Waiting would keep the agent busy, and so from being replaced.
+            const outdated = row && !knows(row.backup);
+
             const finished =
                 state ??
+                (outdated
+                    ? {
+                          status: "failed" as const,
+                          error: "The machine's backup agent is being updated. Restore it again in a few minutes.",
+                          checked: false,
+                      }
+                    : undefined) ??
                 (row && isStale(row.restore)
                     ? {
                           status: "failed" as const,
