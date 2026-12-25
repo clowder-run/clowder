@@ -698,6 +698,48 @@ describe("backups (PostgreSQL)", () => {
         ]);
     });
 
+    it("lists the last day's runs once per hour and outcome, and what was set up before", async () => {
+        const { id } = await save(shop, "data");
+        const hour = 3_600_000;
+        const earlier = Math.floor(Date.now() / hour) * hour - 3 * hour;
+
+        const run = (name: string, at: number, status: "completed" | "failed" | "running") => ({
+            id: name,
+            backupId: id,
+            trigger: "schedule" as const,
+            kind: "full" as const,
+            status,
+            startedAt: new Date(at),
+        });
+
+        await db
+            .insert(backupRuns)
+            .values([
+                run("first", earlier + 60_000, "completed"),
+                run("second", earlier + 120_000, "completed"),
+                run("broken", earlier + 180_000, "failed"),
+                run("old", earlier - 24 * hour, "completed"),
+                run("long", earlier - 25 * hour, "running"),
+            ]);
+
+        const data = async () =>
+            (await call(backupsRouter.list, { clusterId }, { context })).volumes.find(
+                ({ volume }) => volume === "data",
+            );
+
+        const listed = await data();
+
+        expect(listed?.runs.map((item) => [item.id, item.count]).toSorted()).toEqual([
+            ["broken", 1],
+            ["long", 1],
+            ["second", 2],
+        ]);
+        expect(listed?.previous).toBeNull();
+
+        await call(backupsRouter.turnOff, { backupId: id }, { context });
+        expect(await data()).toMatchObject({ backup: null, previous: { id }, runs: [] });
+    });
+
     it("says why the agent doesn't start, and recovers once it does", async () => {
         const { id } = await save(shop, "data");
 
