@@ -1,7 +1,6 @@
 import { S3Client, S3ServiceException } from "@aws-sdk/client-s3";
-import { isBlockedAddress } from "@clowder/config/blocked-address";
+import { guardedLookup, isBlockedAddress } from "@clowder/config/blocked-address";
 import { NodeHttpHandler } from "@smithy/node-http-handler";
-import { lookup } from "node:dns";
 import { Agent } from "node:https";
 import { isIP } from "node:net";
 
@@ -41,24 +40,7 @@ export function normalizeS3Endpoint(value: string) {
 
 // DNS is checked by the socket lookup itself so rebinding cannot bypass the policy.
 export function guardedHttpsAgent() {
-    return new Agent({
-        lookup: (hostname, options, callback) => {
-            lookup(hostname, { all: true }, (error, addresses) => {
-                if (
-                    error ||
-                    !addresses.length ||
-                    addresses.some(({ address }) => isBlockedAddress(address))
-                ) {
-                    callback(new Error("S3 endpoint address is not permitted"), [], undefined);
-
-                    return;
-                }
-
-                if (options.all) callback(null, addresses);
-                else callback(null, addresses[0]!.address, addresses[0]!.family);
-            });
-        },
-    });
+    return new Agent({ lookup: guardedLookup });
 }
 
 export function createS3Client(target: S3Target) {

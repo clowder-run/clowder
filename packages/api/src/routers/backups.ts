@@ -127,14 +127,15 @@ const isRunning = sql<boolean>`exists (
     where ${backupRuns.backupId} = ${backups.id} and ${backupRuns.status} = 'running'
 )`;
 
-/** A resource whose volumes can be backed up, locked against edits by another request. */
+/** A resource whose volumes can be backed up; with `lock`, until `tx` ends, against edits by another request. */
 async function volumeOwner(
     tx: Pick<Database, "select">,
     organizationId: string,
     access: Access,
     input: { projectId: string; resourceId: string },
+    lock = false,
 ) {
-    const [row] = await tx
+    const query = tx
         .select({ resource: resources, clusterId: clusters.id, kind: clusters.kind })
         .from(resources)
         .innerJoin(projects, eq(projects.id, resources.projectId))
@@ -146,8 +147,9 @@ async function volumeOwner(
                 sql`${projects.isInternal} is not true`,
                 eq(clusters.organizationId, organizationId),
             ),
-        )
-        .for("update", { of: resources });
+        );
+
+    const [row] = await (lock ? query.for("update", { of: resources }) : query);
 
     if (!row) throw new ORPCError("NOT_FOUND", { message: "Resource not found." });
 
@@ -170,10 +172,13 @@ async function saveBackup(
     }: { projectId: string; resourceId: string; volume: string },
     { bucketId, ...settings }: Settings,
 ) {
-    const { resource, clusterId, kind } = await volumeOwner(tx, organizationId, access, {
-        projectId,
-        resourceId,
-    });
+    const { resource, clusterId, kind } = await volumeOwner(
+        tx,
+        organizationId,
+        access,
+        { projectId, resourceId },
+        true,
+    );
 
     if (kind !== "uncloud")
         throw new ORPCError("PRECONDITION_FAILED", {

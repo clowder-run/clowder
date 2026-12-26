@@ -44,7 +44,3 @@ export const s3Providers = {
         enforcedQuota: false,
     },
 } as const satisfies Record<S3ProviderId, S3ProviderInfo>;
-
-export function isS3ProviderId(value: string): value is S3ProviderId {
-    return S3_PROVIDER_IDS.some((id) => id === value);
-}

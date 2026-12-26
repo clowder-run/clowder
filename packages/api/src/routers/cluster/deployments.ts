@@ -48,9 +48,7 @@ import {
     hideSpecValues,
     readsEveryValue,
 } from "../../secrets";
-import { cancellableStream } from "../../stream";
-
-const STREAM_AUTH_RECHECK_MS = 60_000;
+import { cancellableStream, recheckAccess } from "../../stream";
 
 const MAX_OWNED_CLUSTER_CACHE = 500;
 
@@ -88,14 +86,17 @@ async function canAccessDeployment(
     return projectId !== null && canAccessEnvironment(access, projectId, environmentId);
 }
 
-async function isStreamAuthorized(
-    { apiKey, db, session }: Pick<Context, "apiKey" | "db" | "session">,
+/** `recheckAccess` with the caller's grants as they are now. */
+function recheckGrants(
+    caller: Pick<Context, "apiKey" | "db" | "session">,
     organizationId: string,
-    check: (grants: readonly Grant[]) => Promise<boolean> | boolean,
-): Promise<boolean> {
-    const grants = await liveGrants({ apiKey, db, session }, organizationId);
+    isAllowed: (grants: readonly Grant[]) => Promise<boolean> | boolean,
+) {
+    return recheckAccess(async () => {
+        const grants = await liveGrants(caller, organizationId);
 
-    return Boolean(grants && (await check(grants)));
+        if (!grants || !(await isAllowed(grants))) throw new ORPCError("FORBIDDEN");
+    });
 }
 
 function isTerminalStatus(status: string) {
@@ -276,42 +277,17 @@ export const deploymentsRouter = {
                 await assertDeploymentAccess(db, access, deployment.resourceId);
                 let current = access;
 
-                const authAbort = new AbortController();
-                let lastAuthCheck = Date.now();
+                const auth = recheckGrants({ apiKey, db, session }, organizationId, (grants) => {
+                    current = accessFor(grants, { domain: "resources", action: "read" });
 
-                const checkAuth = async () => {
-                    lastAuthCheck = Date.now();
-
-                    const allowed = await isStreamAuthorized(
-                        { apiKey, db, session },
-                        organizationId,
-                        (grants) => {
-                            current = accessFor(grants, { domain: "resources", action: "read" });
-
-                            return canAccessDeployment(db, current, deployment.resourceId);
-                        },
-                    );
-
-                    if (!allowed) authAbort.abort();
-                };
-
-                const timer = setInterval(() => {
-                    void checkAuth().catch(() => authAbort.abort());
-                }, STREAM_AUTH_RECHECK_MS);
-
-                timer.unref();
+                    return canAccessDeployment(db, current, deployment.resourceId);
+                });
 
                 try {
                     for await (const event of watchDeployment(db, input.deploymentId, {
                         afterId: input.afterId,
-                        signal: AbortSignal.any([streamSignal, authAbort.signal]),
+                        signal: AbortSignal.any([streamSignal, auth.signal]),
                     })) {
-                        if (Date.now() - lastAuthCheck >= STREAM_AUTH_RECHECK_MS) {
-                            await checkAuth();
-
-                            if (authAbort.signal.aborted) return;
-                        }
-
                         const place = await deploymentPlace(db, deployment.resourceId);
 
                         // It may have moved since the last check of who may read it.
@@ -334,7 +310,7 @@ export const deploymentsRouter = {
                         yield { ...event, deployment: visible, logs };
                     }
                 } finally {
-                    clearInterval(timer);
+                    auth.stop();
                 }
             }, signal),
         ),
@@ -345,42 +321,19 @@ export const deploymentsRouter = {
             cancellableStream(async function* (streamSignal) {
                 // A cluster never changes organization, so each one is checked once per stream.
                 const owned = new Map<string, boolean>();
-                const authAbort = new AbortController();
-                let lastAuthCheck = Date.now();
 
-                const checkAuth = async () => {
-                    lastAuthCheck = Date.now();
-
-                    const allowed = await isStreamAuthorized(
-                        { apiKey, db, session },
-                        organizationId,
-                        (grants) =>
-                            hasScope(grants, {
-                                domain: "resources",
-                                action: "read",
-                                orgWideOnly: true,
-                            }),
-                    );
-
-                    if (!allowed) authAbort.abort();
-                };
-
-                const timer = setInterval(() => {
-                    void checkAuth().catch(() => authAbort.abort());
-                }, STREAM_AUTH_RECHECK_MS);
-
-                timer.unref();
+                const auth = recheckGrants({ apiKey, db, session }, organizationId, (grants) =>
+                    hasScope(grants, { domain: "resources", action: "read", orgWideOnly: true }),
+                );
 
                 try {
                     for await (const change of watchDeploymentChanges(db, {
-                        signal: AbortSignal.any([streamSignal, authAbort.signal]),
+                        signal: AbortSignal.any([streamSignal, auth.signal]),
                         includeLogs: false,
                     })) {
-                        if (apiKey || Date.now() - lastAuthCheck >= STREAM_AUTH_RECHECK_MS) {
-                            await checkAuth();
+                        if (apiKey) await auth.recheck();
 
-                            if (authAbort.signal.aborted) return;
-                        }
+                        if (auth.signal.aborted) return;
 
                         if (change.clusterId === null) {
                             yield { deploymentId: null };
@@ -408,7 +361,7 @@ export const deploymentsRouter = {
                             yield { deploymentId: change.deploymentId };
                     }
                 } finally {
-                    clearInterval(timer);
+                    auth.stop();
                 }
             }, signal),
         ),

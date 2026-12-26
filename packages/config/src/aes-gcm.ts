@@ -32,3 +32,54 @@ export function open(key: CipherKey, nonce: Buffer, tag: Buffer, ciphertext: Buf
 
     return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
 }
+
+type Material = { key: CipherKey; context: Buffer };
+
+/** Encrypts under a key derived from a fresh salt and returns `v1.salt.nonce.tag.ciphertext`. */
+export function sealSalted(plaintext: string, material: (salt: Buffer) => Material) {
+    const salt = randomBytes(32);
+    const { key, context } = material(salt);
+
+    return `v1.${salt.toString("base64url")}.${seal(key, plaintext, context)}`;
+}
+
+/** Opens what `sealSalted` returned, with the first of `labels` whose key material fits. */
+export function openSalted(
+    envelope: string,
+    labels: readonly string[],
+    material: (salt: Buffer, label: string) => Material,
+) {
+    const [version, ...parts] = envelope.split(".");
+
+    const decoded = parts.map((part) => {
+        const bytes = Buffer.from(part, "base64url");
+
+        if (bytes.toString("base64url") !== part) throw new Error("Invalid secret envelope.");
+
+        return bytes;
+    });
+
+    const [salt, nonce, tag, ciphertext] = decoded;
+
+    if (
+        version !== "v1" ||
+        decoded.length !== 4 ||
+        salt?.length !== 32 ||
+        !nonce ||
+        !tag ||
+        !ciphertext
+    )
+        throw new Error("Invalid secret envelope.");
+
+    for (const label of labels) {
+        const { key, context } = material(salt, label);
+
+        try {
+            return open(key, nonce, tag, ciphertext, context);
+        } catch {
+            // Sealed under another label, or not at all: the end of the loop says so.
+        }
+    }
+
+    throw new Error("Unable to open the secret envelope.");
+}

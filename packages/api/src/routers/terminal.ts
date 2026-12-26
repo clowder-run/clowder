@@ -38,7 +38,7 @@ import {
     uncloudOnly,
 } from "..";
 import { accessFor, assertEnvironmentAccess, unscoped, type ScopeMeta } from "../scopes";
-import { cancellableStream } from "../stream";
+import { cancellableStream, recheckAccess } from "../stream";
 
 export type TerminalEvent = { type: "open"; id: string } | { type: "output"; data: string };
 
@@ -95,7 +95,8 @@ async function assertLiveTerminalAccess(
 
 const TERMINAL_IDLE_TIMEOUT_MS = 30 * 60_000;
 
-const ACCESS_RECHECK_MS = 60_000;
+// Typing sends every keystroke on its own; removed access stops them this much later at most.
+const SEND_RECHECK_MS = 2_000;
 
 const MAX_USER_TERMINAL_SESSIONS = 10;
 
@@ -106,6 +107,8 @@ const sessions = new Map<
     Shell &
         TerminalOwner & {
             touch: () => void;
+            /** When access was last checked, in `Date.now()` time. */
+            checkedAt: number;
             writeQueue: Promise<void>;
         }
 >();
@@ -403,16 +406,15 @@ async function* shellEvents(
         ...shell,
         ...owner,
         touch,
+        checkedAt: 0,
         writeQueue: Promise.resolve(),
     });
     touch();
 
     // Output keeps coming without the user typing, which is what `send` checks.
-    const recheck = setInterval(() => {
-        void assertLiveTerminalAccess(db, owner).catch(() => shell.close());
-    }, ACCESS_RECHECK_MS);
+    const auth = recheckAccess(() => assertLiveTerminalAccess(db, owner));
 
-    recheck.unref();
+    auth.signal.addEventListener("abort", shell.close, { once: true });
 
     try {
         yield { type: "open", id: sessionId };
@@ -429,7 +431,7 @@ async function* shellEvents(
         if (!signal.aborted) throw error;
     } finally {
         if (idleTimer) clearTimeout(idleTimer);
-        clearInterval(recheck);
+        auth.stop();
         signal.removeEventListener("abort", onAbort);
         sessions.delete(sessionId);
         shell.close();
@@ -531,11 +533,17 @@ export const terminalRouter = {
 
             // Serialize per-shell writes so async membership checks never reorder keystrokes.
             const run = shell.writeQueue.then(async () => {
-                try {
-                    await assertLiveTerminalAccess(db, shell);
-                } catch (error) {
-                    shell.close();
-                    throw error;
+                const now = Date.now();
+
+                if (now - shell.checkedAt >= SEND_RECHECK_MS) {
+                    try {
+                        await assertLiveTerminalAccess(db, shell);
+                    } catch (error) {
+                        shell.close();
+                        throw error;
+                    }
+
+                    shell.checkedAt = now;
                 }
 
                 if (sessions.get(input.id) !== shell)

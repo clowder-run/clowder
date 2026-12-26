@@ -19,3 +19,23 @@ export function cancellableStream<T>(
 
     return iterator;
 }
+
+/** How often a stream or shell, which outlives the check made when it opened, asks again. */
+const ACCESS_RECHECK_MS = 60_000;
+
+/**
+ * Repeats `check` until `stop`. Its `signal` aborts once a check throws, whether access is gone or
+ * can't be verified.
+ */
+export function recheckAccess(
+    check: () => Promise<void>,
+    everyMs = ACCESS_RECHECK_MS,
+): { signal: AbortSignal; recheck: () => Promise<void>; stop: () => void } {
+    const controller = new AbortController();
+    const recheck = () => check().catch(() => controller.abort());
+    const timer = setInterval(() => void recheck(), everyMs);
+
+    timer.unref();
+
+    return { signal: controller.signal, recheck, stop: () => clearInterval(timer) };
+}

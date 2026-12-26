@@ -47,7 +47,9 @@ import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compo
 import { clusterReservedServices, deployedServiceNames } from "@clowder/uncloud/stale-services";
 import { greptimeProxy } from "@clowder/kubernetes/monitoring";
 import { describePod, resourcePods, workloadOf } from "@clowder/kubernetes/pods";
-import { cancellableStream } from "../../stream";
+import { cancellableStream, recheckAccess } from "../../stream";
+import { isLiveSession } from "../../grants";
+import type { Context } from "../../context";
 import {
     kubernetesLogEvents,
     kubernetesLogServices,
@@ -524,9 +526,7 @@ async function logHistory(
 
 async function requireLiveAccess(
     db: Database,
-    sessionId: string,
-    sessionToken: string,
-    userId: string,
+    session: NonNullable<Context["session"]>,
     organizationId: string,
     projectId: string,
     resourceId: string,
@@ -565,22 +565,17 @@ async function requireLiveAccess(
                     environmentId: string;
                     isInternal: boolean | null;
                 }>(sql`SELECT r.environment_id AS "environmentId", p.is_internal AS "isInternal" FROM session s
-            JOIN "user" u ON u.id = s.user_id
-            JOIN member m ON m.user_id = u.id AND m.organization_id = ${organizationId}
-            JOIN clusters c ON c.organization_id = m.organization_id AND c.id = ${clusterId}
+            JOIN clusters c ON c.organization_id = s.active_organization_id AND c.id = ${clusterId}
             JOIN projects p ON p.cluster_id = c.id AND p.id = ${projectId}
             JOIN resources r ON r.project_id = p.id AND r.id = ${resourceId} AND r.type IN ('compose', 'database', 'manifests')
-            WHERE s.id = ${sessionId} AND s.user_id = ${userId} AND s.active_organization_id = ${organizationId}
-            AND s.token = ${sessionToken}
-            AND s.expires_at > now()
-            AND (u.banned IS NOT TRUE OR u.ban_expires <= now()) LIMIT 1`);
+            WHERE s.id = ${session.session.id} AND s.active_organization_id = ${organizationId} LIMIT 1`);
 
                 const [resource] = result.rows;
 
-                if (!resource) throw forbidden();
+                if (!resource || !(await isLiveSession(tx, session))) throw forbidden();
 
                 const access = accessFor(
-                    (await loadMemberGrants(tx, userId, organizationId)) ?? [],
+                    (await loadMemberGrants(tx, session.user.id, organizationId)) ?? [],
                     { domain: "resources", action: "read" },
                 );
 
@@ -1098,9 +1093,7 @@ export const resourceLogsRouter = {
             return cancellableStream(async function* (signal): AsyncGenerator<ResourceLogEvent> {
                 const { db, session, organizationId, clusterId } = context;
                 const controller = new AbortController();
-                const combined = AbortSignal.any([signal, controller.signal]);
                 let failure: ORPCError<string, unknown> | undefined;
-                let checking = false;
                 const refreshers = new Map<string, () => Promise<void>>();
                 let rediscovering: ReturnType<typeof deployedServices> | undefined;
 
@@ -1129,16 +1122,14 @@ export const resourceLogsRouter = {
                     return rediscovering;
                 };
 
-                const check = async () => {
-                    if (checking || combined.aborted) return;
-                    checking = true;
+                // Refresh authorization during discovery, idle tails and browser backpressure.
+                const auth = recheckAccess(async () => {
+                    if (combined.aborted) return;
 
                     try {
                         await requireLiveAccess(
                             db,
-                            session.session.id,
-                            session.session.token,
-                            session.user.id,
+                            session,
                             organizationId,
                             input.projectId,
                             input.resourceId,
@@ -1155,13 +1146,11 @@ export const resourceLogsRouter = {
                             message:
                                 "Log access expired or could not be verified. Refresh the resource.",
                         });
-                        controller.abort();
-                    } finally {
-                        checking = false;
+                        throw failure;
                     }
-                };
+                }, 15_000);
 
-                let interval: ReturnType<typeof setInterval> | undefined;
+                const combined = AbortSignal.any([signal, controller.signal, auth.signal]);
                 const iterators: AsyncGenerator<ResourceLogEvent>[] = [];
                 let wake = () => {};
 
@@ -1170,15 +1159,11 @@ export const resourceLogsRouter = {
 
                 try {
                     if (combined.aborted) return;
-                    await check();
+                    await auth.recheck();
 
                     if (failure) throw failure;
 
                     if (combined.aborted) return;
-                    // Refresh authorization during discovery, idle tails and browser backpressure.
-                    interval = setInterval(() => {
-                        void check();
-                    }, 15_000);
 
                     if (!context.logCluster) {
                         const target = await kubernetesLogTarget(db, clusterId, context.resource);
@@ -1299,7 +1284,7 @@ export const resourceLogsRouter = {
 
                     if (failure) throw failure;
                 } finally {
-                    clearInterval(interval);
+                    auth.stop();
                     controller.abort();
                     combined.removeEventListener("abort", abort);
                     await Promise.all(iterators.map((iterator) => iterator.return(undefined)));

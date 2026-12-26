@@ -31,7 +31,7 @@ The server listens on `127.0.0.1:80` by default.
 - OpenAPI: http://127.0.0.1/openapi.json
 - Local Uncloud metrics: http://127.0.0.1/ucinternal/metrics
 
-Use `--connect`, `--context`, and `--uncloud-config` to select a cluster. Use `--cors-origins` to allow a separately hosted UI.
+Use `--connect`, `--context`, and `--uncloud-config` to select a cluster. Browsers on other origins are refused; use `--cors-origins` to allow a separately hosted UI.
 
 If `--connect` is omitted, the sidecar reads `~/.config/uncloud/config.yaml`. If that file is missing, it falls back to `/run/uncloud/api/uncloud.sock`, then the legacy `/run/uncloud/uncloud.sock`. Passing `--connect unix://` with either well-known path also tries the other, so old and new Uncloud layouts both work.
 

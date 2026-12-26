@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
+import { forgetExpiredRunResources } from "@clowder/db/backups";
 import {
     backupBuckets,
     backupRestores,
@@ -25,7 +26,7 @@ import { interpolateCompose, resourceEnv } from "@clowder/uncloud/compose";
 import * as deployCompose from "@clowder/uncloud/deploy-compose";
 import * as notifications from "@clowder/workflows/notifications/send";
 import * as runtime from "@clowder/workflows/runtime";
-import { eq, sql } from "drizzle-orm";
+import { eq, isNull, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import YAML from "yaml";
@@ -1181,6 +1182,69 @@ describe("backups (PostgreSQL)", () => {
                 .from(backupRuns)
                 .where(eq(backupRuns.expired, true)),
         ).toEqual([{ id: "first" }]);
+    });
+
+    it("forgets what an expired backup ran on, unless it's being restored", async () => {
+        const { id: backupId } = await save(files, "uploads");
+
+        const run = (id: string, expired: boolean) => ({
+            id,
+            backupId,
+            trigger: "schedule" as const,
+            kind: "snapshot" as const,
+            status: "completed" as const,
+            startedAt: new Date(),
+            resource: "{}",
+            expired,
+        });
+
+        await db
+            .insert(backupRuns)
+            .values([run("kept", false), run("gone", true), run("restoring", true)]);
+
+        await db.insert(backupRestores).values({
+            id: randomUUID(),
+            backupId,
+            runId: "restoring",
+            name: "Restored",
+            slug: "restored",
+            dockerVolume: "restored",
+            machine: "one",
+            projectId,
+            environmentId: projectId,
+        });
+
+        const forgotten = async () =>
+            (
+                await db
+                    .select({ id: backupRuns.id })
+                    .from(backupRuns)
+                    .where(isNull(backupRuns.resource))
+                    .orderBy(backupRuns.id)
+            ).map(({ id }) => id);
+
+        await forgetExpiredRunResources(db);
+        expect(await forgotten()).toEqual(["gone"]);
+
+        await db.update(backupRestores).set({ status: "completed" });
+        await forgetExpiredRunResources(db);
+        expect(await forgotten()).toEqual(["gone", "restoring"]);
+    });
+
+    it("shows a volume's backups while a delete holds its resource", async () => {
+        await save(files, "uploads");
+
+        await db.transaction(async (tx) => {
+            await tx.select().from(resources).where(eq(resources.id, files)).for("update");
+
+            const shown = await call(
+                backupsRouter.get,
+                { projectId, resourceId: files, volume: "uploads" },
+                { context },
+            );
+
+            expect(shown.backups).toHaveLength(1);
+        });
     });
 
     it("brings back the volume alone when it can't tell what ran on it", async () => {

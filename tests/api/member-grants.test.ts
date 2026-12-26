@@ -1433,9 +1433,12 @@ describe("member grants", () => {
                 .set({ projectId: blog, environmentId: blog })
                 .where(eq(resources.id, id));
 
+            // A keystroke right after another one goes by its check.
+            vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 2_000 });
             await expect(type()).rejects.toMatchObject(forbidden);
             await expect(shell.next()).rejects.toThrow("Premature close");
         } finally {
+            vi.useRealTimers();
             await db.delete(resources).where(eq(resources.id, id));
             await db
                 .update(clusters)
