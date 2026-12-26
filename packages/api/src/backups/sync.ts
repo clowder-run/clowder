@@ -81,9 +81,6 @@ const FOLLOW_MS = 2 * 60_000;
 
 const FOLLOW_EVERY_MS = 3_000;
 
-// How long a sync asked for by hand waits for another pass to end, which may have missed its change.
-const LOCK_WAIT_MS = 15_000;
-
 const DEPLOY_TIMEOUT_MS = 5 * 60_000;
 
 // The agent gives up on a job after 23 hours.
@@ -176,10 +173,10 @@ export async function syncBackups(db: Database, signal: AbortSignal, clusterId?:
             signal.throwIfAborted();
 
             try {
-                const working = await syncCluster(db, next.id, clusterId !== undefined, signal);
+                const again = await syncCluster(db, next.id, clusterId !== undefined, signal);
 
                 // One the schedule started is followed like one asked for by hand.
-                if (working) await queueBackupSync(next.id).catch(() => {});
+                if (again) await queueBackupSync(next.id).catch(() => {});
             } catch (error) {
                 // One cluster's failure must not stop the others.
                 signal.throwIfAborted();
@@ -196,37 +193,36 @@ export async function syncBackups(db: Database, signal: AbortSignal, clusterId?:
     await Promise.all(Array.from({ length: CLUSTER_CONCURRENCY }, worker));
 }
 
-/** Returns whether a backup or restore still runs there. */
+/** Returns whether to come back: something still runs there, or was asked for meanwhile. */
 async function syncCluster(db: Database, clusterId: string, follow: boolean, signal: AbortSignal) {
     const lock = await db.$client.connect();
     let acquired = false;
+    let working = false;
+    let seen = new Set<string>();
 
     try {
-        const giveUpAt = Date.now() + LOCK_WAIT_MS;
+        const result = await lock.query<{ acquired: boolean }>(
+            "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired",
+            [`clowder:backups:${clusterId}`],
+        );
 
-        for (;;) {
-            const result = await lock.query<{ acquired: boolean }>(
-                "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired",
-                [`clowder:backups:${clusterId}`],
-            );
+        acquired = result.rows[0]?.acquired === true;
 
-            acquired = result.rows[0]?.acquired === true;
-
-            if (acquired) break;
-
-            // One that takes longer is following too, and reads the rows again itself.
-            if (!follow || Date.now() > giveUpAt) return false;
-
-            await sleep(500, undefined, { signal });
-        }
+        // Whoever has it looks for what it missed once it's done.
+        if (!acquired) return false;
 
         const deadline = Date.now() + FOLLOW_MS;
 
         for (;;) {
+            seen = await askedFor(db, clusterId);
+
             const progress = await syncOnce(db, clusterId, signal);
 
             // What only waits for something may do so for days, such as a machine that is off.
-            if (!progress || !follow || Date.now() > deadline) return progress === "working";
+            if (!progress || !follow || Date.now() > deadline) {
+                working = progress === "working";
+                break;
+            }
 
             await sleep(FOLLOW_EVERY_MS, undefined, { signal });
         }
@@ -240,6 +236,23 @@ async function syncCluster(db: Database, clusterId: string, follow: boolean, sig
             lock.release();
         }
     }
+
+    // Only now: until the lock was free, the sync queued for a change gave up on it.
+    return working || !(await askedFor(db, clusterId)).isSubsetOf(seen);
+}
+
+/** The backups, runs and restores people want on a cluster, by id. */
+async function askedFor(db: Database, clusterId: string) {
+    const { rows } = await db.execute<{ id: string | null }>(sql`
+        select unnest(array[${backups.id}, ${backups.request}]) as id from ${backups}
+        where ${backups.clusterId} = ${clusterId} and ${backups.enabled}
+        union
+        select ${backupRestores.id} from ${backupRestores}
+        join ${backups} on ${backups.id} = ${backupRestores.backupId}
+        where ${backups.clusterId} = ${clusterId} and ${backupRestores.status} = 'running'`);
+
+    // A request that is over leaves a null, which is nothing new.
+    return new Set(rows.flatMap(({ id }) => id ?? []));
 }
 
 /** One pass over a cluster. Returns whether a backup or restore runs there, or is about to. */

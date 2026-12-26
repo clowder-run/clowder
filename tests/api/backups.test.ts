@@ -881,27 +881,27 @@ describe("backups (PostgreSQL)", () => {
         }
     });
 
-    it("waits for a pass that may have missed what was just asked for", async () => {
+    it("comes back for a backup asked for during a pass", async () => {
         const { id } = await save(files, "uploads");
-        const lock = await db.$client.connect();
-        const key = [`clowder:backups:${clusterId}`];
+        const get = client.GET;
 
-        // The sync ends once it says so, instead of following the first backup.
-        cluster.agents = { m2: "stopped" };
+        queued.mockClear();
+
+        const asking = vi.spyOn(client, "GET").mockImplementationOnce(async (path) => {
+            await db.update(backups).set({ request: randomUUID() }).where(eq(backups.id, id));
+
+            return get(path);
+        });
 
         try {
-            await lock.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", key);
-
-            const synced = syncBackups(db, signal, clusterId);
-
-            await new Promise((done) => setTimeout(done, 100));
-            await lock.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", key);
-            await synced;
+            await syncBackups(db, signal);
+            expect(queued).toHaveBeenCalledTimes(1);
+            // The next pass has seen it.
+            await syncBackups(db, signal);
+            expect(queued).toHaveBeenCalledTimes(1);
         } finally {
-            lock.release();
+            asking.mockRestore();
         }
-
-        expect(await stored(id)).toMatchObject({ problem: expect.any(String) });
     });
 
     it("only deletes a bucket's files once the agent has let go of the backup", async () => {
