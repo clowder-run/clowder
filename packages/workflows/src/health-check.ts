@@ -1,5 +1,6 @@
 import type { Database } from "@clowder/db";
 import { deleteExpiredAuditLogs } from "@clowder/db/audit";
+import { forgetExpiredRunResources } from "@clowder/db/backups";
 import { readyBuckets, setBucketMetadata, setS3ConnectionTest } from "@clowder/db/buckets";
 import { kubernetesClusterCredentials, setKubernetesClusterCheck } from "@clowder/db/clusters";
 import { deleteExpiredDeployments } from "@clowder/db/deployments";
@@ -36,6 +37,9 @@ export async function runHealthCheck(db: Database, signal: AbortSignal, clusterI
         // Reclaiming space can wait for the next tick; the checks below can't.
         await deleteExpiredDeployments(db).catch((error) =>
             console.error("Deleting expired deployments failed:", error),
+        );
+        await forgetExpiredRunResources(db).catch((error) =>
+            console.error("Forgetting the resources of expired backups failed:", error),
         );
     }
 

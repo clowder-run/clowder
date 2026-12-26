@@ -43,10 +43,6 @@ export function decryptColumnValue(purpose: string, stored: string, label = "sto
     }
 }
 
-export function isEncryptedColumnValue(stored: string) {
-    return stored.startsWith(PREFIX);
-}
-
 /**
  * A text column encrypted with APP_SECRET. Reads and writes stay plain strings in code. Without
  * APP_SECRET (tests that never set it) values are stored as they are, like legacy rows. New columns

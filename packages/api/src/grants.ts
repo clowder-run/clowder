@@ -11,7 +11,10 @@ export function apiKeyGrants({ permissions, targets }: ApiKeyContext): Grant[] {
 }
 
 /** Whether a signed-in user's session is still active and their account is not banned. */
-export async function isLiveSession(db: Database, session: Context["session"]): Promise<boolean> {
+export async function isLiveSession(
+    db: Pick<Database, "select">,
+    session: Context["session"],
+): Promise<boolean> {
     if (!session?.session.id) return true;
 
     const now = new Date();

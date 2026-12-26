@@ -10,11 +10,10 @@ import {
 } from "@clowder/db/schema/index";
 import { and, eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
-import { lookup } from "node:dns";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { isIP, type LookupFunction } from "node:net";
-import { isBlockedAddress } from "@clowder/config/blocked-address";
+import { isIP } from "node:net";
+import { guardedLookup, isBlockedAddress } from "@clowder/config/blocked-address";
 import {
     type BackupNotification,
     type ClusterNotification,
@@ -35,24 +34,6 @@ import {
 import { type Delivery, render } from "./render";
 
 const TIMEOUT_MS = 10_000;
-
-// Checks every address at connect time, so the request goes to the address that was checked.
-const publicLookup: LookupFunction = (hostname, options, callback) => {
-    lookup(hostname, { ...options, all: true }, (error, addresses) => {
-        if (error) return callback(error, "");
-
-        const first = addresses[0];
-
-        if (!first || addresses.some(({ address }) => isBlockedAddress(address)))
-            return callback(
-                new Error(`${hostname} resolves to an address Clowder won't call.`),
-                "",
-            );
-
-        if (options.all) callback(null, addresses);
-        else callback(null, first.address, first.family);
-    });
-};
 
 /**
  * POSTs a delivery. No redirects, and the response body is never read, so a user-entered URL can't
@@ -75,7 +56,7 @@ export function post(delivery: Delivery, signal: AbortSignal): Promise<void> {
             {
                 method: "POST",
                 headers: { "user-agent": "Clowder", ...delivery.headers },
-                lookup: publicLookup,
+                lookup: guardedLookup,
                 signal,
             },
             (response) => {

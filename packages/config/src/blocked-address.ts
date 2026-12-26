@@ -1,4 +1,5 @@
-import { isIP } from "node:net";
+import { lookup } from "node:dns";
+import { isIP, type LookupFunction } from "node:net";
 
 // The one address policy for outbound connections (Git, notifications, clusters, servers, S3 and
 // registries). Private networks (RFC1918, IPv6 ULA) are allowed: self-hosted targets often live on
@@ -34,3 +35,24 @@ export function isBlockedAddress(address: string): boolean {
 
     return first === 0x2001 && (second < 0x200 || second === 0xdb8);
 }
+
+/**
+ * A socket's DNS lookup that refuses blocked addresses. It runs as the socket connects, so the
+ * request goes to the address that was checked. Literal addresses skip it: check those yourself.
+ */
+export const guardedLookup: LookupFunction = (hostname, options, callback) => {
+    lookup(hostname, { ...options, all: true }, (error, addresses) => {
+        if (error) return callback(error, "");
+
+        const first = addresses[0];
+
+        if (!first || addresses.some(({ address }) => isBlockedAddress(address)))
+            return callback(
+                new Error(`${hostname} resolves to an address Clowder won't call.`),
+                "",
+            );
+
+        if (options.all) callback(null, addresses);
+        else callback(null, first.address, first.family);
+    });
+};

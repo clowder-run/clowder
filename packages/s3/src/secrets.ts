@@ -1,6 +1,6 @@
-import { open, seal } from "@clowder/config/aes-gcm";
+import { openSalted, sealSalted } from "@clowder/config/aes-gcm";
 import { appSecret } from "@clowder/config/env";
-import { hkdfSync, randomBytes } from "node:crypto";
+import { hkdfSync } from "node:crypto";
 
 // Every secret is bound to where it is stored, so a ciphertext copied to another row fails to open.
 export type S3SecretScope =
@@ -18,46 +18,24 @@ function context(scope: S3SecretScope, label: string) {
     return Buffer.from(`${label}/s3/${scope.kind}/v1/${owner}`);
 }
 
-function key(scope: S3SecretScope, salt: Buffer, label = "stoat") {
+function material(scope: S3SecretScope, salt: Buffer, label = "stoat") {
+    const owner = context(scope, label);
+
     return {
-        key: hkdfSync("sha256", appSecret(), salt, context(scope, label), 32),
-        context: context(scope, label),
+        key: Buffer.from(hkdfSync("sha256", appSecret(), salt, owner, 32)),
+        context: owner,
     };
 }
 
 export function encryptS3Secret(plaintext: string, scope: S3SecretScope) {
-    const salt = randomBytes(32);
-    const material = key(scope, salt);
-
-    return `v1.${salt.toString("base64url")}.${seal(material.key, plaintext, material.context)}`;
+    return sealSalted(plaintext, (salt) => material(scope, salt));
 }
 
 export function decryptS3Secret(envelope: string, scope: S3SecretScope) {
     try {
-        const [version, ...parts] = envelope.split(".");
-        const [salt, nonce, tag, ciphertext] = parts.map((part) => Buffer.from(part, "base64url"));
-
-        if (
-            version !== "v1" ||
-            parts.length !== 4 ||
-            salt?.length !== 32 ||
-            nonce?.length !== 12 ||
-            tag?.length !== 16 ||
-            !ciphertext
-        )
-            throw new Error();
-
-        const openUnder = (label: string) => {
-            const material = key(scope, salt, label);
-
-            return open(material.key, nonce, tag, ciphertext, material.context);
-        };
-
-        try {
-            return openUnder("stoat");
-        } catch {
-            return openUnder("clowder");
-        }
+        return openSalted(envelope, ["stoat", "clowder"], (salt, label) =>
+            material(scope, salt, label),
+        );
     } catch {
         throw new Error("Unable to decrypt S3 secret");
     }

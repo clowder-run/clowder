@@ -40,7 +40,7 @@ import { assertNamespaceFree, namespaceInput, removeAllResources } from "../envi
 import { registerGitWebhook } from "./connections";
 import { hasClusterDomain } from "./resources/git";
 import { composeServices } from "../project-graph";
-import { cancellableStream } from "../stream";
+import { cancellableStream, recheckAccess } from "../stream";
 import { assertProjectVisible } from "./resources/access";
 import { copyRow, copySpec, remapReferences } from "./resources/transfer";
 
@@ -448,8 +448,6 @@ export const environmentsRouter = {
                 cancellableStream(async function* (streamSignal) {
                     await assertProjectVisible(db, organizationId, projectId);
 
-                    const authAbort = new AbortController();
-
                     const checkAuth = async () => {
                         const access = accessFor(
                             (await liveGrants({ apiKey, db, session }, organizationId)) ?? [],
@@ -464,15 +462,11 @@ export const environmentsRouter = {
                         return access;
                     };
 
-                    const timer = setInterval(() => {
-                        void checkAuth().catch(() => authAbort.abort());
-                    }, 60_000);
-
-                    timer.unref();
+                    const auth = recheckAccess(async () => void (await checkAuth()));
 
                     try {
                         for await (const _change of watchChannel(db, "environment_changes", {
-                            signal: AbortSignal.any([streamSignal, authAbort.signal]),
+                            signal: AbortSignal.any([streamSignal, auth.signal]),
                             id: projectId,
                         })) {
                             // The stream outlives the check made when it opened.
@@ -486,7 +480,7 @@ export const environmentsRouter = {
                             if (list.length) yield list;
                         }
                     } finally {
-                        clearInterval(timer);
+                        auth.stop();
                     }
                 }, signal),
         ),

@@ -18,7 +18,7 @@ services:
             retries: 10
 
     cache:
-        image: docker.dragonflydb.io/dragonflydb/dragonfly:latest
+        image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
         ports:
             - "6380:6379"
         volumes:

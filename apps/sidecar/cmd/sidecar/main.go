@@ -82,8 +82,8 @@ func newCommand() *cobra.Command {
 	cmd.Flags().StringVarP(&opts.contextName, "context", "c", "", "Cluster context to use.")
 	cmd.Flags().StringVar(&opts.connect, "connect", "",
 		"Connect directly using the same format as uc --connect: [ssh://]user@host[:port], ssh+go://user@host[:port], tcp://host:port, or unix:///path/to/uncloud.sock.")
-	cmd.Flags().StringVar(&opts.allowedOrigins, "cors-origins", "http://localhost:3000,http://localhost:5173",
-		"Comma-separated browser origins allowed by CORS. Use an empty value to disable CORS.")
+	cmd.Flags().StringVar(&opts.allowedOrigins, "cors-origins", "",
+		"Comma-separated browser origins allowed by CORS. Empty disables CORS.")
 	cmd.Flags().StringVar(&opts.hostService, "host-service", httpapi.DefaultHostServiceName,
 		"Uncloud service name of the global sidecar used for host command execution.")
 	cmd.Flags().DurationVar(&opts.requestTimeout, "request-timeout", httpapi.DefaultRequestTimeout,

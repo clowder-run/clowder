@@ -988,6 +988,7 @@ export const backupRuns = t.pgTable(
         machineId: t.text("machine_id"),
         // Got too old and was removed from the bucket.
         expired: t.boolean("expired").notNull().default(false),
+        expiredAt: t.timestamp("expired_at", { withTimezone: true }),
     },
     (table) => [
         t.index("backup_runs_backup_idx").on(table.backupId, table.startedAt),

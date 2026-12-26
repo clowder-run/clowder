@@ -93,7 +93,7 @@ services:
 
     # Optional but recommended. Without a Redis-compatible cache, Clowder caches in memory.
     clowder-cache:
-        image: docker.dragonflydb.io/dragonflydb/dragonfly:latest
+        image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
         # By default it starts a thread per core and needs 256 MB for each, so it doesn't start on
         # small servers.
         command: ["dragonfly", "--logtostderr", "--proactor_threads=1"]
@@ -108,10 +108,12 @@ services:
     sidecar:
         image: ghcr.io/clowder-run/sidecar:latest
         pull_policy: always
-        env_file: .env
         environment:
             # Required by every endpoint except /healthz; the sidecar won't start without it.
             SIDECAR_TOKEN: ${SIDECAR_TOKEN:?set SIDECAR_TOKEN to a random secret, e.g. openssl rand -hex 32}
+            # Only for --tls-listen.
+            SIDECAR_TLS_CERT: ${SIDECAR_TLS_CERT:-}
+            SIDECAR_TLS_KEY: ${SIDECAR_TLS_KEY:-}
         volumes:
             - /run/uncloud:/run/uncloud:ro
             # The sidecar installs the GeoIP database Alloy reads from here (--geoip-dir).
