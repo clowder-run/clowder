@@ -338,7 +338,10 @@ describe("sandboxes API", () => {
                 context: owner,
             });
 
-            expect(project?.resources.find((resource) => resource.id === id)?.status).toBe(shown);
+            expect(project?.resources.find((resource) => resource.id === id)).toMatchObject({
+                status: shown,
+                deployedAt: expect.any(Date),
+            });
         }
     });
 

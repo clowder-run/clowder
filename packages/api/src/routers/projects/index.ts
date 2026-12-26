@@ -363,7 +363,7 @@ export const projectsRouter = {
                 .from(deployments)
                 .where(
                     and(
-                        eq(deployments.name, "DeployResource"),
+                        inArray(deployments.name, ["DeployResource", "ProvisionSandbox"]),
                         inArray(
                             deployments.resourceId,
                             db
