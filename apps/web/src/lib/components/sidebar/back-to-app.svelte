@@ -15,9 +15,10 @@
 
 <SidebarMenu>
     <SidebarMenuItem>
+        <!-- The ::after makes the space around the logo clickable, up to the sidebar's edges. -->
         <SidebarMenuButton
             size="lg"
-            class="group-data-[collapsible=icon]:justify-center"
+            class="overflow-visible after:absolute after:-inset-1 after:-top-2 after:-left-2 group-data-[collapsible=icon]:after:-right-2.5 group-data-[collapsible=icon]:justify-center"
             tooltipContent="Back to app"
         >
             {#snippet child({ props })}
