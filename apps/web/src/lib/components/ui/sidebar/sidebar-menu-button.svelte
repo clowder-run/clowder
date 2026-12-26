@@ -129,7 +129,8 @@
 {#if !tooltipContent}
     {@render Button()}
 {:else}
-    <Tooltip bind:open={tipOpen}>
+    <!-- The tooltip is only a label: it must never take the pointer from the button. -->
+    <Tooltip bind:open={tipOpen} disableHoverablePopup>
         {@render Button()}
         <TooltipContent
             customAnchor={ref}

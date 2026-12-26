@@ -100,12 +100,19 @@ test("a project's sidebar starts collapsed and leaves the other pages' state alo
     await toggle.click();
     await expect(sidebar).toHaveAttribute("data-state", "collapsed");
 
-    // The sidebar's corner, outside the logo. Its tooltip must open beside it, not under the cursor.
-    await page.mouse.move(11, 11);
-    await expect(page.getByText("Back to app", { exact: true }).last()).toBeVisible();
-    await page.mouse.down();
-    await page.mouse.up();
-    await page.waitForURL((url) => url.pathname === "/");
+    // The sidebar's edges, outside the logo. The tooltip must not take the click.
+    for (const [x, y] of [
+        [55, 32],
+        [11, 11],
+    ] as const) {
+        await page.goto(`/projects/${ids.shop}/canvas`);
+        await page.mouse.move(x, y);
+        await expect(page.getByText("Back to app", { exact: true }).last()).toBeVisible();
+        await page.mouse.down();
+        await page.mouse.up();
+        await page.waitForURL((url) => url.pathname === "/");
+    }
+
     await expect(sidebar).toHaveAttribute("data-state", "expanded");
 
     // Collapsed elsewhere, then opened in a project: still collapsed after a reload.
