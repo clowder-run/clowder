@@ -88,6 +88,21 @@ it("spells out failed and deploying resources, since the dot is decorative", () 
     expect(body).toContain("1 failed · 1 deploying · 1/3 deployed");
 });
 
+it("leaves volumes and imported workloads out of the deploy count", () => {
+    const [, ready] = resources;
+    const volume = { ...ready!, id: "data", type: "volume", status: null };
+    const imported = { ...ready!, id: "ingress", type: "manifests", imported: true, status: null };
+    const mixed = card({ resources: [ready!, volume, imported] });
+
+    expect(mixed).toContain("1/1 deployed");
+    expect(mixed).toContain("bg-success");
+
+    const none = card({ resources: [volume, imported] });
+
+    expect(none).toContain("2 resources");
+    expect(none).not.toContain("deployed");
+});
+
 it("renders no stray script text", () => {
     expect(card()).not.toContain("const ");
 });

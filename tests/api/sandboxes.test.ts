@@ -323,6 +323,25 @@ describe("sandboxes API", () => {
         expect((await attempts(id))[0]).toMatchObject({ name: "DestroySandbox" });
     });
 
+    it("counts a sandbox as deployed on its project's card once it runs", async () => {
+        const { id } = await create("busy-heron");
+
+        for (const [status, shown] of [
+            ["provisioning", "running"],
+            ["running", "ready"],
+            ["stopped", "ready"],
+            ["failed", "failed"],
+        ] as const) {
+            await db.update(sandboxes).set({ status }).where(eq(sandboxes.resourceId, id));
+
+            const [project] = await call(projectsRouter.listProjectOverviews, undefined, {
+                context: owner,
+            });
+
+            expect(project?.resources.find((resource) => resource.id === id)?.status).toBe(shown);
+        }
+    });
+
     it("refuses to delete a project or cluster that still has sandboxes", async () => {
         await expect(
             call(projectsRouter.deleteProject, { projectId }, { context: owner }),
