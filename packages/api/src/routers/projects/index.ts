@@ -16,7 +16,7 @@ import {
     type S3BucketStatus,
     type SandboxStatus,
 } from "@clowder/db/schema/index";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import { referencedResourceIds } from "@clowder/workflows/references";
@@ -363,7 +363,14 @@ export const projectsRouter = {
                 .from(deployments)
                 .where(
                     and(
-                        inArray(deployments.name, ["DeployResource", "ProvisionSandbox"]),
+                        // A sandbox's state comes from its own row, so only a finished attempt dates it.
+                        or(
+                            eq(deployments.name, "DeployResource"),
+                            and(
+                                eq(deployments.name, "ProvisionSandbox"),
+                                eq(deployments.status, "ready"),
+                            ),
+                        ),
                         inArray(
                             deployments.resourceId,
                             db

@@ -326,7 +326,20 @@ describe("sandboxes API", () => {
     it("counts a sandbox as deployed on its project's card once it runs", async () => {
         const { id } = await create("busy-heron");
 
-        for (const [status, shown] of [
+        async function shown() {
+            const [project] = await call(projectsRouter.listProjectOverviews, undefined, {
+                context: owner,
+            });
+
+            return project?.resources.find((resource) => resource.id === id);
+        }
+
+        // Its first attempt is only queued, so it has never been deployed.
+        expect(await shown()).toMatchObject({ status: "running", deployedAt: null });
+
+        await db.update(deployments).set({ status: "ready" }).where(eq(deployments.resourceId, id));
+
+        for (const [status, expected] of [
             ["provisioning", "running"],
             ["running", "ready"],
             ["stopped", "ready"],
@@ -334,12 +347,8 @@ describe("sandboxes API", () => {
         ] as const) {
             await db.update(sandboxes).set({ status }).where(eq(sandboxes.resourceId, id));
 
-            const [project] = await call(projectsRouter.listProjectOverviews, undefined, {
-                context: owner,
-            });
-
-            expect(project?.resources.find((resource) => resource.id === id)).toMatchObject({
-                status: shown,
+            expect(await shown()).toMatchObject({
+                status: expected,
                 deployedAt: expect.any(Date),
             });
         }
