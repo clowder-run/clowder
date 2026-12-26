@@ -81,6 +81,9 @@ const FOLLOW_MS = 2 * 60_000;
 
 const FOLLOW_EVERY_MS = 3_000;
 
+// How long a sync asked for by hand waits for another pass to end, which may have missed its change.
+const LOCK_WAIT_MS = 15_000;
+
 const DEPLOY_TIMEOUT_MS = 5 * 60_000;
 
 // The agent gives up on a job after 23 hours.
@@ -199,15 +202,23 @@ async function syncCluster(db: Database, clusterId: string, follow: boolean, sig
     let acquired = false;
 
     try {
-        const result = await lock.query<{ acquired: boolean }>(
-            "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired",
-            [`clowder:backups:${clusterId}`],
-        );
+        const giveUpAt = Date.now() + LOCK_WAIT_MS;
 
-        acquired = result.rows[0]?.acquired === true;
+        for (;;) {
+            const result = await lock.query<{ acquired: boolean }>(
+                "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired",
+                [`clowder:backups:${clusterId}`],
+            );
 
-        // Whoever has it reads the same rows.
-        if (!acquired) return false;
+            acquired = result.rows[0]?.acquired === true;
+
+            if (acquired) break;
+
+            // One that takes longer is following too, and reads the rows again itself.
+            if (!follow || Date.now() > giveUpAt) return false;
+
+            await sleep(500, undefined, { signal });
+        }
 
         const deadline = Date.now() + FOLLOW_MS;
 
@@ -505,6 +516,17 @@ async function syncOnce(
                 // By value, since most are dates. Most syncs find nothing new.
                 if (keys.some((key) => next[key]?.valueOf() !== backup[key]?.valueOf()))
                     await db.update(backups).set(next).where(eq(backups.id, id));
+
+                // Kept until its run is over: the agent starts an interrupted one again from it.
+                if (
+                    request &&
+                    state.request === request &&
+                    !state.runs?.some(({ status }) => status === "running")
+                )
+                    await db
+                        .update(backups)
+                        .set({ request: null })
+                        .where(and(eq(backups.id, id), eq(backups.request, request)));
             }
 
             if (state?.pitrError) problems.set(id, state.pitrError);
@@ -626,9 +648,9 @@ async function syncOnce(
     );
     await deleteExpired(db, clusterId, signal);
 
-    const { working, waiting } = await activity(db, clusterId);
+    const { working, waiting, due } = await activity(db, clusterId);
 
-    if (working) return "working";
+    if (working || due) return "working";
 
     return letting || waiting || requested.size > 0 ? "waiting" : null;
 }
@@ -768,7 +790,10 @@ async function releaseRemovedMachines(
     await stopForgotten(db, gone, []);
 }
 
-/** Whether a backup or restore is running on the cluster, and whether a first backup is to come. */
+/**
+ * Whether a backup or restore is running on the cluster, whether a first backup is to come, and
+ * whether the schedule starts one about now. Only for a minute, since an overdue one can stay so.
+ */
 async function activity(db: Database, clusterId: string) {
     // `limit 1` looks up each backup's runs in the index; a join would read all of them.
     const backup = (condition: SQL) => sql`exists (
@@ -782,14 +807,15 @@ async function activity(db: Database, clusterId: string) {
         where ${backupRuns.backupId} = ${backups.id} and ${condition} limit 1
     )`;
 
-    const { rows } = await db.execute<{ working: boolean; waiting: boolean }>(sql`
+    const { rows } = await db.execute<{ working: boolean; waiting: boolean; due: boolean }>(sql`
         select ${backup(sql`${run(sql`${backupRuns.status} = 'running'`)} is not null`)} or exists (
             select 1 from ${backupRestores}
             join ${backups} on ${backups.id} = ${backupRestores.backupId}
             where ${backups.clusterId} = ${clusterId} and ${backupRestores.status} = 'running'
-        ) as working, ${backup(sql`${run(sql`true`)} is null`)} as waiting`);
+        ) as working, ${backup(sql`${run(sql`true`)} is null`)} as waiting,
+        ${backup(sql`${backups.nextAt} between now() - interval '1 minute' and now() + interval '5 seconds'`)} as due`);
 
-    return rows[0] ?? { working: false, waiting: false };
+    return rows[0] ?? { working: false, waiting: false, due: false };
 }
 
 /** The cluster's machines and the agent on each, deployed first where it's missing or outdated. */

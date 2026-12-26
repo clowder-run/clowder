@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+    idleInterval,
     keepLabel,
     scheduleLabel,
     simpleCron,
@@ -28,5 +29,20 @@ describe("backup schedules in the forms", () => {
         expect(keepLabel({ keepDays: 30, keep: { weekly: 4, yearly: 1 } })).toBe(
             "30 days, 4 weekly, 1 yearly",
         );
+    });
+});
+
+describe("looking again while no backup runs", () => {
+    it.each([
+        [null, 30_000],
+        [3_600_000, 30_000],
+        [12_000, 12_000],
+        [-5_000, 2_000],
+        [-3_600_000, 30_000],
+    ])("with the next one in %s ms takes %s ms", (wait, interval) => {
+        const now = Date.now();
+        const nextAt = wait === null ? null : new Date(now + wait);
+
+        expect(idleInterval([{ nextAt }], now)).toBe(interval);
     });
 });

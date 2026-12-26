@@ -48,7 +48,11 @@
     import { SvelteDate } from "svelte/reactivity";
     import Warning from "phosphor-svelte/lib/WarningIcon";
     import BackupDialog from "./backup-dialog.svelte";
-    import { keepLabel, scheduleLabel } from "./backup-settings";
+    import {
+        idleInterval,
+        keepLabel,
+        scheduleLabel,
+    } from "./backup-settings";
     import RecoveryKeyDialog from "./recovery-key-dialog.svelte";
     import RestoreDialog from "./restore-dialog.svelte";
 
@@ -80,9 +84,6 @@
         }),
     );
 
-    // When "Back up now" was pressed. The agent takes a few seconds to pick it up.
-    let askedAt = $state(0);
-
     let allRuns = $state(false);
 
     // Ticks while something runs.
@@ -110,16 +111,8 @@
                 !data.backups[0].problem &&
                 !data.runs.length;
 
-            const asked =
-                Date.now() - askedAt < 60_000 &&
-                !data?.runs.some(
-                    ({ startedAt, trigger }) =>
-                        trigger === "manual" &&
-                        startedAt.getTime() > askedAt - 5_000,
-                );
-
             return waiting ||
-                asked ||
+                data?.backups[0]?.requested ||
                 data?.runs.some(
                     ({ status }) => status === "running",
                 ) ||
@@ -127,7 +120,11 @@
                     ({ status }) => status === "running",
                 )
                 ? 2_000
-                : 30_000;
+                : idleInterval(
+                      data?.backups.filter(
+                          ({ enabled }) => enabled,
+                      ) ?? [],
+                  );
         },
     }));
 
@@ -141,6 +138,14 @@
     const running = $derived(
         query.data?.runs.some(({ status }) => status === "running") ??
             false,
+    );
+
+    // The agent takes a few seconds to pick up a backup, and it shows until then.
+    const starting = $derived(
+        !!current?.enabled &&
+            !running &&
+            (current.requested ||
+                (!current.problem && !query.data?.runs.length)),
     );
 
     const keyOf = $derived(
@@ -192,10 +197,7 @@
 
     const runState = createMutation(() =>
         orpc.backups.run.mutationOptions({
-            onSuccess: async () => {
-                askedAt = Date.now();
-                await refresh();
-            },
+            onSuccess: refresh,
         }),
     );
 
@@ -407,7 +409,7 @@
                     {/if}
                     <Button
                         loading={runState.isPending}
-                        disabled={running}
+                        disabled={running || current.requested}
                         onclick={() =>
                             runState.mutate({ backupId: current.id })}
                     >
@@ -493,6 +495,18 @@
             <section class="space-y-4">
                 <h3 class="text-xl text-muted-foreground">Backups</h3>
                 <ul class="divide-y rounded-xl border bg-background">
+                    {#if starting}
+                        <li
+                            class="flex items-center gap-3 p-3 text-sm font-medium"
+                        >
+                            <span
+                                class="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
+                            >
+                                <Spinner class="size-4" />
+                            </span>
+                            Starting backup
+                        </li>
+                    {/if}
                     {#each allRuns ? query.data.runs : query.data.runs.slice(0, 50) as run (run.id)}
                         <li
                             class="flex flex-wrap items-center gap-3 p-3"
@@ -596,16 +610,13 @@
                             {/if}
                         </li>
                     {:else}
-                        <li
-                            class="flex items-center gap-3 p-3 text-sm text-muted-foreground"
-                        >
-                            {#if !current?.problem}
-                                <Spinner class="size-4" />
-                                Starting the first backup
-                            {:else}
+                        {#if !starting}
+                            <li
+                                class="p-3 text-sm text-muted-foreground"
+                            >
                                 No backups yet
-                            {/if}
-                        </li>
+                            </li>
+                        {/if}
                     {/each}
                 </ul>
                 {#if !allRuns && query.data.runs.length > 50}

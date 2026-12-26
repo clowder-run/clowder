@@ -933,7 +933,7 @@ export const backups = t.pgTable(
         // Whose agent may still work on it: set before its plan lists it, and null again once that
         // agent has let go of it. Nothing in the bucket is deleted before.
         machineId: t.text("machine_id"),
-        // A new value asks the agent for a backup right now.
+        // A new value asks the agent for a backup right now; null again once that one is over.
         request: t.uuid("request"),
         storedBytes: t.bigint("stored_bytes", { mode: "number" }).notNull().default(0),
         // When the agent wants to back it up again; in the past when that's overdue.

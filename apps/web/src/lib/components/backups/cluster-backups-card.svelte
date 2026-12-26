@@ -52,6 +52,7 @@
     import type { ClusterVolume } from "./backup-clock";
     import BackupDialog from "./backup-dialog.svelte";
     import BackupManyDialog from "./backup-many-dialog.svelte";
+    import { idleInterval } from "./backup-settings";
     import ClusterBackupsTable from "./cluster-backups-table.svelte";
     import RecoveryKeyDialog from "./recovery-key-dialog.svelte";
     import RestoreDialog from "./restore-dialog.svelte";
@@ -76,6 +77,7 @@
             data?.volumes.some(
                 ({ backup, lastBackupAt, running }) =>
                     running ||
+                    backup?.requested ||
                     (backup && !backup.problem && !lastBackupAt),
             ) ||
             data?.buckets.some(
@@ -84,7 +86,11 @@
                     status === "deleting",
             )
                 ? 2_000
-                : 30_000,
+                : idleInterval(
+                      data?.volumes.flatMap(
+                          ({ backup }) => backup ?? [],
+                      ) ?? [],
+                  ),
     }));
 
     const buckets = $derived(query.data?.buckets ?? []);
