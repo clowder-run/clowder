@@ -10,11 +10,13 @@ import {
     resourceGroups,
     resources,
     s3Buckets,
+    sandboxes,
     type CanvasLayout,
     type DeploymentStatus,
     type S3BucketStatus,
+    type SandboxStatus,
 } from "@clowder/db/schema/index";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import { referencedResourceIds } from "@clowder/workflows/references";
@@ -109,6 +111,15 @@ const bucketDeploymentStatus: Record<S3BucketStatus, DeploymentStatus> = {
     provisioning: "running",
     deleting: "running",
     ready: "ready",
+    failed: "failed",
+};
+
+/** The same for a sandbox; a stopped one stays deployed, like a stopped service. */
+const sandboxDeploymentStatus: Record<SandboxStatus, DeploymentStatus> = {
+    provisioning: "running",
+    destroying: "running",
+    running: "ready",
+    stopped: "ready",
     failed: "failed",
 };
 
@@ -352,7 +363,14 @@ export const projectsRouter = {
                 .from(deployments)
                 .where(
                     and(
-                        eq(deployments.name, "DeployResource"),
+                        // A sandbox's state comes from its own row, so only a finished attempt dates it.
+                        or(
+                            eq(deployments.name, "DeployResource"),
+                            and(
+                                eq(deployments.name, "ProvisionSandbox"),
+                                eq(deployments.status, "ready"),
+                            ),
+                        ),
                         inArray(
                             deployments.resourceId,
                             db
@@ -382,6 +400,7 @@ export const projectsRouter = {
                         string | null
                     >`case when ${resources.icon} like 'data:%' then left(md5(${resources.icon}), 12) end`,
                     type: resources.type,
+                    imported: resources.imported,
                     spec: resources.spec,
                     draftSpec: resources.draftSpec,
                     // Only read to match the canvas's exporter folding; never sent to the client.
@@ -390,11 +409,13 @@ export const projectsRouter = {
                     status: latest.status,
                     deployedAt: latest.createdAt,
                     bucketStatus: s3Buckets.status,
+                    sandboxStatus: sandboxes.status,
                 })
                 .from(resources)
                 .leftJoin(latest, eq(latest.resourceId, resources.id))
-                // Buckets are reconciled, not deployed, so their state lives here.
+                // Buckets and sandboxes have their own jobs, so their state lives here.
                 .leftJoin(s3Buckets, eq(s3Buckets.resourceId, resources.id))
+                .leftJoin(sandboxes, eq(sandboxes.resourceId, resources.id))
                 .where(inArray(resources.projectId, projectIds))
                 .orderBy(asc(resources.createdAt));
 
@@ -454,12 +475,15 @@ export const projectsRouter = {
                                     ? resourceIconUrl(item.id, item.iconVersion)
                                     : null),
                             type: item.type,
+                            imported: item.imported,
                             image,
                             // Logos are large, so the client looks this app id up in the template list.
                             template: templateFor(image),
                             status: item.bucketStatus
                                 ? bucketDeploymentStatus[item.bucketStatus]
-                                : deploymentStatus,
+                                : item.sandboxStatus
+                                  ? sandboxDeploymentStatus[item.sandboxStatus]
+                                  : deploymentStatus,
                             deployedAt: item.deployedAt,
                         };
                     }),

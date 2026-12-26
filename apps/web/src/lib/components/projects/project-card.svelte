@@ -6,6 +6,8 @@
         icon: string | null;
         type: string | null;
         image: string | null;
+        /** A workload Clowder only shows and never deploys. */
+        imported?: boolean;
         status:
             | "queued"
             | "running"
@@ -33,15 +35,21 @@
 
     /** A text summary like "1 failed · 2 deploying · 3/6 deployed", and a decorative dot for the most urgent state. */
     export function projectStatus(resources: ProjectCardResource[]) {
-        const deployed = resources.filter(
+        // Volumes and imported workloads never deploy, so they can't be missing a deployment.
+        const deployable = resources.filter(
+            (resource) =>
+                resource.type !== "volume" && !resource.imported,
+        );
+
+        const deployed = deployable.filter(
             (resource) => resource.status === "ready",
         ).length;
 
-        const failed = resources.filter(
+        const failed = deployable.filter(
             (resource) => resource.status === "failed",
         ).length;
 
-        const deploying = resources.filter(
+        const deploying = deployable.filter(
             (resource) =>
                 resource.status === "running" ||
                 resource.status === "queued",
@@ -51,7 +59,9 @@
         const summary = [
             failed && `${failed} failed`,
             deploying && `${deploying} deploying`,
-            `${deployed}/${resources.length} deployed`,
+            deployable.length > 0
+                ? `${deployed}/${deployable.length} deployed`
+                : `${resources.length} ${resources.length === 1 ? "resource" : "resources"}`,
         ]
             .filter(Boolean)
             .join(" · ");
@@ -60,7 +70,8 @@
             ? "bg-destructive"
             : deploying
               ? "animate-pulse bg-warning"
-              : resources.length > 0 && deployed === resources.length
+              : deployable.length > 0 &&
+                  deployed === deployable.length
                 ? "bg-success"
                 : "bg-muted-foreground/50";
 
