@@ -288,6 +288,10 @@ export const deploymentsRouter = {
                         afterId: input.afterId,
                         signal: AbortSignal.any([streamSignal, auth.signal]),
                     })) {
+                        await auth.refresh();
+
+                        if (auth.signal.aborted) return;
+
                         const place = await deploymentPlace(db, deployment.resourceId);
 
                         // It may have moved since the last check of who may read it.
@@ -331,7 +335,7 @@ export const deploymentsRouter = {
                         signal: AbortSignal.any([streamSignal, auth.signal]),
                         includeLogs: false,
                     })) {
-                        if (apiKey) await auth.recheck();
+                        await (apiKey ? auth.recheck() : auth.refresh());
 
                         if (auth.signal.aborted) return;
 

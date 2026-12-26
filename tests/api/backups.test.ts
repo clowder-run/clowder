@@ -1187,7 +1187,9 @@ describe("backups (PostgreSQL)", () => {
     it("forgets what an expired backup ran on, unless it's being restored", async () => {
         const { id: backupId } = await save(files, "uploads");
 
-        const run = (id: string, expired: boolean) => ({
+        const month = 31 * 86_400_000;
+
+        const run = (id: string, expiredFor?: number) => ({
             id,
             backupId,
             trigger: "schedule" as const,
@@ -1195,12 +1197,13 @@ describe("backups (PostgreSQL)", () => {
             status: "completed" as const,
             startedAt: new Date(),
             resource: "{}",
-            expired,
+            expired: expiredFor !== undefined,
+            expiredAt: expiredFor === undefined ? null : new Date(Date.now() - expiredFor),
         });
 
         await db
             .insert(backupRuns)
-            .values([run("kept", false), run("gone", true), run("restoring", true)]);
+            .values([run("kept"), run("recent", 0), run("gone", month), run("restoring", month)]);
 
         await db.insert(backupRestores).values({
             id: randomUUID(),

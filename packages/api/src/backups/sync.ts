@@ -1145,6 +1145,7 @@ async function saveRuns(
                     error: sql`excluded.error`,
                     source: sql`excluded.source`,
                     expired: sql`excluded.expired`,
+                    expiredAt: sql`excluded.expired_at`,
                 },
                 setWhere: eq(backupRuns.status, "running"),
             });
@@ -1155,7 +1156,7 @@ async function saveRuns(
     if (!snapshots?.length && expired.length)
         await db
             .update(backupRuns)
-            .set({ expired: true })
+            .set({ expired: true, expiredAt: new Date() })
             .where(
                 and(
                     eq(backupRuns.backupId, backupId),
@@ -1167,7 +1168,10 @@ async function saveRuns(
     if (snapshots?.length)
         await db
             .update(backupRuns)
-            .set({ expired: sql`not ${backupRuns.expired}` })
+            .set({
+                expired: sql`not ${backupRuns.expired}`,
+                expiredAt: sql`case when ${backupRuns.expired} then null else now() end`,
+            })
             .where(
                 and(
                     eq(backupRuns.backupId, backupId),
@@ -1191,6 +1195,7 @@ function runColumns(backupId: string, machineId: string, run: Run): typeof backu
         error: run.error ?? null,
         source: run.source ? { ...run.source, system: run.system } : null,
         expired: run.expired,
+        expiredAt: run.expired ? new Date() : null,
         machineId,
     };
 }

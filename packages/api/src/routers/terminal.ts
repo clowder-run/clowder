@@ -95,8 +95,11 @@ async function assertLiveTerminalAccess(
 
 const TERMINAL_IDLE_TIMEOUT_MS = 30 * 60_000;
 
-// Typing sends every keystroke on its own; removed access stops them this much later at most.
-const SEND_RECHECK_MS = 2_000;
+// How long typing goes by its last check. Enter, control keys and pastes, which can run something,
+// are always checked.
+const TYPING_RECHECK_MS = 2_000;
+
+const TYPED_CHARACTER = /^\P{Cc}$/u;
 
 const MAX_USER_TERMINAL_SESSIONS = 10;
 
@@ -107,7 +110,7 @@ const sessions = new Map<
     Shell &
         TerminalOwner & {
             touch: () => void;
-            /** When access was last checked, in `Date.now()` time. */
+            /** When access was last checked, in `performance.now()` time. */
             checkedAt: number;
             writeQueue: Promise<void>;
         }
@@ -406,7 +409,7 @@ async function* shellEvents(
         ...shell,
         ...owner,
         touch,
-        checkedAt: 0,
+        checkedAt: -Infinity,
         writeQueue: Promise.resolve(),
     });
     touch();
@@ -533,9 +536,12 @@ export const terminalRouter = {
 
             // Serialize per-shell writes so async membership checks never reorder keystrokes.
             const run = shell.writeQueue.then(async () => {
-                const now = Date.now();
+                const now = performance.now();
 
-                if (now - shell.checkedAt >= SEND_RECHECK_MS) {
+                if (
+                    !TYPED_CHARACTER.test(input.data ?? "") ||
+                    now - shell.checkedAt >= TYPING_RECHECK_MS
+                ) {
                     try {
                         await assertLiveTerminalAccess(db, shell);
                     } catch (error) {

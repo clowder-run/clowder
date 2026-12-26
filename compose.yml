@@ -111,6 +111,9 @@ services:
         environment:
             # Required by every endpoint except /healthz; the sidecar won't start without it.
             SIDECAR_TOKEN: ${SIDECAR_TOKEN:?set SIDECAR_TOKEN to a random secret, e.g. openssl rand -hex 32}
+            # Only for --tls-listen.
+            SIDECAR_TLS_CERT: ${SIDECAR_TLS_CERT:-}
+            SIDECAR_TLS_KEY: ${SIDECAR_TLS_KEY:-}
         volumes:
             - /run/uncloud:/run/uncloud:ro
             # The sidecar installs the GeoIP database Alloy reads from here (--geoip-dir).
