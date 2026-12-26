@@ -34,6 +34,7 @@
 
 <script lang="ts">
     import type { ComponentProps, Snippet } from "svelte";
+    import { createAttachmentKey } from "svelte/attachments";
     import type { HTMLAttributes } from "svelte/elements";
     import { mergeProps } from "svelte-toolbelt";
     import {
@@ -58,10 +59,7 @@
         tooltipContent,
         tooltipContentProps,
         ...restProps
-    }: WithElementRef<
-        HTMLAttributes<HTMLElement>,
-        HTMLButtonElement
-    > & {
+    }: WithElementRef<HTMLAttributes<HTMLElement>, HTMLElement> & {
         isActive?: boolean;
         variant?: SidebarMenuButtonVariant;
         size?: SidebarMenuButtonSize;
@@ -75,6 +73,15 @@
     const sidebar = useSidebar();
 
     let tipOpen = $state(false);
+
+    // Without it the tooltip of a `child` has no anchor and opens over the sidebar's corner.
+    const childRef = {
+        [createAttachmentKey()]: (node: HTMLElement) => {
+            ref = node;
+
+            return () => (ref = null);
+        },
+    };
 
     const buttonProps = $derived(
         mergeProps(
@@ -111,7 +118,7 @@
 
 {#snippet Button()}
     {#if child}
-        {@render child({ props: buttonProps })}
+        {@render child({ props: { ...buttonProps, ...childRef } })}
     {:else}
         <button bind:this={ref} {...buttonProps}>
             {@render children?.()}
