@@ -111,6 +111,8 @@ const backupColumns = {
     keepDays: backups.keepDays,
     keep: backups.keep,
     nextAt: backups.nextAt,
+    // Asked for by hand, and not over yet.
+    requested: sql<boolean>`${backups.request} is not null`,
     pitr: backups.pitr,
     storedBytes: backups.storedBytes,
     pitrFrom: backups.pitrFrom,

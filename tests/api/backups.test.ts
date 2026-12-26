@@ -819,6 +819,91 @@ describe("backups (PostgreSQL)", () => {
         ).toEqual([]);
     });
 
+    it("shows a backup as asked for until it's over, even when it's interrupted", async () => {
+        const { id } = await save(files, "uploads");
+
+        const requested = async () => {
+            const { backups: shown } = await call(
+                backupsRouter.get,
+                { projectId, resourceId: files, volume: "uploads" },
+                { context },
+            );
+
+            return shown[0]?.requested;
+        };
+
+        const run = (status: string) => ({
+            id: "ASKED",
+            trigger: "manual",
+            kind: "snapshot",
+            status,
+            startedAt: new Date().toISOString(),
+            addedBytes: 0,
+        });
+
+        await syncBackups(db, signal);
+        expect(await requested()).toBe(false);
+
+        await call(backupsRouter.run, { backupId: id }, { context });
+        expect(await requested()).toBe(true);
+
+        const { request } = await stored(id);
+
+        cluster.backups = { [id]: { request, runs: [run("running")], storedBytes: 0 } };
+        await syncBackups(db, signal);
+        expect(await requested()).toBe(true);
+
+        // Its agent restarted, and needs the request to start over.
+        cluster.backups = {
+            [id]: { runs: [{ ...run("failed"), interrupted: true }], storedBytes: 0 },
+        };
+        await syncBackups(db, signal);
+        expect(await requested()).toBe(true);
+
+        cluster.backups = { [id]: { request, runs: [run("completed")], storedBytes: 0 } };
+        await syncBackups(db, signal);
+        expect(await requested()).toBe(false);
+    });
+
+    it("follows a backup the schedule starts about now, but not an overdue one", async () => {
+        const { id } = await save(files, "uploads");
+
+        cluster.backups = { [id]: { runs: [], storedBytes: 0 } };
+
+        for (const [ago, times] of [
+            [1_000, 1],
+            [120_000, 0],
+        ] as const) {
+            cluster.next = { [id]: new Date(Date.now() - ago).toISOString() };
+            queued.mockClear();
+            await syncBackups(db, signal);
+            expect(queued).toHaveBeenCalledTimes(times);
+        }
+    });
+
+    it("comes back for a backup asked for during a pass", async () => {
+        const { id } = await save(files, "uploads");
+        const get = client.GET;
+
+        queued.mockClear();
+
+        const asking = vi.spyOn(client, "GET").mockImplementationOnce(async (path) => {
+            await db.update(backups).set({ request: randomUUID() }).where(eq(backups.id, id));
+
+            return get(path);
+        });
+
+        try {
+            await syncBackups(db, signal);
+            expect(queued).toHaveBeenCalledTimes(1);
+            // The next pass has seen it.
+            await syncBackups(db, signal);
+            expect(queued).toHaveBeenCalledTimes(1);
+        } finally {
+            asking.mockRestore();
+        }
+    });
+
     it("only deletes a bucket's files once the agent has let go of the backup", async () => {
         const { id } = await save(files, "uploads");
 

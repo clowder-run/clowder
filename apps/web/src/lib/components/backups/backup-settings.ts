@@ -35,6 +35,18 @@ export function initialSettings(
     return { bucketId, cron, timeZone, keepDays, keep: { ...keep }, pitr };
 }
 
+/** How soon to look again while nothing runs: right when the schedule starts the next backup. */
+export function idleInterval(backups: { nextAt: Date | null }[], now = Date.now()) {
+    const waits = backups.flatMap(({ nextAt }) => {
+        const wait = nextAt ? nextAt.getTime() - now : Infinity;
+
+        // One that didn't start within a minute is overdue, which can last.
+        return wait > -60_000 ? [Math.max(wait, 2_000)] : [];
+    });
+
+    return Math.min(30_000, ...waits);
+}
+
 // 4 January 2026 was a Sunday, weekday 0.
 export const weekdays = Array.from({ length: 7 }, (_, day) =>
     new Date(Date.UTC(2026, 0, 4 + day)).toLocaleDateString(undefined, {

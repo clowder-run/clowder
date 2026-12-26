@@ -39,6 +39,7 @@ const backups = (volume: string, kind: "volume" | "postgres") => ({
             keepDays: 30,
             keep: {},
             nextAt: null,
+            requested: false,
             pitr: false,
             storedBytes: 18_900_000,
             pitrFrom: null,
