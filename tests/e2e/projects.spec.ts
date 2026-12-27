@@ -124,7 +124,11 @@ test.describe("resources", () => {
         await expect(panelTitle(page)).toContainText(name);
 
         await page.getByRole("tab", { name: "Compose" }).click();
-        await replaceCompose(page, nginx);
+        await replaceCompose(page, "services:\n  web:\n  image: nginx:alpine");
+        // Tab indents the line instead of leaving the editor, and Shift+Tab undoes one step.
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Shift+Tab");
         await page.getByRole("button", { name: "Save draft" }).click();
         await expect.poll(() => draftSpec(resourceId)).toBe(nginx);
 

@@ -1,7 +1,8 @@
+import { indentWithTab } from "@codemirror/commands";
 import { yaml } from "@codemirror/lang-yaml";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { Compartment, EditorState, RangeSetBuilder, StateField } from "@codemirror/state";
-import { Decoration, EditorView, lineNumbers } from "@codemirror/view";
+import { Decoration, EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { minimalSetup } from "codemirror";
 import { parseDocument } from "yaml";
@@ -121,7 +122,7 @@ export function mountCodeEditor(
             minimalSetup,
             editability.of(editabilityExtensions(locked)),
             lineNumbers(),
-            { yaml: yaml(), env: envValues, text: [] }[language],
+            { yaml: [yaml(), keymap.of([indentWithTab])], env: envValues, text: [] }[language],
             syntaxHighlighting(
                 HighlightStyle.define([
                     {
