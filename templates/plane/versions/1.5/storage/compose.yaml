@@ -9,8 +9,10 @@ services:
             - |
                 mkdir -p /data/plane
                 # Browsers upload and load files here while on Plane's address. Every URL is signed, so any origin may.
-                until curl -fs -XPUT "http://127.0.0.1:9000/plane?cors" --aws-sigv4 aws:amz:us-east-1:s3 \
-                    --user "$$RUSTFS_ACCESS_KEY:$$RUSTFS_SECRET_KEY" -d "$$CORS"; do sleep 1; done &
+                checksum="$$(printf %s "$$CORS" | md5sum | cut -c1-32 | xxd -r -p | base64)"
+                until curl -fsS -XPUT "http://127.0.0.1:9000/plane?cors" --aws-sigv4 aws:amz:us-east-1:s3 \
+                    --user "$$RUSTFS_ACCESS_KEY:$$RUSTFS_SECRET_KEY" \
+                    -H "Content-MD5: $$checksum" -d "$$CORS"; do sleep 1; done &
                 exec /etc/rustfs/entrypoint.sh rustfs
         x-ports:
             - ${RUSTFS_HOST}:9000/https
