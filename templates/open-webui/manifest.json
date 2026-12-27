@@ -1,0 +1,6 @@
+{
+    "name": "Open WebUI",
+    "description": "Chat interface for Ollama and any OpenAI-compatible API, with users, documents, and tools.",
+    "type": "compose",
+    "tags": ["ai"]
+}

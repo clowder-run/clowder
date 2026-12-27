@@ -1,0 +1,6 @@
+{
+    "name": "Homepage",
+    "description": "Start page for your services, with live widgets for over a hundred apps.",
+    "type": "compose",
+    "tags": ["productivity"]
+}

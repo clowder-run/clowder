@@ -1,0 +1,6 @@
+{
+    "name": "Navidrome",
+    "description": "Music server that streams your collection to any Subsonic app.",
+    "type": "compose",
+    "tags": ["media"]
+}

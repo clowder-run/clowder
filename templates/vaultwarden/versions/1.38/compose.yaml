@@ -1,0 +1,21 @@
+services:
+    vaultwarden:
+        image: ghcr.io/dani-garcia/vaultwarden:1.38.0
+        restart: unless-stopped
+        x-ports:
+            - ${VAULTWARDEN_HOST}:80/https
+        environment:
+            DOMAIN: https://${VAULTWARDEN_HOST}
+            ADMIN_TOKEN: ${ADMIN_TOKEN}
+            SIGNUPS_ALLOWED: ${SIGNUPS_ALLOWED}
+        volumes:
+            - vaultwarden_data:/data
+        healthcheck:
+            test: ["CMD", "/healthcheck.sh"]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 15s
+
+volumes:
+    vaultwarden_data:

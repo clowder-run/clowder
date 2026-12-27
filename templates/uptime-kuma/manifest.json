@@ -1,0 +1,6 @@
+{
+    "name": "Uptime Kuma",
+    "description": "Uptime monitoring with status pages and notifications to over 90 services.",
+    "type": "compose",
+    "tags": ["observability"]
+}

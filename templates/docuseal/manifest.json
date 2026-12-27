@@ -1,0 +1,12 @@
+{
+    "name": "DocuSeal",
+    "description": "Create, fill, and sign documents, as an alternative to DocuSign.",
+    "type": "compose",
+    "tags": ["productivity"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        }
+    }
+}

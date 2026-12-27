@@ -1,0 +1,12 @@
+{
+    "name": "Ghost",
+    "description": "Publishing platform for blogs, newsletters, and paid memberships.",
+    "type": "compose",
+    "tags": ["cms"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "mysql"
+        }
+    }
+}

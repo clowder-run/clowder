@@ -1,0 +1,12 @@
+{
+    "name": "listmonk",
+    "description": "Newsletter and mailing list manager built for large lists.",
+    "type": "compose",
+    "tags": ["marketing"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        }
+    }
+}

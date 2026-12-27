@@ -1,0 +1,22 @@
+services:
+    wordpress:
+        image: wordpress:7.2.0
+        restart: unless-stopped
+        x-ports:
+            - ${WORDPRESS_HOST}:80/https
+        environment:
+            WORDPRESS_DB_HOST: ${DB_HOST}
+            WORDPRESS_DB_NAME: ${DB_NAME}
+            WORDPRESS_DB_USER: ${DB_USER}
+            WORDPRESS_DB_PASSWORD: ${DB_PASSWORD}
+        volumes:
+            - wordpress_data:/var/www/html
+        healthcheck:
+            test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1/wp-login.php"]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 60s
+
+volumes:
+    wordpress_data:

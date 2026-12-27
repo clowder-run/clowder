@@ -1,0 +1,24 @@
+services:
+    open-webui:
+        image: ghcr.io/open-webui/open-webui:v0.14.3
+        restart: unless-stopped
+        x-ports:
+            - ${OPEN_WEBUI_HOST}:8080/https
+        environment:
+            WEBUI_URL: https://${OPEN_WEBUI_HOST}
+            CORS_ALLOW_ORIGIN: https://${OPEN_WEBUI_HOST}
+            WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY}
+            WEBUI_ADMIN_EMAIL: ${WEBUI_ADMIN_EMAIL}
+            WEBUI_ADMIN_PASSWORD: ${WEBUI_ADMIN_PASSWORD}
+            ENABLE_SIGNUP: "false"
+        volumes:
+            - open_webui_data:/app/backend/data
+        healthcheck:
+            test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 120s
+
+volumes:
+    open_webui_data:

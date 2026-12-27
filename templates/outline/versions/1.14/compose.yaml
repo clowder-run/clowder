@@ -1,0 +1,32 @@
+services:
+    outline:
+        image: outlinewiki/outline:1.14.1
+        restart: unless-stopped
+        x-ports:
+            - ${OUTLINE_HOST}:3000/https
+        environment:
+            URL: https://${OUTLINE_HOST}
+            SECRET_KEY: ${SECRET_KEY}
+            UTILS_SECRET: ${UTILS_SECRET}
+            DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
+            PGSSLMODE: disable
+            REDIS_URL: redis://:${REDIS_PASSWORD}@${REDIS_HOST}:6379
+            FILE_STORAGE: local
+            SMTP_HOST: ${SMTP_HOST}
+            SMTP_PORT: ${SMTP_PORT}
+            SMTP_USERNAME: ${SMTP_USERNAME}
+            SMTP_PASSWORD: ${SMTP_PASSWORD}
+            SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL}
+            # 587 starts in plain text and upgrades with STARTTLS. Set it to "true" for port 465.
+            SMTP_SECURE: "false"
+        volumes:
+            - outline_data:/var/lib/outline/data
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/_health"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s
+
+volumes:
+    outline_data:

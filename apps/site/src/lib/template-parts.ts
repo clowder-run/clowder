@@ -224,7 +224,7 @@ export function partVariables(part: TemplatePart, template: SiteTemplate): PartV
 /** Where a value in a template's .env comes from (docs: deploy/templates). */
 function describeValue(value: string, { parts }: SiteTemplate) {
     const automatic = (text: string) => ({ value: text, automatic: true });
-    const length = /^\{\{ (\d+) \}\}$/.exec(value)?.[1];
+    const length = /^\{\{ (?:HEX )?(\d+) \}\}$/.exec(value)?.[1];
     const source = parts.find(({ key }) => value.includes(`{{ ${key}.`));
 
     if (length) return automatic(`Random, ${length} characters`);

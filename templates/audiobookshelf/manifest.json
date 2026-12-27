@@ -1,0 +1,6 @@
+{
+    "name": "Audiobookshelf",
+    "description": "Audiobook and podcast server that keeps your progress in sync across devices.",
+    "type": "compose",
+    "tags": ["media"]
+}

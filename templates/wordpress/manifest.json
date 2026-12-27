@@ -1,0 +1,12 @@
+{
+    "name": "WordPress",
+    "description": "The most popular way to build blogs and websites, with thousands of themes and plugins.",
+    "type": "compose",
+    "tags": ["cms"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "mariadb"
+        }
+    }
+}

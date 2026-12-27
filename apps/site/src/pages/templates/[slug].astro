@@ -1,6 +1,7 @@
 ---
 import type { GetStaticPaths, InferGetStaticPropsType } from 'astro';
 import ArrowLeft from '$lib/lunicons/ArrowLeftIcon.svelte';
+import { Badge } from '$lib/components/ui/badge';
 import { Button } from '$lib/components/ui/button';
 import Layout from '@/layouts/Layout.astro';
 import '@/styles/landing.css';
@@ -93,6 +94,7 @@ const structuredData = [
 
     <section class="mt-6 grid items-center gap-x-16 gap-y-8 md:grid-cols-[1fr_20rem]">
       <div>
+        {template.upcoming && <Badge variant="secondary" class="mb-4">Coming in the next release</Badge>}
         <h1 class="text-5xl leading-[0.95] font-semibold tracking-[-0.035em] text-balance sm:text-7xl">
           Self-host {template.name}
         </h1>

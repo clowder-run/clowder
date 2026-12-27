@@ -1,0 +1,23 @@
+{
+    "name": "Langfuse",
+    "description": "Tracing, evaluations, and prompt management for LLM apps.",
+    "type": "compose",
+    "tags": ["ai"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        },
+        "clickhouse": {
+            "name": "ClickHouse",
+            "engine": "clickhouse"
+        },
+        "redis": {
+            "name": "Redis",
+            "engine": "redis"
+        },
+        "storage": {
+            "name": "Storage"
+        }
+    }
+}

@@ -1,0 +1,6 @@
+{
+    "name": "Meilisearch",
+    "description": "Fast, typo-tolerant search engine for apps and websites.",
+    "type": "compose",
+    "tags": ["development"]
+}

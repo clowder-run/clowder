@@ -1,0 +1,6 @@
+{
+    "name": "RabbitMQ",
+    "description": "Message broker for queues and streams between your services.",
+    "type": "compose",
+    "tags": ["development"]
+}

@@ -1,0 +1,12 @@
+{
+    "name": "n8n",
+    "description": "Workflow automation with hundreds of integrations, code steps, and AI agents.",
+    "type": "compose",
+    "tags": ["automation"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        }
+    }
+}

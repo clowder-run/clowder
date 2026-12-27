@@ -1,0 +1,73 @@
+services:
+    builder:
+        image: baptistearno/typebot-builder:3.21.2
+        restart: unless-stopped
+        # It creates its tables once and starts without them if that fails, so wait for the database.
+        entrypoint:
+            - sh
+            - -c
+            - |
+                until node -e "require('net').connect(5432, process.argv[1]).on('connect', () => process.exit(0)).on('error', () => process.exit(1))" "${DB_HOST}"; do sleep 2; done
+                exec ./builder-entrypoint.sh
+        x-ports:
+            - ${BUILDER_HOST}:3000/https
+        environment:
+            DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
+            REDIS_URL: redis://:${REDIS_PASSWORD}@${REDIS_HOST}:6379
+            ENCRYPTION_SECRET: ${ENCRYPTION_SECRET}
+            NEXTAUTH_URL: https://${BUILDER_HOST}
+            NEXT_PUBLIC_VIEWER_URL: https://${VIEWER_HOST}
+            NODE_OPTIONS: --no-node-snapshot
+            # Next.js listens on this, and Docker sets it to the container's own name.
+            HOSTNAME: 0.0.0.0
+            SMTP_HOST: ${SMTP_HOST}
+            SMTP_PORT: ${SMTP_PORT}
+            SMTP_USERNAME: ${SMTP_USERNAME}
+            SMTP_PASSWORD: ${SMTP_PASSWORD}
+            NEXT_PUBLIC_SMTP_FROM: ${SMTP_FROM}
+            ADMIN_EMAIL: ${ADMIN_EMAIL}
+            DISABLE_SIGNUP: "true"
+        healthcheck:
+            test:
+                [
+                    "CMD",
+                    "node",
+                    "-e",
+                    "fetch('http://127.0.0.1:3000/signin').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+                ]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s
+
+    viewer:
+        image: baptistearno/typebot-viewer:3.21.2
+        restart: unless-stopped
+        x-ports:
+            - ${VIEWER_HOST}:3000/https
+        environment:
+            DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
+            REDIS_URL: redis://:${REDIS_PASSWORD}@${REDIS_HOST}:6379
+            ENCRYPTION_SECRET: ${ENCRYPTION_SECRET}
+            NEXTAUTH_URL: https://${BUILDER_HOST}
+            NEXT_PUBLIC_VIEWER_URL: https://${VIEWER_HOST}
+            NODE_OPTIONS: --no-node-snapshot
+            # Next.js listens on this, and Docker sets it to the container's own name.
+            HOSTNAME: 0.0.0.0
+            SMTP_HOST: ${SMTP_HOST}
+            SMTP_PORT: ${SMTP_PORT}
+            SMTP_USERNAME: ${SMTP_USERNAME}
+            SMTP_PASSWORD: ${SMTP_PASSWORD}
+            NEXT_PUBLIC_SMTP_FROM: ${SMTP_FROM}
+        healthcheck:
+            test:
+                [
+                    "CMD",
+                    "node",
+                    "-e",
+                    "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+                ]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s

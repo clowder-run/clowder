@@ -42,7 +42,7 @@ const structuredData = [
   <main class="mx-auto w-full max-w-6xl px-6 pt-16 pb-24 lg:pt-24">
     <section class="grid gap-x-16 gap-y-8 md:grid-cols-[1.25fr_1fr] md:items-end">
       <h1 class="text-5xl leading-[0.95] font-semibold tracking-[-0.035em] text-balance sm:text-7xl">
-        {templates.length} apps, ready to self-host.
+        {templates.filter((template) => !template.upcoming).length} apps, ready to self-host.
       </h1>
       <div>
         <p class="text-lg leading-7 text-pretty text-muted-foreground">

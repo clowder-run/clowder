@@ -1,0 +1,12 @@
+{
+    "name": "authentik",
+    "description": "Identity provider with single sign-on over OAuth2, SAML, LDAP, and proxy login.",
+    "type": "compose",
+    "tags": ["auth"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        }
+    }
+}

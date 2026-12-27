@@ -1,0 +1,27 @@
+services:
+    rustfs:
+        image: rustfs/rustfs:1.1.0
+        restart: unless-stopped
+        # A folder in the volume is a bucket, and Langfuse doesn't create its own.
+        entrypoint:
+            - sh
+            - -c
+            - mkdir -p /data/langfuse && exec /etc/rustfs/entrypoint.sh rustfs
+        x-ports:
+            - ${RUSTFS_HOST}:9000/https
+        environment:
+            RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+            RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+            RUSTFS_VOLUMES: /data
+            RUSTFS_CONSOLE_ENABLE: "false"
+        volumes:
+            - rustfs_data:/data
+        healthcheck:
+            test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s
+
+volumes:
+    rustfs_data:

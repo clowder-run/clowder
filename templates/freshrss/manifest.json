@@ -1,0 +1,6 @@
+{
+    "name": "FreshRSS",
+    "description": "Lightweight RSS feed reader for one or many users.",
+    "type": "compose",
+    "tags": ["productivity"]
+}

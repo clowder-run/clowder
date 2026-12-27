@@ -1,0 +1,12 @@
+{
+    "name": "Metabase",
+    "description": "Business intelligence: ask questions of your databases and share dashboards.",
+    "type": "compose",
+    "tags": ["analytics"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        }
+    }
+}

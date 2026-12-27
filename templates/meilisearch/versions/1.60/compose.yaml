@@ -1,0 +1,21 @@
+services:
+    meilisearch:
+        image: getmeili/meilisearch:v1.60.2
+        restart: unless-stopped
+        x-ports:
+            - ${MEILISEARCH_HOST}:7700/https
+        environment:
+            MEILI_ENV: production
+            MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+            MEILI_NO_ANALYTICS: "true"
+        volumes:
+            - meilisearch_data:/meili_data
+        healthcheck:
+            test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7700/health"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s
+
+volumes:
+    meilisearch_data:

@@ -452,8 +452,10 @@ async function main() {
             if (!version) continue;
 
             // Keep major version pinned for multi-service helpers like sdoc-server and companion DBs.
+            // MySQL stays on its LTS: the next major (26) is a quarterly release.
             const keepMajor =
                 rel.includes("/db/") ||
+                parsed.repo === "library/mysql" ||
                 parsed.repo.endsWith("/sdoc-server") ||
                 parsed.repo.endsWith("/seafile-mc") ||
                 parsed.repo.endsWith("/seafile-pro-mc");

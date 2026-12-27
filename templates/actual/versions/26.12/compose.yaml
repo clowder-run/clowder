@@ -1,0 +1,17 @@
+services:
+    actual:
+        image: actualbudget/actual-server:26.12.0
+        restart: unless-stopped
+        x-ports:
+            - ${ACTUAL_HOST}:5006/https
+        volumes:
+            - actual_data:/data
+        healthcheck:
+            test: ["CMD", "node", "scripts/health-check.js"]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 20s
+
+volumes:
+    actual_data:

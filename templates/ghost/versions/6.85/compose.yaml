@@ -1,0 +1,31 @@
+services:
+    ghost:
+        image: ghost:6.85.1
+        restart: unless-stopped
+        x-ports:
+            - ${GHOST_HOST}:2368/https
+        environment:
+            url: https://${GHOST_HOST}
+            database__client: mysql
+            database__connection__host: ${DB_HOST}
+            database__connection__user: ${DB_USER}
+            database__connection__password: ${DB_PASSWORD}
+            database__connection__database: ${DB_NAME}
+            security__staffDeviceVerification: ${STAFF_DEVICE_VERIFICATION}
+        volumes:
+            - ghost_content:/var/lib/ghost/content
+        healthcheck:
+            test:
+                [
+                    "CMD",
+                    "node",
+                    "-e",
+                    "fetch('http://127.0.0.1:2368/ghost/api/admin/site/', { headers: { 'x-forwarded-proto': 'https' } }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+                ]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 120s
+
+volumes:
+    ghost_content:

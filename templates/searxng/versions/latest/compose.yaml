@@ -1,0 +1,43 @@
+services:
+    searxng:
+        image: searxng/searxng:latest
+        restart: unless-stopped
+        # It starts without the limiter when the cache isn't up yet, so wait for it.
+        entrypoint:
+            - sh
+            - -c
+            - |
+                until python3 -c "import socket; socket.create_connection(('${CACHE_HOST}', 6379), 2)"; do sleep 2; done
+                exec /usr/local/searxng/entrypoint.sh
+        x-ports:
+            - ${SEARXNG_HOST}:8080/https
+        environment:
+            SEARXNG_BASE_URL: https://${SEARXNG_HOST}/
+            # Wikipedia, Wikidata and OpenStreetMap only answer instances that say who runs them.
+            SEARXNG_CONTACT_URL: https://${SEARXNG_HOST}/
+            SEARXNG_SECRET: ${SEARXNG_SECRET}
+            SEARXNG_LIMITER: ${SEARXNG_LIMITER}
+            SEARXNG_VALKEY_URL: valkey://:${REDIS_PASSWORD}@${CACHE_HOST}:6379/0
+        volumes:
+            - searxng_config:/etc/searxng
+            - searxng_data:/var/cache/searxng
+        configs:
+            - source: searxng_limiter
+              target: /etc/searxng/limiter.toml
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 30s
+
+volumes:
+    searxng_config:
+    searxng_data:
+
+configs:
+    searxng_limiter:
+        content: |
+            # Caddy reaches SearXNG over Uncloud's default network. Untrusted, all visitors would share one limit.
+            [botdetection]
+            trusted_proxies = ["127.0.0.0/8", "::1", "10.210.0.0/16"]

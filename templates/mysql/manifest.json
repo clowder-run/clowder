@@ -1,0 +1,6 @@
+{
+    "name": "MySQL",
+    "description": "The most widely used open-source relational database.",
+    "type": "database",
+    "engine": "mysql"
+}

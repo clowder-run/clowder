@@ -41,15 +41,15 @@ Apps with a missing manifest, a manifest that fails the schema below, or no vers
 }
 ```
 
-| Field         | Required      | Notes                                                                                                                                         |
-| ------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`        | yes           | Shown on the template card and used as the default resource name                                                                              |
-| `description` | yes           | Short summary under the name. Clamped to two lines on the template card                                                                       |
-| `type`        | yes           | `compose` for an app, or `database`. `database` puts the app under **Databases** and requires `engine`                                        |
-| `engine`      | with database | One of `postgresql`, `mongodb`, `mariadb`, `clickhouse`, `redis`, `dragonfly`. `postgresql` adds the connection URL panel on the service page |
-| `icon`        | no            | [SVGL](https://svgl.app) slug, without `.svg` (for example `postgresql`). Used when `logo.svg` / `logo.png` is missing                        |
-| `tags`        | no            | Category pills and the category filter on the template card (`storage`, `media`, …). They do not change the group                             |
-| `resources`   | no            | Companion resources, see below                                                                                                                |
+| Field         | Required      | Notes                                                                                                                                                  |
+| ------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`        | yes           | Shown on the template card and used as the default resource name                                                                                       |
+| `description` | yes           | Short summary under the name. Clamped to two lines on the template card                                                                                |
+| `type`        | yes           | `compose` for an app, or `database`. `database` puts the app under **Databases** and requires `engine`                                                 |
+| `engine`      | with database | One of `postgresql`, `mongodb`, `mariadb`, `mysql`, `clickhouse`, `redis`, `dragonfly`. `postgresql` adds the connection URL panel on the service page |
+| `icon`        | no            | [SVGL](https://svgl.app) slug, without `.svg` (for example `postgresql`). Used when `logo.svg` / `logo.png` is missing                                 |
+| `tags`        | no            | Category pills and the category filter on the template card (`storage`, `media`, …). They do not change the group                                      |
+| `resources`   | no            | Companion resources, see below                                                                                                                         |
 
 ## Companion resources
 
@@ -133,13 +133,14 @@ A version with `k8s.yaml` next to its `compose.yaml` also runs on Kubernetes clu
 
 Placeholders in `.env` values, `compose.yaml` and `k8s.yaml` (the app's and every companion's) are expanded **once**, when the resource is created. Each placeholder generates a new value.
 
-| Placeholder  | Result                                                                        |
-| ------------ | ----------------------------------------------------------------------------- |
-| `{{ UUID }}` | A random UUID (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`)                        |
-| `{{ 32 }}`   | A random 32-character base64 string (`A–Z`, `a–z`, `0–9`, `+`, `/`)           |
-| `{{ DNS }}`  | The cluster's reserved domain, e.g. `files.{{ DNS }}` → `files.abc.uncld.dev` |
+| Placeholder    | Result                                                                        |
+| -------------- | ----------------------------------------------------------------------------- |
+| `{{ UUID }}`   | A random UUID (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`)                        |
+| `{{ 32 }}`     | 32 random letters and digits (`A–Z`, `a–z`, `0–9`)                            |
+| `{{ HEX 64 }}` | A random string of 64 hexadecimal digits, for apps that want a key in hex     |
+| `{{ DNS }}`    | The cluster's reserved domain, e.g. `files.{{ DNS }}` → `files.abc.uncld.dev` |
 
-Spaces inside the braces are optional and case is ignored (`{{uuid}}` and `{{32}}` work). `{{ N }}` accepts any length from 1 to 256. Its output can contain `/` and `+`, so use `{{ UUID }}` for a secret that ends up inside a URL (a password in `DATABASE_URL`). Creating a template that uses `{{ DNS }}` fails when the cluster has no reserved domain.
+Spaces inside the braces are optional and case is ignored (`{{uuid}}` and `{{32}}` work). `{{ N }}` and `{{ HEX N }}` accept any length from 1 to 256.. Creating a template that uses `{{ DNS }}` fails when the cluster has no reserved domain.
 
 Example `.env`:
 

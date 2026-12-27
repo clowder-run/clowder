@@ -1,0 +1,12 @@
+{
+    "name": "LiteLLM",
+    "description": "Gateway that puts over a hundred LLM providers behind one OpenAI-compatible API, with keys and budgets.",
+    "type": "compose",
+    "tags": ["ai"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        }
+    }
+}

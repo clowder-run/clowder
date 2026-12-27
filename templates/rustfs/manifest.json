@@ -1,0 +1,6 @@
+{
+    "name": "RustFS",
+    "description": "S3-compatible object storage, with a console for buckets, users, and access keys.",
+    "type": "compose",
+    "tags": ["storage"]
+}

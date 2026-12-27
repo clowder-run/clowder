@@ -5,6 +5,7 @@ export const databaseEngines = [
     "postgresql",
     "mongodb",
     "mariadb",
+    "mysql",
     "clickhouse",
     "redis",
     "dragonfly",

@@ -1,0 +1,40 @@
+services:
+    mysql:
+        image: mysql:9.7
+        restart: unless-stopped
+        environment:
+            MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+            MYSQL_USER: ${MYSQL_USER}
+            MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+            MYSQL_DATABASE: ${MYSQL_DATABASE}
+        volumes:
+            - mysql_data:/var/lib/mysql
+        healthcheck:
+            # Over TCP: the first start runs a temporary server that only listens on the socket.
+            test: ["CMD", "mysqladmin", "ping", "--host=127.0.0.1", "--silent"]
+            interval: 10s
+            timeout: 5s
+            retries: 5
+            start_period: 60s
+
+    # Cluster monitoring scrapes services whose name ends in `-metrics`.
+    mysql-metrics:
+        image: prom/mysqld-exporter:v0.21.0
+        restart: unless-stopped
+        command:
+            - --mysqld.address=${MYSQL_INTERNAL_HOST}:3306
+            - --mysqld.username=root
+            - --collect.info_schema.schema_size
+        environment:
+            MYSQLD_EXPORTER_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9104/"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+        depends_on:
+            mysql:
+                condition: service_healthy
+
+volumes:
+    mysql_data:

@@ -14,6 +14,7 @@ An S3 connection is an account at an S3 provider that Clowder creates [buckets](
 | **Cloudflare R2** | Account ID and an API token                                        | A scoped API token per bucket                 | Shown only    |
 | **Generic S3**    | Endpoint, region, path-style addressing, access key and secret key | The connection's keys, shared by every bucket | Shown only    |
 
+- To run your own RustFS, deploy its [template](/docs/deploy/templates), then enter its `RUSTFS_HOST` as the endpoint with the keys from its Variables.
 - The endpoint is an HTTPS URL without a path, such as `https://s3.example.com`.
 - For R2, create an **account-owned** API token in the Cloudflare dashboard with **Account API Tokens: Edit**, **Workers R2 Storage: Edit** and **Account Analytics: Read**. Clowder uses it to create buckets, a scoped token for each, and to read usage. The endpoint is `https://<account id>.r2.cloudflarestorage.com`.
 - For Generic S3, the keys must be able to create and delete buckets, and every bucket's apps get them. Prefer RustFS or R2 when apps shouldn't see each other's buckets.

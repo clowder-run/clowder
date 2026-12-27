@@ -1,0 +1,32 @@
+services:
+    n8n:
+        # n8n publishes betas under plain version numbers too, so only this tag is safe to follow.
+        image: n8nio/n8n:stable
+        restart: unless-stopped
+        x-ports:
+            - ${N8N_HOST}:5678/https
+        environment:
+            N8N_HOST: ${N8N_HOST}
+            N8N_PROTOCOL: https
+            N8N_EDITOR_BASE_URL: https://${N8N_HOST}
+            N8N_WEBHOOK_URL: https://${N8N_HOST}
+            N8N_PROXY_HOPS: "1"
+            N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+            GENERIC_TIMEZONE: ${TZ}
+            TZ: ${TZ}
+            DB_TYPE: postgresdb
+            DB_POSTGRESDB_HOST: ${DB_HOST}
+            DB_POSTGRESDB_DATABASE: ${DB_NAME}
+            DB_POSTGRESDB_USER: ${DB_USER}
+            DB_POSTGRESDB_PASSWORD: ${DB_PASSWORD}
+        volumes:
+            - n8n_data:/home/node/.n8n
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5678/healthz/readiness"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s
+
+volumes:
+    n8n_data:
