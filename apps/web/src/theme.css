@@ -14,10 +14,10 @@ html.dark {
 /* The accent color: it sets the primary, and its hue faintly tints every neutral below.
    Picked per device in Preferences; keep the names in sync with $lib/theme.svelte.ts. */
 :root {
-    --brand-h: 128;
-    --brand-l: 0.86;
-    --brand-c: 0.2;
-    --brand-foreground: oklch(0.2 0.04 128);
+    --brand-h: 305;
+    --brand-l: 0.52;
+    --brand-c: 0.19;
+    --brand-foreground: oklch(0.99 0 0);
     --tint: 0.008;
     --color-neutral-50: oklch(0.985 calc(var(--tint) / 2) var(--brand-h));
     --color-neutral-100: oklch(0.97 calc(var(--tint) / 2) var(--brand-h));
@@ -31,11 +31,11 @@ html.dark {
     --color-neutral-900: oklch(0.205 var(--tint) var(--brand-h));
     --color-neutral-950: oklch(0.145 var(--tint) var(--brand-h));
 }
-:root[data-accent="violet"] {
-    --brand-h: 305;
-    --brand-l: 0.52;
-    --brand-c: 0.19;
-    --brand-foreground: oklch(0.99 0 0);
+:root[data-accent="lime"] {
+    --brand-h: 128;
+    --brand-l: 0.86;
+    --brand-c: 0.2;
+    --brand-foreground: oklch(0.2 0.04 128);
 }
 :root[data-accent="sky"] {
     --brand-h: 240;

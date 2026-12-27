@@ -5,7 +5,7 @@
         color = "currentColor",
         ...rest
     }: {
-        /** Any CSS color: "#abe841", "currentColor" or "var(--primary)". */
+        /** Any CSS color: "#8341be", "currentColor" or "var(--primary)". */
         color?: string;
     } & SVGAttributes<SVGSVGElement> = $props();
 </script>

@@ -24,7 +24,7 @@
                 apply();
                 query.addEventListener("change", apply);
 
-                // Same for the accent color; no cookie keeps the default lime.
+                // Same for the accent color; no cookie keeps the default violet.
                 const accent = document.cookie.match(/(?:^|; )accent=(\w+)/)?.[1];
                 if (accent) document.documentElement.dataset.accent = accent;
             })();

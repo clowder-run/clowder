@@ -114,6 +114,11 @@
     // Same accents and swatches as apps/web/src/lib/theme.svelte.ts; Layout.astro lists the names too.
     const accents = [
         {
+            value: "violet",
+            label: "Violet",
+            color: "oklch(0.52 0.19 305)",
+        },
+        {
             value: "lime",
             label: "Lime",
             color: "oklch(0.86 0.2 128)",
@@ -124,11 +129,6 @@
             color: "oklch(0.9134 0.502 206.38)",
         },
         { value: "sky", label: "Sky", color: "oklch(0.68 0.14 240)" },
-        {
-            value: "violet",
-            label: "Violet",
-            color: "oklch(0.52 0.19 305)",
-        },
         {
             value: "pink",
             label: "Pink",
@@ -149,7 +149,7 @@
     // Read on mount, after Layout.astro's head script has applied both.
     let theme = $state("dark");
 
-    let accent = $state("lime");
+    let accent = $state("violet");
 
     let themeOpen = $state(false);
 
@@ -193,7 +193,7 @@
         };
 
         update();
-        accent = document.documentElement.dataset.accent ?? "lime";
+        accent = document.documentElement.dataset.accent ?? "violet";
         window.addEventListener("scroll", update, { passive: true });
 
         // Throws when the browser blocks storage.

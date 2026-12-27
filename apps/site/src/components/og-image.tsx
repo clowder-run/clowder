@@ -12,7 +12,7 @@ const allo = readFile(
     fileURLToPath(import.meta.resolve("allo-font/fonts/webfonts/AlloVariableFriendly.woff2")),
 );
 
-/** The logo, dithered in the lime accent and cropped by the image's top right corner: one pixel per 10px square. */
+/** The logo, dithered in the violet accent and cropped by the image's top right corner: one pixel per 10px square. */
 async function ditheredLogo() {
     const [columns, rows] = [120, 63];
 
@@ -34,7 +34,7 @@ async function ditheredLogo() {
             logo[y * columns + x] > 127
                 ? 0.7 - (y / rows) * 1.25 + (x / columns) * 0.45 + 0.3 * noise(x / 13, y / 13)
                 : 0,
-        [171, 232, 65],
+        [131, 65, 190],
     );
 
     const png = await sharp(pixels, { raw: { width: columns, height: rows, channels: 4 } })
@@ -64,7 +64,7 @@ export async function ogImage({ title, description }: OGImageProps) {
                 color: "white",
                 fontFamily: "Allo",
                 // The docs' darkest neutral (global.css).
-                backgroundColor: "oklch(0.145 0.008 128)",
+                backgroundColor: "oklch(0.145 0.008 305)",
             }}
         >
             <img
@@ -80,8 +80,8 @@ export async function ogImage({ title, description }: OGImageProps) {
                 }}
             />
             <div style={{ display: "flex", alignItems: "center", gap: 16, fontSize: 36 }}>
-                {/* The docs' default lime accent (global.css). */}
-                <ClowderLogo width={52} height={52} fill="oklch(0.86 0.2 128)" />
+                {/* The docs' default violet accent (global.css). */}
+                <ClowderLogo width={52} height={52} fill="oklch(0.52 0.19 305)" />
                 {appName}
             </div>
             <span style={{ marginTop: "auto", fontSize: 84, fontWeight: 650 }}>{title}</span>
