@@ -691,6 +691,7 @@ export function interpolateCompose(
         if (value !== undefined) variables[name] = value;
     }
 
+    inlineMergeLists(doc);
     inlineEnvFiles(doc, variables);
 
     // Every service gets the built-ins, after its own `environment` and the Variables.
@@ -704,6 +705,25 @@ export function interpolateCompose(
     explicitPortProtocols(doc);
 
     return doc.toString();
+}
+
+/** Writes out `<<: *list`: the sidecar's YAML parser only takes a list of maps to merge inline. */
+function inlineMergeLists(doc: YAML.Document) {
+    YAML.visit(doc, {
+        Pair(_, pair) {
+            if (!isScalar(pair.key) || pair.key.value !== "<<" || !isAlias(pair.value)) return;
+
+            const list = pair.value.resolve(doc);
+
+            if (!isSeq(list)) return;
+
+            // Its items stay the same maps, so what's changed in one reaches the service.
+            const inline = new YAML.YAMLSeq(doc.schema);
+            inline.flow = true;
+            inline.items = list.items.map((item) => (isMap(item) ? doc.createAlias(item) : item));
+            pair.value = inline;
+        },
+    });
 }
 
 /**

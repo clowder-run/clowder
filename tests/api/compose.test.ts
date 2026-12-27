@@ -2200,21 +2200,24 @@ describe("interpolateCompose", () => {
     });
 
     it("reads env_file: .env from the maps merged into services", () => {
-        const { services } = YAML.parse(
-            interpolateCompose(
-                [
-                    "x-base: &base { image: x, env_file: &files [.env] }",
-                    "x-defaults: &defaults [*base]",
-                    "services:",
-                    "  web: { <<: *base }",
-                    "  worker: { <<: [*base] }",
-                    "  listed: { <<: *defaults }",
-                    "  other: { image: x, env_file: *files }",
-                ].join("\n"),
-                "TOKEN=a",
-            ),
-            { merge: true },
+        const resolved = interpolateCompose(
+            [
+                "x-base: &base { image: x, env_file: &files [.env] }",
+                "x-defaults: &defaults [*base, { init: true }]",
+                "services:",
+                "  web: { <<: *base }",
+                "  worker: { <<: [*base] }",
+                "  listed: { <<: *defaults }",
+                "  other: { image: x, env_file: *files }",
+            ].join("\n"),
+            "TOKEN=a",
         );
+
+        const { services } = YAML.parse(resolved, { merge: true });
+
+        // Go's parser refuses an alias to a list here.
+        expect(resolved).not.toContain("*defaults");
+        expect(services.listed).toHaveProperty("init", true);
 
         for (const name of ["web", "worker", "listed", "other"]) {
             expect(services[name]).toMatchObject({ image: "x", environment: { TOKEN: "a" } });
