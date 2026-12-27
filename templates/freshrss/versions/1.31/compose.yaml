@@ -8,8 +8,7 @@ services:
             TZ: ${TZ}
             # Refreshes the feeds twice an hour.
             CRON_MIN: 2,32
-            # Uncloud's default network, where Caddy connects from.
-            TRUSTED_PROXY: 10.210.0.0/16
+            TRUSTED_PROXY: ${TRUSTED_PROXY}
             # Both only run on the first start.
             FRESHRSS_INSTALL: >-
                 --base-url https://${FRESHRSS_HOST}

@@ -38,6 +38,6 @@ volumes:
 configs:
     searxng_limiter:
         content: |
-            # Caddy reaches SearXNG over Uncloud's default network. Untrusted, all visitors would share one limit.
+            # Without Caddy's network here, all visitors would share one limit.
             [botdetection]
-            trusted_proxies = ["127.0.0.0/8", "::1", "10.210.0.0/16"]
+            trusted_proxies = ["127.0.0.0/8", "::1", "${TRUSTED_PROXY}"]

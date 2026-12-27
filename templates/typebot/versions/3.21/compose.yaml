@@ -22,6 +22,7 @@ services:
             HOSTNAME: 0.0.0.0
             SMTP_HOST: ${SMTP_HOST}
             SMTP_PORT: ${SMTP_PORT}
+            SMTP_SECURE: ${SMTP_SECURE}
             SMTP_USERNAME: ${SMTP_USERNAME}
             SMTP_PASSWORD: ${SMTP_PASSWORD}
             NEXT_PUBLIC_SMTP_FROM: ${SMTP_FROM}
@@ -56,6 +57,7 @@ services:
             HOSTNAME: 0.0.0.0
             SMTP_HOST: ${SMTP_HOST}
             SMTP_PORT: ${SMTP_PORT}
+            SMTP_SECURE: ${SMTP_SECURE}
             SMTP_USERNAME: ${SMTP_USERNAME}
             SMTP_PASSWORD: ${SMTP_PASSWORD}
             NEXT_PUBLIC_SMTP_FROM: ${SMTP_FROM}

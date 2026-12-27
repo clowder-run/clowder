@@ -1,7 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { releasedTemplates } from "./github";
+// The templates of the latest release, written by release.yml once its images are out. The site
+// builds from master, which can be ahead of what people install.
+import releasedTemplates from "./released-templates.json";
 
 function findTemplatesRoot(): string {
     let dir = path.dirname(fileURLToPath(import.meta.url));
@@ -40,7 +42,7 @@ export interface TemplatePart {
 }
 
 export interface SiteTemplate {
-    /** Not in the latest release yet. False when that can't be told. */
+    /** Not in the latest release yet. */
     upcoming: boolean;
     slug: string;
     name: string;
@@ -129,7 +131,7 @@ function loadTemplates(): SiteTemplate[] {
         }));
 
         return {
-            upcoming: releasedTemplates !== null && !releasedTemplates.has(slug),
+            upcoming: !releasedTemplates.includes(slug),
             slug,
             name: manifest.name,
             description: manifest.description,

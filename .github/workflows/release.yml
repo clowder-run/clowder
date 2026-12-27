@@ -244,3 +244,30 @@ jobs:
                   docker buildx imagetools create \
                     $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
                     $(printf '${{ matrix.package.image }}@sha256:%s ' *)
+
+    # The site marks templates the latest release doesn't ship. Pushing the list after the images
+    # are out also rebuilds the site at the right moment.
+    list-templates:
+        name: List Released Templates
+        needs: publish-docker
+        runs-on: blacksmith-4vcpu-ubuntu-2404
+        permissions:
+            contents: write
+        steps:
+            - name: Checkout Default Branch
+              uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.DEFAULT_BRANCH }}
+                  fetch-depth: 0
+                  token: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Write and Push the List
+              run: |
+                  git ls-tree --name-only "$GITHUB_REF_NAME" templates/ | jq -R 'ltrimstr("templates/")' | jq -s --indent 4 . \
+                    > apps/site/src/lib/released-templates.json
+                  if [ -z "$(git status --porcelain apps/site/src/lib/released-templates.json)" ]; then exit 0; fi
+                  git config user.name 'github-actions[bot]'
+                  git config user.email 'github-actions[bot]@users.noreply.github.com'
+                  git commit -m "chore(site): list the templates in $GITHUB_REF_NAME" apps/site/src/lib/released-templates.json
+                  git pull --rebase origin "${{ env.DEFAULT_BRANCH }}"
+                  git push origin "HEAD:${{ env.DEFAULT_BRANCH }}"

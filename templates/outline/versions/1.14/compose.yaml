@@ -17,8 +17,7 @@ services:
             SMTP_USERNAME: ${SMTP_USERNAME}
             SMTP_PASSWORD: ${SMTP_PASSWORD}
             SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL}
-            # 587 starts in plain text and upgrades with STARTTLS. Set it to "true" for port 465.
-            SMTP_SECURE: "false"
+            SMTP_SECURE: ${SMTP_SECURE}
         volumes:
             - outline_data:/var/lib/outline/data
         healthcheck:
