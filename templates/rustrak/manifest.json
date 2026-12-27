@@ -1,0 +1,6 @@
+{
+    "name": "Rustrak",
+    "description": "Error tracking, performance, and logs in one small container that works with the Sentry SDKs.",
+    "type": "compose",
+    "tags": ["observability"]
+}

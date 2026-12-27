@@ -1,0 +1,49 @@
+services:
+    twenty:
+        image: twentycrm/twenty:v2.75.3
+        restart: unless-stopped
+        stop_grace_period: 120s
+        x-ports:
+            - ${TWENTY_HOST}:3000/https
+        environment:
+            NODE_PORT: "3000"
+            SERVER_URL: https://${TWENTY_HOST}
+            APP_SECRET: ${APP_SECRET}
+            ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+            PG_DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
+            REDIS_URL: redis://:${REDIS_PASSWORD}@${REDIS_HOST}:6379
+            STORAGE_TYPE: local
+        volumes:
+            - twenty_storage:/app/packages/twenty-server/.local-storage
+        healthcheck:
+            test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/healthz"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 300s
+
+    twenty-worker:
+        image: twentycrm/twenty:v2.75.3
+        restart: unless-stopped
+        command: ["yarn", "worker:prod"]
+        environment:
+            # The server does both.
+            DISABLE_DB_MIGRATIONS: "true"
+            DISABLE_CRON_JOBS_REGISTRATION: "true"
+            SERVER_URL: https://${TWENTY_HOST}
+            APP_SECRET: ${APP_SECRET}
+            ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+            PG_DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
+            REDIS_URL: redis://:${REDIS_PASSWORD}@${REDIS_HOST}:6379
+            STORAGE_TYPE: local
+        volumes:
+            - twenty_storage:/app/packages/twenty-server/.local-storage
+        healthcheck:
+            test: ["CMD-SHELL", "pgrep -f queue-worker >/dev/null"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s
+
+volumes:
+    twenty_storage:

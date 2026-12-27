@@ -1,0 +1,6 @@
+{
+    "name": "changedetection.io",
+    "description": "Watches web pages and tells you when something on them changes.",
+    "type": "compose",
+    "tags": ["productivity"]
+}

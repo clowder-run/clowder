@@ -1,0 +1,33 @@
+services:
+    romm:
+        image: rommapp/romm:5.5.2
+        restart: unless-stopped
+        x-ports:
+            - ${ROMM_HOST}:8080/https
+        environment:
+            ROMM_AUTH_SECRET_KEY: ${AUTH_SECRET_KEY}
+            DB_HOST: ${DB_HOST}
+            DB_NAME: ${DB_NAME}
+            DB_USER: ${DB_USER}
+            DB_PASSWD: ${DB_PASSWORD}
+            HASHEOUS_API_ENABLED: "true"
+        volumes:
+            # Upload games in the browser, or mount a folder of the machine here instead.
+            - romm_library:/romm/library
+            - romm_assets:/romm/assets
+            - romm_resources:/romm/resources
+            - romm_config:/romm/config
+            - romm_cache:/redis-data
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/api/heartbeat"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 120s
+
+volumes:
+    romm_library:
+    romm_assets:
+    romm_resources:
+    romm_config:
+    romm_cache:

@@ -1,0 +1,25 @@
+services:
+    qdrant:
+        image: qdrant/qdrant:v1.21.0
+        restart: unless-stopped
+        x-ports:
+            - ${QDRANT_HOST}:6333/https
+        environment:
+            QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY}
+            QDRANT__TELEMETRY_DISABLED: "true"
+        volumes:
+            - qdrant_storage:/qdrant/storage
+        healthcheck:
+            # The image has no curl or wget.
+            test:
+                - CMD
+                - bash
+                - -c
+                - exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\r\n\r\n' >&3 && grep -q ' 200 ' <&3
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s
+
+volumes:
+    qdrant_storage:

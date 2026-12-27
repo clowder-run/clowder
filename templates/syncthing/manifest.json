@@ -1,0 +1,6 @@
+{
+    "name": "Syncthing",
+    "description": "Keeps folders in sync between your devices, directly and encrypted.",
+    "type": "compose",
+    "tags": ["storage"]
+}

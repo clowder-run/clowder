@@ -1,0 +1,51 @@
+services:
+    documenso:
+        image: documenso/documenso:v2.23.1
+        restart: unless-stopped
+        # It can't sign without a certificate. This makes its own; replace cert.p12 in the volume
+        # with one from a trusted authority for PDF readers to show the signatures as verified.
+        command:
+            - sh
+            - -c
+            - |
+                cd /home/nodejs
+                [ -f cert.p12 ] || {
+                    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=$$DOCUMENSO_HOST" -keyout /tmp/key.pem -out /tmp/cert.pem &&
+                        openssl pkcs12 -export -legacy -inkey /tmp/key.pem -in /tmp/cert.pem -passout env:NEXT_PRIVATE_SIGNING_PASSPHRASE -out cert.p12.new &&
+                        mv cert.p12.new cert.p12 && rm /tmp/key.pem
+                } || exit 1
+                cd /app/apps/remix && exec sh start.sh
+        x-ports:
+            - ${DOCUMENSO_HOST}:3000/https
+        environment:
+            PORT: "3000"
+            DOCUMENSO_HOST: ${DOCUMENSO_HOST}
+            NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+            NEXT_PRIVATE_ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+            NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY: ${ENCRYPTION_SECONDARY_KEY}
+            NEXT_PUBLIC_WEBAPP_URL: https://${DOCUMENSO_HOST}
+            NEXT_PRIVATE_INTERNAL_WEBAPP_URL: http://localhost:3000
+            NEXT_PRIVATE_DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
+            NEXT_PUBLIC_UPLOAD_TRANSPORT: database
+            NEXT_PUBLIC_DISABLE_SIGNUP: ${DISABLE_SIGNUP}
+            NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH: /home/nodejs/cert.p12
+            NEXT_PRIVATE_SIGNING_PASSPHRASE: ${CERTIFICATE_PASSWORD}
+            NEXT_PRIVATE_SMTP_TRANSPORT: smtp-auth
+            NEXT_PRIVATE_SMTP_HOST: ${SMTP_HOST}
+            NEXT_PRIVATE_SMTP_PORT: ${SMTP_PORT}
+            NEXT_PRIVATE_SMTP_SECURE: ${SMTP_SECURE}
+            NEXT_PRIVATE_SMTP_USERNAME: ${SMTP_USERNAME}
+            NEXT_PRIVATE_SMTP_PASSWORD: ${SMTP_PASSWORD}
+            NEXT_PRIVATE_SMTP_FROM_NAME: Documenso
+            NEXT_PRIVATE_SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS}
+        volumes:
+            - documenso_data:/home/nodejs
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 120s
+
+volumes:
+    documenso_data:

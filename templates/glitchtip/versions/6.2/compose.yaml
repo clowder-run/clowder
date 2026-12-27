@@ -1,0 +1,32 @@
+services:
+    glitchtip:
+        image: glitchtip/glitchtip:6.2.6
+        restart: unless-stopped
+        x-ports:
+            - ${GLITCHTIP_HOST}:8000/https
+        environment:
+            SERVER_ROLE: all_in_one
+            GLITCHTIP_DOMAIN: https://${GLITCHTIP_HOST}
+            SECRET_KEY: ${SECRET_KEY}
+            ENABLE_USER_REGISTRATION: "False"
+            EMAIL_URL: ${EMAIL_URL}
+            DEFAULT_FROM_EMAIL: ${FROM_EMAIL}
+            DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
+            VALKEY_URL: redis://:${REDIS_PASSWORD}@${REDIS_HOST}:6379
+        volumes:
+            - glitchtip_uploads:/code/uploads
+        healthcheck:
+            test:
+                [
+                    "CMD",
+                    "python3",
+                    "-c",
+                    "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/_health/')",
+                ]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 120s
+
+volumes:
+    glitchtip_uploads:

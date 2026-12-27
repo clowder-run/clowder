@@ -1,0 +1,19 @@
+services:
+    memos:
+        image: neosmemo/memos:26.11.3
+        restart: unless-stopped
+        x-ports:
+            - ${MEMOS_HOST}:5230/https
+        environment:
+            MEMOS_INSTANCE_URL: https://${MEMOS_HOST}
+        volumes:
+            - memos_data:/var/opt/memos
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5230/healthz"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s
+
+volumes:
+    memos_data:

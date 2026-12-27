@@ -1,0 +1,51 @@
+services:
+    dawarich:
+        image: freikin/dawarich:1.26.4
+        restart: unless-stopped
+        entrypoint: web-entrypoint.sh
+        command: ["bin/rails", "server", "-p", "3000", "-b", "::"]
+        stop_grace_period: 60s
+        x-ports:
+            - ${DAWARICH_HOST}:3000/https
+        environment:
+            RAILS_ENV: production
+            RAILS_LOG_TO_STDOUT: "true"
+            SECRET_KEY_BASE: ${SECRET_KEY_BASE}
+            SELF_HOSTED: "true"
+            APPLICATION_HOSTS: ${DAWARICH_HOST},127.0.0.1
+            APPLICATION_PROTOCOL: https
+            TIME_ZONE: ${TZ}
+            STORE_GEODATA: "true"
+            DATABASE_HOST: ${DB_HOST}
+            DATABASE_PORT: "5432"
+            DATABASE_NAME: ${DB_NAME}
+            DATABASE_USERNAME: ${DB_USER}
+            DATABASE_PASSWORD: ${DB_PASSWORD}
+            REDIS_URL: redis://:${REDIS_PASSWORD}@${REDIS_HOST}:6379
+            # Runs the background jobs in this container too.
+            SIDEKIQ_EMBEDDED: "true"
+            WEB_CONCURRENCY: "0"
+        volumes:
+            - dawarich_public:/var/app/public
+            - dawarich_imports:/var/app/tmp/imports/watched
+            - dawarich_storage:/var/app/storage
+        healthcheck:
+            # Plain HTTP is redirected to HTTPS, which only Caddy speaks.
+            test:
+                [
+                    "CMD",
+                    "wget",
+                    "-q",
+                    "--spider",
+                    "--header=X-Forwarded-Proto: https",
+                    "http://127.0.0.1:3000/api/v1/health",
+                ]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 180s
+
+volumes:
+    dawarich_public:
+    dawarich_imports:
+    dawarich_storage:

@@ -1,0 +1,20 @@
+services:
+    rabbitmq:
+        image: rabbitmq:4.4.2
+        restart: unless-stopped
+        environment:
+            # The data directory is named after the node, so the name can't follow the container's.
+            RABBITMQ_NODENAME: rabbit@localhost
+            RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+            RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+        volumes:
+            - rabbitmq_data:/var/lib/rabbitmq
+        healthcheck:
+            test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+            interval: 30s
+            timeout: 15s
+            retries: 3
+            start_period: 60s
+
+volumes:
+    rabbitmq_data:

@@ -1,0 +1,6 @@
+{
+    "name": "Hermes Agent",
+    "description": "Personal AI agent that remembers, learns skills, and answers on Telegram, Discord, Slack, and more.",
+    "type": "compose",
+    "tags": ["ai"]
+}

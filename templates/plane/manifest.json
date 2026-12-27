@@ -1,0 +1,22 @@
+{
+    "name": "Plane",
+    "description": "Project management with issues, cycles, and docs, as an alternative to Jira and Linear.",
+    "type": "compose",
+    "tags": ["productivity"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        },
+        "redis": {
+            "name": "Redis",
+            "engine": "redis"
+        },
+        "queue": {
+            "name": "Queue"
+        },
+        "storage": {
+            "name": "Storage"
+        }
+    }
+}

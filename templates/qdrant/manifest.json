@@ -1,0 +1,6 @@
+{
+    "name": "Qdrant",
+    "description": "Vector database for semantic search and AI apps.",
+    "type": "compose",
+    "tags": ["ai"]
+}

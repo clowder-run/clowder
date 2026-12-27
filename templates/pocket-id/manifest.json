@@ -1,0 +1,6 @@
+{
+    "name": "Pocket ID",
+    "description": "Simple OIDC provider that signs people in to your apps with passkeys only.",
+    "type": "compose",
+    "tags": ["auth"]
+}

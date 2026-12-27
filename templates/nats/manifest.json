@@ -1,0 +1,6 @@
+{
+    "name": "NATS",
+    "description": "Lightweight messaging system with streams, queues, and key-value storage.",
+    "type": "compose",
+    "tags": ["development"]
+}

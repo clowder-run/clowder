@@ -1,0 +1,16 @@
+{
+    "name": "Twenty",
+    "description": "Open-source CRM with custom objects, workflows, and email sync.",
+    "type": "compose",
+    "tags": ["support"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        },
+        "redis": {
+            "name": "Redis",
+            "engine": "redis"
+        }
+    }
+}

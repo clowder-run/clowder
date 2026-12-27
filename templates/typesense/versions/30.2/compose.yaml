@@ -1,0 +1,26 @@
+services:
+    typesense:
+        image: typesense/typesense:30.2
+        restart: unless-stopped
+        x-ports:
+            - ${TYPESENSE_HOST}:8108/https
+        environment:
+            TYPESENSE_API_KEY: ${TYPESENSE_API_KEY}
+            TYPESENSE_DATA_DIR: /data
+            TYPESENSE_ENABLE_CORS: "true"
+        volumes:
+            - typesense_data:/data
+        healthcheck:
+            # The image has no curl or wget.
+            test:
+                - CMD
+                - bash
+                - -c
+                - exec 3<>/dev/tcp/127.0.0.1/8108 && printf 'GET /health HTTP/1.0\r\n\r\n' >&3 && grep -q ' 200 ' <&3
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s
+
+volumes:
+    typesense_data:

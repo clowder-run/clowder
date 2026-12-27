@@ -1,0 +1,16 @@
+{
+    "name": "Dawarich",
+    "description": "Private map of everywhere you have been, as an alternative to Google Timeline.",
+    "type": "compose",
+    "tags": ["productivity"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        },
+        "redis": {
+            "name": "Redis",
+            "engine": "redis"
+        }
+    }
+}

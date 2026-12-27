@@ -1,0 +1,6 @@
+{
+    "name": "Memos",
+    "description": "Quick, private notes in Markdown, on a timeline.",
+    "type": "compose",
+    "tags": ["productivity"]
+}

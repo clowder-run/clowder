@@ -1,0 +1,12 @@
+services:
+    bentopdf:
+        image: bentopdfteam/bentopdf:2.8.12
+        restart: unless-stopped
+        x-ports:
+            - ${BENTOPDF_HOST}:8080/https
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 10s

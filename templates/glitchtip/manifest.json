@@ -1,0 +1,16 @@
+{
+    "name": "GlitchTip",
+    "description": "Error tracking, performance, and uptime monitoring that works with the Sentry SDKs.",
+    "type": "compose",
+    "tags": ["observability"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        },
+        "redis": {
+            "name": "Redis",
+            "engine": "redis"
+        }
+    }
+}
