@@ -18,7 +18,16 @@ curl -fsSL https://clowder.run/install.sh | bash
 
 When it's done, you get a Sidecar URL, a token and the generated `.env`. Keep them safe! `APP_SECRET` encrypts the tokens and credentials Clowder stores, and your apps' Variables; if it's lost, so are they. See [Backups](/docs/self-hosting/backups).
 
-![End up with this](/screenshots/quickstart/install_script.webp)
+```text
+Clowder is deployed.
+
+Open https://clowder.example.com and follow the setup wizard:
+  1. Create your account. The first account becomes the instance admin.
+  2. Name your organization.
+  3. Connect your cluster with:
+       Sidecar URL:    http://sidecar.internal
+       Sidecar token:  <your token>
+```
 
 ## Setup wizard
 
