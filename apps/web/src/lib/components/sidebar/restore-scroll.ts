@@ -1,8 +1,13 @@
+let restoring: AbortController | undefined;
+
 /**
  * Scrolls to `top`, trying again as content arrives while the page is still too short to reach it.
  * Gives up once the user does anything, so late content never moves them.
  */
 export function restoreScroll(node: HTMLElement, top: number) {
+    // The page before may still be waiting for its content.
+    restoring?.abort();
+
     const reach = () => {
         node.scrollTo({ top });
 
@@ -13,6 +18,7 @@ export function restoreScroll(node: HTMLElement, top: number) {
     if (reach()) return;
 
     const controller = new AbortController();
+    restoring = controller;
 
     const observer = new MutationObserver(() => {
         if (reach()) controller.abort();

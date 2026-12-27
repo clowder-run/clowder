@@ -75,8 +75,11 @@ export function rolloutState(kind: string, workload: Workload): RolloutState {
             : "progressing";
     }
 
+    // Pods stay on their old revision until someone deletes them.
+    const onDelete = spec.updateStrategy.type === "OnDelete";
+
     if (kind === "StatefulSet") {
-        if (spec.updateStrategy.type === "OnDelete") return "ready";
+        if (onDelete) return "ready";
 
         if (status.readyReplicas < spec.replicas) return "progressing";
 
@@ -93,7 +96,7 @@ export function rolloutState(kind: string, workload: Workload): RolloutState {
             : "progressing";
     }
 
-    return status.updatedNumberScheduled >= status.desiredNumberScheduled &&
+    return (onDelete || status.updatedNumberScheduled >= status.desiredNumberScheduled) &&
         status.numberAvailable >= status.desiredNumberScheduled
         ? "ready"
         : "progressing";

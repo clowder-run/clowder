@@ -51,6 +51,7 @@ export type CheckoutSource = (
     source: GitCheckout,
     commit: string,
     directory: string,
+    signal: AbortSignal,
 ) => Promise<void>;
 
 // Uncloud's image registry on each machine's private address.
@@ -282,7 +283,7 @@ export async function buildImages(
 
         // Start checking out the commit while validating machines, builder, and registries.
         log(`Checking out ${commit.slice(0, 12)}.`);
-        checkoutDone = checkout(db, resourceId, git, commit, source);
+        checkoutDone = checkout(db, resourceId, git, commit, source, signal);
         checkoutDone.catch(() => {});
 
         const { items } = await unwrap(

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -117,6 +118,8 @@ func (c cron) times(now time.Time, offset int) []time.Time {
 			}
 		}
 	}
+	// A time the clock skips moves past later ones when it changes by less than an hour.
+	slices.SortFunc(times, time.Time.Compare)
 	return times
 }
 

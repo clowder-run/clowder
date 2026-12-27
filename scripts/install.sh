@@ -269,13 +269,14 @@ write_config() {
         die "Couldn't download .env.example from $CLOWDER_RAW_URL."
     (
         umask 077
-        awk -v app_url="$APP_URL" -v app_secret="$(random_hex)" \
-            -v postgres_password="$(random_hex)" -v sidecar_token="$(random_hex)" -v cache_password="$(random_hex)" '
-            /^APP_URL=/ { print "APP_URL=" app_url; next }
-            /^APP_SECRET=/ { print "APP_SECRET=" app_secret; next }
-            /^POSTGRES_PASSWORD=/ { print "POSTGRES_PASSWORD=" postgres_password; next }
-            /^SIDECAR_TOKEN=/ { print "SIDECAR_TOKEN=" sidecar_token; next }
-            /^CACHE_PASSWORD=/ { print "CACHE_PASSWORD=" cache_password; next }
+        # Through the environment: other users can read a command's arguments.
+        app_url="$APP_URL" app_secret="$(random_hex)" \
+            postgres_password="$(random_hex)" sidecar_token="$(random_hex)" cache_password="$(random_hex)" awk '
+            /^APP_URL=/ { print "APP_URL=" ENVIRON["app_url"]; next }
+            /^APP_SECRET=/ { print "APP_SECRET=" ENVIRON["app_secret"]; next }
+            /^POSTGRES_PASSWORD=/ { print "POSTGRES_PASSWORD=" ENVIRON["postgres_password"]; next }
+            /^SIDECAR_TOKEN=/ { print "SIDECAR_TOKEN=" ENVIRON["sidecar_token"]; next }
+            /^CACHE_PASSWORD=/ { print "CACHE_PASSWORD=" ENVIRON["cache_password"]; next }
             { print }
         ' "$example" >"$env_tmp"
     )

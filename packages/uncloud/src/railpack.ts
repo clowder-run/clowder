@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import * as v from "valibot";
@@ -45,6 +45,16 @@ function shellQuote(text: string) {
 }
 
 /**
+ * A file the build left behind. The repository's commands may have replaced it, and a symlink to
+ * one of Clowder's own files, like `/proc/self/environ`, would end up in the build log.
+ */
+export async function readBuildOutput(path: string) {
+    if (!(await lstat(path)).isFile()) throw new Error(`${path} is not a file.`);
+
+    return readFile(path, "utf8");
+}
+
+/**
  * Writes Railpack's plan for `context` to `directory`, with build variables as its `--env`. Throws
  * with Railpack's own reasons when it can't tell how to build the app.
  */
@@ -85,7 +95,7 @@ export async function prepareRailpack(
         signal,
     );
 
-    const output = await readFile(join(plan, "railpack.log"), "utf8").catch(() => "");
+    const output = await readBuildOutput(join(plan, "railpack.log")).catch(() => "");
 
     for (const line of output.split("\n")) {
         const text = stripVTControlCharacters(line).trimEnd();
@@ -95,7 +105,7 @@ export async function prepareRailpack(
 
     const info = v.safeParse(
         prepareInfo,
-        await readFile(join(plan, "railpack-info.json"), "utf8")
+        await readBuildOutput(join(plan, "railpack-info.json"))
             .then(JSON.parse)
             .catch(() => null),
     );

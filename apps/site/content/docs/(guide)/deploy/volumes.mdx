@@ -22,7 +22,7 @@ volumes:
 
 Volumes show in the resource's tray on the canvas. Like other edits, adding, attaching or detaching one is staged until you deploy.
 
-Clowder [prefixes](/docs/deploy/compose#service-names) volume names like service names, so `data` above becomes `<prefix>-data` on the machine. A volume with an explicit `name:` keeps that name.
+Clowder [prefixes](/docs/deploy/compose#service-names) volume names like service names, so `data` above becomes `<prefix>-data` on the machine. A volume with an explicit `name:` keeps that name. An `external: true` volume is prefixed too, so give one you created yourself its `name:`.
 
 ## A volume lives on one machine
 

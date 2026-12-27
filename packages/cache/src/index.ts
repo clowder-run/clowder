@@ -15,17 +15,26 @@ export type CacheLayer = {
     clear(): Promise<void>;
 };
 
+// While the shared cache is down, waiting to try again would slow every request.
+const outageMs = 10_000;
+
+let failedAt = -Infinity;
+
 // A dead shared cache must never break a request: a failed call reads as a miss.
 async function bestEffort<T>(op: () => Promise<T>): Promise<T | null> {
     try {
         return await op();
     } catch {
+        if (performance.now() - failedAt < outageMs) return null;
+
         // The first command can race the handshake while offline queueing is off.
         await delay(300);
 
         try {
             return await op();
         } catch {
+            failedAt = performance.now();
+
             return null;
         }
     }

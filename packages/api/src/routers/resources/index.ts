@@ -42,12 +42,14 @@ import {
     allowedEnvironmentColumns,
     assertEnvironmentAccess,
     assertWrittenReferencesAllowed,
+    hasScope,
     scope,
     type Access,
 } from "../../scopes";
 import {
     assertSpecVisible,
     canReadSecrets,
+    HIDDEN_VALUE,
     hideContainerValues,
     hideSpecValues,
     patchHiddenEnv,
@@ -636,7 +638,7 @@ export const resourcesRouter = {
             }),
         )
         .use(resourceReadMiddleware)
-        .handler(async ({ context: { db, resource } }) => {
+        .handler(async ({ context: { access, db, resource } }) => {
             const [monitoring] = await db
                 .select({
                     clusterId: clusterMonitoring.clusterId,
@@ -683,7 +685,13 @@ export const resourcesRouter = {
                 ["GREPTIME_URL", `http://${GREPTIME_SERVICE}.internal:4006`],
                 ["GREPTIME_DB", MONITORING_DATABASE],
                 ["GREPTIME_USERNAME", GREPTIME_USERNAME],
-                ["GREPTIME_PASSWORD", password],
+                [
+                    "GREPTIME_PASSWORD",
+                    // What the cluster page asks for to show it.
+                    hasScope(access.grants, { domain: "clusters", action: "write" })
+                        ? password
+                        : HIDDEN_VALUE,
+                ],
                 ["GREPTIME_MACHINE", machine],
                 ["CLUSTER_ID", monitoring.clusterId],
                 ["RETENTION_DAYS", String(monitoring.configuration?.retentionDays ?? "")],

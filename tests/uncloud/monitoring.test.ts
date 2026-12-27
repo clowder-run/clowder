@@ -33,6 +33,7 @@ it("pins the monitoring template to its MONITORING_VERSION", () => {
         7: "4590fa546a8d94d6e28208aa8c737d679673099aec6bf43b4c69d95c4bbcdc0f",
         8: "06b8b62da7e8d2ad29a72fe3c3698a9728f0730ee02c929c4d2ecea5a80e2d62",
         9: "c13a07cbb14751eafd73daf4b691f4a958de10756d8130935cf5181617e6e79f",
+        10: "a170bf27a198de0900b08e94daf9d7c68abbca391ec50bd6afc02dd3410250b5",
     };
 
     expect(createHash("sha256").update(template).digest("hex")).toBe(versions[MONITORING_VERSION]);

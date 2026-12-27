@@ -47,7 +47,7 @@
 
     const range = useObservabilityRange();
 
-    syncMetricCharts();
+    syncMetricCharts(range);
 
     const names = [
         "serviceCpu",

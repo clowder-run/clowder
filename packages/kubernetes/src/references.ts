@@ -10,20 +10,20 @@ import { ManifestError, objectName, type KubernetesObject } from "./manifests";
 /** On pod templates whose env reads the Secret: changes when a resolved value does, so pods restart. */
 export const REFERENCES_ANNOTATION = "clowder.run/references";
 
-const envSchema = v.looseObject({ name: v.string(), value: v.optional(v.string()) });
+const envSchema = v.looseObject({ name: v.string(), value: v.nullish(v.string()) });
 
 const containerSchema = v.looseObject({
     name: v.string(),
-    env: v.optional(v.array(envSchema)),
+    env: v.nullish(v.array(envSchema)),
 });
 
 const podSchema = v.looseObject({
-    metadata: v.optional(
-        v.looseObject({ annotations: v.optional(v.record(v.string(), v.string())) }),
+    metadata: v.nullish(
+        v.looseObject({ annotations: v.nullish(v.record(v.string(), v.string())) }),
     ),
     spec: v.looseObject({
         containers: v.array(containerSchema),
-        initContainers: v.optional(v.array(containerSchema)),
+        initContainers: v.nullish(v.array(containerSchema)),
     }),
 });
 
@@ -58,8 +58,8 @@ export function containerEnv(objects: KubernetesObject[]) {
     });
 }
 
-function hasReference(value: string | undefined): value is string {
-    return value !== undefined && value.search(VARIABLE_REFERENCE) !== -1;
+function hasReference(value: string | null | undefined): value is string {
+    return value !== undefined && value !== null && value.search(VARIABLE_REFERENCE) !== -1;
 }
 
 /** Every container env `value` that holds a `{{ x.KEY }}` reference. */

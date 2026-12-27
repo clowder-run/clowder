@@ -67,7 +67,13 @@
         enabled: run !== undefined,
         // Old backups are still being removed for a while after it finished.
         refetchInterval: ({ state: { error } }) =>
-            running ? 2_000 : error ? false : 10_000,
+            running
+                ? 2_000
+                : error ||
+                    Date.now() - (run?.finishedAt?.getTime() ?? 0) >
+                        600_000
+                  ? false
+                  : 10_000,
         retry: false,
     }));
 

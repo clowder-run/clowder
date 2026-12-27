@@ -35,6 +35,22 @@ func TestVolumeSizesExposition(t *testing.T) {
 	assert.Contains(t, string(sizes.exposition(t.Context(), list)), `clowder_volume_size_bytes{volume="app-data"} `)
 }
 
+func TestVolumeSizesForgetsTheLastVolume(t *testing.T) {
+	sizes := &volumeSizes{hostRoot: t.TempDir(), sizes: map[string]int64{"gone": 1}}
+	volumes := func(list ...api.MachineVolume) func(context.Context) ([]api.MachineVolume, error) {
+		return func(context.Context) ([]api.MachineVolume, error) { return list, nil }
+	}
+
+	// One that can't be measured keeps the last sizes.
+	sizes.measure(t.Context(), volumes(api.MachineVolume{Volume: volume.Volume{
+		Name: "gone", Driver: "local", Mountpoint: "/missing",
+	}}))
+	assert.Len(t, sizes.sizes, 1)
+
+	sizes.measure(t.Context(), volumes())
+	assert.Empty(t, sizes.sizes)
+}
+
 func TestVolumeSizesCancelsOnShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	started := make(chan struct{})

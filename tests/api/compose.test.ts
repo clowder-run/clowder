@@ -2168,6 +2168,102 @@ describe("interpolateCompose", () => {
         });
     });
 
+    it("fills in environment keys without a value, as Compose does", () => {
+        const resolved = YAML.parse(
+            interpolateCompose(
+                [
+                    "services:",
+                    "  list:",
+                    "    image: x",
+                    "    environment: [DATABASE_URL, MISSING, constructor, KEPT=]",
+                    "  map:",
+                    "    image: x",
+                    "    environment: { DATABASE_URL: , MISSING: , KEPT: '' }",
+                ].join("\n"),
+                "DATABASE_URL='postgres://a:p$$w@db'\nKEPT=no",
+            ),
+        );
+
+        expect(resolved.services.list.environment).toEqual(
+            expect.arrayContaining([
+                "DATABASE_URL=postgres://a:p$$$$w@db",
+                "MISSING",
+                "constructor",
+                "KEPT=",
+            ]),
+        );
+        expect(resolved.services.map.environment).toMatchObject({
+            DATABASE_URL: "postgres://a:p$$$$w@db",
+            MISSING: null,
+            KEPT: "",
+        });
+    });
+
+    it("reads env_file: .env from the maps merged into services", () => {
+        const resolved = interpolateCompose(
+            [
+                "x-base: &base { image: x, env_file: &files [.env] }",
+                "x-defaults: &defaults [*base, { init: true }]",
+                "services:",
+                "  web: { <<: *base }",
+                "  worker: { <<: [*base] }",
+                "  listed: { <<: *defaults }",
+                "  other: { image: x, env_file: *files }",
+            ].join("\n"),
+            "TOKEN=a",
+        );
+
+        const { services } = YAML.parse(resolved, { merge: true });
+
+        // Go's parser refuses an alias to a list here.
+        expect(resolved).not.toContain("*defaults");
+        expect(services.listed).toHaveProperty("init", true);
+
+        for (const name of ["web", "worker", "listed", "other"]) {
+            expect(services[name]).toMatchObject({ image: "x", environment: { TOKEN: "a" } });
+            expect(services[name]).not.toHaveProperty("env_file");
+        }
+    });
+
+    it("keeps an anchored merge list's maps when their anchor is reused", () => {
+        const resolved = interpolateCompose(
+            [
+                "x-base: &base { image: nginx, labels: &labels { a: b } }",
+                "x-more: &more { <<: *base, init: true, labels: *labels }",
+                "x-defaults: &defaults [*more, *base]",
+                "x-other: &base { image: redis }",
+                "services:",
+                "  web: { <<: *defaults }",
+                "  cache: { <<: *base }",
+            ].join("\n"),
+            "",
+        );
+
+        const { services } = YAML.parse(resolved, { merge: true });
+
+        expect(services.web).toMatchObject({ image: "nginx", init: true, labels: { a: "b" } });
+        expect(services.cache.image).toBe("redis");
+    });
+
+    it("keeps Variables from a service that takes another's settings but not its env_file", () => {
+        const { services } = YAML.parse(
+            interpolateCompose(
+                [
+                    "services:",
+                    "  web: &web { image: x, env_file: .env }",
+                    "  list: { <<: *web, env_file: [] }",
+                    "  empty: { <<: *web, env_file: }",
+                ].join("\n"),
+                "TOKEN=a",
+            ),
+            { merge: true },
+        );
+
+        expect(services.web.environment).toMatchObject({ TOKEN: "a" });
+        expect(services.list.environment).not.toHaveProperty("TOKEN");
+        expect(services.empty.environment).not.toHaveProperty("TOKEN");
+    });
+
     it("keeps anchored and merged environment keys ahead of env_file: .env", () => {
         const compose = [
             "x-env: &sharedEnv",

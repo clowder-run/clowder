@@ -17,6 +17,7 @@ import {
     memberGrants,
     projects,
     resourceDeploymentInputs,
+    resourceGroups,
     resources,
 } from "@clowder/db/schema/index";
 import { eq, inArray } from "drizzle-orm";
@@ -1070,6 +1071,78 @@ describe("member grants", () => {
         await expect(save(shopProduction, owner)).resolves.toMatchObject({ id: shopStaging });
         // One already there stays, so other Variables can still be edited.
         await expect(save(shopProduction, context)).resolves.toMatchObject({ id: shopStaging });
+    });
+
+    it("refuses taking references to unreadable values into another project", async () => {
+        const app = randomUUID();
+        const group = randomUUID();
+        await db
+            .insert(resourceGroups)
+            .values({ id: group, projectId: shop, environmentId: staging, name: "apps" });
+        await db.insert(resources).values({
+            id: app,
+            projectId: shop,
+            environmentId: staging,
+            groupId: group,
+            name: "app",
+            draftSpec: compose,
+            settings: { env: `A={{ ${shopProduction}.TOKEN }}\n` },
+        });
+
+        // Production, which holds the value, isn't theirs to read.
+        const all = {
+            resources: ["read", "write", "secrets", "deploy"],
+        } satisfies MemberPermissions;
+
+        await grant(all, shop, staging);
+        await grant(all, blog);
+
+        const one = { projectId: shop, resourceId: app, toProjectId: blog };
+        const many = { projectId: shop, groupId: group, toProjectId: blog };
+        const { copyGroup, copyResource, moveGroup, moveResource } = appRouter.resources;
+
+        const attempts = (by: Context) => [
+            () => call(copyResource, { ...one, name: "Copy" }, { context: by }),
+            () => call(copyGroup, { ...many, name: "Copies" }, { context: by }),
+            () => call(moveResource, one, { context: by }),
+            () => call(moveGroup, many, { context: by }),
+        ];
+
+        for (const attempt of attempts(context))
+            await expect(attempt()).rejects.toMatchObject({
+                ...forbidden,
+                message: "You don't have access to a referenced resource.",
+            });
+
+        // What's running keeps a value whose reference is gone from the Variables.
+        const deploymentId = randomUUID();
+        await db.insert(deployments).values({
+            id: deploymentId,
+            jobId: randomUUID(),
+            clusterId,
+            resourceId: app,
+            name: "DeployResource",
+            status: "ready",
+        });
+        await db.insert(resourceDeploymentInputs).values({
+            deploymentId,
+            prefix: "app",
+            env: `A={{ ${shopProduction}.TOKEN }}\n`,
+        });
+        await db
+            .update(resources)
+            .set({ settings: { env: "" } })
+            .where(eq(resources.id, app));
+        await expect(attempts(context)[2]!()).rejects.toMatchObject(forbidden);
+
+        // Beside the original it reads what it already read.
+        await expect(
+            call(copyResource, { ...one, toProjectId: shop, name: "Copy" }, { context }),
+        ).resolves.toMatchObject({ name: "Copy" });
+        await expect(attempts(owner)[3]!()).resolves.toMatchObject({ id: group });
+
+        await db.delete(resources).where(inArray(resources.name, ["app", "Copy"]));
+        await db.delete(resourceGroups).where(eq(resourceGroups.id, group));
     });
 
     it("refuses references on every other way to save them", async () => {

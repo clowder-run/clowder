@@ -481,6 +481,21 @@ services:
 });
 
 describe("variables a moved service takes along", () => {
+    it("takes the ones it passes on by name", () => {
+        const { targetEnv } = moveComposeService({
+            service: "web",
+            source: "services:\n  web: { image: x, environment: [TOKEN, constructor] }\n  db: { image: y }\n",
+            target,
+            sourceId: SOURCE_ID,
+            targetId: TARGET_ID,
+            sourcePrefix: "a",
+            sourceEnv: "TOKEN=1\nOTHER=2\n",
+            targetEnv: "",
+        });
+
+        expect(parseEnv(targetEnv)).toEqual({ TOKEN: "1" });
+    });
+
     it("stops at variables the target already sets, warning about ones its services share", () => {
         const result = move("db", {
             sourceEnv: "BASE=source\nDB_PASSWORD=${BASE}\nAPI_KEY=key\n",

@@ -527,6 +527,12 @@ describe("Git plumbing and transport isolation", () => {
             await expect(checkoutGitCommit(repo, "main", checkout)).rejects.toThrow(
                 "Invalid Git commit",
             );
+
+            // A cancelled deployment doesn't wait for it.
+            const cancelled = new AbortController();
+            const started = checkoutGitCommit(repo, initial, checkout, cancelled.signal);
+            cancelled.abort();
+            await expect(started).rejects.toThrow("Git operation cancelled");
             await expect(checkoutGitCommit(repo, "0".repeat(40), checkout)).rejects.toThrow(
                 "Git operation failed",
             );

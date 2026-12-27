@@ -87,7 +87,7 @@
 
     const range = useObservabilityRange();
 
-    syncMetricCharts();
+    syncMetricCharts(range);
 
     const paused = useQueryState(
         "paused",

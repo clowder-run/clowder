@@ -72,6 +72,7 @@ export const auditActions = {
     "git_connection.update": "Updated Git connection",
     "git_connection.delete": "Deleted Git connection",
     "git_connection.push_file": "Pushed file to Git",
+    "git_connection.reveal_webhook": "Revealed Git webhook secret",
     "git_oauth_provider.create": "Created Git OAuth application",
     "group.create": "Created group",
     "group.update": "Updated group",

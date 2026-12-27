@@ -1,9 +1,21 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { prepareDockerfile } from "../../packages/uncloud/src/railpack";
+import { prepareDockerfile, readBuildOutput } from "../../packages/uncloud/src/railpack";
+
+describe("readBuildOutput", () => {
+    it("never follows a symlink the repository's commands left in place of a file", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "railpack-output-"));
+        writeFileSync(join(dir, "secret"), "hunter2");
+        writeFileSync(join(dir, "railpack.log"), "planned");
+        symlinkSync(join(dir, "secret"), join(dir, "linked.log"));
+
+        await expect(readBuildOutput(join(dir, "railpack.log"))).resolves.toBe("planned");
+        await expect(readBuildOutput(join(dir, "linked.log"))).rejects.toThrow("is not a file");
+    });
+});
 
 describe("prepareDockerfile", () => {
     it("hands Railpack each variable whole, newlines and quotes included", () => {

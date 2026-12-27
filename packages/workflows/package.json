@@ -26,7 +26,7 @@
         "drizzle-orm": "catalog:",
         "effect": "4.2.1",
         "effect-mq": "0.8.0",
-        "yaml": "^2.8.1"
+        "yaml": "catalog:"
     },
     "devDependencies": {
         "typescript": "catalog:"

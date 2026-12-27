@@ -477,6 +477,17 @@ describe("rolloutState", () => {
         },
     });
 
+    it("waits for an OnDelete DaemonSet's pods to run, not to be replaced", () => {
+        const state = (numberAvailable: number) =>
+            rolloutState("DaemonSet", {
+                ...status({ desiredNumberScheduled: 2, numberAvailable }),
+                spec: { replicas: 1, updateStrategy: { type: "OnDelete" } },
+            });
+
+        expect(state(0)).toBe("progressing");
+        expect(state(2)).toBe("ready");
+    });
+
     it("waits until the controller has seen the latest generation", () => {
         expect(
             rolloutState(
@@ -1219,6 +1230,28 @@ data:
         expect(alerts).toEqual(objects[2]);
         // The input is never modified.
         expect(JSON.stringify(objects)).toContain(`{{ ${DB}.PASSWORD }}`);
+    });
+
+    it("resolves references beside empty fields, which Kubernetes takes as left out", () => {
+        const [, web] = applyReferences(
+            parseManifests(`apiVersion: v1
+kind: Pod
+metadata: { name: web, annotations: }
+spec:
+    initContainers:
+    containers:
+        - { name: empty, image: x, env: }
+        - name: web
+          image: x
+          env:
+              - { name: BLANK, value: }
+              - { name: PASSWORD, value: "{{ ${DB}.PASSWORD }}" }
+`),
+            resolved,
+            RESOURCE,
+        );
+
+        expect(JSON.stringify(web)).toContain("secretKeyRef");
     });
 
     it("keeps the container's own $(NAME) in a value that mixes it with a reference", () => {

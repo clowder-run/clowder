@@ -1,6 +1,6 @@
 FROM node:24-trixie AS build
 
-RUN npm install --global pnpm@12.4.2
+RUN npm install --global pnpm@12.21.0
 
 WORKDIR /app
 

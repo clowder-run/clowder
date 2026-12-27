@@ -345,6 +345,7 @@ it("queries real GreptimeDB through the private transport, showing percent CPU a
                                     Id: "abc",
                                     Name: "/web-1",
                                     RestartCount: 3,
+                                    Created: "2026-01-01T00:00:00Z",
                                     State: { Running: true, Status: "running", OOMKilled: false },
                                     HostConfig: { Memory: 512, NanoCpus: 500000000 },
                                     Config: {
@@ -467,6 +468,7 @@ it("queries real GreptimeDB through the private transport, showing percent CPU a
                     name: "web-1",
                     image: "nginx:1.29",
                     machineName: "Node",
+                    createdAt: "2026-01-01T00:00:00Z",
                     running: true,
                     restarts: 3,
                     oomKilled: false,

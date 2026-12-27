@@ -47,7 +47,6 @@ const unaudited = [
     "connections.oauthSetup",
     "connections.readFile",
     "connections.testConnection",
-    "connections.webhook",
     "environments.listEnvironments",
     "environments.watchEnvironments",
     "healthCheck",
