@@ -4,7 +4,7 @@ import { isAlias, isMap, isScalar, isSeq, Scalar, visit, type Document, type YAM
 const FILE_LISTS = new Set(["configs", "secrets", "items"]);
 
 /** Kubernetes volume sources, which set the mode of every file in them. */
-const FILE_VOLUMES = new Set(["secret", "configMap", "projected"]);
+const FILE_VOLUMES = new Set(["secret", "configMap", "projected", "downwardAPI"]);
 
 /**
  * Compose and Kubernetes read `mode: 0644` as octal, while this library reads 644 and would write

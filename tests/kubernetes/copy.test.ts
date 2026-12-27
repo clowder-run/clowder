@@ -560,4 +560,17 @@ spec:
         expect(hidden).not.toContain("password");
         expect(modeOf(hidden)).toMatchObject(expected);
     });
+
+    it.each(["secret", "configMap", "projected", "downwardAPI"])(
+        "reads the modes of a %s volume and its files",
+        (source) => {
+            const spec = secretPod("0400")
+                .replace("secret:", `${source}:`)
+                .replace("secretName: key", "items: [{ path: key, mode: 0440 }]");
+
+            expect(modeOf(spec)).toMatchObject({
+                volumes: [{ [source]: { defaultMode: 0o400, items: [{ mode: 0o440 }] } }],
+            });
+        },
+    );
 });
