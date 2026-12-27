@@ -3,10 +3,15 @@ services:
         image: ghcr.io/librechat-ai/librechat:v0.8.9
         restart: unless-stopped
         # It sets up the search indexes once and starts without them if that fails, so wait for the search.
+        # The first account is the admin, so it creates that before anyone else can.
         command:
             - sh
             - -c
-            - until wget -q --spider "$$MEILI_HOST/health"; do sleep 2; done; exec npm run backend
+            - |
+                until wget -q --spider "$$MEILI_HOST/health"; do sleep 2; done
+                until out="$$(node config/create-user.js "$$ADMIN_EMAIL" Admin admin "$$ADMIN_PASSWORD" --email-verified=true 2>&1)" ||
+                    echo "$$out" | grep -q 'already exists'; do sleep 3; done
+                exec npm run backend
         x-ports:
             - ${LIBRECHAT_HOST}:3080/https
         environment:
@@ -14,6 +19,8 @@ services:
             TRUST_PROXY: "1"
             DOMAIN_CLIENT: https://${LIBRECHAT_HOST}
             DOMAIN_SERVER: https://${LIBRECHAT_HOST}
+            ADMIN_EMAIL: ${ADMIN_EMAIL}
+            ADMIN_PASSWORD: ${ADMIN_PASSWORD}
             ALLOW_REGISTRATION: ${ALLOW_REGISTRATION}
             OPENAI_API_KEY: ${OPENAI_API_KEY}
             ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
