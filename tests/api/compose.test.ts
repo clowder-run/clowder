@@ -2225,6 +2225,26 @@ describe("interpolateCompose", () => {
         }
     });
 
+    it("keeps an anchored merge list's maps when their anchor is reused", () => {
+        const resolved = interpolateCompose(
+            [
+                "x-base: &base { image: nginx, labels: &labels { a: b } }",
+                "x-more: &more { <<: *base, init: true, labels: *labels }",
+                "x-defaults: &defaults [*more, *base]",
+                "x-other: &base { image: redis }",
+                "services:",
+                "  web: { <<: *defaults }",
+                "  cache: { <<: *base }",
+            ].join("\n"),
+            "",
+        );
+
+        const { services } = YAML.parse(resolved, { merge: true });
+
+        expect(services.web).toMatchObject({ image: "nginx", init: true, labels: { a: "b" } });
+        expect(services.cache.image).toBe("redis");
+    });
+
     it("keeps Variables from a service that takes another's settings but not its env_file", () => {
         const { services } = YAML.parse(
             interpolateCompose(

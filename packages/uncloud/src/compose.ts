@@ -717,10 +717,24 @@ function inlineMergeLists(doc: YAML.Document) {
 
             if (!isSeq(list)) return;
 
-            // Its items stay the same maps, so what's changed in one reaches the service.
+            // Copies, since an alias here could name an anchor that was reused further up.
             const inline = new YAML.YAMLSeq(doc.schema);
-            inline.flow = true;
-            inline.items = list.items.map((item) => (isMap(item) ? doc.createAlias(item) : item));
+
+            inline.items = list.items.map((item) => {
+                const source = isNode(item) ? resolvedNode(doc, item) : undefined;
+
+                if (!isMap(source)) return item;
+
+                const copy = new YAMLMap(doc.schema);
+
+                for (const [key, value] of mergedEntries(doc, source)) {
+                    const node = resolvedNode(doc, value);
+
+                    copy.set(key, node ? anchorlessCopy(doc, node) : null);
+                }
+
+                return copy;
+            });
             pair.value = inline;
         },
     });
