@@ -8,8 +8,13 @@ env:
     IMAGE_BASE: ghcr.io/${{ github.repository }}
 
 jobs:
+    tests:
+        name: Unit Tests
+        uses: ./.github/workflows/unit-tests.yml
+
     canary-release:
         name: Create Canary Release
+        needs: tests
         runs-on: blacksmith-4vcpu-ubuntu-2404
         permissions:
             contents: write

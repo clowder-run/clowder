@@ -14,8 +14,6 @@ jobs:
             lint-status: ${{ steps.lint.conclusion }}
             format-status: ${{ steps.format.conclusion }}
             typecheck-status: ${{ steps.typecheck.conclusion }}
-            test-status: ${{ steps.test.conclusion }}
-            go-test-status: ${{ steps.go-test.conclusion }}
             build-status: ${{ steps.build.conclusion }}
         steps:
             - name: Checkout Repo
@@ -51,11 +49,6 @@ jobs:
               if: always() && steps.install.conclusion == 'success'
               run: pnpm run check-types
 
-            - name: Run TypeScript Tests
-              id: test
-              if: always() && steps.install.conclusion == 'success'
-              run: pnpm run test
-
             - name: Install Playwright Chromium
               id: playwright
               if: always() && steps.install.conclusion == 'success'
@@ -72,20 +65,6 @@ jobs:
               with:
                   name: e2e-results
                   path: test-results/e2e
-
-            - name: Setup Go
-              id: setup-go
-              if: always()
-              uses: actions/setup-go@v5
-              with:
-                  go-version-file: apps/sidecar/go.mod
-                  cache-dependency-path: apps/sidecar/go.sum
-
-            - name: Run Go Tests
-              id: go-test
-              if: always() && steps.setup-go.conclusion == 'success'
-              working-directory: apps/sidecar
-              run: go test ./...
 
             - name: Build All Packages
               id: build
@@ -108,8 +87,6 @@ jobs:
                       const formatStatus = '${{ needs.build-test.outputs.format-status }}';
                       const buildStatus = '${{ needs.build-test.result }}';
                       const typecheckStatus = '${{ needs.build-test.outputs.typecheck-status }}';
-                      const testStatus = '${{ needs.build-test.outputs.test-status }}';
-                      const goTestStatus = '${{ needs.build-test.outputs.go-test-status }}';
                       const buildStepStatus = '${{ needs.build-test.outputs.build-status }}';
 
                       let statusEmoji = '✅';
@@ -143,18 +120,6 @@ jobs:
                         detailedStatus += '✅ **Type Check**: Passed\n';
                       } else if (typecheckStatus === 'failure') {
                         detailedStatus += '❌ **Type Check**: Failed\n';
-                      }
-
-                      if (testStatus === 'success') {
-                        detailedStatus += '✅ **TypeScript Tests**: Passed\n';
-                      } else if (testStatus === 'failure') {
-                        detailedStatus += '❌ **TypeScript Tests**: Failed\n';
-                      }
-
-                      if (goTestStatus === 'success') {
-                        detailedStatus += '✅ **Go Tests**: Passed\n';
-                      } else if (goTestStatus === 'failure') {
-                        detailedStatus += '❌ **Go Tests**: Failed\n';
                       }
 
                       // Build Status
