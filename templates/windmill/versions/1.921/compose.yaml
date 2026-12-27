@@ -2,15 +2,22 @@ services:
     server:
         image: ghcr.io/windmill-labs/windmill:1.921.2
         restart: unless-stopped
-        # Windmill creates its admin with a password everyone knows, so replace it on another port first.
+        # Windmill creates its admin with a password everyone knows, so replace it before anyone can connect.
         command:
             - bash
             - -c
             - |
-                PORT=18000 windmill & pid=$$!
-                until curl -fsS -o /dev/null http://127.0.0.1:18000/api/version; do kill -0 $$pid || exit 1; sleep 1; done
-                token="$$(curl -fsS http://127.0.0.1:18000/api/auth/login -H 'content-type: application/json' -d '{"email":"admin@windmill.dev","password":"changeme"}')" &&
-                    { curl -fsS http://127.0.0.1:18000/api/users/setpassword -H "authorization: Bearer $$token" -H 'content-type: application/json' -d "{\"password\":\"$$ADMIN_PASSWORD\"}" || exit 1; }
+                api=http://127.0.0.1:18000/api
+                SERVER_BIND_ADDR=127.0.0.1 PORT=18000 windmill & pid=$$!
+                until curl -fsS -o /dev/null $$api/version; do kill -0 $$pid || exit 1; sleep 1; done
+                # The token, or an error, and then the status.
+                reply="$$(curl -sS -w ' %{http_code}' $$api/auth/login -H 'content-type: application/json' -d '{"email":"admin@windmill.dev","password":"changeme"}')"
+                case "$$reply" in
+                    *' 200') curl -fsS $$api/users/setpassword -H "authorization: Bearer $${reply% *}" -H 'content-type: application/json' -d "{\"password\":\"$$ADMIN_PASSWORD\"}" || exit 1 ;;
+                    # Already replaced. Anything else means it can't tell, so it starts over.
+                    *' 400') ;;
+                    *) exit 1 ;;
+                esac
                 kill $$pid; wait $$pid
                 exec windmill
         x-caddy: |

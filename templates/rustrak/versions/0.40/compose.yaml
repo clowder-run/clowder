@@ -7,6 +7,8 @@ services:
             - ${RUSTRAK_HOST}:8080/https
         environment:
             PUBLIC_URL: https://${RUSTRAK_HOST}
+            # Keeps the session cookie off plain HTTP.
+            SSL_PROXY: "true"
             SESSION_SECRET_KEY: ${SESSION_SECRET_KEY}
             CREATE_SUPERUSER: ${ADMIN_EMAIL}:${ADMIN_PASSWORD}
             RUSTRAK_TELEMETRY: "off"

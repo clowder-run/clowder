@@ -14,7 +14,11 @@ services:
                         openssl pkcs12 -export -legacy -inkey /tmp/key.pem -in /tmp/cert.pem -passout env:NEXT_PRIVATE_SIGNING_PASSPHRASE -out cert.p12.new &&
                         mv cert.p12.new cert.p12 && rm /tmp/key.pem
                 } || exit 1
-                cd /app/apps/remix && exec sh start.sh
+                cd /app/apps/remix
+                # start.sh starts without tables if this fails, so wait for the database.
+                export NEXT_PRIVATE_DIRECT_DATABASE_URL="$$NEXT_PRIVATE_DATABASE_URL"
+                until npx prisma migrate deploy --schema ../../packages/prisma/schema.prisma; do sleep 5; done
+                exec sh start.sh
         x-ports:
             - ${DOCUMENSO_HOST}:3000/https
         environment:
