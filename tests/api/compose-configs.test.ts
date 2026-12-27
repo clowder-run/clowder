@@ -237,6 +237,46 @@ configs:
         });
     });
 
+    it("reads modes set through an anchor, a merge or a tag", () => {
+        const deployed = (text: string) => formatComposeFile(text).yaml;
+
+        const anchored = `x-permissions: &perms 0644\n${withMode("*perms")}`;
+
+        expect(mounted(deployed(anchored))?.mode).toBe("0644");
+        expect(mounted(deployed(withMode("!!str 0644")))?.mode).toBe("0644");
+
+        const merged = `x-mount: &mount
+  target: /etc/app.conf
+  mode: 0644
+services:
+  web:
+    image: nginx
+    configs:
+      - <<: *mount
+        source: app
+configs:
+  app:
+    content: hi
+`;
+
+        expect(mounted(addVolume(merged, "data", "web", "/data"))?.mode).toBe("0644");
+        // The path it inherits stays when only the mode changes.
+        expect(mounted(updateConfigMount(merged, "app", "web", undefined, "0400"))).toEqual({
+            service: "web",
+            target: "/etc/app.conf",
+            mode: "0400",
+        });
+    });
+
+    it("leaves settings that only share the name alone", () => {
+        const text = withMode("0644").replace(
+            "image: nginx",
+            "image: nginx\n    environment:\n      mode: 022",
+        );
+
+        expect(formatComposeFile(text).yaml).toMatch(/environment:\n\s+mode: 22\n/u);
+    });
+
     it("accepts every mode and path it shows", () => {
         for (const mode of ["0644", "644", '"0444"', "0o1777"]) {
             const mount = mounted(withMode(mode));

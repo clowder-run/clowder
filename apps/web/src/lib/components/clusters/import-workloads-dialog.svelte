@@ -46,7 +46,7 @@
     } = $props();
 
     // The API takes this many at once.
-    const MAX_SELECTED = 50;
+    const BATCH = 50;
 
     const NEW_PROJECT = "new";
 
@@ -146,11 +146,11 @@
                         : [],
             );
 
-            // The API takes 50 at a time, and skips the ones a failed try already imported.
-            for (let from = 0; from < workloads.length; from += 50)
+            // A retry sends them all again: the API skips the ones already imported.
+            for (let from = 0; from < workloads.length; from += BATCH)
                 await client.resources.importWorkloads({
                     projectId: target,
-                    workloads: workloads.slice(from, from + 50),
+                    workloads: workloads.slice(from, from + BATCH),
                 });
 
             return target;
@@ -178,8 +178,7 @@
 
     function toggle(workloadKey: string, checked: boolean) {
         if (!checked) selected.delete(workloadKey);
-        else if (selected.size < MAX_SELECTED)
-            selected.add(workloadKey);
+        else selected.add(workloadKey);
     }
 
     function submit(event: SubmitEvent) {

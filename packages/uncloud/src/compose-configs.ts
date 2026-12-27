@@ -171,7 +171,7 @@ export function updateConfigMount(
 
     if (target !== undefined) entry.set("target", target);
     // Without one, Uncloud's default `/<source>` would see the deploy's prefixed name.
-    else if (!entry.has("target")) entry.set("target", `/${config}`);
+    else if (entry.toJS(doc).target === undefined) entry.set("target", `/${config}`);
 
     if (octal) {
         // Quoted: compose-go reads a string as octal, but a bare YAML number may be decimal.

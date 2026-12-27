@@ -103,7 +103,7 @@ const identifier = v.pipe(v.string(), v.regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,255}
 const serviceIdsInput = v.pipe(
     v.array(identifier),
     v.minLength(1),
-    v.maxLength(100),
+    v.maxLength(20),
     v.check((ids) => new Set(ids).size === ids.length),
 );
 
