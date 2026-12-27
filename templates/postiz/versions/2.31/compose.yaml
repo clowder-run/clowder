@@ -10,6 +10,10 @@ services:
             - |
                 until node -e "require('net').connect(7233, process.argv[1]).on('connect', () => process.exit(0)).on('error', () => process.exit(1))" "${TEMPORAL_INTERNAL_HOST}"; do sleep 2; done
                 nginx && exec pnpm run pm2
+        # A deploy waits for each service to be healthy, so Temporal has to come first.
+        depends_on:
+            temporal:
+                condition: service_healthy
         x-ports:
             - ${POSTIZ_HOST}:5000/https
         environment:
