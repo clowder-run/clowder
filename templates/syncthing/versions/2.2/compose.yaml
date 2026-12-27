@@ -1,0 +1,32 @@
+services:
+    syncthing:
+        image: syncthing/syncthing:2.2.0
+        restart: unless-stopped
+        # It starts without a password, so write one into the first configuration.
+        entrypoint:
+            - /bin/sh
+            - -c
+            - |
+                [ -f "$$STHOMEDIR/config.xml" ] || /bin/entrypoint.sh /bin/syncthing generate --gui-user="$$GUI_USER" --gui-password="$$GUI_PASSWORD" || exit 1
+                exec /bin/entrypoint.sh /bin/syncthing
+        x-ports:
+            - ${SYNCTHING_HOST}:8384/https
+            # Other devices connect here directly. Without it they go through slower public relays.
+            - ${SYNC_PORT}:22000/tcp@host
+            - ${SYNC_PORT}:22000/udp@host
+        environment:
+            GUI_USER: ${GUI_USER}
+            GUI_PASSWORD: ${GUI_PASSWORD}
+            PUID: ${PUID}
+            PGID: ${PGID}
+        volumes:
+            - syncthing_data:/var/syncthing
+        healthcheck:
+            test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8384/rest/noauth/health"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 30s
+
+volumes:
+    syncthing_data:

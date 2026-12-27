@@ -1,0 +1,16 @@
+{
+    "name": "Postiz",
+    "description": "Schedules posts to social media and tracks how they do.",
+    "type": "compose",
+    "tags": ["marketing"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        },
+        "redis": {
+            "name": "Redis",
+            "engine": "redis"
+        }
+    }
+}

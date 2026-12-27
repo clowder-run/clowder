@@ -1,0 +1,36 @@
+services:
+    paperless:
+        image: ghcr.io/paperless-ngx/paperless-ngx:3.6.3
+        restart: unless-stopped
+        x-ports:
+            - ${PAPERLESS_HOST}:8000/https
+        environment:
+            PAPERLESS_URL: https://${PAPERLESS_HOST}
+            PAPERLESS_SECRET_KEY: ${SECRET_KEY}
+            PAPERLESS_ADMIN_USER: ${ADMIN_USER}
+            PAPERLESS_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+            PAPERLESS_TIME_ZONE: ${TZ}
+            PAPERLESS_OCR_LANGUAGE: ${OCR_LANGUAGE}
+            PAPERLESS_DBENGINE: postgresql
+            PAPERLESS_DBHOST: ${DB_HOST}
+            PAPERLESS_DBNAME: ${DB_NAME}
+            PAPERLESS_DBUSER: ${DB_USER}
+            PAPERLESS_DBPASS: ${DB_PASSWORD}
+            PAPERLESS_REDIS: redis://:${REDIS_PASSWORD}@${REDIS_HOST}:6379
+        volumes:
+            - paperless_data:/usr/src/paperless/data
+            - paperless_media:/usr/src/paperless/media
+            # Files dropped here are imported and then deleted.
+            - paperless_consume:/usr/src/paperless/consume
+        healthcheck:
+            test:
+                ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8000/accounts/login/"]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 120s
+
+volumes:
+    paperless_data:
+    paperless_media:
+    paperless_consume:

@@ -1,0 +1,6 @@
+{
+    "name": "Browserless",
+    "description": "Headless Chrome for your apps, over Puppeteer, Playwright, and a REST API.",
+    "type": "compose",
+    "tags": ["development"]
+}

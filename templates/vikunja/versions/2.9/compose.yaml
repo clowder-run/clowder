@@ -1,0 +1,29 @@
+services:
+    vikunja:
+        image: vikunja/vikunja:2.9.1
+        # Its own user can't write to a new volume.
+        user: "0:0"
+        restart: unless-stopped
+        x-ports:
+            - ${VIKUNJA_HOST}:3456/https
+        environment:
+            VIKUNJA_SERVICE_PUBLICURL: https://${VIKUNJA_HOST}
+            VIKUNJA_SERVICE_SECRET: ${SECRET}
+            VIKUNJA_SERVICE_ENABLEREGISTRATION: ${ENABLE_REGISTRATION}
+            VIKUNJA_SERVICE_TIMEZONE: ${TZ}
+            VIKUNJA_DATABASE_TYPE: postgres
+            VIKUNJA_DATABASE_HOST: ${DB_HOST}
+            VIKUNJA_DATABASE_DATABASE: ${DB_NAME}
+            VIKUNJA_DATABASE_USER: ${DB_USER}
+            VIKUNJA_DATABASE_PASSWORD: ${DB_PASSWORD}
+        volumes:
+            - vikunja_files:/app/vikunja/files
+        healthcheck:
+            test: ["CMD", "/app/vikunja/vikunja", "healthcheck"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 30s
+
+volumes:
+    vikunja_files:

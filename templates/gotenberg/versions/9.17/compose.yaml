@@ -1,0 +1,11 @@
+services:
+    # It has no login, so only apps in the cluster reach it, on port 3000.
+    gotenberg:
+        image: gotenberg/gotenberg:9.17.1
+        restart: unless-stopped
+        healthcheck:
+            test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/health"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s

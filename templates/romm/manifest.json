@@ -1,0 +1,12 @@
+{
+    "name": "RomM",
+    "description": "Library for your retro games: browse, enrich, and play them in the browser.",
+    "type": "compose",
+    "tags": ["gaming"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "mariadb"
+        }
+    }
+}

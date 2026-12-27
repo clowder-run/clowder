@@ -1,0 +1,30 @@
+services:
+    memos:
+        image: neosmemo/memos:26.11.3
+        restart: unless-stopped
+        x-ports:
+            - ${MEMOS_HOST}:5230/https
+        environment:
+            MEMOS_INSTANCE_URL: https://${MEMOS_HOST}
+            ADMIN_USER: ${ADMIN_USER}
+            ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+        volumes:
+            - memos_data:/var/opt/memos
+        healthcheck:
+            # The first account is the admin. Caddy only routes to healthy containers, so creating it
+            # here keeps everyone else out until it exists.
+            test:
+                - CMD-SHELL
+                - |
+                    wget -q --spider http://127.0.0.1:5230/healthz || exit 1
+                    [ -f /var/opt/memos/.admin-created ] && exit 0
+                    wget -qO /dev/null --header='content-type: application/json' \
+                        --post-data="{\"username\":\"$$ADMIN_USER\",\"password\":\"$$ADMIN_PASSWORD\",\"role\":\"ADMIN\"}" \
+                        http://127.0.0.1:5230/api/users && touch /var/opt/memos/.admin-created
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s
+
+volumes:
+    memos_data:

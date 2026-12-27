@@ -1,0 +1,16 @@
+{
+    "name": "Paperless-ngx",
+    "description": "Scans, reads, and files your paper documents into a searchable archive.",
+    "type": "compose",
+    "tags": ["productivity"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        },
+        "redis": {
+            "name": "Redis",
+            "engine": "redis"
+        }
+    }
+}

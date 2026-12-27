@@ -1,0 +1,6 @@
+{
+    "name": "BentoPDF",
+    "description": "PDF tools that run entirely in your browser, so files never leave it.",
+    "type": "compose",
+    "tags": ["productivity"]
+}

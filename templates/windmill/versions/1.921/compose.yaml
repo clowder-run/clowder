@@ -1,0 +1,80 @@
+services:
+    server:
+        image: ghcr.io/windmill-labs/windmill:1.921.2
+        restart: unless-stopped
+        # Windmill creates its admin with a password everyone knows, so replace it before anyone can connect.
+        command:
+            - bash
+            - -c
+            - |
+                api=http://127.0.0.1:18000/api
+                SERVER_BIND_ADDR=127.0.0.1 PORT=18000 windmill & pid=$$!
+                until curl -fsS -o /dev/null $$api/version; do kill -0 $$pid || exit 1; sleep 1; done
+                # The token, or an error, and then the status.
+                reply="$$(curl -sS -w ' %{http_code}' $$api/auth/login -H 'content-type: application/json' -d '{"email":"admin@windmill.dev","password":"changeme"}')"
+                case "$$reply" in
+                    *' 200') curl -fsS $$api/users/setpassword -H "authorization: Bearer $${reply% *}" -H 'content-type: application/json' -d "{\"password\":\"$$ADMIN_PASSWORD\"}" || exit 1 ;;
+                    # Already replaced. Anything else means it can't tell, so it starts over.
+                    *' 400') ;;
+                    *) exit 1 ;;
+                esac
+                kill $$pid; wait $$pid
+                exec windmill
+        x-caddy: |
+            ${WINDMILL_HOST} {
+                @extra path /ws/* /ws_mp/* /ws_debug/*
+                reverse_proxy @extra {{upstreams "extra" 3000}}
+                reverse_proxy {{upstreams 8000}}
+            }
+        environment:
+            DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}?sslmode=disable
+            MODE: server
+            BASE_URL: https://${WINDMILL_HOST}
+            ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+        volumes:
+            - windmill_logs:/tmp/windmill/logs
+        healthcheck:
+            test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/version"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 120s
+
+    # Runs the scripts. Raise its replicas to run more at once.
+    worker:
+        image: ghcr.io/windmill-labs/windmill:1.921.2
+        restart: unless-stopped
+        environment:
+            DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}?sslmode=disable
+            MODE: worker
+            WORKER_GROUP: default
+        volumes:
+            - windmill_cache:/tmp/windmill/cache
+            - windmill_logs:/tmp/windmill/logs
+        healthcheck:
+            test: ["CMD-SHELL", "pgrep -x windmill >/dev/null"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s
+
+    # Completion and errors in the code editor.
+    extra:
+        image: ghcr.io/windmill-labs/windmill-extra:1.921.2
+        restart: unless-stopped
+        environment:
+            ENABLE_LSP: "true"
+            ENABLE_MULTIPLAYER: "false"
+            ENABLE_DEBUGGER: "false"
+            WINDMILL_BASE_URL: http://${SERVER_INTERNAL_HOST}:8000
+        healthcheck:
+            # Any reply means it is up.
+            test: ["CMD", "curl", "-so", "/dev/null", "http://127.0.0.1:3000/"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 30s
+
+volumes:
+    windmill_logs:
+    windmill_cache:

@@ -1,0 +1,21 @@
+services:
+    pocket-id:
+        image: ghcr.io/pocket-id/pocket-id:v3.4.0
+        restart: unless-stopped
+        x-ports:
+            - ${POCKET_ID_HOST}:1411/https
+        environment:
+            APP_URL: https://${POCKET_ID_HOST}
+            ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+            TRUST_PROXY: "true"
+        volumes:
+            - pocket_id_data:/app/data
+        healthcheck:
+            test: ["CMD", "/app/pocket-id", "healthcheck"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s
+
+volumes:
+    pocket_id_data:

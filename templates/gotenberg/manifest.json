@@ -1,0 +1,6 @@
+{
+    "name": "Gotenberg",
+    "description": "API that turns HTML, Markdown, and Office documents into PDF files.",
+    "type": "compose",
+    "tags": ["development"]
+}

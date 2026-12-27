@@ -1,0 +1,6 @@
+{
+    "name": "Typesense",
+    "description": "Fast, typo-tolerant search engine, as an alternative to Algolia.",
+    "type": "compose",
+    "tags": ["development"]
+}

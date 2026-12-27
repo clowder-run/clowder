@@ -1,0 +1,12 @@
+{
+    "name": "Windmill",
+    "description": "Turns scripts into workflows, internal apps, and scheduled jobs.",
+    "type": "compose",
+    "tags": ["automation"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        }
+    }
+}

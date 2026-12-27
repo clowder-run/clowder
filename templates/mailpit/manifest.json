@@ -1,0 +1,6 @@
+{
+    "name": "Mailpit",
+    "description": "Catches the emails your apps send in development, and shows them in a web inbox.",
+    "type": "compose",
+    "tags": ["development"]
+}

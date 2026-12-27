@@ -1,0 +1,12 @@
+{
+    "name": "Vikunja",
+    "description": "To-do app with lists, boards, and Gantt charts, for yourself or a team.",
+    "type": "compose",
+    "tags": ["productivity"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        }
+    }
+}

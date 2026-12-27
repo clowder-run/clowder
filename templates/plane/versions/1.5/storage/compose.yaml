@@ -1,0 +1,38 @@
+services:
+    rustfs:
+        image: rustfs/rustfs:1.1.0
+        restart: unless-stopped
+        # A folder in the volume is a bucket, and Plane doesn't create its own.
+        entrypoint:
+            - sh
+            - -c
+            - |
+                mkdir -p /data/plane
+                # Browsers upload and load files here while on Plane's address. Every URL is signed, so any origin may.
+                checksum="$$(printf %s "$$CORS" | md5sum | cut -c1-32 | xxd -r -p | base64)"
+                until curl -fsS -XPUT "http://127.0.0.1:9000/plane?cors" --aws-sigv4 aws:amz:us-east-1:s3 \
+                    --user "$$RUSTFS_ACCESS_KEY:$$RUSTFS_SECRET_KEY" \
+                    -H "Content-MD5: $$checksum" -d "$$CORS"; do sleep 1; done &
+                exec /etc/rustfs/entrypoint.sh rustfs
+        x-ports:
+            - ${RUSTFS_HOST}:9000/https
+        environment:
+            RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+            RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+            RUSTFS_VOLUMES: /data
+            RUSTFS_CONSOLE_ENABLE: "false"
+            CORS: >-
+                <CORSConfiguration><CORSRule><AllowedOrigin>*</AllowedOrigin><AllowedHeader>*</AllowedHeader>
+                <AllowedMethod>GET</AllowedMethod><AllowedMethod>HEAD</AllowedMethod>
+                <AllowedMethod>POST</AllowedMethod><AllowedMethod>PUT</AllowedMethod></CORSRule></CORSConfiguration>
+        volumes:
+            - rustfs_data:/data
+        healthcheck:
+            test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s
+
+volumes:
+    rustfs_data:

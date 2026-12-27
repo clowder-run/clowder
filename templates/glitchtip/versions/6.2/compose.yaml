@@ -1,0 +1,35 @@
+services:
+    glitchtip:
+        image: glitchtip/glitchtip:6.2.6
+        restart: unless-stopped
+        x-ports:
+            - ${GLITCHTIP_HOST}:8000/https
+        environment:
+            SERVER_ROLE: all_in_one
+            GLITCHTIP_DOMAIN: https://${GLITCHTIP_HOST}
+            SECRET_KEY: ${SECRET_KEY}
+            ENABLE_USER_REGISTRATION: "False"
+            DJANGO_SUPERUSER_EMAIL: ${ADMIN_EMAIL}
+            DJANGO_SUPERUSER_PASSWORD: ${ADMIN_PASSWORD}
+            EMAIL_URL: ${EMAIL_URL}
+            DEFAULT_FROM_EMAIL: ${FROM_EMAIL}
+            DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
+            VALKEY_URL: redis://:${REDIS_PASSWORD}@${REDIS_HOST}:6379
+        volumes:
+            - glitchtip_uploads:/code/uploads
+        healthcheck:
+            # The first account is the admin. Caddy only routes to healthy containers, so creating it
+            # here keeps everyone else out until it exists.
+            test:
+                - CMD-SHELL
+                - |
+                    python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/_health/')" || exit 1
+                    [ -f uploads/.admin-created ] && exit 0
+                    python3 manage.py createsuperuser --noinput && touch uploads/.admin-created
+            interval: 30s
+            timeout: 30s
+            retries: 3
+            start_period: 120s
+
+volumes:
+    glitchtip_uploads:

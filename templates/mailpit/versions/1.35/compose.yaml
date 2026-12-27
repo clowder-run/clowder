@@ -1,0 +1,22 @@
+services:
+    mailpit:
+        image: axllent/mailpit:v1.35.1
+        restart: unless-stopped
+        x-ports:
+            - ${MAILPIT_HOST}:8025/https
+        environment:
+            MP_UI_AUTH: ${UI_USERNAME}:${UI_PASSWORD}
+            MP_SMTP_AUTH_ACCEPT_ANY: "true"
+            MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+            MP_DATABASE: /data/mailpit.db
+        volumes:
+            - mailpit_data:/data
+        healthcheck:
+            test: ["CMD", "/mailpit", "readyz"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 10s
+
+volumes:
+    mailpit_data:

@@ -39,6 +39,27 @@ volumes:
         expect(previewCompose(preview)).toBe(preview);
     });
 
+    it("keeps a way in for a service only a Caddy config served", () => {
+        const { services } = parse(
+            previewCompose(`services:
+  web:
+    image: web
+    x-caddy: |
+      web.example.com {
+        reverse_proxy /ws/* {{upstreams "editor" 3000}}
+        reverse_proxy {{upstreams 8000}}
+      }
+  editor: { image: editor }
+`),
+        );
+
+        expect(services.web).toEqual({
+            image: "web",
+            "x-ports": ["${WEB_SERVICE_NAME}.${CLOWDER_DOMAIN}:8000/https"],
+        });
+        expect(services.editor).toEqual({ image: "editor" });
+    });
+
     it("gives services that share a port list hostnames of their own", () => {
         const { services } = parse(
             previewCompose(

@@ -1,0 +1,25 @@
+services:
+    rustrak:
+        image: rustrak/rustrak-server:v0.40.2
+        restart: unless-stopped
+        stop_grace_period: 30s
+        x-ports:
+            - ${RUSTRAK_HOST}:8080/https
+        environment:
+            PUBLIC_URL: https://${RUSTRAK_HOST}
+            # Keeps the session cookie off plain HTTP.
+            SSL_PROXY: "true"
+            SESSION_SECRET_KEY: ${SESSION_SECRET_KEY}
+            CREATE_SUPERUSER: ${ADMIN_EMAIL}:${ADMIN_PASSWORD}
+            RUSTRAK_TELEMETRY: "off"
+        volumes:
+            - rustrak_data:/data
+        healthcheck:
+            test: ["CMD", "/app/rustrak", "healthcheck"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s
+
+volumes:
+    rustrak_data:

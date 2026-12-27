@@ -1,0 +1,12 @@
+{
+    "name": "Documenso",
+    "description": "Sign documents online, as an alternative to DocuSign.",
+    "type": "compose",
+    "tags": ["productivity"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        }
+    }
+}

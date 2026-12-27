@@ -1,0 +1,42 @@
+services:
+    plane:
+        image: makeplane/plane-aio-community:v1.5.3
+        restart: unless-stopped
+        x-ports:
+            - ${PLANE_HOST}:80/https
+        environment:
+            DOMAIN_NAME: ${PLANE_HOST}
+            ADMIN_EMAIL: ${ADMIN_EMAIL}
+            ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+            APP_PROTOCOL: https
+            SECRET_KEY: ${SECRET_KEY}
+            LIVE_SERVER_SECRET_KEY: ${LIVE_SERVER_SECRET_KEY}
+            FILE_SIZE_LIMIT: ${FILE_SIZE_LIMIT}
+            DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
+            REDIS_URL: redis://:${REDIS_PASSWORD}@${REDIS_HOST}:6379
+            AMQP_URL: amqp://${QUEUE_USER}:${QUEUE_PASSWORD}@${QUEUE_HOST}:5672/%2F
+            AWS_REGION: us-east-1
+            AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+            AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+            AWS_S3_BUCKET_NAME: plane
+            # Browsers upload and open files at this address themselves, so it has to be public.
+            AWS_S3_ENDPOINT_URL: https://${S3_HOST}
+        healthcheck:
+            # The first visitor of /god-mode becomes its admin. Caddy only routes to healthy containers,
+            # so creating the admin here keeps everyone else out until it exists.
+            test:
+                - CMD-SHELL
+                - |
+                    is_set_up() { curl -fsS http://127.0.0.1/api/instances/ | grep -q '"is_setup_done": *true'; }
+                    is_set_up && exit 0
+                    token="$$(curl -fsS http://127.0.0.1/auth/get-csrf-token/ | sed -n 's/.*"csrf_token" *: *"\([^"]*\)".*/\1/p')"
+                    [ -n "$$token" ] || exit 1
+                    curl -fsS -o /dev/null -b "csrftoken=$$token" http://127.0.0.1/api/instances/admins/sign-up/ \
+                        -H "Host: $$DOMAIN_NAME" -H "Referer: https://$$DOMAIN_NAME/" -H 'X-Forwarded-Proto: https' \
+                        --data-urlencode "csrfmiddlewaretoken=$$token" --data-urlencode "email=$$ADMIN_EMAIL" \
+                        --data-urlencode "password=$$ADMIN_PASSWORD" -d 'first_name=Admin&is_telemetry_enabled=False'
+                    is_set_up
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 300s
