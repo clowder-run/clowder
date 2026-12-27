@@ -1,19 +1,19 @@
 ---
-import BellRinging from 'phosphor-svelte/lib/BellRingingIcon';
-import ClockCounterClockwise from 'phosphor-svelte/lib/ClockCounterClockwiseIcon';
-import Cube from 'phosphor-svelte/lib/CubeIcon';
-import GitFork from 'phosphor-svelte/lib/GitForkIcon';
-import IdentificationCard from 'phosphor-svelte/lib/IdentificationCardIcon';
-import Key from 'phosphor-svelte/lib/KeyIcon';
-import LockOpen from 'phosphor-svelte/lib/LockOpenIcon';
-import PlugsConnected from 'phosphor-svelte/lib/PlugsConnectedIcon';
-import Star from 'phosphor-svelte/lib/StarIcon';
+import BellRinging from '$lib/lunicons/BellRingIcon.svelte';
+import ClockCounterClockwise from '$lib/lunicons/HistoryIcon.svelte';
+import Terminal from '$lib/lunicons/TerminalIcon.svelte';
+import GitFork from '$lib/lunicons/BranchForkIcon.svelte';
+import IdentificationCard from '$lib/lunicons/IdCardIcon.svelte';
+import Key from '$lib/lunicons/KeyIcon.svelte';
+import LockOpen from '$lib/lunicons/LockOpenIcon.svelte';
+import PlugsConnected from '$lib/lunicons/PlugIcon.svelte';
+import Star from '$lib/lunicons/StarIcon.svelte';
 import { Button } from '$lib/components/ui/button';
 import Layout from '@/layouts/Layout.astro';
 import '@/styles/landing.css';
 import SiteHeader from '@/components/site-header.svelte';
 import AlchemyIcon from '@/components/alchemy-icon.astro';
-import KubernetesIcon from '@/components/kubernetes-icon.astro';
+import KubernetesIcon from '$lib/lunicons/BrandKubernetesIcon.svelte';
 import SiteFooter from '@/components/site-footer.astro';
 import Hero from '@/components/hero/hero.astro';
 import Features from '@/components/features/features.svelte';
@@ -27,7 +27,7 @@ import { faqSchema } from '@/lib/seo';
 // and its docs page.
 const included = [
   ['Also in the box: ', KubernetesIcon, 'Kubernetes', 'clusters/kubernetes'],
-  [', SSH-ready ', Cube, 'sandboxes', 'deploy/sandboxes'],
+  [', SSH-ready ', Terminal, 'sandboxes', 'deploy/sandboxes'],
   [', ', IdentificationCard, 'single sign-on', 'organization/sso'],
   [', an ', ClockCounterClockwise, 'audit log', 'organization/audit-log'],
   [', ', Key, 'API keys', 'organization/api-keys'],
@@ -103,7 +103,7 @@ const faqs = [
               View on GitHub
               {repoStats && (
                 <span class="flex items-center gap-1 text-muted-foreground tabular-nums">
-                  <Star weight="fill" class="size-3.5" aria-hidden="true" />
+                  <Star solid class="size-3.5" aria-hidden="true" />
                   {repoStats.stars.toLocaleString('en', { notation: 'compact' })}
                   <span class="sr-only">stars</span>
                 </span>
@@ -134,7 +134,7 @@ const faqs = [
       <h2 class="sr-only">Also included</h2>
       <p class="text-3xl leading-snug font-semibold tracking-tight text-pretty text-fd-muted-foreground sm:text-4xl sm:leading-snug lg:text-5xl lg:leading-snug">
         {included.map(([before, Icon, name, page]) => (
-          <Fragment>{before}<a href={`/docs/${page}`} class="rounded-md whitespace-nowrap text-fd-foreground decoration-fd-primary decoration-[0.06em] underline-offset-[0.16em] outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"><Icon class="mr-[0.2em] inline size-[0.82em] align-[-0.08em] text-lit" weight="bold" aria-hidden="true" />{name}</a></Fragment>
+          <Fragment>{before}<a href={`/docs/${page}`} class="rounded-md whitespace-nowrap text-fd-foreground decoration-fd-primary decoration-[0.06em] underline-offset-[0.16em] outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"><Icon class="mr-[0.2em] inline size-[0.82em] align-[-0.08em] text-lit" aria-hidden="true" />{name}</a></Fragment>
         ))}.
       </p>
     </section>

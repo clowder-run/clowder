@@ -232,6 +232,8 @@ export default defineConfig({
                     replacement: site("src/components/hero/stubs/auth-client.ts"),
                 },
                 { find: "$lib", replacement: web("src/lib") },
+                // Fumadocs' own icons.
+                { find: "lucide-react", replacement: site("src/components/lucide-react.ts") },
                 // The web app's copy: the site's would be a second one, whose context the app's components can't see.
                 {
                     find: "nuqs-svelte/adapters/custom",

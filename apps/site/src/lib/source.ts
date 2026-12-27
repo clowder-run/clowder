@@ -1,15 +1,25 @@
 import { getCollection } from "astro:content";
-import * as icons from "@phosphor-icons/react/ssr";
-import type { Icon } from "@phosphor-icons/react";
 import type * as PageTree from "fumadocs-core/page-tree";
 import { type LoaderPlugin, llms, loader } from "fumadocs-core/source";
 import { toFumadocsSource } from "@fumadocs/astro/source";
 import { createElement } from "react";
-import { BucketIcon } from "@/components/bucket-icon";
+import codeBraces from "$lib/lunicons/CodeBracesIcon.svelte?raw";
+import { lunicon } from "@/components/lunicon";
 import { methodColor, operations } from "./api-reference";
 import { apiReferenceRoute, docsRoute } from "./shared";
 
-type IconName = Extract<keyof typeof icons, `${string}Icon`>;
+const icons = import.meta.glob<string>("$lib/lunicons/*.svelte", {
+    query: "?raw",
+    import: "default",
+    eager: true,
+});
+
+const iconFiles = new Map(
+    Object.entries(icons).map(([path, file]) => [
+        path.replace(/^.*\/(\w+)Icon\.svelte$/, "$1"),
+        file,
+    ]),
+);
 
 /**
  * Adds the API reference to the page tree as a sidebar tab next to the guide, listing every operation
@@ -41,7 +51,7 @@ function apiReference(): LoaderPlugin {
         type: "folder",
         name: "API reference",
         root: true,
-        icon: createElement(icons.BracketsCurlyIcon, { weight: "bold" }),
+        icon: createElement(lunicon(codeBraces)),
         children: [
             // Plain, so /docs/api itself is in the tree and opens this tab.
             { type: "page", name: "Introduction", url: apiReferenceRoute },
@@ -67,18 +77,15 @@ export const source = loader(
     {
         baseUrl: docsRoute,
         plugins: [apiReference()],
-        // `icon` in frontmatter or meta.json is a Phosphor name, e.g. `icon: Rocket`, or `Bucket`.
+        // `icon` in frontmatter or meta.json is a file in the web app's lib/lunicons, e.g. `icon: Rocket`.
         icon(name) {
             if (!name) return;
 
-            if (name === "Bucket") return createElement(BucketIcon);
+            const file = iconFiles.get(name);
 
-            // SAFETY: a name Phosphor doesn't export reads as undefined and throws below.
-            const icon: Icon | undefined = icons[`${name}Icon` as IconName];
+            if (!file) throw new Error(`Unknown Lunicon "${name}"`);
 
-            if (!icon) throw new Error(`Unknown Phosphor icon "${name}"`);
-
-            return createElement(icon, { weight: "bold" });
+            return createElement(lunicon(file));
         },
     },
 );

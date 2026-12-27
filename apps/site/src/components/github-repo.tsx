@@ -1,5 +1,14 @@
-import { GitForkIcon, GithubLogoIcon, StarIcon } from "@phosphor-icons/react/ssr";
+import branchFork from "$lib/lunicons/BranchForkIcon.svelte?raw";
+import brandGithub from "$lib/lunicons/BrandGithubIcon.svelte?raw";
+import star from "$lib/lunicons/StarIcon.svelte?raw";
+import { lunicon } from "@/components/lunicon";
 import { gitConfig, type RepoStats } from "@/lib/shared";
+
+const GitForkIcon = lunicon(branchFork);
+
+const GithubIcon = lunicon(brandGithub);
+
+const StarIcon = lunicon(star);
 
 const formatter = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
@@ -13,7 +22,7 @@ export function GithubRepo({ stats }: { stats: RepoStats | null }) {
             className="flex flex-col gap-1.5 rounded-lg p-2 text-sm text-fd-foreground/80 transition-colors hover:bg-fd-accent hover:text-fd-accent-foreground"
         >
             <p className="flex items-center gap-2 truncate">
-                <GithubLogoIcon weight="fill" className="size-3.5" />
+                <GithubIcon className="size-3.5" />
                 {gitConfig.user}/{gitConfig.repo}
             </p>
             {stats && (
