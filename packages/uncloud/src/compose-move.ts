@@ -222,7 +222,7 @@ function withDependencies(
     const pending = [...keys];
 
     for (let key = pending.pop(); key !== undefined; key = pending.pop()) {
-        const value = values[key];
+        const value = Object.hasOwn(values, key) ? values[key] : undefined;
 
         if (needed.has(key) || supplied.has(key) || value === undefined) continue;
 

@@ -883,7 +883,11 @@ export function mergedEntries(doc: YAML.Document, map: YAMLMap) {
         const key = String(isScalar(pair.key) ? pair.key.value : pair.key);
 
         if (key !== "<<") entries.set(key, isNode(pair.value) ? pair.value : null);
-        else if (isNode(pair.value)) merges.push(pair.value);
+        else {
+            const merge = isNode(pair.value) ? resolvedNode(doc, pair.value) : undefined;
+
+            if (merge) merges.push(merge);
+        }
     }
 
     // Within one `<<: [*a, *b]`, earlier sources win.

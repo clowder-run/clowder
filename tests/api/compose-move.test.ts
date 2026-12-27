@@ -484,7 +484,7 @@ describe("variables a moved service takes along", () => {
     it("takes the ones it passes on by name", () => {
         const { targetEnv } = moveComposeService({
             service: "web",
-            source: "services:\n  web: { image: x, environment: [TOKEN] }\n  db: { image: y }\n",
+            source: "services:\n  web: { image: x, environment: [TOKEN, constructor] }\n  db: { image: y }\n",
             target,
             sourceId: SOURCE_ID,
             targetId: TARGET_ID,

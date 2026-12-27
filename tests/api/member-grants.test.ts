@@ -1114,6 +1114,27 @@ describe("member grants", () => {
                 message: "You don't have access to a referenced resource.",
             });
 
+        // What's running keeps a value whose reference is gone from the Variables.
+        const deploymentId = randomUUID();
+        await db.insert(deployments).values({
+            id: deploymentId,
+            jobId: randomUUID(),
+            clusterId,
+            resourceId: app,
+            name: "DeployResource",
+            status: "ready",
+        });
+        await db.insert(resourceDeploymentInputs).values({
+            deploymentId,
+            prefix: "app",
+            env: `A={{ ${shopProduction}.TOKEN }}\n`,
+        });
+        await db
+            .update(resources)
+            .set({ settings: { env: "" } })
+            .where(eq(resources.id, app));
+        await expect(attempts(context)[2]!()).rejects.toMatchObject(forbidden);
+
         // Beside the original it reads what it already read.
         await expect(
             call(copyResource, { ...one, toProjectId: shop, name: "Copy" }, { context }),

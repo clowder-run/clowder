@@ -2204,9 +2204,11 @@ describe("interpolateCompose", () => {
             interpolateCompose(
                 [
                     "x-base: &base { image: x, env_file: &files [.env] }",
+                    "x-defaults: &defaults [*base]",
                     "services:",
                     "  web: { <<: *base }",
                     "  worker: { <<: [*base] }",
+                    "  listed: { <<: *defaults }",
                     "  other: { image: x, env_file: *files }",
                 ].join("\n"),
                 "TOKEN=a",
@@ -2214,7 +2216,7 @@ describe("interpolateCompose", () => {
             { merge: true },
         );
 
-        for (const name of ["web", "worker", "other"]) {
+        for (const name of ["web", "worker", "listed", "other"]) {
             expect(services[name]).toMatchObject({ image: "x", environment: { TOKEN: "a" } });
             expect(services[name]).not.toHaveProperty("env_file");
         }

@@ -477,16 +477,15 @@ describe("rolloutState", () => {
         },
     });
 
-    it.each(["StatefulSet", "DaemonSet"])("doesn't wait for an OnDelete %s", (kind) => {
-        const workload = status({ desiredNumberScheduled: 2 });
+    it("waits for an OnDelete DaemonSet's pods to run, not to be replaced", () => {
+        const state = (numberAvailable: number) =>
+            rolloutState("DaemonSet", {
+                ...status({ desiredNumberScheduled: 2, numberAvailable }),
+                spec: { replicas: 1, updateStrategy: { type: "OnDelete" } },
+            });
 
-        expect(rolloutState(kind, workload)).toBe("progressing");
-        expect(
-            rolloutState(kind, {
-                ...workload,
-                spec: { replicas: 2, updateStrategy: { type: "OnDelete" } },
-            }),
-        ).toBe("ready");
+        expect(state(0)).toBe("progressing");
+        expect(state(2)).toBe("ready");
     });
 
     it("waits until the controller has seen the latest generation", () => {
