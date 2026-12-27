@@ -699,11 +699,39 @@ export function interpolateCompose(
 
     if (isMap(services))
         for (const { value: service } of services.items)
-            if (isMap(service)) mergeEnvironment(doc, service, builtIns);
+            if (isMap(service)) mergeEnvironment(doc, service, builtIns, env);
 
     explicitPortProtocols(doc);
+    pinExternalVolumes(doc);
 
     return doc.toString();
+}
+
+/** Names each external volume after its key, as Compose does, before a deploy prefixes the key. */
+function pinExternalVolumes(doc: YAML.Document) {
+    const volumes = doc.get("volumes", true);
+
+    if (!isMap(volumes)) return;
+
+    for (const pair of volumes.items) {
+        const volume = isNode(pair.value) ? resolvedNode(doc, pair.value) : undefined;
+
+        if (!isMap(volume)) continue;
+
+        const entries = mergedEntries(doc, volume);
+        const external = resolvedNode(doc, entries.get("external"));
+
+        // Interpolated, `external: ${SHARED}` is text.
+        if (entries.has("name") || !isScalar(external) || String(external.value) !== "true")
+            continue;
+
+        // Volumes sharing it through an anchor each get their own name.
+        if (isAlias(pair.value)) pair.value = anchorlessCopy(doc, volume);
+        else detachAliases(doc, volume);
+
+        if (isMap(pair.value))
+            pair.value.set("name", String(isScalar(pair.key) ? pair.key.value : pair.key));
+    }
 }
 
 /**
@@ -766,12 +794,17 @@ export function composeImages(compose: string) {
 const RESOURCE_ENV_FILE = /^(?:\.\/)?\.env$/u;
 
 /** A service's `env_file` entries: short form `- .env`, or long form `- path: .env` with an optional `required: false`. */
-function envFiles(service: YAMLMap) {
-    const entries = service.get("env_file", true);
+function envFiles(
+    service: YAMLMap,
+    /** The file it's from, for one that may still have aliases. */
+    doc = new YAML.Document(),
+) {
+    const entries = resolvedNode(doc, mergedEntries(doc, service).get("env_file"));
 
     if (entries === undefined) return [];
 
-    return (isSeq(entries) ? entries.items : [entries]).map((entry) => {
+    return (isSeq(entries) ? entries.items : [entries]).map((item) => {
+        const entry = isNode(item) ? resolvedNode(doc, item) : item;
         const path = isMap(entry) ? entry.get("path") : isScalar(entry) ? entry.value : entry;
 
         return {
@@ -781,9 +814,27 @@ function envFiles(service: YAMLMap) {
     });
 }
 
+/** Removes `env_file` from a service and the maps merged into it. */
+function dropEnvFiles(doc: YAML.Document, service: YAMLMap) {
+    const entries = service.get("env_file", true);
+
+    if (isNode(entries) && !isAlias(entries)) detachAliases(doc, entries);
+
+    service.delete("env_file");
+
+    const merged = service.get("<<", true);
+    const sources = isNode(merged) ? resolvedNode(doc, merged) : undefined;
+
+    for (const item of isSeq(sources) ? sources.items : [sources]) {
+        const source = isNode(item) ? resolvedNode(doc, item) : undefined;
+
+        if (isMap(source)) dropEnvFiles(doc, source);
+    }
+}
+
 /** Whether a service reads the resource's Variables through `env_file: .env`, so it sees all of them. */
-export function loadsResourceEnv(service: YAMLMap) {
-    return envFiles(service).some(({ path }) => RESOURCE_ENV_FILE.test(path));
+export function loadsResourceEnv(service: YAMLMap, doc?: YAML.Document) {
+    return envFiles(service, doc).some(({ path }) => RESOURCE_ENV_FILE.test(path));
 }
 
 /** Whether it may, before interpolation: a path like `${ENV_FILE}` can turn out to be `.env`. */
@@ -801,7 +852,7 @@ export function takesResourceEnv(
     /** The file it's from, for one that may still have aliases. */
     doc = new YAML.Document(),
 ) {
-    if (loadsResourceEnv(service)) return true;
+    if (loadsResourceEnv(service, doc)) return true;
 
     const settings = resolvedNode(doc, mergedEntries(doc, service).get("x-clowder"));
 
@@ -823,10 +874,12 @@ function inlineEnvFiles(doc: YAML.Document, variables: Record<string, string>) {
 
     if (!isMap(services)) return;
 
+    const loading: YAMLMap[] = [];
+
     for (const { key, value: service } of services.items) {
         if (!isMap(service)) continue;
 
-        const unreadable = envFiles(service).find(
+        const unreadable = envFiles(service, doc).find(
             ({ path, required }) => required && !RESOURCE_ENV_FILE.test(path),
         );
 
@@ -835,12 +888,13 @@ function inlineEnvFiles(doc: YAML.Document, variables: Record<string, string>) {
                 `Service ${String(key)} loads env_file ${unreadable.path}, which a deploy cannot read. Put those variables in the resource's Variables and use env_file: .env.`,
             );
 
-        const usesResourceEnv = takesResourceEnv(service, services.items.length === 1, doc);
-
-        service.delete("env_file");
-
-        if (usesResourceEnv) mergeEnvironment(doc, service, variables);
+        if (takesResourceEnv(service, services.items.length === 1, doc)) loading.push(service);
     }
+
+    // Only now, since services can share one through an anchor.
+    for (const { value: service } of services.items) if (isMap(service)) dropEnvFiles(doc, service);
+
+    for (const service of loading) mergeEnvironment(doc, service, variables);
 }
 
 /** A map's entries as Compose reads them: `<<` merges resolved, under the map's own keys. */
@@ -944,11 +998,17 @@ export function resolvedNode(doc: YAML.Document, node: Node | null | undefined) 
 /**
  * Adds the Variables `environment` doesn't set. The service gets its own copy, since an
  * anchored or merged environment is shared with other services, and keys it gets that way
- * stay ahead of the Variables.
+ * stay ahead of the Variables. A key without a value, like `- DATABASE_URL`, gets it from `known`.
  */
-function mergeEnvironment(doc: YAML.Document, service: YAMLMap, variables: Record<string, string>) {
+function mergeEnvironment(
+    doc: YAML.Document,
+    service: YAMLMap,
+    variables: Record<string, string>,
+    known: Record<string, string> = {},
+) {
     // The document is already interpolated, so a literal `$` stays escaped as `$$`.
     const escape = (value: string) => value.replaceAll("$", "$$$$");
+    const passed = (name: string) => (Object.hasOwn(known, name) ? known[name] : undefined);
     const environment = resolvedNode(doc, mergedEntries(doc, service).get("environment"));
     const own = service.get("environment", true);
 
@@ -959,7 +1019,12 @@ function mergeEnvironment(doc: YAML.Document, service: YAMLMap, variables: Recor
         const lines = environment.items.flatMap((item) => {
             const node = isNode(item) ? resolvedNode(doc, item) : undefined;
 
-            return isScalar(node) ? [String(node.value)] : [];
+            if (!isScalar(node)) return [];
+
+            const line = String(node.value);
+            const value = passed(line);
+
+            return [value === undefined ? line : `${line}=${escape(value)}`];
         });
 
         const defined = new Set(lines.map((line) => line.split("=", 1)[0]));
@@ -978,7 +1043,10 @@ function mergeEnvironment(doc: YAML.Document, service: YAMLMap, variables: Recor
         for (const [name, value] of mergedEntries(doc, environment)) {
             const node = resolvedNode(doc, value);
 
-            map.set(name, isScalar(node) ? anchorlessCopy(doc, node) : null);
+            const text = passed(name);
+
+            if (isScalar(node) && node.value !== null) map.set(name, anchorlessCopy(doc, node));
+            else map.set(name, text === undefined ? null : doc.createNode(escape(text)));
         }
 
     for (const [name, value] of Object.entries(variables))

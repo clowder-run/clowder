@@ -1234,7 +1234,12 @@ export const publicRouter = {
                         resourcesRouter.updateVariables,
                         { projectId: project.id, resourceId: created!.id, env },
                         { context: internalContext(context) },
-                    );
+                    ).catch(async (error) => {
+                        // A refused request leaves nothing behind.
+                        await context.db.delete(resources).where(eq(resources.id, created!.id));
+
+                        throw error;
+                    });
 
                 return getPublicResource(context, context.organizationId, created!.id);
             }),

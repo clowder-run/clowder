@@ -1,21 +1,12 @@
 FROM node:24-trixie AS base
 
-RUN npm install --global pnpm@12.4.2
+RUN npm install --global pnpm@12.21.0
 
 WORKDIR /app
 
 FROM base AS deps
 
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
-COPY apps/web/package.json apps/web/package.json
-COPY packages/api/package.json packages/api/package.json
-COPY packages/auth/package.json packages/auth/package.json
-COPY packages/config/package.json packages/config/package.json
-COPY packages/db/package.json packages/db/package.json
-COPY packages/kubernetes/package.json packages/kubernetes/package.json
-COPY packages/s3/package.json packages/s3/package.json
-COPY packages/uncloud/package.json packages/uncloud/package.json
-COPY packages/workflows/package.json packages/workflows/package.json
 COPY patches ./patches
 
 RUN --mount=type=cache,id=clowder-pnpm,target=/pnpm/store \
@@ -40,7 +31,7 @@ RUN --mount=type=secret,id=web_env,target=/app/apps/web/.env.local,required=fals
 
 # The Uncloud CLI that ProvisionCluster uses to create clusters over SSH. Keep the version in sync
 # with github.com/psviderski/uncloud in apps/sidecar/go.mod, and the hashes with its checksums.txt.
-FROM alpine:3.23.3 AS uc
+FROM alpine:3.24 AS uc
 
 ARG TARGETARCH
 ARG UNCLOUD_VERSION=0.22.0

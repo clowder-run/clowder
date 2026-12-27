@@ -248,6 +248,7 @@ async function withRepository<T>(
     action: (run: Run, revision: string, url: string, branch: string) => Promise<T>,
     fetchSnapshot = true,
     timeoutMs = 120_000,
+    signal?: AbortSignal,
 ): Promise<T> {
     const url = new URL(validateGitUrl(repo.url));
     const branch = fetchSnapshot ? validateGitBranch(repo.branch ?? "") : "";
@@ -321,6 +322,11 @@ async function withRepository<T>(
             if (remaining <= 0)
                 return reject(new ORPCError("TIMEOUT", { message: "Git operation timed out" }));
 
+            if (signal?.aborted)
+                return reject(
+                    new ORPCError("CLIENT_CLOSED_REQUEST", { message: "Git operation cancelled" }),
+                );
+
             const child = spawn("git", [...base, ...args], {
                 cwd: directory,
                 env: { ...env, ...extraEnv },
@@ -336,12 +342,15 @@ async function withRepository<T>(
             let closed = false;
             let scanning: Promise<void> | undefined;
 
-            const stop = (code: "TIMEOUT" | "PAYLOAD_TOO_LARGE" | "BAD_GATEWAY") => {
+            const stop = (
+                code: "TIMEOUT" | "PAYLOAD_TOO_LARGE" | "BAD_GATEWAY" | "CLIENT_CLOSED_REQUEST",
+            ) => {
                 failure ??= new ORPCError(code, {
                     message: {
                         TIMEOUT: "Git operation timed out",
                         PAYLOAD_TOO_LARGE: "Git repository exceeds operation limits",
                         BAD_GATEWAY: "Git operation failed",
+                        CLIENT_CLOSED_REQUEST: "Git operation cancelled",
                     }[code],
                 });
 
@@ -355,6 +364,8 @@ async function withRepository<T>(
             };
 
             const timer = setTimeout(() => stop("TIMEOUT"), remaining);
+            const cancel = () => stop("CLIENT_CLOSED_REQUEST");
+            signal?.addEventListener("abort", cancel, { once: true });
 
             // Fetch always retains packs. Poll disk usage too, including temporary packs; this is
             // a best-effort disk bound, not a replacement for container memory/disk quotas.
@@ -385,6 +396,7 @@ async function withRepository<T>(
             child.on("close", async (code) => {
                 closed = true;
                 clearTimeout(timer);
+                signal?.removeEventListener("abort", cancel);
                 clearInterval(monitor);
                 await scanning;
 
@@ -622,7 +634,12 @@ export async function listGitFiles(
 }
 
 /** Writes a commit's files to `directory`, which must be empty and stays the caller's to remove. */
-export async function checkoutGitCommit(repo: GitRepository, commit: string, directory: string) {
+export async function checkoutGitCommit(
+    repo: GitRepository,
+    commit: string,
+    directory: string,
+    signal?: AbortSignal,
+) {
     if (!oidPattern.test(commit)) invalid("Invalid Git commit");
 
     await withRepository(
@@ -641,6 +658,7 @@ export async function checkoutGitCommit(repo: GitRepository, commit: string, dir
         },
         true,
         5 * 60_000,
+        signal,
     );
 }
 

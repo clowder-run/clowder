@@ -1,5 +1,4 @@
 import { ORPCError } from "@orpc/server";
-import { cache } from "@clowder/cache";
 import type { Database } from "@clowder/db";
 import {
     cancelDeployment as cancelDeploymentRow,
@@ -97,10 +96,6 @@ function recheckGrants(
 
         if (!grants || !(await isAllowed(grants))) throw new ORPCError("FORBIDDEN");
     });
-}
-
-function isTerminalStatus(status: string) {
-    return status === "ready" || status === "failed" || status === "cancelled";
 }
 
 async function requireOrgCluster(db: Database, organizationId: string, clusterId: string) {
@@ -418,29 +413,11 @@ export const deploymentsRouter = {
         .meta(scope("resources", "read"))
         .input(v.object({ deploymentId: v.pipe(v.string(), v.uuid()) }))
         .handler(async ({ context: { access, db, organizationId }, input }) => {
-            const key = `deployment:${input.deploymentId}`;
-
-            // Terminal deployments are immutable, so a cached copy stays valid.
-
-            const cached =
-                await cache.getItem<Awaited<ReturnType<typeof getDeploymentWithLogs>>>(key);
-
-            if (cached && isTerminalStatus(cached.status)) {
-                await requireOrgCluster(db, organizationId, cached.clusterId);
-                await assertDeploymentAccess(db, access, cached.resourceId);
-
-                const place = await deploymentPlace(db, cached.resourceId);
-
-                return hideDeploymentValues(access, { ...cached, ...place }, place);
-            }
-
             const deployment = await getDeploymentWithLogs(db, input.deploymentId);
 
             if (!deployment) throw new ORPCError("NOT_FOUND", { message: "Deployment not found." });
             await requireOrgCluster(db, organizationId, deployment.clusterId);
             await assertDeploymentAccess(db, access, deployment.resourceId);
-
-            if (isTerminalStatus(deployment.status)) await cache.setItem(key, deployment);
 
             return hideDeploymentValues(access, deployment, deployment);
         }),
@@ -563,8 +540,6 @@ export const deploymentsRouter = {
                     message: "Cancel this deployment before deleting it.",
                 });
             }
-
-            await cache.removeItem(`deployment:${input.deploymentId}`);
 
             return { id: deleted.id };
         }),

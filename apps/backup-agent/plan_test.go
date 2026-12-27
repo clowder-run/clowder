@@ -41,7 +41,9 @@ func TestLastOccurrence(t *testing.T) {
 		"work hours":                 {utc("0 9-17/4,22 * * 1-5"), "2026-12-21T08:00:00Z", "2026-12-18T22:00:00Z"},
 		"first of the month":         {utc("0 0 1 * *"), "2026-12-23T12:00:00Z", "2026-12-01T00:00:00Z"},
 		"the 1st or a Monday":        {utc("0 0 1 * 1"), "2026-12-23T12:00:00Z", "2026-12-21T00:00:00Z"},
-		"a leap day":                 {utc("0 0 29 2 *"), "2026-12-23T12:00:00Z", "2024-02-29T00:00:00Z"},
+		// Lord Howe's clock skips from 2:00 to 2:30, so 2:20 runs at 2:50, after 2:40.
+		"a half-hour clock change": {Schedule{Cron: "20,40 2 * * *", TimeZone: "Australia/Lord_Howe"}, "2026-10-03T15:55:00Z", "2026-10-03T15:50:00Z"},
+		"a leap day":               {utc("0 0 29 2 *"), "2026-12-23T12:00:00Z", "2024-02-29T00:00:00Z"},
 	} {
 		got, err := test.schedule.lastOccurrence(at(test.now))
 		if err != nil || !got.Equal(at(test.want)) {
@@ -56,6 +58,13 @@ func TestLastOccurrence(t *testing.T) {
 	}
 	if _, err := (Schedule{Cron: "0 3 * * *", TimeZone: "Nowhere"}).lastOccurrence(time.Now()); err == nil {
 		t.Error("an unknown time zone must fail")
+	}
+}
+
+func TestStatusBeforeAnyState(t *testing.T) {
+	state, err := readState(t.TempDir())
+	if err != nil || state.Backups == nil || state.Restores == nil {
+		t.Errorf("got %+v, %v, want empty maps", state, err)
 	}
 }
 

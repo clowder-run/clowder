@@ -18,7 +18,13 @@ import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
-import { assertEnvironmentAccess, scope } from "../../scopes";
+import { referenceTargets } from "@clowder/workflows/references";
+import {
+    assertEnvironmentAccess,
+    assertReferenceTargetsAccessible,
+    scope,
+    type Access,
+} from "../../scopes";
 import { assertValuesStayHidden, hideFileError } from "../../secrets";
 import { resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { unpinVolumeNames } from "@clowder/uncloud/compose-move";
@@ -181,6 +187,29 @@ async function crossClusterIssue(
     return reader
         ? `"${reader.name}" references "${resource.name}", so it can't move to another cluster.`
         : null;
+}
+
+/**
+ * Refuses taking references to values the caller can't read into another project, where they may be
+ * allowed to deploy or open a shell. Someone whose permissions are the same everywhere gains nothing.
+ */
+async function assertReferencesTravel(
+    db: Pick<Database, "execute" | "select">,
+    access: Access,
+    from: { id: string; clusterId: string },
+    to: { id: string },
+    members: Resource[],
+) {
+    if (from.id === to.id || access.grants.every(({ targets }) => targets.scope === "all")) return;
+
+    const travelling = new Set(members.map(({ id }) => id));
+    const ids = new Set(members.flatMap(referencedIds)).difference(travelling);
+
+    if (ids.size)
+        assertReferenceTargetsAccessible(
+            access,
+            await referenceTargets(db, from.clusterId, [...ids]),
+        );
 }
 
 /**
@@ -396,6 +425,7 @@ export const resourceTransferRouter = {
                         environmentId: to.id,
                     },
                 );
+                await assertReferencesTravel(tx, access, from, to, [resource]);
 
                 if (from.kind === "kubernetes" || from.clusterId !== to.clusterId)
                     await assertNotDeployed(tx, [resource], from.kind);
@@ -462,6 +492,7 @@ export const resourceTransferRouter = {
                         environmentId: from.id === to.id ? resource.environmentId : to.id,
                     },
                 );
+                await assertReferencesTravel(tx, access, from, to, [resource]);
 
                 const issue =
                     from.clusterId === to.clusterId
@@ -527,6 +558,7 @@ export const resourceTransferRouter = {
                         environmentId: to.id,
                     },
                 );
+                await assertReferencesTravel(tx, access, from, to, members);
                 const ids = members.map((member) => member.id);
 
                 if (from.kind === "kubernetes" || from.clusterId !== to.clusterId)
@@ -599,6 +631,7 @@ export const resourceTransferRouter = {
                         environmentId: from.id === to.id ? group.environmentId : to.id,
                     },
                 );
+                await assertReferencesTravel(tx, access, from, to, members);
                 const ids = members.map((member) => member.id);
 
                 if (from.clusterId !== to.clusterId)

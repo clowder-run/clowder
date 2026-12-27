@@ -16,7 +16,6 @@ import (
 	"maps"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -87,8 +86,8 @@ const maxStatus = 1000 << 10
 // status prints the state and the plan's hash, gzipped in base64: of everything, or of one backup.
 // Of more than fits, Clowder only gets each backup's latest runs.
 func status(output io.Writer, dir, only string) error {
-	var state State
-	if err := readJSON(filepath.Join(dir, "state.json"), &state); err != nil {
+	state, err := readState(dir)
+	if err != nil {
 		return err
 	}
 	if only != "" {

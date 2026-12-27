@@ -289,6 +289,38 @@ describe("public API v1 (PostgreSQL)", () => {
         expect((await request(owner, "GET", path)).body.variables).toEqual({ NEW: "3" });
     });
 
+    it("leaves no resource behind when its variables are refused", async () => {
+        const project = await request(owner, "POST", "/projects", { name: "Refused", clusterId });
+
+        // Another project's resource, which this key can't read.
+        const hidden = await request(owner, "POST", "/projects", { name: "Hidden", clusterId });
+
+        const secret = await request(owner, "POST", `/projects/${hidden.body.id}/resources`, {
+            name: "db",
+        });
+
+        const limited: Context = {
+            ...owner,
+            apiKey: {
+                ...owner.apiKey!,
+                targets: { scope: "selected", projects: new Map([[project.body.id, null]]) },
+            },
+        };
+
+        const path = `/projects/${project.body.id}/resources`;
+
+        expect(
+            (
+                await request(limited, "POST", path, {
+                    name: "app",
+                    spec: "services:\n  app:\n    image: nginx\n",
+                    variables: { A: `{{ ${secret.body.id}.TOKEN }}` },
+                })
+            ).status,
+        ).toBeGreaterThanOrEqual(400);
+        expect((await request(owner, "GET", path)).body).toEqual([]);
+    });
+
     it("deletes a project with the volumes its deleted resources left behind", async () => {
         // A sidecar that has the volume on one machine and records what it is asked to delete.
         const deleted: string[] = [];

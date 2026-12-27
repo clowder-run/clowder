@@ -15,6 +15,7 @@ export async function checkoutSource(
     source: GitCheckout,
     commit: string,
     directory: string,
+    signal: AbortSignal,
 ) {
     const [row] = await db
         .select({ organizationId: clusters.organizationId })
@@ -35,7 +36,7 @@ export async function checkoutSource(
             source.branch,
         );
 
-        await checkoutGitCommit(repo, commit, directory);
+        await checkoutGitCommit(repo, commit, directory, signal);
     } catch (error) {
         // These messages are written for users and never hold credentials.
         if (error instanceof ORPCError) throw new DeploymentError(`${error.message}.`);

@@ -294,7 +294,8 @@ function manifestVariables(target: ReferenceTarget, references?: VariableReferen
         );
 
     for (const { entry } of containerEnv(objects))
-        if (entry.value !== undefined) env[entry.name] ??= fill(entry.value);
+        if (entry.value !== undefined && entry.value !== null)
+            env[entry.name] ??= fill(entry.value);
 
     return { builtins, env };
 }

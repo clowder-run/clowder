@@ -353,7 +353,7 @@ volumes:
             backupVolumes({ slug: "a", settings: null, spec }, false).map(
                 (item) => item.dockerVolume,
             ),
-        ).toEqual(["a-data", "shared"]);
+        ).toEqual(["data", "shared"]);
     });
 });
 
@@ -2131,6 +2131,17 @@ volumes: { data: }
         ]);
 
         const target = new Date(Date.now() - 1_800_000).toISOString();
+
+        // Its files may be deleted before the restore reads them.
+        await db.update(backups).set({ expiresAt: new Date() }).where(eq(backups.id, filesId));
+        await expect(
+            call(
+                backupsRouter.restore,
+                { backupId: filesId, runId: "snapshot", name: "too late" },
+                { context },
+            ),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+        await db.update(backups).set({ expiresAt: null }).where(eq(backups.id, filesId));
 
         const restore = (input: {
             backupId?: string;

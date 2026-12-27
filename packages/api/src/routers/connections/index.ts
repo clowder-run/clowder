@@ -838,7 +838,8 @@ export const connectionsRouter = {
         }),
     // Paste both into the repository's push webhook so pushes deploy without waiting for a poll.
     webhook: organizationProcedure
-        .meta(scope("git_connections", "read"))
+        .meta(scope("git_connections", "write"))
+        .meta(audit("git_connection.reveal_webhook", "git_connection"))
         .input(v.object({ connectionId: id }))
         .handler(async ({ context: { db, organizationId }, input }) => {
             const [connection] = await db

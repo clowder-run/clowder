@@ -275,6 +275,7 @@ function toContainer(
         health: container.State?.Health?.Status ?? null,
         restarts: container.RestartCount ?? 0,
         oomKilled: container.State?.OOMKilled ?? false,
+        createdAt: container.Created,
         // Docker reports never-started containers as year 0001.
         startedAt: started && !started.startsWith("0001") ? started : null,
         memoryLimit: memory ? memory : null,

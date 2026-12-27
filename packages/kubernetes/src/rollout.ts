@@ -75,9 +75,10 @@ export function rolloutState(kind: string, workload: Workload): RolloutState {
             : "progressing";
     }
 
-    if (kind === "StatefulSet") {
-        if (spec.updateStrategy.type === "OnDelete") return "ready";
+    // Pods stay as they are until someone deletes them.
+    if (spec.updateStrategy.type === "OnDelete") return "ready";
 
+    if (kind === "StatefulSet") {
         if (status.readyReplicas < spec.replicas) return "progressing";
 
         // Pods below the partition stay on the old revision on purpose.

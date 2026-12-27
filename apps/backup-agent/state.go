@@ -110,17 +110,27 @@ type store struct {
 	planVersion uint64
 }
 
+// readState reads what the agent did. Its maps are never nil, which Clowder would get as null.
+func readState(dir string) (State, error) {
+	var state State
+	if err := readJSON(filepath.Join(dir, "state.json"), &state); err != nil {
+		return State{}, err
+	}
+	if state.Backups == nil {
+		state.Backups = map[string]BackupState{}
+	}
+	if state.Restores == nil {
+		state.Restores = map[string]RestoreState{}
+	}
+	return state, nil
+}
+
 func openStore(dir string) (*store, error) {
-	s := &store{dir: dir}
-	if err := readJSON(filepath.Join(dir, "state.json"), &s.state); err != nil {
+	state, err := readState(dir)
+	if err != nil {
 		return nil, err
 	}
-	if s.state.Backups == nil {
-		s.state.Backups = map[string]BackupState{}
-	}
-	if s.state.Restores == nil {
-		s.state.Restores = map[string]RestoreState{}
-	}
+	s := &store{dir: dir, state: state}
 	s.state.Version = version
 
 	// Whatever was running stopped with the previous agent.

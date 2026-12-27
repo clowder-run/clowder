@@ -2168,6 +2168,84 @@ describe("interpolateCompose", () => {
         });
     });
 
+    it("names external volumes after their keys, which a deploy prefixes", () => {
+        const compose = [
+            "x-shared: &shared { external: true }",
+            "services:",
+            "  web:",
+            "    image: x",
+            '    volumes: ["data:/data", "media:/media", "own:/own"]',
+            "volumes:",
+            '  data: { external: "${SHARED}" }',
+            "  media: *shared",
+            "  files: *shared",
+            "  named: { external: true, name: nas }",
+            "  own: { external: false }",
+        ].join("\n");
+
+        const resolved = interpolateCompose(compose, "SHARED=true", "app-abc123");
+
+        expect(YAML.parse(formatComposeFile(resolved, "app-abc123").yaml).volumes).toEqual({
+            "app-abc123-data": { external: "true", name: "data" },
+            "app-abc123-media": { external: true, name: "media" },
+            "app-abc123-files": { external: true, name: "files" },
+            "app-abc123-named": { external: true, name: "nas" },
+            "app-abc123-own": { external: false },
+        });
+    });
+
+    it("fills in environment keys without a value, as Compose does", () => {
+        const resolved = YAML.parse(
+            interpolateCompose(
+                [
+                    "services:",
+                    "  list:",
+                    "    image: x",
+                    "    environment: [DATABASE_URL, MISSING, constructor, KEPT=]",
+                    "  map:",
+                    "    image: x",
+                    "    environment: { DATABASE_URL: , MISSING: , KEPT: '' }",
+                ].join("\n"),
+                "DATABASE_URL='postgres://a:p$$w@db'\nKEPT=no",
+            ),
+        );
+
+        expect(resolved.services.list.environment).toEqual(
+            expect.arrayContaining([
+                "DATABASE_URL=postgres://a:p$$$$w@db",
+                "MISSING",
+                "constructor",
+                "KEPT=",
+            ]),
+        );
+        expect(resolved.services.map.environment).toMatchObject({
+            DATABASE_URL: "postgres://a:p$$$$w@db",
+            MISSING: null,
+            KEPT: "",
+        });
+    });
+
+    it("reads env_file: .env from the maps merged into services", () => {
+        const { services } = YAML.parse(
+            interpolateCompose(
+                [
+                    "x-base: &base { image: x, env_file: &files [.env] }",
+                    "services:",
+                    "  web: { <<: *base }",
+                    "  worker: { <<: [*base] }",
+                    "  other: { image: x, env_file: *files }",
+                ].join("\n"),
+                "TOKEN=a",
+            ),
+            { merge: true },
+        );
+
+        for (const name of ["web", "worker", "other"]) {
+            expect(services[name]).toMatchObject({ image: "x", environment: { TOKEN: "a" } });
+            expect(services[name]).not.toHaveProperty("env_file");
+        }
+    });
+
     it("keeps anchored and merged environment keys ahead of env_file: .env", () => {
         const compose = [
             "x-env: &sharedEnv",

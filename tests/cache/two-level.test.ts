@@ -98,6 +98,16 @@ it("treats a dead shared layer as a miss in Redis-only mode", async () => {
     await cache.clear();
 });
 
+it("waits to try again only once while the shared layer is down", async () => {
+    const cache = createSharedOnly(deadLayer());
+    await cache.getItem("key");
+    const started = performance.now();
+
+    for (let i = 0; i < 5; i++) await cache.getItem("key");
+
+    expect(performance.now() - started).toBeLessThan(300);
+});
+
 it("falls back to memory when there is no shared layer", async () => {
     const cache = createCache(undefined, false);
 

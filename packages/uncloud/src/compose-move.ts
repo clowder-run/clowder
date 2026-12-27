@@ -234,9 +234,22 @@ function withDependencies(
     return needed;
 }
 
-/** Variables a service interpolates in its Compose. */
+/** Variables a service interpolates in its Compose, or passes on by name like `- DATABASE_URL`. */
 function interpolated(service: YAMLMap) {
-    return [...JSON.stringify(service.toJSON()).matchAll(VARIABLE)].map((match) => match[1] ?? "");
+    const environment = service.get("environment", true);
+
+    const passed = isSeq(environment)
+        ? environment.items.flatMap((item) => (isScalar(item) ? [String(item.value)] : []))
+        : isMap(environment)
+          ? environment.items.flatMap(({ key, value }) =>
+                !value || (isScalar(value) && value.value === null) ? [String(key)] : [],
+            )
+          : [];
+
+    return [
+        ...[...JSON.stringify(service.toJSON()).matchAll(VARIABLE)].map((match) => match[1] ?? ""),
+        ...passed.filter((line) => !line.includes("=")),
+    ];
 }
 
 /**

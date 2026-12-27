@@ -677,6 +677,12 @@ export const backupsRouter = {
             const { backup } = await loadBackup(db, organizationId, access, input.backupId);
             const { projectId, environmentId } = backup;
 
+            // A minute ahead, so the restore is recorded, which keeps its files, before they're due.
+            if (backup.expiresAt && backup.expiresAt.getTime() < Date.now() + 60_000)
+                throw new ORPCError("CONFLICT", {
+                    message: "This backup has expired and is being deleted.",
+                });
+
             if (!projectId || !environmentId)
                 throw new ORPCError("PRECONDITION_FAILED", {
                     message:
