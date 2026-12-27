@@ -11,6 +11,7 @@ import { isObject, isString } from "@clowder/uncloud/guards";
 import { createHmac } from "node:crypto";
 import { ORPCError } from "@orpc/server";
 import * as v from "valibot";
+import { readOctalModes } from "@clowder/config/yaml-modes";
 import YAML from "yaml";
 
 import { hasScope, hasScopeIn, type Access, type ScopeMeta } from "./scopes";
@@ -278,7 +279,9 @@ function commentsOf(spec: string | null) {
 /** `spec` without its values, but with its comments. */
 function hideScalars(spec: string) {
     try {
-        const documents = YAML.parseAllDocuments(spec, { merge: true });
+        const documents = YAML.parseAllDocuments(spec, { merge: true }).map((document) =>
+            readOctalModes(document),
+        );
 
         const parts = documents.map((document) => {
             if (document.errors.length) throw document.errors[0]!;

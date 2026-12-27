@@ -4,13 +4,12 @@ import YAML, {
     isNode,
     isScalar,
     isSeq,
-    parseAllDocuments,
     YAMLMap,
     type Document,
     type Node,
 } from "yaml";
 import { manifestDocuments, podSpecPath } from "./documents";
-import { ManifestError } from "./manifests";
+import { ManifestError, parseManifestDocuments } from "./manifests";
 
 // A copy of a resource's manifests for its own project, whose namespace already holds the
 // original's objects. Each document is edited in place, so the copy keeps its text and comments.
@@ -160,7 +159,7 @@ function expressionPairs(expressions: Node[]) {
  * another project: deploys refuse any namespace but the project's. `spec` itself when none does.
  */
 export function retargetNamespace(spec: string, from: string, to: string) {
-    const documents = parseAllDocuments(spec);
+    const documents = parseManifestDocuments(spec);
 
     // Each object's own namespace, and the one a RoleBinding names its ServiceAccounts in.
     const named = documents

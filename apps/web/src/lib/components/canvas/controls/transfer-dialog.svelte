@@ -111,7 +111,9 @@
 
     const name = $derived(
         editedName ??
-            (targetId === projectId ? `${subject} copy` : subject),
+            (targetId === projectId
+                ? `${subject.slice(0, 95)} copy`
+                : subject.slice(0, 100)),
     );
 
     const otherCluster = $derived(

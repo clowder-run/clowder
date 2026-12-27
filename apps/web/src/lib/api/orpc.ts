@@ -1,9 +1,11 @@
 import { browser } from "$app/environment";
-import { createORPCClient } from "@orpc/client";
+import { createORPCClient, onError } from "@orpc/client";
 import { RPCLink } from "@orpc/client/websocket";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import type { AppRouterClient } from "@clowder/api/routers/index";
 import { QueryCache, QueryClient } from "@tanstack/svelte-query";
+
+import { explainInvalidInput } from "./errors";
 
 export function createQueryClient() {
     return new QueryClient({
@@ -57,7 +59,13 @@ declare global {
     var $client: AppRouterClient | undefined;
 }
 
-const browserClient = createORPCClient<AppRouterClient>(link);
+const browserClient = createORPCClient<AppRouterClient>(link, {
+    interceptors: [
+        onError((error) => {
+            throw explainInvalidInput(error);
+        }),
+    ],
+});
 
 /**
  * The SSR client is a singleton created when orpc.server.ts first loads. Vite

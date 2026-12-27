@@ -768,6 +768,9 @@ importers:
       undici:
         specifier: ^8.10.2
         version: 8.14.1
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
     devDependencies:
       typescript:
         specifier: 'catalog:'

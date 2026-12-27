@@ -77,7 +77,11 @@
         });
 
         terminal = instance;
-        instance.onData((data) => send({ data }));
+        // A large paste goes in parts the API takes, split between characters.
+        instance.onData((data) => {
+            for (const part of data.match(/[\s\S]{1,32768}/gu) ?? [])
+                send({ data: part });
+        });
         instance.onResize(({ cols, rows }) =>
             send({ size: [cols, rows] }),
         );

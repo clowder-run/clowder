@@ -3,6 +3,7 @@
 
 import YAML, { isAlias, isMap, isNode, isScalar, isSeq, YAMLMap } from "yaml";
 import type { Node } from "yaml";
+import { parseComposeDocument } from "./compose-document";
 import { isObject, isString } from "./guards";
 import { posix } from "node:path";
 import { parseAllAssignments, parseEnv } from "@clowder/config/env-lines";
@@ -506,7 +507,7 @@ export const rewriteComposeHostname = (
 };
 
 function transformComposeNames(compose: string, rename: Rename): FormattedCompose {
-    const doc = YAML.parseDocument(compose);
+    const doc = parseComposeDocument(compose);
 
     if (doc.errors.length > 0) {
         throw new Error("Invalid compose YAML");
@@ -611,7 +612,7 @@ function relativeConfigFiles(doc: YAML.Document) {
 
 /** Relative `configs.*.file` paths, as written in the Compose file. */
 export function composeConfigFiles(compose: string): string[] {
-    return relativeConfigFiles(YAML.parseDocument(compose)).map(({ file }) => file);
+    return relativeConfigFiles(parseComposeDocument(compose)).map(({ file }) => file);
 }
 
 /**
@@ -619,7 +620,7 @@ export function composeConfigFiles(compose: string): string[] {
  * Run it after `interpolateCompose`: `$` is escaped so file contents (nginx `$host`) stay literal.
  */
 export function inlineComposeConfigs(compose: string, files: Record<string, string>): string {
-    const doc = YAML.parseDocument(compose);
+    const doc = parseComposeDocument(compose);
     let inlined = false;
 
     for (const { config, file } of relativeConfigFiles(doc)) {
@@ -663,7 +664,7 @@ export function interpolateCompose(
     references?: VariableReferences,
     identity?: ResourceIdentity,
 ): string {
-    const doc = YAML.parseDocument(compose);
+    const doc = parseComposeDocument(compose);
 
     const { env, expand, names, system } = composeEnvironment(
         doc,
@@ -1078,7 +1079,7 @@ function mergeEnvironment(
 export function assertNoComposeReference(compose: string) {
     let found: string | undefined;
 
-    YAML.visit(YAML.parseDocument(compose), {
+    YAML.visit(parseComposeDocument(compose), {
         Scalar(_, node) {
             if (!isString(node.value)) return;
 
@@ -1108,7 +1109,7 @@ export function composeServiceVariables(
     identity?: ResourceIdentity,
     only?: string,
 ) {
-    const doc = YAML.parseDocument(
+    const doc = parseComposeDocument(
         interpolateCompose(compose, envText, prefix, domain, references, identity),
     );
 
@@ -1158,7 +1159,7 @@ export function composeVariables(
     identity?: ResourceIdentity,
 ): Record<string, string> {
     return composeEnvironment(
-        YAML.parseDocument(compose),
+        parseComposeDocument(compose),
         envText,
         prefix,
         domain,
@@ -1192,7 +1193,7 @@ export function composeSystemVariables(
     references?: VariableReferences,
 ): SystemVariable[] {
     return composeEnvironment(
-        YAML.parseDocument(compose),
+        parseComposeDocument(compose),
         envText,
         prefix,
         domain,
@@ -1449,7 +1450,7 @@ export function unformatComposeFile(compose: string, prefix?: string): string {
     );
 
     // A redeploy may introduce two names that collapse to the same unprefixed key.
-    if (YAML.parseDocument(result.yaml).errors.length > 0) {
+    if (parseComposeDocument(result.yaml).errors.length > 0) {
         throw new Error("Compose names collide after removing the Clowder prefix");
     }
 

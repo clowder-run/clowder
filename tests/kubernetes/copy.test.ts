@@ -8,6 +8,7 @@ import {
 } from "../../packages/kubernetes/src/copy";
 import { manifestDatabase, withExternalService } from "../../packages/kubernetes/src/databases";
 import { ManifestError, parseManifests } from "../../packages/kubernetes/src/manifests";
+import { hideSpecValues } from "../../packages/api/src/secrets";
 
 describe("renameObjects", () => {
     it("renames a database's objects, its selectors and its external Service together", () => {
@@ -514,5 +515,49 @@ describe("keepEnvValues", () => {
                 },
             },
         });
+    });
+});
+
+describe("file modes", () => {
+    const secretPod = (mode: string) => `apiVersion: v1
+kind: Pod
+metadata:
+  name: app
+  namespace: from
+spec:
+  containers:
+    - name: app
+      image: nginx
+  volumes:
+    - name: key
+      secret:
+        secretName: key
+        defaultMode: ${mode}
+`;
+
+    const modeOf = (spec: string) => parseManifests(spec)[0]?.spec;
+
+    // `mode: 0400` is octal to kubectl; read as decimal, it would open a private key to its group.
+    it.each([
+        ["0400", 0o400],
+        ["0o400", 0o400],
+        ["256", 256],
+    ])("applies defaultMode %s as %i, also once copied, moved or shown hidden", (mode, applied) => {
+        const spec = secretPod(mode);
+        const expected = { volumes: [{ secret: { defaultMode: applied } }] };
+
+        expect(modeOf(spec)).toMatchObject(expected);
+        expect(modeOf(retargetNamespace(spec, "from", "to"))).toMatchObject(expected);
+        expect(modeOf(renameObjects(spec, "copy", "to"))).toMatchObject(expected);
+
+        const hidden = hideSpecValues(
+            spec.replace(
+                "image: nginx",
+                "image: nginx\n      env: [{ name: KEY, value: password }]",
+            ),
+        );
+
+        expect(hidden).not.toContain("password");
+        expect(modeOf(hidden)).toMatchObject(expected);
     });
 });

@@ -17,6 +17,13 @@
     import { prefersReducedMotion } from "svelte/motion";
     import { fly } from "svelte/transition";
     import VolumeDialog from "../controls/volume-dialog.svelte";
+    import {
+        FILE_MODE_HINT,
+        isMountPath,
+        MOUNT_PATH_HINT,
+        parseFileMode,
+        type MountPath,
+    } from "@clowder/uncloud/mount-input";
     import CanvasConfigFile from "./canvas-config-file.svelte";
     import type {
         CanvasConfig,
@@ -155,7 +162,7 @@
         );
     }
 
-    async function connect(target: VolumeTarget, path: string) {
+    async function connect(target: VolumeTarget, path: MountPath) {
         const done = await run(
             () =>
                 client.resources.attachConfig({
@@ -174,21 +181,46 @@
             typed[`${mount.service}:target`] ?? mount.target
         ).trim();
 
-        const mode = (
+        const modeText = (
             typed[`${mount.service}:mode`] ??
             mount.mode ??
             ""
         ).trim();
 
-        if (target === mount.target && mode === (mount.mode ?? ""))
+        const moved = target !== mount.target;
+
+        const changed = modeText !== (mount.mode ?? "");
+
+        if (!moved && !changed) {
+            error = "";
+
             return;
+        }
+
+        // Only what changed is checked and sent; the rest stays as the Compose file has it.
+        if (moved && !isMountPath(target)) {
+            error = MOUNT_PATH_HINT;
+
+            return;
+        }
+
+        const mode = changed ? parseFileMode(modeText) : undefined;
+
+        if (mode === null) {
+            error = FILE_MODE_HINT;
+
+            return;
+        }
 
         const done = await run(
             () =>
                 client.resources.updateConfigMount({
                     ...edit,
                     service: mount.service,
-                    target,
+                    target:
+                        moved && isMountPath(target)
+                            ? target
+                            : undefined,
                     mode,
                 }),
             "The mount could not be changed.",
@@ -402,7 +434,7 @@
                             aria-label="File mode in {mount.service}"
                             placeholder="0444"
                             spellcheck={false}
-                            maxlength={4}
+                            maxlength={5}
                             disabled={pending}
                             bind:value={mode.value}
                             onblur={() => void remount(mount)}
@@ -468,6 +500,7 @@
         {targets}
         volume={config.name}
         placeholder="/etc/app.conf"
+        accepts={isMountPath}
         {pending}
         {error}
         onsubmit={(target, path) => void connect(target, path)}

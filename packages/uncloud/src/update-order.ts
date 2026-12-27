@@ -1,4 +1,5 @@
 import YAML, { isMap, isScalar } from "yaml";
+import { parseComposeDocument } from "./compose-document";
 
 // Edits to a service's Compose `deploy` block from the Deploy settings: update order and replicas.
 
@@ -6,7 +7,7 @@ import YAML, { isMap, isScalar } from "yaml";
 export type UpdateOrder = "start-first" | "stop-first";
 
 function openService(composeText: string, service: string) {
-    const doc = YAML.parseDocument(composeText);
+    const doc = parseComposeDocument(composeText);
 
     if (doc.errors.length > 0) throw new Error("Invalid compose YAML");
 

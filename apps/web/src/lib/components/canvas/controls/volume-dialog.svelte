@@ -23,12 +23,17 @@
         SelectTrigger,
         SelectValue,
     } from "$lib/components/ui/select";
+    import {
+        isVolumePath,
+        type MountPath,
+    } from "@clowder/uncloud/mount-input";
     import type { VolumeTarget } from "../graph";
 
     let {
         targets,
         volume,
         placeholder = "/data",
+        accepts = isVolumePath,
         pending,
         error,
         onsubmit,
@@ -38,9 +43,11 @@
         targets: VolumeTarget[];
         volume: string;
         placeholder?: string;
+        /** Configs can mount at paths volumes can't. */
+        accepts?: (path: string) => path is MountPath;
         pending: boolean;
         error: string;
-        onsubmit: (target: VolumeTarget, path: string) => void;
+        onsubmit: (target: VolumeTarget, path: MountPath) => void;
         onclose: () => void;
     } = $props();
 
@@ -64,7 +71,7 @@
     );
 
     const ready = $derived(
-        chosen !== undefined && path.startsWith("/"),
+        chosen !== undefined && accepts(path.trim()),
     );
 </script>
 
@@ -89,8 +96,10 @@
                 onsubmit={(event) => {
                     event.preventDefault();
 
-                    if (ready && chosen && !pending)
-                        onsubmit(chosen, path);
+                    const target = path.trim();
+
+                    if (chosen && accepts(target) && !pending)
+                        onsubmit(chosen, target);
                 }}
             >
                 {#if error}
@@ -141,7 +150,8 @@
                         autocomplete="off"
                         spellcheck={false}
                         class="font-mono"
-                        maxlength={512}
+                        aria-invalid={path !== "" &&
+                            !accepts(path.trim())}
                         disabled={pending}
                     />
                 </Field>

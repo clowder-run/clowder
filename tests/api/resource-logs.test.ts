@@ -979,7 +979,7 @@ describe("resource logs backend", () => {
         { serviceIds: [] },
         { serviceIds: ["web-id", "web-id"] },
         { serviceIds: ["bad'id"] },
-        { serviceIds: Array.from({ length: 21 }, (_, i) => `id-${i}`) },
+        { serviceIds: Array.from({ length: 101 }, (_, i) => `id-${i}`) },
     ])("rejects invalid service selection %j", async ({ serviceIds }) => {
         for (const selected of [{ serviceIds }, { serviceNames: serviceIds }])
             await expect(

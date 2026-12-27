@@ -1,4 +1,5 @@
-import YAML, { isMap, isScalar, isSeq } from "yaml";
+import { isMap, isScalar, isSeq } from "yaml";
+import { parseComposeDocument } from "./compose-document";
 
 // The Deploy settings' edit of a service's Compose `build`: what builds its image, and from where.
 
@@ -20,7 +21,7 @@ export type BuildSettings = {
 const COMMANDS = ["install", "build", "start"] as const;
 
 function openBuild(composeText: string, service: string) {
-    const doc = YAML.parseDocument(composeText);
+    const doc = parseComposeDocument(composeText);
 
     if (doc.errors.length > 0) throw new Error("Invalid compose YAML");
 
@@ -124,7 +125,7 @@ export function setServiceBuildSettings(
 
 /** The `PORT` the service's own `environment` sets, in either of its forms. */
 function servicePort(composeText: string, service: string) {
-    const environment = YAML.parseDocument(composeText).getIn(
+    const environment = parseComposeDocument(composeText).getIn(
         ["services", service, "environment"],
         true,
     );

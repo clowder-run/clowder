@@ -1,15 +1,17 @@
 import { posix } from "node:path";
 import * as v from "valibot";
-import YAML, { isMap, isScalar, isSeq, Scalar } from "yaml";
+import { isMap, isScalar, isSeq, Scalar } from "yaml";
 import type { Document, Node, YAMLMap, YAMLSeq } from "yaml";
 
+import { parseComposeDocument } from "./compose-document";
 import { NAMED_VOLUME } from "./compose-volumes";
+import { FILE_MODE_HINT, isMountPath, MOUNT_PATH_HINT, parseFileMode } from "./mount-input";
 
 export class ComposeConfigError extends Error {}
 
 // `merge` resolves `<<: *anchor`, which is how the copyparty-style stacks share their configs.
 const parse = (compose: string) => {
-    const doc = YAML.parseDocument(compose, { merge: true });
+    const doc = parseComposeDocument(compose, { merge: true });
 
     if (doc.errors.length) throw new ComposeConfigError("Fix the Compose YAML errors first.");
 
@@ -77,14 +79,7 @@ function mountSource(item: Node | null) {
 }
 
 function checkTarget(target: string) {
-    if (!target.startsWith("/") || /\s/u.test(target))
-        throw new ComposeConfigError("The mount path must be absolute, like /etc/app.conf.");
-}
-
-// compose-go reads a string mode as octal; a bare YAML number would be taken as decimal.
-function checkMode(mode: string) {
-    if (!/^0?[0-7]{3}$/u.test(mode))
-        throw new ComposeConfigError("The mode is three octal digits, like 0444.");
+    if (!isMountPath(target)) throw new ComposeConfigError(MOUNT_PATH_HINT);
 }
 
 function mount(doc: Document, config: string, service: string, target: string) {
@@ -147,17 +142,22 @@ export function detachConfig(compose: string, config: string, service: string) {
     return String(doc);
 }
 
-/** Moves a service's mount of a config to another path and mode; an empty mode drops it. */
+/**
+ * Changes the path or mode of a service's mount of a config. One left undefined stays as written,
+ * and an empty mode drops it.
+ */
 export function updateConfigMount(
     compose: string,
     config: string,
     service: string,
-    target: string,
-    mode: string,
+    target: string | undefined,
+    mode: string | undefined,
 ) {
-    checkTarget(target);
+    if (target !== undefined) checkTarget(target);
 
-    if (mode) checkMode(mode);
+    const octal = mode === undefined ? undefined : parseFileMode(mode);
+
+    if (octal === null) throw new ComposeConfigError(FILE_MODE_HINT);
 
     const doc = parse(compose);
     const mounts = ownMounts(doc, serviceNode(doc, service), false);
@@ -169,15 +169,17 @@ export function updateConfigMount(
     // Short syntax becomes long syntax, keeping any uid, gid or mode it already had.
     const entry = isMap(item) ? item : doc.createNode({ source: config });
 
-    entry.set("target", target);
+    if (target !== undefined) entry.set("target", target);
+    // Without one, Uncloud's default `/<source>` would see the deploy's prefixed name.
+    else if (!entry.has("target")) entry.set("target", `/${config}`);
 
-    if (mode) {
-        // Quoted, so no YAML reader takes it as a decimal or octal number.
-        const scalar = doc.createNode(mode.padStart(4, "0"));
+    if (octal) {
+        // Quoted: compose-go reads a string as octal, but a bare YAML number may be decimal.
+        const scalar = doc.createNode(octal);
 
         scalar.type = Scalar.QUOTE_DOUBLE;
         entry.set("mode", scalar);
-    } else entry.delete("mode");
+    } else if (octal === "") entry.delete("mode");
 
     mounts.items[index] = entry;
 
@@ -307,7 +309,7 @@ export type GraphConfig = {
 
 /** Declared configs and where each service mounts them, following `<<` merges. */
 export function composeConfigs(compose: string): GraphConfig[] {
-    const { services, configs } = v.parse(configsSchema, YAML.parse(compose, { merge: true }));
+    const { services, configs } = v.parse(configsSchema, parse(compose).toJS());
 
     const found = new Map<string, GraphConfig>(
         Object.entries(configs ?? {}).map(([name, config]) => [

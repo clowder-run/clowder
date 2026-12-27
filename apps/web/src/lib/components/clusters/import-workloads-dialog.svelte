@@ -139,15 +139,19 @@
                 });
             }
 
-            await client.resources.importWorkloads({
-                projectId: target,
-                workloads: (workloadsQuery.data ?? []).flatMap(
-                    ({ namespace, kind, name }) =>
-                        selected.has(key({ namespace, kind, name }))
-                            ? [{ namespace, kind, name }]
-                            : [],
-                ),
-            });
+            const workloads = (workloadsQuery.data ?? []).flatMap(
+                ({ namespace, kind, name }) =>
+                    selected.has(key({ namespace, kind, name }))
+                        ? [{ namespace, kind, name }]
+                        : [],
+            );
+
+            // The API takes 50 at a time, and skips the ones a failed try already imported.
+            for (let from = 0; from < workloads.length; from += 50)
+                await client.resources.importWorkloads({
+                    projectId: target,
+                    workloads: workloads.slice(from, from + 50),
+                });
 
             return target;
         },

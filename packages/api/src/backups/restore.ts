@@ -13,12 +13,13 @@ import { addVolumeCard } from "@clowder/db/volumes";
 import { unwrap, type UcClient } from "@clowder/uncloud";
 import type { BackupStatus } from "@clowder/uncloud/backup-agent";
 import { expandAliases, interpolateCompose, resourceEnv } from "@clowder/uncloud/compose";
+import { parseComposeDocument } from "@clowder/uncloud/compose-document";
 import { bounded } from "@clowder/uncloud/initialize-cluster";
 import { previewCompose } from "@clowder/uncloud/preview";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
 import { eq } from "drizzle-orm";
 import * as v from "valibot";
-import YAML, { isMap, isScalar, isSeq, type YAMLMap } from "yaml";
+import { isMap, isScalar, isSeq, type YAMLMap } from "yaml";
 
 import { insertResourceDeployment } from "../resources/deployment";
 import { backupVolumes } from "./volumes";
@@ -52,7 +53,7 @@ function restoredDatabase(
 ): RestoredDatabase {
     const { settings } = original;
     const spec = previewCompose(original.spec);
-    const doc = YAML.parseDocument(spec);
+    const doc = parseComposeDocument(spec);
     const env = resourceEnv({ settings });
     const expanded = expandAliases(doc);
     const services = doc.get("services", true);
@@ -85,7 +86,7 @@ function restoredDatabase(
 
     const mounts = database.get("volumes", true);
 
-    const resolved = YAML.parseDocument(
+    const resolved = parseComposeDocument(
         interpolateCompose(spec, env, undefined, "clowder-domain.invalid"),
     );
 

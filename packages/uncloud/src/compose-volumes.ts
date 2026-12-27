@@ -1,5 +1,8 @@
-import YAML, { isAlias, isMap, isScalar, isSeq } from "yaml";
+import { isAlias, isMap, isScalar, isSeq } from "yaml";
 import type { Document, Node, YAMLMap, YAMLSeq } from "yaml";
+
+import { parseComposeDocument } from "./compose-document";
+import { isVolumePath, VOLUME_PATH_HINT } from "./mount-input";
 
 /** Named volumes only; bind mounts (`./data`, `/srv`) and anonymous volumes are not volumes here. */
 export const NAMED_VOLUME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/u;
@@ -7,7 +10,7 @@ export const NAMED_VOLUME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/u;
 export class ComposeVolumeError extends Error {}
 
 function parse(compose: string) {
-    const doc = YAML.parseDocument(compose);
+    const doc = parseComposeDocument(compose);
 
     if (doc.errors.length) throw new ComposeVolumeError("Fix the Compose YAML errors first.");
 
@@ -79,8 +82,7 @@ function mount(doc: Document, volume: string, service: string, target: string) {
             "Volume names use letters, digits, dots, hyphens and underscores.",
         );
 
-    if (!target.startsWith("/") || /[\s:]/u.test(target))
-        throw new ComposeVolumeError("The mount path must be absolute, like /data.");
+    if (!isVolumePath(target)) throw new ComposeVolumeError(VOLUME_PATH_HINT);
 
     const node = serviceNode(doc, service);
     const existing = mounts(doc, node);
@@ -196,8 +198,7 @@ export function remountVolume(
     target: string,
     from?: string,
 ) {
-    if (!target.startsWith("/") || /[\s:]/u.test(target))
-        throw new ComposeVolumeError("The mount path must be absolute, like /data.");
+    if (!isVolumePath(target)) throw new ComposeVolumeError(VOLUME_PATH_HINT);
 
     const doc = parse(compose);
     const existing = mounts(doc, serviceNode(doc, service));

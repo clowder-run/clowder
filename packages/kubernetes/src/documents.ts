@@ -1,6 +1,6 @@
 import * as v from "valibot";
-import { isMap, parseAllDocuments } from "yaml";
-import { parseManifests } from "./manifests";
+import { isMap } from "yaml";
+import { parseManifestDocuments, parseManifests } from "./manifests";
 
 // Manifests read as YAML documents, so the canvas can draw them and guided edits can rewrite one
 // document while the others keep their text and comments. Browser-safe: the web app imports it.
@@ -88,7 +88,7 @@ const claimTemplatesSchema = v.looseObject({
 export function manifestDocuments(spec: string) {
     parseManifests(spec);
 
-    return parseAllDocuments(spec).flatMap((document) => {
+    return parseManifestDocuments(spec).flatMap((document) => {
         const parsed = v.safeParse(identitySchema, document.toJS());
 
         return parsed.success

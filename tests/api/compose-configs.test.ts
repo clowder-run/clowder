@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import * as v from "valibot";
 import YAML from "yaml";
 
 import {
@@ -12,7 +13,13 @@ import {
     setConfigContent,
     updateConfigMount,
 } from "../../packages/uncloud/src/compose-configs";
-import { interpolateCompose } from "../../packages/uncloud/src/compose";
+import { addVolume } from "../../packages/uncloud/src/compose-volumes";
+import {
+    fileModeInput,
+    mountPathInput,
+    parseFileMode,
+} from "../../packages/uncloud/src/mount-input";
+import { formatComposeFile, interpolateCompose } from "../../packages/uncloud/src/compose";
 
 const compose = `services:
   web:
@@ -193,6 +200,62 @@ describe("updateConfigMount", () => {
         expect(() => updateConfigMount(added, "app", "web", "/x", "999")).toThrow(
             ComposeConfigError,
         );
+    });
+});
+
+describe("modes as Compose reads them", () => {
+    const withMode = (mode: string) => `services:
+  web:
+    image: nginx
+    configs:
+      - source: app
+        target: /etc/app.conf
+        mode: ${mode}
+configs:
+  app:
+    content: hi
+`;
+
+    const mounted = (text: string) => composeConfigs(text)[0]?.mounts[0];
+
+    // What compose-go's loader gives for each.
+    it.each([
+        ["0644", "0644"],
+        ["0o644", "0644"],
+        ['"0644"', "0644"],
+        ["644", "01204"],
+    ])("shows %s as %s, before and after an edit and a deploy", (written, applied) => {
+        const text = withMode(written);
+
+        expect(mounted(text)?.mode).toBe(applied);
+        expect(mounted(formatComposeFile(text).yaml)?.mode).toBe(applied);
+        expect(mounted(addVolume(text, "data", "web", "/data"))?.mode).toBe(applied);
+        expect(mounted(updateConfigMount(text, "app", "web", "/etc/b.conf", undefined))).toEqual({
+            service: "web",
+            target: "/etc/b.conf",
+            mode: applied,
+        });
+    });
+
+    it("accepts every mode and path it shows", () => {
+        for (const mode of ["0644", "644", '"0444"', "0o1777"]) {
+            const mount = mounted(withMode(mode));
+
+            expect(v.is(fileModeInput, mount?.mode)).toBe(true);
+            expect(v.is(mountPathInput, mount?.target)).toBe(true);
+        }
+
+        for (const mode of ["999", "44", "012345", "rw"]) expect(parseFileMode(mode)).toBeNull();
+    });
+
+    it("changes only the mode, giving a short mount the path it has", () => {
+        const short = withMode("0644").replace(/- source: app[^]*?mode: 0644/u, "- app");
+
+        expect(mounted(updateConfigMount(short, "app", "web", undefined, "0400"))).toEqual({
+            service: "web",
+            target: "/app",
+            mode: "0400",
+        });
     });
 });
 

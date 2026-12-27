@@ -360,7 +360,7 @@ export const resourceCreateRouter = {
     // The browser can't reach Docker Hub's search (no CORS), so the server asks for it.
     searchDockerImages: organizationProcedure
         .meta(scope("resources", "read"))
-        .input(v.object({ query: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)) }))
+        .input(v.object({ query: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(255)) }))
         .handler(({ input }) => searchDockerHub(input.query, 8)),
 
     listTemplates: organizationProcedure

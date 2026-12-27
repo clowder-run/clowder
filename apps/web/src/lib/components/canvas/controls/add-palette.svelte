@@ -26,6 +26,13 @@
     import KeyRound from "$lib/lunicons/KeyIcon.svelte";
     import Search from "$lib/lunicons/SearchIcon.svelte";
     import { ORPCError } from "@orpc/client";
+    import {
+        isMountPath,
+        isVolumePath,
+        MOUNT_PATH_HINT,
+        VOLUME_PATH_HINT,
+        type MountPath,
+    } from "@clowder/uncloud/mount-input";
     import { s3Providers } from "@clowder/s3/providers";
     import {
         createQueries,
@@ -452,9 +459,15 @@
             (step === "volume" || step === "config") &&
             volumeTarget
         ) {
-            if (value.startsWith("/"))
-                void createMount(volumeTarget, value);
-            else createError = "The mount path must start with /.";
+            const config = step === "config";
+
+            const accepts = config ? isMountPath : isVolumePath;
+
+            if (accepts(value)) void createMount(volumeTarget, value);
+            else
+                createError = config
+                    ? MOUNT_PATH_HINT
+                    : VOLUME_PATH_HINT;
         } else if (step === "bucket" && configuredConnection) {
             const valid = configuredConnection.bucket
                 ? value === configuredConnection.bucket
@@ -644,7 +657,10 @@
         }
     }
 
-    async function createMount(target: VolumeTarget, path: string) {
+    async function createMount(
+        target: VolumeTarget,
+        path: MountPath,
+    ) {
         if (creating) return;
 
         creating = true;

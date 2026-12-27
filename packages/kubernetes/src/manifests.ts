@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { readOctalModes } from "@clowder/config/yaml-modes";
 import YAML from "yaml";
 
 /** Set on every object Clowder applies, so it can find and prune them later. */
@@ -173,6 +174,11 @@ export function environmentNamespace(environmentId: string, picked?: string | nu
     return picked ?? `clowder-${environmentId.toLowerCase()}`;
 }
 
+/** The YAML documents of a manifests file, with their file modes as Kubernetes reads them. */
+export function parseManifestDocuments(text: string) {
+    return YAML.parseAllDocuments(text).map((document) => readOctalModes(document));
+}
+
 /**
  * Parses multi-document YAML into Kubernetes objects. Empty documents are skipped; lists,
  * `generateName` and duplicates are rejected, since Clowder tracks every object by kind and name.
@@ -181,7 +187,7 @@ export function parseManifests(text: string): KubernetesObject[] {
     const objects: KubernetesObject[] = [];
     const seen = new Set<string>();
 
-    for (const [index, document] of YAML.parseAllDocuments(text).entries()) {
+    for (const [index, document] of parseManifestDocuments(text).entries()) {
         const position = `Document ${index + 1}`;
 
         if (document.errors.length > 0)

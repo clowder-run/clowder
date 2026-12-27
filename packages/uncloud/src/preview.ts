@@ -1,4 +1,5 @@
-import YAML, { isMap, isScalar, isSeq } from "yaml";
+import { isMap, isScalar, isSeq } from "yaml";
+import { parseComposeDocument } from "./compose-document";
 import { expandAliases, serviceVariable } from "./compose";
 import { unpinVolumeNames } from "./compose-move";
 
@@ -14,7 +15,7 @@ const HTTP_PORT = /(?:^|:)((?:\d+|\$\w+|\$\{\w+(?:[^{}]|\$\{[^{}]*\})*\})(?:\/ht
  */
 export function previewCompose(compose: string) {
     const unpinned = unpinVolumeNames(compose);
-    const doc = YAML.parseDocument(unpinned);
+    const doc = parseComposeDocument(unpinned);
 
     // Whoever deploys it reports what's wrong with it.
     if (doc.errors.length || !expandAliases(doc)) return compose;

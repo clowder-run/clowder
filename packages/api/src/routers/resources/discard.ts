@@ -33,7 +33,7 @@ export const resourceDiscardRouter = {
                 resourceIds: v.pipe(
                     v.array(v.pipe(v.string(), v.uuid())),
                     v.minLength(1),
-                    v.maxLength(200),
+                    v.maxLength(1000),
                 ),
             }),
         )
