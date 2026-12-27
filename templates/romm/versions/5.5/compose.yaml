@@ -6,6 +6,9 @@ services:
             - ${ROMM_HOST}:8080/https
         environment:
             ROMM_AUTH_SECRET_KEY: ${AUTH_SECRET_KEY}
+            ADMIN_USER: ${ADMIN_USER}
+            ADMIN_EMAIL: ${ADMIN_EMAIL}
+            ADMIN_PASSWORD: ${ADMIN_PASSWORD}
             DB_HOST: ${DB_HOST}
             DB_NAME: ${DB_NAME}
             DB_USER: ${DB_USER}
@@ -19,7 +22,18 @@ services:
             - romm_config:/romm/config
             - romm_cache:/redis-data
         healthcheck:
-            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/api/heartbeat"]
+            # The first account is the admin. Caddy only routes to healthy containers, so creating it
+            # here keeps everyone else out until it exists.
+            test:
+                - CMD-SHELL
+                - |
+                    token="$$(curl -fsS -o /dev/null -c - http://127.0.0.1:8080/api/heartbeat | awk '/csrf/ { print $$7 }')" || exit 1
+                    [ -n "$$token" ] || exit 1
+                    [ -f /romm/config/.admin-created ] && exit 0
+                    curl -fsS -o /dev/null http://127.0.0.1:8080/api/users -H 'content-type: application/json' \
+                        -H "x-csrftoken: $$token" -b "romm_csrftoken=$$token" \
+                        -d "{\"username\":\"$$ADMIN_USER\",\"email\":\"$$ADMIN_EMAIL\",\"password\":\"$$ADMIN_PASSWORD\",\"role\":\"admin\"}" &&
+                        touch /romm/config/.admin-created
             interval: 30s
             timeout: 5s
             retries: 3

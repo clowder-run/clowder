@@ -6,22 +6,23 @@ services:
         entrypoint:
             - sh
             - -c
-            - mkdir -p /data/plane && exec /etc/rustfs/entrypoint.sh rustfs
-        # Browsers upload and load files from this host while on Plane's. Every URL is signed, so any origin may.
-        x-caddy: |
-            ${RUSTFS_HOST} {
-                header >Access-Control-Allow-Origin *
-                header >Access-Control-Allow-Methods "GET, HEAD, POST, PUT"
-                header >Access-Control-Allow-Headers *
-                @preflight method OPTIONS
-                respond @preflight 204
-                reverse_proxy {{upstreams 9000}}
-            }
+            - |
+                mkdir -p /data/plane
+                # Browsers upload and load files here while on Plane's address. Every URL is signed, so any origin may.
+                until curl -fs -XPUT "http://127.0.0.1:9000/plane?cors" --aws-sigv4 aws:amz:us-east-1:s3 \
+                    --user "$$RUSTFS_ACCESS_KEY:$$RUSTFS_SECRET_KEY" -d "$$CORS"; do sleep 1; done &
+                exec /etc/rustfs/entrypoint.sh rustfs
+        x-ports:
+            - ${RUSTFS_HOST}:9000/https
         environment:
             RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
             RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
             RUSTFS_VOLUMES: /data
             RUSTFS_CONSOLE_ENABLE: "false"
+            CORS: >-
+                <CORSConfiguration><CORSRule><AllowedOrigin>*</AllowedOrigin><AllowedHeader>*</AllowedHeader>
+                <AllowedMethod>GET</AllowedMethod><AllowedMethod>HEAD</AllowedMethod>
+                <AllowedMethod>POST</AllowedMethod><AllowedMethod>PUT</AllowedMethod></CORSRule></CORSConfiguration>
         volumes:
             - rustfs_data:/data
         healthcheck:

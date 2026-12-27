@@ -6,11 +6,14 @@ import { unpinVolumeNames } from "./compose-move";
 // `app.example.com:8080/https`, `${HOST:-a.com}:${PORT:-80}` or `8080`.
 const HTTP_PORT = /(?:^|:)((?:\d+|\$\w+|\$\{\w+(?:[^{}]|\$\{[^{}]*\})*\})(?:\/https?)?)$/u;
 
+// `{{upstreams 8080}}` is the service's own port; one with a name is another service's.
+const CADDY_UPSTREAM = /\{\{\s*upstreams\s+(\d+)\s*\}\}/gu;
+
 /**
  * What a pull request's preview runs of a Compose file: everything that would collide with the
  * environment it was forked from is gone. HTTP ports move to hostnames of their own under the
- * cluster's domain, host ports and custom Caddy configs are left out, and volumes lose their
- * pinned names. External volumes stay shared.
+ * cluster's domain, and so does a port only a custom Caddy config served. Host ports and Caddy
+ * configs are left out, and volumes lose their pinned names. External volumes stay shared.
  */
 export function previewCompose(compose: string) {
     const unpinned = unpinVolumeNames(compose);
@@ -29,6 +32,15 @@ export function previewCompose(compose: string) {
 
     for (const { key, value: service } of services.items) {
         if (!isScalar(key) || !isMap(service)) continue;
+
+        // A Caddy config is a service's only way in, so what it proxies to the service becomes a port.
+        const proxied = String(service.get("x-caddy") ?? "").matchAll(CADDY_UPSTREAM);
+
+        if (!service.has("x-ports")) {
+            const entries = Array.from(proxied, ([, port]) => `${port}/https`);
+
+            if (entries.length) service.set("x-ports", doc.createNode(entries));
+        }
 
         for (const name of ["ports", "x-caddy"]) if (service.delete(name)) changed = true;
 

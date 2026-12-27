@@ -6,6 +6,8 @@ services:
             - ${PLANE_HOST}:80/https
         environment:
             DOMAIN_NAME: ${PLANE_HOST}
+            ADMIN_EMAIL: ${ADMIN_EMAIL}
+            ADMIN_PASSWORD: ${ADMIN_PASSWORD}
             APP_PROTOCOL: https
             SECRET_KEY: ${SECRET_KEY}
             LIVE_SERVER_SECRET_KEY: ${LIVE_SERVER_SECRET_KEY}
@@ -20,7 +22,20 @@ services:
             # Browsers upload and open files at this address themselves, so it has to be public.
             AWS_S3_ENDPOINT_URL: https://${S3_HOST}
         healthcheck:
-            test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:80/api/instances/"]
+            # The first visitor of /god-mode becomes its admin. Caddy only routes to healthy containers,
+            # so creating the admin here keeps everyone else out until it exists.
+            test:
+                - CMD-SHELL
+                - |
+                    is_set_up() { curl -fsS http://127.0.0.1/api/instances/ | grep -q '"is_setup_done": *true'; }
+                    is_set_up && exit 0
+                    token="$$(curl -fsS http://127.0.0.1/auth/get-csrf-token/ | sed -n 's/.*"csrf_token" *: *"\([^"]*\)".*/\1/p')"
+                    [ -n "$$token" ] || exit 1
+                    curl -fsS -o /dev/null -b "csrftoken=$$token" http://127.0.0.1/api/instances/admins/sign-up/ \
+                        -H "Host: $$DOMAIN_NAME" -H "Referer: https://$$DOMAIN_NAME/" -H 'X-Forwarded-Proto: https' \
+                        --data-urlencode "csrfmiddlewaretoken=$$token" --data-urlencode "email=$$ADMIN_EMAIL" \
+                        --data-urlencode "password=$$ADMIN_PASSWORD" -d 'first_name=Admin&is_telemetry_enabled=False'
+                    is_set_up
             interval: 30s
             timeout: 10s
             retries: 3

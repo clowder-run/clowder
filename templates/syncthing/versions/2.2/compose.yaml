@@ -12,8 +12,8 @@ services:
         x-ports:
             - ${SYNCTHING_HOST}:8384/https
             # Other devices connect here directly. Without it they go through slower public relays.
-            - 22000:22000/tcp@host
-            - 22000:22000/udp@host
+            - ${SYNC_PORT}:22000/tcp@host
+            - ${SYNC_PORT}:22000/udp@host
         environment:
             GUI_USER: ${GUI_USER}
             GUI_PASSWORD: ${GUI_PASSWORD}
