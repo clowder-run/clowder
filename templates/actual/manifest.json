@@ -1,0 +1,6 @@
+{
+    "name": "Actual Budget",
+    "description": "Local-first personal finance app built around envelope budgeting.",
+    "type": "compose",
+    "tags": ["finance"]
+}

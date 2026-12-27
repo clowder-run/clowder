@@ -1,0 +1,12 @@
+{
+    "name": "Directus",
+    "description": "Headless CMS that puts an admin app and an API on top of a SQL database.",
+    "type": "compose",
+    "tags": ["cms"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        }
+    }
+}

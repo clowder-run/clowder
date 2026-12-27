@@ -1,0 +1,21 @@
+services:
+    docuseal:
+        image: docuseal/docuseal:3.4.4
+        restart: unless-stopped
+        x-ports:
+            - ${DOCUSEAL_HOST}:3000/https
+        environment:
+            HOST: ${DOCUSEAL_HOST}
+            SECRET_KEY_BASE: ${SECRET_KEY_BASE}
+            DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
+        volumes:
+            - docuseal_data:/data/docuseal
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/up"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s
+
+volumes:
+    docuseal_data:

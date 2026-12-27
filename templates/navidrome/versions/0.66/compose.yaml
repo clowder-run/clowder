@@ -1,0 +1,21 @@
+services:
+    navidrome:
+        image: deluan/navidrome:0.66.0
+        restart: unless-stopped
+        x-ports:
+            - ${NAVIDROME_HOST}:4533/https
+        environment:
+            ND_BASEURL: https://${NAVIDROME_HOST}
+            ND_ENABLEINSIGHTSCOLLECTOR: "false"
+        volumes:
+            - navidrome_data:/data
+            - ${MUSIC_PATH}:/music:ro
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:4533/ping"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 30s
+
+volumes:
+    navidrome_data:

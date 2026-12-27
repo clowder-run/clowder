@@ -304,6 +304,7 @@ describe("which volumes can be backed up", () => {
         ["mysql:8.4", "/var/lib/mysql/", "", "mysql"],
         ["mariadb:11", "/custom", "command: --datadir=/custom/data", "mysql"],
         ["registry.test/db", "/var/lib/mysql", "x-clowder: { engine: mariadb }", "mysql"],
+        ["registry.test/db", "/var/lib/mysql", "x-clowder: { engine: mysql }", "mysql"],
     ])("tells what %s keeps at %s", (image, target, environment, kind) => {
         const spec = `services:
     db:

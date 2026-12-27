@@ -1,0 +1,37 @@
+services:
+    umami:
+        image: ghcr.io/umami-software/umami:3.5.1
+        restart: unless-stopped
+        # Umami creates its admin with a password everyone knows, so replace it before serving.
+        command:
+            - sh
+            - -c
+            - |
+                PATH="$$PWD/node_modules/.bin:$$PATH" node scripts/check-db.js && node --input-type=module -e "$$REPLACE_ADMIN_PASSWORD" && exec sh scripts/start-docker.sh
+        x-ports:
+            - ${UMAMI_HOST}:3000/https
+        environment:
+            DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
+            APP_SECRET: ${APP_SECRET}
+            TWO_FACTOR_ENCRYPTION_KEY: ${TWO_FACTOR_ENCRYPTION_KEY}
+            DISABLE_TELEMETRY: "1"
+            ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+            REPLACE_ADMIN_PASSWORD: |
+                import { PrismaPg } from "@prisma/adapter-pg";
+                import { PrismaClient } from "/app/generated/prisma/client.js";
+
+                const db = new PrismaClient({
+                    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+                });
+                // Postgres checks bcrypt's 2a hashes, but not the same thing under its newer name, 2b.
+                await db.$$executeRaw`create extension if not exists pgcrypto`;
+                await db.$$executeRaw`update "user" set password = crypt($${process.env.ADMIN_PASSWORD}, gen_salt('bf', 10))
+                    where username = 'admin' and overlay(password placing 'a' from 3)
+                        = crypt('umami', overlay(password placing 'a' from 3))`;
+                await db.$$disconnect();
+        healthcheck:
+            test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/heartbeat"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s

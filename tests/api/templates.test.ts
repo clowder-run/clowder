@@ -253,6 +253,8 @@ describe("templates", () => {
         expect(b).toMatch(/^[A-Za-z0-9]{32}$/u);
         expect(a).not.toBe(b);
         expect(uuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
+        expect(expandSecrets("{{ HEX 64 }}")).toMatch(/^[0-9a-f]{64}$/u);
+        expect(expandSecrets("{{hex 33}}")).toMatch(/^[0-9a-f]{33}$/u);
         expect(() => expandSecrets("{{ 0 }}")).toThrow();
         expect(() => expandSecrets("{{ 257 }}")).toThrow();
     });
@@ -315,7 +317,7 @@ describe("templates", () => {
         });
 
         it("follows the template rules", () => {
-            expect(compose + env).not.toMatch(/\{\{\s*(?:UUID|DNS|\d+)\s*\}\}/iu);
+            expect(compose + env).not.toMatch(/\{\{\s*(?:UUID|DNS|(?:HEX\s+)?\d+)\s*\}\}/iu);
 
             for (const [, service] of services) {
                 expect(service).not.toHaveProperty("env_file");

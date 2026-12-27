@@ -1,0 +1,27 @@
+services:
+    litellm:
+        image: ghcr.io/berriai/litellm:v1.115.1
+        restart: unless-stopped
+        x-ports:
+            - ${LITELLM_HOST}:4000/https
+        environment:
+            PROXY_BASE_URL: https://${LITELLM_HOST}
+            LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+            LITELLM_SALT_KEY: ${LITELLM_SALT_KEY}
+            UI_USERNAME: ${UI_USERNAME}
+            UI_PASSWORD: ${UI_PASSWORD}
+            DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
+            # Keeps the models added in the dashboard, so it needs no config file.
+            STORE_MODEL_IN_DB: "True"
+        healthcheck:
+            test:
+                [
+                    "CMD",
+                    "python3",
+                    "-c",
+                    "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness')",
+                ]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 120s

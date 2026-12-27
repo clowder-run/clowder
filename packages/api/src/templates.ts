@@ -1,4 +1,4 @@
-import { randomInt, randomUUID } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import * as v from "valibot";
 import YAML from "yaml";
 import { parseEnv } from "@clowder/config/env-lines";
@@ -301,22 +301,32 @@ export function fillVariables(env: string, values: Record<string, string>) {
 // command lines, where `/`, `+` or a leading `-` would break them.
 const ALPHANUMERIC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
-/** Replace every `{{ UUID }}` / `{{ N }}` placeholder with a fresh random value, and `{{ DNS }}` with the cluster domain. */
+/** Replace every `{{ UUID }}`, `{{ N }}` and `{{ HEX N }}` placeholder with a fresh random value, and `{{ DNS }}` with the cluster domain. */
 export function expandSecrets(text: string, domain?: string): string {
-    return text.replaceAll(/\{\{\s*(UUID|DNS|\d+)\s*\}\}/giu, (placeholder, token: string) => {
-        if (token.toUpperCase() === "UUID") return randomUUID();
+    return text.replaceAll(
+        /\{\{\s*(UUID|DNS|(?:HEX\s+)?\d+)\s*\}\}/giu,
+        (placeholder, token: string) => {
+            if (token.toUpperCase() === "UUID") return randomUUID();
 
-        if (token.toUpperCase() === "DNS") {
-            if (!domain) throw new Error("This cluster has no reserved domain for {{ DNS }}.");
+            if (token.toUpperCase() === "DNS") {
+                if (!domain) throw new Error("This cluster has no reserved domain for {{ DNS }}.");
 
-            return domain;
-        }
+                return domain;
+            }
 
-        const length = Number(token);
+            const length = Number(token.replace(/^HEX\s+/iu, ""));
 
-        if (length < 1 || length > 256)
-            throw new Error(`Invalid secret placeholder ${placeholder}.`);
+            if (length < 1 || length > 256)
+                throw new Error(`Invalid secret placeholder ${placeholder}.`);
 
-        return Array.from({ length }, () => ALPHANUMERIC[randomInt(ALPHANUMERIC.length)]).join("");
-    });
+            if (!/^\d/u.test(token))
+                return randomBytes(Math.ceil(length / 2))
+                    .toString("hex")
+                    .slice(0, length);
+
+            return Array.from({ length }, () => ALPHANUMERIC[randomInt(ALPHANUMERIC.length)]).join(
+                "",
+            );
+        },
+    );
 }

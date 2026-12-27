@@ -1,0 +1,16 @@
+{
+    "name": "Typebot",
+    "description": "Visual builder for chatbots and conversational forms.",
+    "type": "compose",
+    "tags": ["automation"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        },
+        "redis": {
+            "name": "Redis",
+            "engine": "redis"
+        }
+    }
+}

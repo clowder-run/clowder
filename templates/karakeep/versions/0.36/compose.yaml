@@ -1,0 +1,54 @@
+services:
+    karakeep:
+        image: ghcr.io/karakeep-app/karakeep:0.36.0
+        restart: unless-stopped
+        x-ports:
+            - ${KARAKEEP_HOST}:3000/https
+        environment:
+            DATA_DIR: /data
+            NEXTAUTH_URL: https://${KARAKEEP_HOST}
+            NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+            DISABLE_SIGNUPS: ${DISABLE_SIGNUPS}
+            ADMIN_EMAIL: ${ADMIN_EMAIL}
+            ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+            MEILI_ADDR: http://${SEARCH_HOST}:7700
+            MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+            BROWSER_WEB_URL: http://${BROWSER_INTERNAL_HOST}:9222
+        volumes:
+            - karakeep_data:/data
+        healthcheck:
+            # The first account is the admin. Caddy only routes to healthy containers, so creating it
+            # here keeps everyone else out until it exists.
+            test:
+                - CMD-SHELL
+                - |
+                    wget -q --spider http://127.0.0.1:3000/api/health || exit 1
+                    [ -f /data/.admin-created ] && exit 0
+                    wget -qO /dev/null --header='content-type: application/json' \
+                        --post-data="{\"name\":\"Admin\",\"email\":\"$$ADMIN_EMAIL\",\"password\":\"$$ADMIN_PASSWORD\"}" \
+                        http://127.0.0.1:3000/api/auth/sign-up/email && touch /data/.admin-created
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s
+
+    # Opens saved links to take screenshots and read pages that need JavaScript.
+    browser:
+        image: ghcr.io/karakeep-app/karakeep-chrome:release
+        restart: unless-stopped
+        init: true
+        command:
+            - --disable-gpu
+            - --disable-dev-shm-usage
+            - --hide-scrollbars
+            - --disable-blink-features=AutomationControlled
+            - --window-size=1440,900
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9222/json/version"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s
+
+volumes:
+    karakeep_data:

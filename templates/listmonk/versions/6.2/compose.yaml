@@ -1,0 +1,40 @@
+services:
+    listmonk:
+        image: listmonk/listmonk:v6.2.0
+        restart: unless-stopped
+        command:
+            - sh
+            - -c
+            - |
+                ./listmonk --install --idempotent --yes --config '' && ./listmonk --upgrade --yes --config '' || exit 1
+                # It only reads its public address from the database, which starts out with localhost.
+                [ -f uploads/.root-url ] || {
+                    apk add --no-cache -q postgresql-client &&
+                        PGPASSWORD="${DB_PASSWORD}" psql -v ON_ERROR_STOP=1 -qh "${DB_HOST}" -U "${DB_USER}" "${DB_NAME}" -c "update settings set value = '\"https://${LISTMONK_HOST}\"' where key = 'app.root_url'" &&
+                        touch uploads/.root-url
+                }
+                exec ./listmonk --config ''
+        x-ports:
+            - ${LISTMONK_HOST}:9000/https
+        environment:
+            TZ: ${TZ}
+            LISTMONK_app__address: 0.0.0.0:9000
+            LISTMONK_db__host: ${DB_HOST}
+            LISTMONK_db__port: "5432"
+            LISTMONK_db__user: ${DB_USER}
+            LISTMONK_db__password: ${DB_PASSWORD}
+            LISTMONK_db__database: ${DB_NAME}
+            LISTMONK_db__ssl_mode: disable
+            LISTMONK_ADMIN_USER: ${ADMIN_USER}
+            LISTMONK_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+        volumes:
+            - listmonk_uploads:/listmonk/uploads
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9000/health"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 30s
+
+volumes:
+    listmonk_uploads:

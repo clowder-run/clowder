@@ -1,0 +1,16 @@
+{
+    "name": "Chatwoot",
+    "description": "Customer support inbox for live chat, email, and social channels.",
+    "type": "compose",
+    "tags": ["support"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        },
+        "redis": {
+            "name": "Redis",
+            "engine": "redis"
+        }
+    }
+}

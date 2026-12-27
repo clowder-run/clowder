@@ -1,0 +1,26 @@
+services:
+    audiobookshelf:
+        image: ghcr.io/advplyr/audiobookshelf:3.0.1
+        restart: unless-stopped
+        x-ports:
+            - ${AUDIOBOOKSHELF_HOST}:80/https
+        environment:
+            TZ: ${TZ}
+        volumes:
+            # Libraries to add in the app. Upload from the browser, or mount a folder of the machine instead.
+            - audiobookshelf_audiobooks:/audiobooks
+            - audiobookshelf_podcasts:/podcasts
+            - audiobookshelf_config:/config
+            - audiobookshelf_metadata:/metadata
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:80/healthcheck"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 30s
+
+volumes:
+    audiobookshelf_audiobooks:
+    audiobookshelf_podcasts:
+    audiobookshelf_config:
+    audiobookshelf_metadata:

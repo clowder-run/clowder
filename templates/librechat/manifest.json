@@ -1,0 +1,15 @@
+{
+    "name": "LibreChat",
+    "description": "Chat interface for OpenAI, Anthropic, Google, and other AI providers in one place.",
+    "type": "compose",
+    "tags": ["ai"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "mongodb"
+        },
+        "search": {
+            "name": "Search"
+        }
+    }
+}

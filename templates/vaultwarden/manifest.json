@@ -1,0 +1,6 @@
+{
+    "name": "Vaultwarden",
+    "description": "Lightweight password manager server that works with every Bitwarden app.",
+    "type": "compose",
+    "tags": ["security"]
+}

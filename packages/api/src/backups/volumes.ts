@@ -198,7 +198,7 @@ export function backupVolumes(
                 kind = "postgres";
                 service = prefixName(mount.service, prefix);
             } else if (
-                (engine === "mariadb" || (!engine && MYSQL.test(image))) &&
+                (engine === "mariadb" || engine === "mysql" || (!engine && MYSQL.test(image))) &&
                 holdsMySQL(target, owner?.command ?? "")
             ) {
                 kind = "mysql";

@@ -1,0 +1,41 @@
+services:
+    libredesk:
+        image: libredesk/libredesk:v2.10.0
+        restart: unless-stopped
+        command:
+            - sh
+            - -c
+            - |
+                ./libredesk --install --idempotent-install --yes && ./libredesk --upgrade --yes || exit 1
+                # It only reads its public address from the database, which starts out with localhost.
+                [ -f uploads/.root-url ] || {
+                    apk add --no-cache -q postgresql-client &&
+                        PGPASSWORD="${DB_PASSWORD}" psql -v ON_ERROR_STOP=1 -qh "${DB_HOST}" -U "${DB_USER}" "${DB_NAME}" -c "update settings set value = '\"https://${LIBREDESK_HOST}\"' where key = 'app.root_url'" &&
+                        touch uploads/.root-url
+                }
+                exec ./libredesk
+        x-ports:
+            - ${LIBREDESK_HOST}:9000/https
+        environment:
+            # These override the config.toml in the image.
+            LIBREDESK_APP__ENV: prod
+            LIBREDESK_APP__LOG_LEVEL: info
+            LIBREDESK_APP__ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+            LIBREDESK_DB__HOST: ${DB_HOST}
+            LIBREDESK_DB__USER: ${DB_USER}
+            LIBREDESK_DB__PASSWORD: ${DB_PASSWORD}
+            LIBREDESK_DB__DATABASE: ${DB_NAME}
+            LIBREDESK_REDIS__ADDRESS: ${REDIS_HOST}:6379
+            LIBREDESK_REDIS__PASSWORD: ${REDIS_PASSWORD}
+            LIBREDESK_SYSTEM_USER_PASSWORD: ${SYSTEM_USER_PASSWORD}
+        volumes:
+            - libredesk_uploads:/libredesk/uploads
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9000/health"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 30s
+
+volumes:
+    libredesk_uploads:

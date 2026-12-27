@@ -1,0 +1,16 @@
+{
+    "name": "Outline",
+    "description": "Fast, collaborative knowledge base for teams, written in Markdown.",
+    "type": "compose",
+    "tags": ["productivity"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        },
+        "redis": {
+            "name": "Redis",
+            "engine": "redis"
+        }
+    }
+}

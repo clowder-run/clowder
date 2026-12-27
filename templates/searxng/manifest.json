@@ -1,0 +1,12 @@
+{
+    "name": "SearXNG",
+    "description": "Private metasearch engine that combines results from many search services.",
+    "type": "compose",
+    "tags": ["productivity"],
+    "resources": {
+        "cache": {
+            "name": "Cache",
+            "engine": "redis"
+        }
+    }
+}

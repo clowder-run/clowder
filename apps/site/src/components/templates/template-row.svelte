@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { Badge } from "$lib/components/ui/badge";
     import type { TemplateCard } from "@/lib/templates";
 
     let { template }: { template: TemplateCard } = $props();
@@ -22,6 +23,14 @@
             class="text-[17px] leading-snug font-semibold underline-offset-4 group-hover:underline"
         >
             {template.name}
+            {#if template.upcoming}
+                <Badge
+                    variant="secondary"
+                    class="ms-1.5 align-middle"
+                >
+                    Next release
+                </Badge>
+            {/if}
         </h3>
         <p
             class="mt-0.5 text-sm leading-5.25 text-pretty text-muted-foreground"

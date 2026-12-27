@@ -1,0 +1,71 @@
+services:
+    chatwoot:
+        image: chatwoot/chatwoot:v4.21.0
+        restart: unless-stopped
+        entrypoint: docker/entrypoints/rails.sh
+        command:
+            - sh
+            - -c
+            - bundle exec rails db:chatwoot_prepare && exec bundle exec rails server -p 3000 -b 0.0.0.0
+        x-ports:
+            - ${CHATWOOT_HOST}:3000/https
+        environment:
+            RAILS_ENV: production
+            NODE_ENV: production
+            INSTALLATION_ENV: docker
+            RAILS_LOG_TO_STDOUT: "true"
+            SECRET_KEY_BASE: ${SECRET_KEY_BASE}
+            ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY: ${ENCRYPTION_PRIMARY_KEY}
+            ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY: ${ENCRYPTION_DETERMINISTIC_KEY}
+            ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT: ${ENCRYPTION_KEY_DERIVATION_SALT}
+            FRONTEND_URL: https://${CHATWOOT_HOST}
+            ENABLE_ACCOUNT_SIGNUP: "false"
+            ACTIVE_STORAGE_SERVICE: local
+            POSTGRES_HOST: ${DB_HOST}
+            POSTGRES_DATABASE: ${DB_NAME}
+            POSTGRES_USERNAME: ${DB_USER}
+            POSTGRES_PASSWORD: ${DB_PASSWORD}
+            REDIS_URL: redis://${REDIS_HOST}:6379
+            REDIS_PASSWORD: ${REDIS_PASSWORD}
+        volumes:
+            - chatwoot_storage:/app/storage
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/health"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 180s
+
+    chatwoot-worker:
+        image: chatwoot/chatwoot:v4.21.0
+        restart: unless-stopped
+        command: ["bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml"]
+        environment:
+            RAILS_ENV: production
+            NODE_ENV: production
+            INSTALLATION_ENV: docker
+            RAILS_LOG_TO_STDOUT: "true"
+            SECRET_KEY_BASE: ${SECRET_KEY_BASE}
+            ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY: ${ENCRYPTION_PRIMARY_KEY}
+            ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY: ${ENCRYPTION_DETERMINISTIC_KEY}
+            ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT: ${ENCRYPTION_KEY_DERIVATION_SALT}
+            FRONTEND_URL: https://${CHATWOOT_HOST}
+            ENABLE_ACCOUNT_SIGNUP: "false"
+            ACTIVE_STORAGE_SERVICE: local
+            POSTGRES_HOST: ${DB_HOST}
+            POSTGRES_DATABASE: ${DB_NAME}
+            POSTGRES_USERNAME: ${DB_USER}
+            POSTGRES_PASSWORD: ${DB_PASSWORD}
+            REDIS_URL: redis://${REDIS_HOST}:6379
+            REDIS_PASSWORD: ${REDIS_PASSWORD}
+        volumes:
+            - chatwoot_storage:/app/storage
+        healthcheck:
+            test: ["CMD-SHELL", "pgrep -f sidekiq >/dev/null"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s
+
+volumes:
+    chatwoot_storage:

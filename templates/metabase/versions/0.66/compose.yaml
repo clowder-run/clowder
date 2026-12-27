@@ -1,0 +1,22 @@
+services:
+    metabase:
+        image: metabase/metabase:v0.66.3
+        restart: unless-stopped
+        x-ports:
+            - ${METABASE_HOST}:3000/https
+        environment:
+            MB_SITE_URL: https://${METABASE_HOST}
+            MB_ENCRYPTION_SECRET_KEY: ${MB_ENCRYPTION_SECRET_KEY}
+            MB_DB_TYPE: postgres
+            MB_DB_HOST: ${DB_HOST}
+            MB_DB_PORT: "5432"
+            MB_DB_DBNAME: ${DB_NAME}
+            MB_DB_USER: ${DB_USER}
+            MB_DB_PASS: ${DB_PASSWORD}
+            MB_ANON_TRACKING_ENABLED: "false"
+        healthcheck:
+            test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 180s

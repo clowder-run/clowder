@@ -1,0 +1,34 @@
+services:
+    freshrss:
+        image: freshrss/freshrss:1.31.1
+        restart: unless-stopped
+        x-ports:
+            - ${FRESHRSS_HOST}:80/https
+        environment:
+            TZ: ${TZ}
+            # Refreshes the feeds twice an hour.
+            CRON_MIN: 2,32
+            TRUSTED_PROXY: ${TRUSTED_PROXY}
+            # Both only run on the first start.
+            FRESHRSS_INSTALL: >-
+                --base-url https://${FRESHRSS_HOST}
+                --db-type sqlite
+                --default-user admin
+                --language en
+            FRESHRSS_USER: >-
+                --user admin
+                --password ${ADMIN_PASSWORD}
+                --language en
+        volumes:
+            - freshrss_data:/var/www/FreshRSS/data
+            - freshrss_extensions:/var/www/FreshRSS/extensions
+        healthcheck:
+            test: ["CMD", "cli/health.php"]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 30s
+
+volumes:
+    freshrss_data:
+    freshrss_extensions:

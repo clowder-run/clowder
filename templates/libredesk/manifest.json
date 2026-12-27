@@ -1,0 +1,16 @@
+{
+    "name": "Libredesk",
+    "description": "Lightweight customer support desk with a shared inbox and live chat.",
+    "type": "compose",
+    "tags": ["support"],
+    "resources": {
+        "db": {
+            "name": "Database",
+            "engine": "postgresql"
+        },
+        "redis": {
+            "name": "Redis",
+            "engine": "redis"
+        }
+    }
+}

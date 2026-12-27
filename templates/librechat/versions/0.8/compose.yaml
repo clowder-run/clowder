@@ -1,0 +1,48 @@
+services:
+    librechat:
+        image: ghcr.io/librechat-ai/librechat:v0.8.9
+        restart: unless-stopped
+        # It sets up the search indexes once and starts without them if that fails, so wait for the search.
+        # The first account is the admin, so it creates that before anyone else can.
+        command:
+            - sh
+            - -c
+            - |
+                until wget -q --spider "$$MEILI_HOST/health"; do sleep 2; done
+                until out="$$(node config/create-user.js "$$ADMIN_EMAIL" Admin admin "$$ADMIN_PASSWORD" --email-verified=true 2>&1)" ||
+                    echo "$$out" | grep -q 'already exists'; do sleep 3; done
+                exec npm run backend
+        x-ports:
+            - ${LIBRECHAT_HOST}:3080/https
+        environment:
+            HOST: 0.0.0.0
+            TRUST_PROXY: "1"
+            DOMAIN_CLIENT: https://${LIBRECHAT_HOST}
+            DOMAIN_SERVER: https://${LIBRECHAT_HOST}
+            ADMIN_EMAIL: ${ADMIN_EMAIL}
+            ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+            ALLOW_REGISTRATION: ${ALLOW_REGISTRATION}
+            OPENAI_API_KEY: ${OPENAI_API_KEY}
+            ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+            GOOGLE_KEY: ${GOOGLE_KEY}
+            CREDS_KEY: ${CREDS_KEY}
+            CREDS_IV: ${CREDS_IV}
+            JWT_SECRET: ${JWT_SECRET}
+            JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+            MONGO_URI: mongodb://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:27017/${DB_NAME}?authSource=admin
+            SEARCH: "true"
+            MEILI_HOST: http://${SEARCH_HOST}:7700
+            MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+        volumes:
+            - librechat_images:/app/client/public/images
+            - librechat_uploads:/app/uploads
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3080/health"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s
+
+volumes:
+    librechat_images:
+    librechat_uploads:

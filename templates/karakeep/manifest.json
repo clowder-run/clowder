@@ -1,0 +1,11 @@
+{
+    "name": "Karakeep",
+    "description": "Bookmark manager for links, notes, and images, with AI tagging and full-text search.",
+    "type": "compose",
+    "tags": ["productivity"],
+    "resources": {
+        "search": {
+            "name": "Search"
+        }
+    }
+}

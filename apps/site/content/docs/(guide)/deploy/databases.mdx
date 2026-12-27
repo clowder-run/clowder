@@ -1,7 +1,7 @@
 ---
 title: Databases
 icon: Database
-description: Run PostgreSQL, MariaDB, MongoDB, Redis, Dragonfly or ClickHouse, and connect apps to them
+description: Run PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Dragonfly or ClickHouse, and connect apps to them
 ---
 
 Click **Add → Database** and pick an engine. Clowder creates it from a [template](/docs/deploy/templates) with generated credentials, stores its data in a [volume](/docs/deploy/volumes) and deploys it like any other resource.
@@ -13,13 +13,14 @@ The credentials are the database's [Variables](/docs/deploy/configs):
 | Engine     | Variables                                                                                            |
 | ---------- | ---------------------------------------------------------------------------------------------------- |
 | PostgreSQL | `POSTGRES_USER` (`postgres`), `POSTGRES_PASSWORD`, `POSTGRES_DB` (`app`)                             |
+| MySQL      | `MYSQL_ROOT_PASSWORD`, `MYSQL_USER` (`app`), `MYSQL_PASSWORD`, `MYSQL_DATABASE` (`app`)              |
 | MariaDB    | `MARIADB_ROOT_PASSWORD`, `MARIADB_USER` (`app`), `MARIADB_PASSWORD`, `MARIADB_DATABASE` (`app`)      |
 | MongoDB    | `MONGO_INITDB_ROOT_USERNAME` (`root`), `MONGO_INITDB_ROOT_PASSWORD`, `MONGO_INITDB_DATABASE` (`app`) |
 | Redis      | `REDIS_PASSWORD`                                                                                     |
 | Dragonfly  | `DRAGONFLY_PASSWORD`                                                                                 |
 | ClickHouse | `CLICKHOUSE_USER` (`clickhouse`), `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB` (`app`)                     |
 
-PostgreSQL, MariaDB and MongoDB only create the user when their data directory is empty, so changing a password Variable after the first deploy doesn't change it in the database. Use PostgreSQL's **Regenerate password** in its **Config** tab, or change it in the database yourself.
+PostgreSQL, MySQL, MariaDB and MongoDB only create the user when their data directory is empty, so changing a password Variable after the first deploy doesn't change it in the database. Use PostgreSQL's **Regenerate password** in its **Config** tab, or change it in the database yourself.
 
 ## Connect an app
 
@@ -65,7 +66,7 @@ services:
             engine: postgres
 ```
 
-The engine is one of `postgresql` (or `postgres`), `mariadb`, `mongodb`, `redis`, `dragonfly` or `clickhouse`.
+The engine is one of `postgresql` (or `postgres`), `mysql`, `mariadb`, `mongodb`, `redis`, `dragonfly` or `clickhouse`.
 
 ## Backups
 

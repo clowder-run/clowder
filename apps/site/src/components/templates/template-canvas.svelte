@@ -47,15 +47,8 @@
     const id = $props.id();
 </script>
 
-{#snippet card({
-    name,
-    icon,
-    domain,
-    trays,
-    part,
-    framed,
-}: CanvasCard & { framed: boolean })}
-    {@const active = part === selected && !framed}
+{#snippet card({ name, icon, domain, trays, part }: CanvasCard)}
+    {@const active = part === selected}
     <Frame
         class={[
             "absolute inset-x-0 top-0 border bg-card text-left transition-colors dark:bg-[color:color-mix(in_oklab,var(--color-background)_85%,var(--color-neutral-900))]",
@@ -184,31 +177,20 @@
                 {/each}
             </svg>
             {#each canvas.cards as node (`${node.part}:${node.frame}:${node.name}`)}
-                {@const framed = canvas.cards.some(
-                    (other) =>
-                        other.frame && other.part === node.part,
-                )}
-                <!-- A frame's cards belong to one part, so the frame is the button for all of them. -->
+                {@const clickable = interactive && !node.frame}
                 <svelte:element
-                    this={interactive && (node.frame || !framed)
-                        ? "button"
-                        : "div"}
-                    type={interactive && (node.frame || !framed)
-                        ? "button"
-                        : undefined}
-                    aria-pressed={interactive &&
-                    (node.frame || !framed)
+                    this={clickable ? "button" : "div"}
+                    type={clickable ? "button" : undefined}
+                    aria-pressed={clickable
                         ? node.part === selected
                         : undefined}
-                    onclick={interactive
+                    onclick={clickable
                         ? () => onselect(node.part)
                         : undefined}
-                    role={interactive && (node.frame || !framed)
-                        ? "button"
-                        : undefined}
+                    role={clickable ? "button" : undefined}
                     class={[
                         "group/node absolute block rounded-2xl text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                        interactive && "cursor-pointer",
+                        clickable && "cursor-pointer",
                     ]}
                     style:left="{node.x}px"
                     style:top="{node.y}px"
@@ -217,12 +199,7 @@
                 >
                     {#if node.frame}
                         <span
-                            class={[
-                                "block size-full rounded-xl border bg-muted-foreground/5 px-6 pt-3 transition-colors",
-                                node.part === selected
-                                    ? "border-primary"
-                                    : "border-foreground/14 hover:border-foreground/24",
-                            ]}
+                            class="block size-full rounded-xl border border-foreground/14 bg-muted-foreground/5 px-6 pt-3"
                         >
                             <span
                                 class="flex h-[26px] min-w-0 items-center gap-3"
@@ -240,7 +217,7 @@
                             </span>
                         </span>
                     {:else}
-                        {@render card({ ...node, framed })}
+                        {@render card(node)}
                     {/if}
                 </svelte:element>
             {/each}

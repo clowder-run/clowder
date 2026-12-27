@@ -1,8 +1,11 @@
 import { parse } from "yaml";
-import { databaseTemplate, type SiteTemplate, type TemplatePart } from "@/lib/templates";
+import { databaseTemplate, type SiteTemplate, type TemplatePart, templates } from "@/lib/templates";
 import {
     buildCanvas,
+    CARD_WIDTH,
+    COLUMN_GAP,
     type CanvasGraph,
+    type CanvasGroup,
     type CanvasNode,
     type CanvasResource,
     cardTrays,
@@ -30,7 +33,7 @@ export interface CanvasCard {
     y: number;
     width: number;
     height: number;
-    /** The frame around the services of a part that has several. */
+    /** The frame around the whole template, or around a lone resource's services. */
     frame: boolean;
     domain?: string;
     trays: ReturnType<typeof cardTrays>;
@@ -47,11 +50,13 @@ export interface TemplateCanvas {
 export function templateCanvas(template: SiteTemplate): TemplateCanvas {
     const { parts } = template;
 
-    const logos = Object.fromEntries(
-        [template, ...parts.map(databaseTemplate)].flatMap((item) =>
-            item ? [[item.slug, item.logoUrl] as const] : [],
-        ),
-    );
+    const logos = Object.fromEntries(templates.map((item) => [item.slug, item.logoUrl]));
+
+    // Like the API, which puts an app and what it comes with in one group.
+    const groups: CanvasGroup[] =
+        parts.length > 1
+            ? [{ id: "group", projectId: "", name: template.name, icon: template.logoUrl }]
+            : [];
 
     const resources = parts.map((part) => {
         // SAFETY: the canvas reads no other fields of a resource to lay it out.
@@ -61,34 +66,33 @@ export function templateCanvas(template: SiteTemplate): TemplateCanvas {
             type: part.engine ? "database" : "compose",
             engine: part.engine ?? null,
             icon: part === parts[0] ? template.logoUrl : null,
-            groupId: null,
+            groupId: groups[0]?.id ?? null,
         } as CanvasResource;
     });
 
     const graph = parts.map((part) => graphEntry(part, template));
-    const automatic = buildCanvas(resources, graph, [], logos, {}).nodes;
-
-    // What the app needs goes in one column: side by side, a line to the second would run behind the first.
-    const companions = automatic.filter((node) =>
-        parts.slice(1).some(({ key }) => key === node.id),
-    );
-
-    const column = Math.min(...companions.map((node) => node.position.x));
+    const automatic = buildCanvas(resources, graph, groups, logos, {}).nodes;
+    const partOf = (id: string) => parts.findIndex((part) => part.key === id.split(":")[0]);
     const saved: Positions = {};
-    let y = 0;
+    const bottoms = [0, 0];
 
-    for (const node of companions) {
-        saved[node.id] = { x: column, y };
-        y += (node.height ?? 0) + 48;
-    }
+    // The app's services on the left and what they need on the right, so the lines between show.
+    if (groups.length)
+        for (const node of automatic) {
+            if (node.type !== "card") continue;
 
-    const { nodes, edges } = buildCanvas(resources, graph, [], logos, saved);
+            const column = partOf(node.id) > 0 ? 1 : 0;
+
+            saved[node.id] = { x: column * (CARD_WIDTH + COLUMN_GAP), y: bottoms[column] };
+            bottoms[column] += (node.height ?? 0) + 24;
+        }
+
+    const { nodes, edges } = buildCanvas(resources, graph, groups, logos, saved);
 
     const positions = new Map(nodes.map((node) => [node.id, node]));
     const left = Math.min(...nodes.map((node) => node.position.x));
     const top = Math.min(...nodes.map((node) => node.position.y));
     const box = (node: CanvasNode) => ({ width: node.width ?? 0, height: node.height ?? 0 });
-    const partOf = (id: string) => parts.findIndex((part) => part.key === id.split(":")[0]);
 
     return {
         width: Math.max(...nodes.map((node) => node.position.x + box(node).width)) - left,
@@ -98,7 +102,7 @@ export function templateCanvas(template: SiteTemplate): TemplateCanvas {
             const service = frame ? undefined : node.data.service;
 
             return {
-                part: partOf(node.id),
+                part: frame ? 0 : partOf(node.id),
                 name: frame
                     ? node.data.name
                     : node.data.shared && service
@@ -184,8 +188,13 @@ function graphEntry(part: TemplatePart, { slug, parts }: SiteTemplate): CanvasGr
                 isNew: false,
                 // The same match as the API's: Seafile's logo is for `seafile-mc`, not its helpers.
                 template:
-                    databaseTemplate(part)?.slug ?? (image.startsWith(slug) ? slug : undefined),
-                domains: isPublic ? [`${slug}.example.com`] : [],
+                    databaseTemplate(part)?.slug ??
+                    (image.startsWith(slug)
+                        ? slug
+                        : templates.find((other) => image.startsWith(other.slug))?.slug),
+                domains: isPublic
+                    ? [`${part === parts[0] ? slug : `${slug}-${part.key}`}.example.com`]
+                    : [],
                 internalHostname: null,
                 // Only exporters depend on a service here, and the canvas folds them into its card.
                 dependsOn: [],
@@ -224,7 +233,7 @@ export function partVariables(part: TemplatePart, template: SiteTemplate): PartV
 /** Where a value in a template's .env comes from (docs: deploy/templates). */
 function describeValue(value: string, { parts }: SiteTemplate) {
     const automatic = (text: string) => ({ value: text, automatic: true });
-    const length = /^\{\{ (\d+) \}\}$/.exec(value)?.[1];
+    const length = /^\{\{ (?:HEX )?(\d+) \}\}$/.exec(value)?.[1];
     const source = parts.find(({ key }) => value.includes(`{{ ${key}.`));
 
     if (length) return automatic(`Random, ${length} characters`);

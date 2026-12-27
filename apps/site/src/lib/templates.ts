@@ -1,6 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+// The templates of the latest release, written by release.yml once its images are out. The site
+// builds from master, which can be ahead of what people install.
+import releasedTemplates from "./released-templates.json";
 
 function findTemplatesRoot(): string {
     let dir = path.dirname(fileURLToPath(import.meta.url));
@@ -39,6 +42,8 @@ export interface TemplatePart {
 }
 
 export interface SiteTemplate {
+    /** Not in the latest release yet. */
+    upcoming: boolean;
     slug: string;
     name: string;
     description: string;
@@ -126,6 +131,7 @@ function loadTemplates(): SiteTemplate[] {
         }));
 
         return {
+            upcoming: !releasedTemplates.includes(slug),
             slug,
             name: manifest.name,
             description: manifest.description,
@@ -153,7 +159,17 @@ const shelves = [
     { id: "files-and-notes", name: "Files and notes", tags: ["storage", "productivity"] },
     { id: "monitoring", name: "Monitoring and alerts", tags: ["observability", "notifications"] },
     { id: "development", name: "Development", tags: ["development"] },
-    { id: "auth-and-games", name: "Sign-in and game servers", tags: ["auth", "gaming"] },
+    { id: "ai", name: "AI", tags: ["ai"] },
+    {
+        id: "websites",
+        name: "Websites and customers",
+        tags: ["cms", "analytics", "marketing", "support"],
+    },
+    {
+        id: "auth-and-games",
+        name: "Sign-in and game servers",
+        tags: ["auth", "security", "gaming"],
+    },
 ];
 
 /** The shelf a template sits on: the first one with one of its tags. Only real databases are in Databases. */
@@ -180,6 +196,7 @@ export const databaseTemplate = (part: TemplatePart) =>
 export interface TemplateCard {
     slug: string;
     name: string;
+    upcoming: boolean;
     description: string;
     logoUrl: string;
     /** Searched, but not shown. */
@@ -191,6 +208,7 @@ export interface TemplateCard {
 export const templateCard = (template: SiteTemplate): TemplateCard => ({
     slug: template.slug,
     name: template.name,
+    upcoming: template.upcoming,
     description: template.description,
     logoUrl: template.logoUrl,
     keywords: [...template.tags, template.kubernetes ? "kubernetes" : ""].join(" "),

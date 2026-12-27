@@ -194,7 +194,8 @@
                                 isPostgres) &&
                             (name !== "backups" ||
                                 isPostgres ||
-                                resource.engine === "mariadb"),
+                                resource.engine === "mariadb" ||
+                                resource.engine === "mysql"),
                     ),
     );
 
