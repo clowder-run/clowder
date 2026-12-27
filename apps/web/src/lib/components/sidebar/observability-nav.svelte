@@ -20,15 +20,15 @@
         observabilityViews,
         type ObservabilityView,
     } from "$lib/observability/navigation";
-    import ArrowsLeftRight from "phosphor-svelte/lib/ArrowsLeftRightIcon";
-    import Cube from "phosphor-svelte/lib/CubeIcon";
-    import Globe from "phosphor-svelte/lib/GlobeIcon";
-    import HardDrives from "phosphor-svelte/lib/HardDrivesIcon";
-    import Heartbeat from "phosphor-svelte/lib/HeartbeatIcon";
-    import Article from "phosphor-svelte/lib/ArticleIcon";
-    import Activity from "phosphor-svelte/lib/PulseIcon";
-    import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
-    import SquaresFour from "phosphor-svelte/lib/SquaresFourIcon";
+    import ArrowsLeftRight from "$lib/lunicons/ArrowLeftRightIcon.svelte";
+    import Cube from "$lib/lunicons/CubeIcon.svelte";
+    import Globe from "$lib/lunicons/GlobeIcon.svelte";
+    import HardDrives from "$lib/lunicons/ServerIcon.svelte";
+    import Heartbeat from "$lib/lunicons/HeartPulseIcon.svelte";
+    import Article from "$lib/lunicons/FileTextIcon.svelte";
+    import Activity from "$lib/lunicons/ActivityIcon.svelte";
+    import ChevronDown from "$lib/lunicons/ChevronDownIcon.svelte";
+    import SquaresFour from "$lib/lunicons/LayoutGridIcon.svelte";
 
     const { onNavigate }: { onNavigate: () => void } = $props();
 
@@ -62,10 +62,7 @@
                     open = true;
                 }}
             >
-                <Activity
-                    aria-hidden="true"
-                    weight={current ? "fill" : undefined}
-                />
+                <Activity aria-hidden="true" />
             </SidebarMenuButton>
         {:else}
             <CollapsibleTrigger
@@ -73,10 +70,7 @@
                 data-active={current ? true : undefined}
                 title="Observability"
             >
-                <Activity
-                    aria-hidden="true"
-                    weight={current ? "fill" : undefined}
-                />
+                <Activity aria-hidden="true" />
                 <span>Observability</span>
                 <ChevronDown
                     aria-hidden="true"
@@ -103,11 +97,7 @@
                                 : undefined}
                             onclick={onNavigate}
                         >
-                            <Icon
-                                weight={current?.id === view.id
-                                    ? "fill"
-                                    : undefined}
-                            />
+                            <Icon />
                             <span>{view.title}</span>
                         </SidebarMenuSubButton>
                     </SidebarMenuSubItem>

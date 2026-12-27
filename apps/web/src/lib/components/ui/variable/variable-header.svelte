@@ -2,7 +2,7 @@
 <script lang="ts">
     import { Button } from "$lib/components/ui/button";
     import { Input } from "$lib/components/ui/input";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
     import type { Snippet } from "svelte";
 
     let {

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import Check from "phosphor-svelte/lib/CheckIcon";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
     import { Select as SelectPrimitive } from "@shardsui/svelte/select";
     import type { ComponentProps, Snippet } from "svelte";
     import { cn } from "$lib/utils";
@@ -37,7 +37,7 @@
     {#snippet children(state)}
         <span class="col-start-1 flex items-center justify-center">
             <SelectPrimitive.ItemIndicator>
-                <Check size={24} />
+                <Check />
             </SelectPrimitive.ItemIndicator>
         </span>
         <span class="col-start-2 flex min-w-0 items-center gap-2">

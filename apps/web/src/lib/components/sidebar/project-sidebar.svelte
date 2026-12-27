@@ -19,9 +19,9 @@
     } from "$lib/components/ui/sidebar";
     import { useSidebar } from "$lib/components/ui/sidebar/context.svelte";
     import { useNotifications } from "$lib/hooks/use-notifications.svelte";
-    import ChartColumn from "phosphor-svelte/lib/ChartBarIcon";
-    import Network from "phosphor-svelte/lib/TreeStructureIcon";
-    import Settings from "phosphor-svelte/lib/GearSixIcon";
+    import ChartColumn from "$lib/lunicons/BarChartIcon.svelte";
+    import Network from "$lib/lunicons/HierarchyIcon.svelte";
+    import Settings from "$lib/lunicons/SettingsIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import { parseAsBoolean, useQueryState } from "nuqs-svelte";
     import Notifications from "./notifications.svelte";

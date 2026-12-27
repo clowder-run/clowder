@@ -35,7 +35,7 @@
     } from "@clowder/s3/providers";
     import { createMutation } from "@tanstack/svelte-query";
     import { parseAsStringLiteral, useQueryState } from "nuqs-svelte";
-    import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
+    import ArrowLeft from "$lib/lunicons/ArrowLeftIcon.svelte";
     import { watch } from "runed";
     import { onDestroy, tick } from "svelte";
     import type { S3Connection } from "./s3";

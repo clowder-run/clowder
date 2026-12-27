@@ -29,11 +29,11 @@
         keepPreviousData,
     } from "@tanstack/svelte-query";
     import { parseAsString, useQueryStates } from "nuqs-svelte";
-    import Buildings from "phosphor-svelte/lib/BuildingsIcon";
-    import Clock from "phosphor-svelte/lib/ClockIcon";
-    import Cube from "phosphor-svelte/lib/CubeIcon";
-    import Stack from "phosphor-svelte/lib/StackIcon";
-    import Users from "phosphor-svelte/lib/UsersIcon";
+    import Buildings from "$lib/lunicons/BuildingsIcon.svelte";
+    import Clock from "$lib/lunicons/ClockIcon.svelte";
+    import Cube from "$lib/lunicons/CubeIcon.svelte";
+    import Stack from "$lib/lunicons/LayersIcon.svelte";
+    import Users from "$lib/lunicons/UsersIcon.svelte";
     import { Debounced } from "runed";
     import type { Component } from "svelte";
 

@@ -21,10 +21,10 @@
     import { cn } from "$lib/utils";
     import { createMutation } from "@tanstack/svelte-query";
     import { parseAsString, useQueryState } from "nuqs-svelte";
-    import Box from "phosphor-svelte/lib/CubeIcon";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Server from "phosphor-svelte/lib/HardDrivesIcon";
-    import Trash from "phosphor-svelte/lib/TrashIcon";
+    import Box from "$lib/lunicons/CubeIcon.svelte";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import Server from "$lib/lunicons/ServerIcon.svelte";
+    import Trash from "$lib/lunicons/TrashIcon.svelte";
 
     let {
         deployment,

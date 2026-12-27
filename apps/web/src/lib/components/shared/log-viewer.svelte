@@ -22,11 +22,11 @@
         type LogLevel,
         type LogRow,
     } from "$lib/resources/logs";
-    import ArrowDown from "phosphor-svelte/lib/ArrowDownIcon";
-    import Broom from "phosphor-svelte/lib/BroomIcon";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import Copy from "phosphor-svelte/lib/CopyIcon";
-    import WrapText from "$lib/components/shared/wrap-text-icon.svelte";
+    import ArrowDown from "$lib/lunicons/ArrowDownIcon.svelte";
+    import Broom from "$lib/lunicons/BroomIcon.svelte";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import Copy from "$lib/lunicons/CopyIcon.svelte";
+    import WrapText from "$lib/lunicons/WordWrapIcon.svelte";
     import { createVirtualizer } from "@tanstack/svelte-virtual";
     import { tick, untrack, type Snippet } from "svelte";
     import LogActivity from "./log-activity.svelte";

@@ -19,8 +19,8 @@
         DialogTitle,
     } from "$lib/components/ui/dialog";
     import { Input } from "$lib/components/ui/input";
-    import Boxes from "phosphor-svelte/lib/CubeIcon";
-    import Upload from "phosphor-svelte/lib/UploadSimpleIcon";
+    import Boxes from "$lib/lunicons/CubeIcon.svelte";
+    import Upload from "$lib/lunicons/UploadIcon.svelte";
     import { watch } from "runed";
 
     let {

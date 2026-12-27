@@ -25,10 +25,10 @@
         rangeDurationMs,
         selectedLogServices,
     } from "$lib/resources/logs";
-    import Heartbeat from "phosphor-svelte/lib/HeartbeatIcon";
-    import Download from "phosphor-svelte/lib/DownloadSimpleIcon";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
-    import X from "phosphor-svelte/lib/XIcon";
+    import Heartbeat from "$lib/lunicons/HeartPulseIcon.svelte";
+    import Download from "$lib/lunicons/DownloadIcon.svelte";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
     import {
         createInfiniteQuery,
         createQuery,

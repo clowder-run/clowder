@@ -32,9 +32,9 @@
     import { environmentNamespace } from "@clowder/kubernetes/manifests";
     import { hostnameError } from "@clowder/uncloud/ingress";
     import { createQuery } from "@tanstack/svelte-query";
-    import Globe from "phosphor-svelte/lib/GlobeIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Trash2 from "phosphor-svelte/lib/TrashIcon";
+    import Globe from "$lib/lunicons/GlobeIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Trash2 from "$lib/lunicons/TrashIcon.svelte";
     import { getCanvasCluster } from "../../context";
     import type { CanvasResource } from "../../graph";
     import RouteTargetSelect from "../../route-target-select.svelte";

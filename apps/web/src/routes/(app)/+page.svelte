@@ -4,10 +4,10 @@
     import RecentDeployments from "$lib/components/home/recent-deployments.svelte";
     import ClusterUsageRow from "$lib/components/home/cluster-usage-row.svelte";
     import ProjectOverviewCard from "$lib/components/home/project-overview-card.svelte";
-    import ArrowRight from "phosphor-svelte/lib/ArrowRightIcon";
-    import FolderOpen from "phosphor-svelte/lib/FolderOpenIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
+    import ArrowRight from "$lib/lunicons/ArrowRightIcon.svelte";
+    import FolderOpen from "$lib/lunicons/FolderOpenIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
     import CreateProjectDialog from "$lib/components/projects/create-project-dialog.svelte";
     import ProjectCard, {
         placeholderResources,

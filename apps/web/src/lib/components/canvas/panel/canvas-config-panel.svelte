@@ -7,10 +7,10 @@
     } from "$lib/components/ui/alert";
     import { Button } from "$lib/components/ui/button";
     import { Input } from "$lib/components/ui/input";
-    import FileCog from "$lib/components/shared/file-gear-icon.svelte";
-    import Trash2 from "phosphor-svelte/lib/TrashIcon";
-    import Unplug from "phosphor-svelte/lib/PlugsIcon";
-    import X from "phosphor-svelte/lib/XIcon";
+    import FileCog from "$lib/lunicons/FileGearIcon.svelte";
+    import Trash2 from "$lib/lunicons/TrashIcon.svelte";
+    import Unplug from "$lib/lunicons/UnplugIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
     import { parseAsStringLiteral, useQueryState } from "nuqs-svelte";
     import { untrack } from "svelte";
     import { cubicOut, expoOut } from "svelte/easing";
@@ -252,7 +252,7 @@
     >
         <FileCog
             class="size-8 shrink-0"
-            weight="regular"
+            stroke-width={1.5}
             aria-hidden="true"
         />
         <h2 class="min-w-0 flex-1 truncate text-2xl font-semibold">

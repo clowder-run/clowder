@@ -1,9 +1,9 @@
 <script lang="ts">
     import type { StepState } from "$lib/deployments/steps";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import Loader from "phosphor-svelte/lib/CircleNotchIcon";
-    import Minus from "phosphor-svelte/lib/MinusIcon";
-    import X from "phosphor-svelte/lib/XIcon";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import Loader from "$lib/lunicons/Loader2Icon.svelte";
+    import Minus from "$lib/lunicons/MinusIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
 
     let {
         state,

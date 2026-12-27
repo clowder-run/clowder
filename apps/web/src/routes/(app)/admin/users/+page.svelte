@@ -54,16 +54,16 @@
         parseAsStringLiteral,
         useQueryStates,
     } from "nuqs-svelte";
-    import Buildings from "phosphor-svelte/lib/BuildingsIcon";
-    import Calendar from "phosphor-svelte/lib/CalendarBlankIcon";
-    import Clock from "phosphor-svelte/lib/ClockIcon";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Key from "phosphor-svelte/lib/KeyIcon";
-    import Prohibit from "phosphor-svelte/lib/ProhibitIcon";
-    import Shield from "phosphor-svelte/lib/ShieldIcon";
-    import SignOut from "phosphor-svelte/lib/SignOutIcon";
-    import Trash from "phosphor-svelte/lib/TrashIcon";
-    import User from "phosphor-svelte/lib/UserIcon";
+    import Buildings from "$lib/lunicons/BuildingsIcon.svelte";
+    import Calendar from "$lib/lunicons/CalendarBlankIcon.svelte";
+    import Clock from "$lib/lunicons/ClockIcon.svelte";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import Key from "$lib/lunicons/KeyIcon.svelte";
+    import Prohibit from "$lib/lunicons/BanIcon.svelte";
+    import Shield from "$lib/lunicons/ShieldIcon.svelte";
+    import SignOut from "$lib/lunicons/LogOutIcon.svelte";
+    import Trash from "$lib/lunicons/TrashIcon.svelte";
+    import User from "$lib/lunicons/UserIcon.svelte";
     import { Debounced } from "runed";
     import type { Component } from "svelte";
 

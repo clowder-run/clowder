@@ -6,7 +6,7 @@
         AlertDescription,
     } from "$lib/components/ui/alert";
     import { Button } from "$lib/components/ui/button";
-    import Play from "phosphor-svelte/lib/PlayIcon";
+    import Play from "$lib/lunicons/PlayIcon.svelte";
     import { createMutation } from "@tanstack/svelte-query";
     import DatabaseGrid from "./database-grid.svelte";
     import type { DatabaseInput } from "./query";

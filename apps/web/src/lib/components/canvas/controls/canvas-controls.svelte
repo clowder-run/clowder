@@ -20,13 +20,13 @@
         TooltipPopup,
         TooltipTrigger,
     } from "$lib/components/ui/tooltip";
-    import Grip from "phosphor-svelte/lib/DotsNineIcon";
-    import Layers from "phosphor-svelte/lib/StackIcon";
-    import Maximize2 from "phosphor-svelte/lib/ArrowsOutSimpleIcon";
-    import Minus from "phosphor-svelte/lib/MinusIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Redo2 from "phosphor-svelte/lib/ArrowUUpRightIcon";
-    import Undo2 from "phosphor-svelte/lib/ArrowUUpLeftIcon";
+    import Grip from "$lib/lunicons/GridDotsIcon.svelte";
+    import Layers from "$lib/lunicons/LayersIcon.svelte";
+    import Maximize2 from "$lib/lunicons/MaximizeIcon.svelte";
+    import Minus from "$lib/lunicons/MinusIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Redo2 from "$lib/lunicons/RedoIcon.svelte";
+    import Undo2 from "$lib/lunicons/UndoIcon.svelte";
     import { useSvelteFlow } from "@xyflow/svelte";
     import type { Component } from "svelte";
     import { tick } from "svelte";

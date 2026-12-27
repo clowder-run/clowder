@@ -10,10 +10,10 @@
         MenuTrigger,
     } from "$lib/components/ui/menu";
     import { cn } from "$lib/utils";
-    import Box from "phosphor-svelte/lib/CubeIcon";
-    import EllipsisVertical from "phosphor-svelte/lib/DotsThreeVerticalIcon";
-    import Group from "phosphor-svelte/lib/BoundingBoxIcon";
-    import Trash from "phosphor-svelte/lib/TrashIcon";
+    import Box from "$lib/lunicons/CubeIcon.svelte";
+    import EllipsisVertical from "$lib/lunicons/MoreVerticalIcon.svelte";
+    import Group from "$lib/lunicons/GroupIcon.svelte";
+    import Trash from "$lib/lunicons/TrashIcon.svelte";
     import type { Node, NodeProps } from "@xyflow/svelte";
     import { orpc } from "$lib/api/orpc";
     import { containerInfo } from "$lib/resources/container-info";

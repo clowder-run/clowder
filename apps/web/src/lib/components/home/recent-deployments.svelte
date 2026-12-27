@@ -13,7 +13,7 @@
     import { useLiveDeployments } from "$lib/deployments/live-list.svelte";
     import { isActiveDeploymentStatus } from "$lib/deployments/status";
     import { createQuery } from "@tanstack/svelte-query";
-    import ArrowRight from "phosphor-svelte/lib/ArrowRightIcon";
+    import ArrowRight from "$lib/lunicons/ArrowRightIcon.svelte";
 
     let { onchange }: { onchange: () => void } = $props();
 

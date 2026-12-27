@@ -30,15 +30,15 @@
         createQuery,
     } from "@tanstack/svelte-query";
     import { parseAsBoolean, useQueryState } from "nuqs-svelte";
-    import Calendar from "phosphor-svelte/lib/CalendarBlankIcon";
-    import Clock from "phosphor-svelte/lib/ClockCounterClockwiseIcon";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Hourglass from "phosphor-svelte/lib/HourglassIcon";
-    import KeyRound from "phosphor-svelte/lib/KeyIcon";
-    import PencilSimple from "phosphor-svelte/lib/PencilSimpleIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Shield from "phosphor-svelte/lib/ShieldIcon";
-    import Trash2 from "phosphor-svelte/lib/TrashIcon";
+    import Calendar from "$lib/lunicons/CalendarBlankIcon.svelte";
+    import Clock from "$lib/lunicons/HistoryIcon.svelte";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import Hourglass from "$lib/lunicons/HourglassIcon.svelte";
+    import KeyRound from "$lib/lunicons/KeyIcon.svelte";
+    import PencilSimple from "$lib/lunicons/EditIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Shield from "$lib/lunicons/ShieldIcon.svelte";
+    import Trash2 from "$lib/lunicons/TrashIcon.svelte";
     import { onMount } from "svelte";
     import ApiKeyDialog, {
         type ListedApiKey,

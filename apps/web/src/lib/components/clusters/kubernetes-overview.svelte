@@ -7,7 +7,7 @@
     } from "$lib/components/ui/alert";
     import { Card, CardPanel } from "$lib/components/ui/card";
     import { Skeleton } from "$lib/components/ui/skeleton";
-    import CircleAlert from "phosphor-svelte/lib/WarningCircleIcon";
+    import CircleAlert from "$lib/lunicons/AlertCircleIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import type { AppRouterClient } from "@clowder/api/routers/index";
     import AttentionList, {

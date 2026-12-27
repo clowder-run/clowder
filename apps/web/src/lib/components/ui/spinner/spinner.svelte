@@ -1,5 +1,5 @@
 <script lang="ts">
-    import LoaderCircle from "phosphor-svelte/lib/CircleNotchIcon";
+    import LoaderCircle from "$lib/lunicons/Loader2Icon.svelte";
     import type { ComponentProps } from "svelte";
     import { cn } from "$lib/utils";
 

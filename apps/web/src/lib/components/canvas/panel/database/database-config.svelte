@@ -21,10 +21,10 @@
     } from "$lib/components/ui/dialog";
     import { Input } from "$lib/components/ui/input";
     import { Skeleton } from "$lib/components/ui/skeleton";
-    import Layers from "phosphor-svelte/lib/StackIcon";
-    import Package from "phosphor-svelte/lib/PackageIcon";
-    import Plug from "phosphor-svelte/lib/PlugIcon";
-    import RefreshCw from "phosphor-svelte/lib/ArrowsClockwiseIcon";
+    import Layers from "$lib/lunicons/LayersIcon.svelte";
+    import Package from "$lib/lunicons/PackageIcon.svelte";
+    import Plug from "$lib/lunicons/PlugIcon.svelte";
+    import RefreshCw from "$lib/lunicons/Refresh2Icon.svelte";
     import {
         createMutation,
         createQuery,

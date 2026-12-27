@@ -23,7 +23,7 @@
 
 <script lang="ts">
     import { Badge } from "$lib/components/ui/badge";
-    import ChevronRight from "phosphor-svelte/lib/CaretRightIcon";
+    import ChevronRight from "$lib/lunicons/ChevronRightIcon.svelte";
 
     let { entry }: { entry: CatalogEntry } = $props();
 </script>

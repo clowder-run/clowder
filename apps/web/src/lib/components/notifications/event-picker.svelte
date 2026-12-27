@@ -1,7 +1,7 @@
 <!-- Which events a channel gets: each is a button that turns it on or off. -->
 <script lang="ts">
     import type { NotificationEvent } from "@clowder/db/schema/index";
-    import Check from "phosphor-svelte/lib/CheckIcon";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
     import { eventGroups } from "./channels";
 
     let {

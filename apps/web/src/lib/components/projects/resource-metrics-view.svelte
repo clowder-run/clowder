@@ -57,8 +57,8 @@
         createQueries,
         createQuery,
     } from "@tanstack/svelte-query";
-    import LayoutGrid from "phosphor-svelte/lib/GridFourIcon";
-    import Rows3 from "phosphor-svelte/lib/RowsIcon";
+    import LayoutGrid from "$lib/lunicons/LayoutGridIcon.svelte";
+    import Rows3 from "$lib/lunicons/LayoutListIcon.svelte";
     import {
         parseAsBoolean,
         parseAsStringLiteral,

@@ -57,16 +57,16 @@
     import { Skeleton } from "$lib/components/ui/skeleton";
     import { toastManager } from "$lib/components/ui/toast";
     import { orpc, queryClient } from "$lib/api/orpc";
-    import Activity from "phosphor-svelte/lib/PulseIcon";
-    import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
-    import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwiseIcon";
-    import ChartLine from "phosphor-svelte/lib/ChartLineIcon";
-    import CircleAlert from "phosphor-svelte/lib/WarningCircleIcon";
-    import DownloadSimple from "phosphor-svelte/lib/DownloadSimpleIcon";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Plug from "phosphor-svelte/lib/PlugIcon";
-    import Server from "phosphor-svelte/lib/HardDrivesIcon";
-    import Trash from "phosphor-svelte/lib/TrashIcon";
+    import Activity from "$lib/lunicons/ActivityIcon.svelte";
+    import ArrowLeft from "$lib/lunicons/ArrowLeftIcon.svelte";
+    import ArrowsClockwise from "$lib/lunicons/Refresh2Icon.svelte";
+    import ChartLine from "$lib/lunicons/LineChartIcon.svelte";
+    import CircleAlert from "$lib/lunicons/AlertCircleIcon.svelte";
+    import DownloadSimple from "$lib/lunicons/DownloadIcon.svelte";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import Plug from "$lib/lunicons/PlugIcon.svelte";
+    import Server from "$lib/lunicons/ServerIcon.svelte";
+    import Trash from "$lib/lunicons/TrashIcon.svelte";
     import {
         createMutation,
         createQuery,

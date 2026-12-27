@@ -32,11 +32,11 @@
     import { ago } from "$lib/format";
     import { bytes, type ServiceRow } from "$lib/observability";
     import { createQuery } from "@tanstack/svelte-query";
-    import Cube from "phosphor-svelte/lib/CubeIcon";
-    import Folder from "phosphor-svelte/lib/FolderOpenIcon";
-    import HardDrives from "phosphor-svelte/lib/HardDrivesIcon";
-    import Memory from "phosphor-svelte/lib/MemoryIcon";
-    import Rocket from "phosphor-svelte/lib/RocketIcon";
+    import Cube from "$lib/lunicons/CubeIcon.svelte";
+    import Folder from "$lib/lunicons/FolderOpenIcon.svelte";
+    import HardDrives from "$lib/lunicons/ServerIcon.svelte";
+    import Memory from "$lib/lunicons/MemoryIcon.svelte";
+    import Rocket from "$lib/lunicons/RocketIcon.svelte";
 
     let {
         clusterId,

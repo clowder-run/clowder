@@ -37,15 +37,15 @@
     } from "$lib/components/ui/table";
     import { toastManager } from "$lib/components/ui/toast";
     import { formatDate } from "$lib/format";
-    import Calendar from "phosphor-svelte/lib/CalendarBlankIcon";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Link from "phosphor-svelte/lib/LinkIcon";
-    import Mail from "phosphor-svelte/lib/EnvelopeIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Shield from "phosphor-svelte/lib/ShieldIcon";
-    import User from "phosphor-svelte/lib/UserIcon";
-    import UserMinus from "phosphor-svelte/lib/UserMinusIcon";
-    import X from "phosphor-svelte/lib/XIcon";
+    import Calendar from "$lib/lunicons/CalendarBlankIcon.svelte";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import Link from "$lib/lunicons/LinkIcon.svelte";
+    import Mail from "$lib/lunicons/MailIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Shield from "$lib/lunicons/ShieldIcon.svelte";
+    import User from "$lib/lunicons/UserIcon.svelte";
+    import UserMinus from "$lib/lunicons/UserMinusIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import {
         Dialog,

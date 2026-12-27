@@ -5,7 +5,7 @@
     import { formatDate } from "$lib/format";
     import { client, orpc } from "$lib/api/orpc";
     import { bytes } from "$lib/observability";
-    import Download from "phosphor-svelte/lib/DownloadSimpleIcon";
+    import Download from "$lib/lunicons/DownloadIcon.svelte";
     import {
         FileTree,
         createFileTree,

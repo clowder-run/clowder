@@ -28,7 +28,7 @@
         FrameTitle,
     } from "$lib/components/ui/frame";
     import { Skeleton } from "$lib/components/ui/skeleton";
-    import CaretRight from "phosphor-svelte/lib/CaretRightIcon";
+    import CaretRight from "$lib/lunicons/ChevronRightIcon.svelte";
     import type { Snippet } from "svelte";
 
     let {

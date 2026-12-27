@@ -37,30 +37,32 @@
         ContextMenuSubTrigger,
         ContextMenuTrigger,
     } from "$lib/components/ui/context-menu";
-    import ArrowRightLeft from "phosphor-svelte/lib/ArrowsLeftRightIcon";
-    import Group from "phosphor-svelte/lib/BoundingBoxIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Ungroup from "phosphor-svelte/lib/SelectionIcon";
-    import ChartColumn from "phosphor-svelte/lib/ChartBarIcon";
-    import Container from "phosphor-svelte/lib/ShippingContainerIcon";
-    import Copy from "phosphor-svelte/lib/CopyIcon";
-    import Cube from "phosphor-svelte/lib/CubeIcon";
-    import CopyPlus from "phosphor-svelte/lib/CopySimpleIcon";
-    import FolderInput from "phosphor-svelte/lib/FolderPlusIcon";
-    import Database from "phosphor-svelte/lib/DatabaseIcon";
-    import ExternalLink from "phosphor-svelte/lib/ArrowSquareOutIcon";
-    import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
-    import FileCog from "$lib/components/shared/file-gear-icon.svelte";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
-    import Layers from "phosphor-svelte/lib/StackIcon";
-    import Play from "phosphor-svelte/lib/PlayIcon";
-    import RotateCw from "phosphor-svelte/lib/ArrowClockwiseIcon";
-    import Square from "phosphor-svelte/lib/SquareIcon";
-    import ScrollText from "phosphor-svelte/lib/ScrollIcon";
-    import Settings from "phosphor-svelte/lib/GearSixIcon";
-    import SquareTerminal from "phosphor-svelte/lib/TerminalWindowIcon";
-    import Braces from "phosphor-svelte/lib/BracketsCurlyIcon";
-    import Zap from "phosphor-svelte/lib/LightningIcon";
+    import ArrowRightLeft from "$lib/lunicons/ArrowLeftRightIcon.svelte";
+    import Group from "$lib/lunicons/GroupIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Ungroup from "$lib/lunicons/SelectionIcon.svelte";
+    import ChartColumn from "$lib/lunicons/BarChartIcon.svelte";
+    import Container from "$lib/lunicons/PackageIcon.svelte";
+    import Copy from "$lib/lunicons/CopyIcon.svelte";
+    import Cube from "$lib/lunicons/CubeIcon.svelte";
+    import CopyPlus from "$lib/lunicons/Copy2Icon.svelte";
+    import FolderInput from "$lib/lunicons/FolderPlusIcon.svelte";
+    import Database from "$lib/lunicons/DatabaseIcon.svelte";
+    import ExternalLink from "$lib/lunicons/ExternalLinkIcon.svelte";
+    import GitBranch from "$lib/lunicons/BranchIcon.svelte";
+    import FileCog from "$lib/lunicons/FileGearIcon.svelte";
+    import BucketIcon from "$lib/lunicons/BucketIcon.svelte";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
+    import Layers from "$lib/lunicons/LayersIcon.svelte";
+    import Play from "$lib/lunicons/PlayIcon.svelte";
+    import RotateCw from "$lib/lunicons/RefreshIcon.svelte";
+    import Square from "$lib/lunicons/StopIcon.svelte";
+    import ScrollText from "$lib/lunicons/ScrollIcon.svelte";
+    import Settings from "$lib/lunicons/SettingsIcon.svelte";
+    import FileCode from "$lib/lunicons/FileCodeIcon.svelte";
+    import SquareTerminal from "$lib/lunicons/TerminalIcon.svelte";
+    import Braces from "$lib/lunicons/CodeBracesIcon.svelte";
+    import Rocket from "$lib/lunicons/RocketIcon.svelte";
     import type { Snippet } from "svelte";
     import {
         parseAsBoolean,
@@ -70,8 +72,8 @@
     import type { AddPage } from "./add-palette.svelte";
     import { getCanvasActions, getCanvasCluster } from "../context";
     import { deploysFromSpec, parseNodeId } from "../graph";
-    import Trash2 from "phosphor-svelte/lib/TrashIcon";
-    import Undo2 from "phosphor-svelte/lib/ArrowUUpLeftIcon";
+    import Trash2 from "$lib/lunicons/TrashIcon.svelte";
+    import Undo2 from "$lib/lunicons/UndoIcon.svelte";
 
     let {
         projectId,
@@ -145,9 +147,9 @@
     const views: {
         tab: PanelTab;
         label: string;
-        icon: typeof Zap;
+        icon: typeof Rocket;
     }[] = [
-        { tab: "deployments", label: "Latest deploy", icon: Zap },
+        { tab: "deployments", label: "Latest deploy", icon: Rocket },
         { tab: "variables", label: "View Variables", icon: Braces },
         { tab: "metrics", label: "View Metrics", icon: ChartColumn },
         { tab: "logs", label: "View Logs", icon: ScrollText },
@@ -499,19 +501,19 @@
                 {/if}
 
                 <ContextMenuItem onclick={() => onaddpage("bucket")}>
-                    <HardDrive aria-hidden="true" />
+                    <BucketIcon aria-hidden="true" />
                     Bucket
                 </ContextMenuItem>
 
                 <ContextMenuItem
                     onclick={() => void addSandbox.set(true)}
                 >
-                    <Cube aria-hidden="true" />
+                    <SquareTerminal aria-hidden="true" />
                     Sandbox
                 </ContextMenuItem>
 
                 <ContextMenuItem onclick={onaddempty}>
-                    <SquareTerminal aria-hidden="true" />
+                    <FileCode aria-hidden="true" />
                     Empty Compose
                 </ContextMenuItem>
             </ContextMenuGroup>

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import PanelLeftIcon from "phosphor-svelte/lib/SidebarSimpleIcon";
+    import PanelLeftIcon from "$lib/lunicons/SidebarIcon.svelte";
     import type { HTMLButtonAttributes } from "svelte/elements";
     import { Button } from "$lib/components/ui/button";
     import { cn, type WithElementRef } from "$lib/utils.js";

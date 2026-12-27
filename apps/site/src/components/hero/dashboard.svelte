@@ -4,7 +4,6 @@
     import ProjectSidebar from "$lib/components/sidebar/project-sidebar.svelte";
     import { QueryClientProvider } from "@tanstack/svelte-query";
     import { NuqsCustomAdapter } from "nuqs-svelte/adapters/custom";
-    import IconContext from "phosphor-svelte/lib/IconContext";
     import { queryClient } from "./api";
     import { page } from "./app-state.svelte";
     import { url } from "./url.svelte";
@@ -37,32 +36,23 @@
     aria-hidden="true"
     data-shards-ui-portal
 >
-    <!-- The web app's root layout icon defaults (apps/web/src/routes/+layout.svelte). -->
-    <IconContext
-        values={{
-            weight: "bold",
-            size: 24,
-            "aria-hidden": "true",
-        }}
-    >
-        <NuqsCustomAdapter {adapter}>
-            <QueryClientProvider client={queryClient}>
-                <AppShell
-                    bleed={page.route.id?.endsWith("canvas")}
-                    fullWidth
-                >
-                    {#snippet sidebar()}
-                        <ProjectSidebar {user} />
-                    {/snippet}
-                    {#if page.route.id?.endsWith("metrics")}
-                        <MetricsPage />
-                    {:else}
-                        <CanvasPage />
-                    {/if}
-                </AppShell>
-            </QueryClientProvider>
-        </NuqsCustomAdapter>
-    </IconContext>
+    <NuqsCustomAdapter {adapter}>
+        <QueryClientProvider client={queryClient}>
+            <AppShell
+                bleed={page.route.id?.endsWith("canvas")}
+                fullWidth
+            >
+                {#snippet sidebar()}
+                    <ProjectSidebar {user} />
+                {/snippet}
+                {#if page.route.id?.endsWith("metrics")}
+                    <MetricsPage />
+                {:else}
+                    <CanvasPage />
+                {/if}
+            </AppShell>
+        </QueryClientProvider>
+    </NuqsCustomAdapter>
 </div>
 
 <style>

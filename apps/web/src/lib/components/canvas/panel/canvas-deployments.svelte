@@ -23,16 +23,16 @@
         containerInfo,
     } from "$lib/resources/container-info";
     import { imageIcon } from "$lib/resources/image-icons";
-    import Box from "phosphor-svelte/lib/CubeIcon";
-    import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
-    import CircleCheck from "phosphor-svelte/lib/CheckCircleIcon";
-    import CircleX from "phosphor-svelte/lib/XCircleIcon";
-    import EllipsisVertical from "phosphor-svelte/lib/DotsThreeVerticalIcon";
-    import EyeOff from "phosphor-svelte/lib/EyeSlashIcon";
-    import Globe from "phosphor-svelte/lib/GlobeIcon";
-    import Layers from "phosphor-svelte/lib/StackIcon";
-    import LoaderCircle from "phosphor-svelte/lib/CircleNotchIcon";
-    import Server from "phosphor-svelte/lib/HardDrivesIcon";
+    import Box from "$lib/lunicons/CubeIcon.svelte";
+    import ChevronDown from "$lib/lunicons/ChevronDownIcon.svelte";
+    import CircleCheck from "$lib/lunicons/CheckCircleIcon.svelte";
+    import CircleX from "$lib/lunicons/XCircleIcon.svelte";
+    import EllipsisVertical from "$lib/lunicons/MoreVerticalIcon.svelte";
+    import EyeOff from "$lib/lunicons/EyeOffIcon.svelte";
+    import Globe from "$lib/lunicons/GlobeIcon.svelte";
+    import Layers from "$lib/lunicons/LayersIcon.svelte";
+    import LoaderCircle from "$lib/lunicons/Loader2Icon.svelte";
+    import Server from "$lib/lunicons/ServerIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import {
         parseAsBoolean,
@@ -311,7 +311,7 @@
         {:else}
             <Box
                 class="size-5 text-muted-foreground"
-                weight="regular"
+                stroke-width={1.5}
                 aria-hidden="true"
             />
         {/if}

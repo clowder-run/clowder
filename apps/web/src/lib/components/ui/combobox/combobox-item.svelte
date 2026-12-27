@@ -1,5 +1,5 @@
 <script lang="ts">
-    import Check from "phosphor-svelte/lib/CheckIcon";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
     import { Combobox as ComboboxPrimitive } from "@shardsui/svelte/combobox";
     import type { ComponentProps, Snippet } from "svelte";
     import { cn } from "$lib/utils";
@@ -43,7 +43,7 @@
     {#snippet children(state)}
         <span class="col-start-1 flex items-center justify-center">
             <ComboboxPrimitive.ItemIndicator>
-                <Check size={24} />
+                <Check />
             </ComboboxPrimitive.ItemIndicator>
         </span>
         <span class="flex items-center gap-2">

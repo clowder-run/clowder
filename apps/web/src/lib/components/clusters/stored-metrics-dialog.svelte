@@ -24,7 +24,7 @@
         DEFAULT_STORED_METRICS,
         type StoredMetrics,
     } from "@clowder/uncloud/stored-metrics";
-    import Info from "phosphor-svelte/lib/InfoIcon";
+    import Info from "$lib/lunicons/InfoIcon.svelte";
     import { createMutation } from "@tanstack/svelte-query";
     import { watch } from "runed";
 

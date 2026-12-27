@@ -13,8 +13,8 @@
     } from "$lib/components/ui/frame";
     import { Skeleton } from "$lib/components/ui/skeleton";
     import { orpc } from "$lib/api/orpc";
-    import CircleAlert from "phosphor-svelte/lib/WarningCircleIcon";
-    import TrashSimple from "phosphor-svelte/lib/TrashSimpleIcon";
+    import CircleAlert from "$lib/lunicons/AlertCircleIcon.svelte";
+    import TrashSimple from "$lib/lunicons/TrashIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
 
     let {

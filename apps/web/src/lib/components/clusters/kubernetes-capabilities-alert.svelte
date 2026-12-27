@@ -95,7 +95,7 @@
     import clusterWorkloads from "@clowder/kubernetes/cluster-workloads.yaml?raw";
     import serviceAccount from "@clowder/kubernetes/service-account.yaml?raw";
     import { limitServiceAccount } from "$lib/kubernetes-connect";
-    import Info from "phosphor-svelte/lib/InfoIcon";
+    import Info from "$lib/lunicons/InfoIcon.svelte";
     import ConnectionField from "./connection-field.svelte";
     import CopyServiceAccountButton from "./copy-service-account-button.svelte";
 

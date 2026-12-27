@@ -1,5 +1,5 @@
 <script lang="ts">
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
     import type { HTMLAttributes } from "svelte/elements";
     import { type WithElementRef } from "$lib/utils";
 

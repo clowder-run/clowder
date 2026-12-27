@@ -2,7 +2,7 @@
 <script lang="ts">
     import { orpc, queryClient } from "$lib/api/orpc";
     import CanvasLogTable from "$lib/components/canvas/panel/canvas-log-table.svelte";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
     import {
         Alert,
         AlertDescription,
@@ -19,8 +19,8 @@
         createMutation,
         createQuery,
     } from "@tanstack/svelte-query";
-    import Download from "phosphor-svelte/lib/DownloadSimpleIcon";
-    import X from "phosphor-svelte/lib/XIcon";
+    import Download from "$lib/lunicons/DownloadIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
 
     let {
         projectId,
@@ -137,7 +137,7 @@
         {:else}
             <HardDrive
                 class="size-8 shrink-0"
-                weight="regular"
+                stroke-width={1.5}
                 aria-hidden="true"
             />
         {/if}

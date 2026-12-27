@@ -29,8 +29,8 @@
         SelectValue,
     } from "$lib/components/ui/select";
     import { orpc } from "$lib/api/orpc";
-    import Box from "phosphor-svelte/lib/CubeIcon";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
+    import Box from "$lib/lunicons/CubeIcon.svelte";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
     import type { AppRouterClient } from "@clowder/api/routers/index";
     import { createQuery } from "@tanstack/svelte-query";
     import { parseAsString, useQueryStates } from "nuqs-svelte";

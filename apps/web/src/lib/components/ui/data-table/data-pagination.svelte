@@ -1,6 +1,6 @@
 <script lang="ts">
-    import ChevronLeft from "phosphor-svelte/lib/CaretLeftIcon";
-    import ChevronRight from "phosphor-svelte/lib/CaretRightIcon";
+    import ChevronLeft from "$lib/lunicons/ChevronLeftIcon.svelte";
+    import ChevronRight from "$lib/lunicons/ChevronRightIcon.svelte";
     import { Button } from "$lib/components/ui/button";
     import {
         Pagination,

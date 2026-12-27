@@ -14,9 +14,9 @@
         AppNotification,
         useNotifications,
     } from "$lib/hooks/use-notifications.svelte";
-    import Bell from "phosphor-svelte/lib/BellIcon";
-    import Warning from "phosphor-svelte/lib/WarningIcon";
-    import XCircle from "phosphor-svelte/lib/XCircleIcon";
+    import Bell from "$lib/lunicons/BellIcon.svelte";
+    import Warning from "$lib/lunicons/AlertTriangleIcon.svelte";
+    import XCircle from "$lib/lunicons/XCircleIcon.svelte";
     import { onMount } from "svelte";
     import NotificationCount from "./notification-count.svelte";
 

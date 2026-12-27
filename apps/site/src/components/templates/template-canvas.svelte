@@ -1,12 +1,12 @@
 <script lang="ts">
-    import FileCog from "$lib/components/shared/file-gear-icon.svelte";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
+    import FileCog from "$lib/lunicons/FileGearIcon.svelte";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
     import { Frame, FramePanel } from "$lib/components/ui/frame";
-    import ChartLine from "phosphor-svelte/lib/ChartLineIcon";
-    import CircleCheck from "phosphor-svelte/lib/CheckCircleIcon";
-    import Box from "phosphor-svelte/lib/CubeIcon";
-    import Folder from "phosphor-svelte/lib/FolderIcon";
-    import Stack from "phosphor-svelte/lib/StackIcon";
+    import ChartLine from "$lib/lunicons/LineChartIcon.svelte";
+    import CircleCheck from "$lib/lunicons/CheckCircleIcon.svelte";
+    import Box from "$lib/lunicons/CubeIcon.svelte";
+    import Folder from "$lib/lunicons/FolderIcon.svelte";
+    import Stack from "$lib/lunicons/LayersIcon.svelte";
     import type {
         CanvasCard,
         TemplateCanvas,
@@ -81,7 +81,7 @@
                 {:else}
                     <Box
                         class="size-6 shrink-0"
-                        weight="regular"
+                        stroke-width={1.5}
                         aria-hidden="true"
                     />
                 {/if}
@@ -103,7 +103,6 @@
             >
                 <CircleCheck
                     class="size-4 text-success-foreground"
-                    weight="bold"
                     aria-hidden="true"
                 />
                 <span class="truncate text-muted-foreground">
@@ -128,11 +127,7 @@
             <span
                 class="grid flex-1 grid-cols-[24px_1fr] items-center gap-3 px-6 text-sm text-muted-foreground"
             >
-                <Icon
-                    class="size-4"
-                    weight="bold"
-                    aria-hidden="true"
-                />
+                <Icon class="size-4" aria-hidden="true" />
                 <span class="truncate">{name}</span>
             </span>
         </div>

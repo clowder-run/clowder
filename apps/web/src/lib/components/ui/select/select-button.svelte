@@ -1,5 +1,5 @@
 <script lang="ts">
-    import ChevronsUpDown from "phosphor-svelte/lib/CaretUpDownIcon";
+    import ChevronsUpDown from "$lib/lunicons/ChevronUpDownIcon.svelte";
     import type { Snippet } from "svelte";
     import type { HTMLButtonAttributes } from "svelte/elements";
     import { cn } from "$lib/utils";

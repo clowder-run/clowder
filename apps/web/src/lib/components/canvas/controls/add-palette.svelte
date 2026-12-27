@@ -21,10 +21,10 @@
         CommandInput,
         CommandList,
     } from "$lib/components/ui/command";
-    import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
-    import Info from "phosphor-svelte/lib/InfoIcon";
-    import KeyRound from "phosphor-svelte/lib/KeyIcon";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
+    import ArrowLeft from "$lib/lunicons/ArrowLeftIcon.svelte";
+    import Info from "$lib/lunicons/InfoIcon.svelte";
+    import KeyRound from "$lib/lunicons/KeyIcon.svelte";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
     import { ORPCError } from "@orpc/client";
     import { s3Providers } from "@clowder/s3/providers";
     import {

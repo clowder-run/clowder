@@ -2,9 +2,9 @@
     import { Button } from "$lib/components/ui/button";
     import LogText from "$lib/components/shared/log-text.svelte";
     import { type LogLevel, type LogRow } from "$lib/resources/logs";
-    import ArrowDown from "phosphor-svelte/lib/ArrowDownIcon";
-    import ArrowUp from "phosphor-svelte/lib/ArrowUpIcon";
-    import WrapText from "$lib/components/shared/wrap-text-icon.svelte";
+    import ArrowDown from "$lib/lunicons/ArrowDownIcon.svelte";
+    import ArrowUp from "$lib/lunicons/ArrowUpIcon.svelte";
+    import WrapText from "$lib/lunicons/WordWrapIcon.svelte";
     import { createVirtualizer } from "@tanstack/svelte-virtual";
     import {
         createTable,

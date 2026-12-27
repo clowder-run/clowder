@@ -41,17 +41,17 @@
         type Health,
         type ServiceRow,
     } from "$lib/observability";
-    import ArrowDown from "phosphor-svelte/lib/ArrowDownIcon";
-    import ArrowUp from "phosphor-svelte/lib/ArrowUpIcon";
-    import ChevronRight from "phosphor-svelte/lib/CaretRightIcon";
-    import CheckCircle from "phosphor-svelte/lib/CheckCircleIcon";
-    import Cpu from "phosphor-svelte/lib/CpuIcon";
-    import Cube from "phosphor-svelte/lib/CubeIcon";
-    import HardDrives from "phosphor-svelte/lib/HardDrivesIcon";
-    import Memory from "phosphor-svelte/lib/MemoryIcon";
-    import Pulse from "phosphor-svelte/lib/PulseIcon";
-    import Stack from "phosphor-svelte/lib/StackIcon";
-    import WarningCircle from "phosphor-svelte/lib/WarningCircleIcon";
+    import ArrowDown from "$lib/lunicons/ArrowDownIcon.svelte";
+    import ArrowUp from "$lib/lunicons/ArrowUpIcon.svelte";
+    import ChevronRight from "$lib/lunicons/ChevronRightIcon.svelte";
+    import CheckCircle from "$lib/lunicons/CheckCircleIcon.svelte";
+    import Cpu from "$lib/lunicons/CpuIcon.svelte";
+    import Cube from "$lib/lunicons/CubeIcon.svelte";
+    import HardDrives from "$lib/lunicons/ServerIcon.svelte";
+    import Memory from "$lib/lunicons/MemoryIcon.svelte";
+    import Pulse from "$lib/lunicons/ActivityIcon.svelte";
+    import Stack from "$lib/lunicons/LayersIcon.svelte";
+    import WarningCircle from "$lib/lunicons/AlertCircleIcon.svelte";
     import {
         createTable,
         functionalUpdate,

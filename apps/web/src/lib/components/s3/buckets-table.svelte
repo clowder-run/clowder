@@ -1,7 +1,7 @@
 <!-- A connection's buckets: what uses each, how much it stores and what can be done with it. -->
 <script lang="ts">
-    import BucketIcon from "$lib/components/shared/bucket-icon.svelte";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
+    import BucketIcon from "$lib/lunicons/BucketIcon.svelte";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
     import { Badge } from "$lib/components/ui/badge";
     import { buttonVariants } from "$lib/components/ui/button";
     import {
@@ -41,9 +41,9 @@
         usedOfTotal,
     } from "$lib/observability";
     import { s3BucketStatusVariant } from "$lib/s3";
-    import Cube from "phosphor-svelte/lib/CubeIcon";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Files from "phosphor-svelte/lib/FilesIcon";
+    import Cube from "$lib/lunicons/CubeIcon.svelte";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import Files from "$lib/lunicons/FilesIcon.svelte";
     import {
         bucketFill,
         bucketHref,

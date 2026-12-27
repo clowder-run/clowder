@@ -1,9 +1,9 @@
 <!-- One resource on a project's preview: its logo in a small card, like a node on the canvas. -->
 <script lang="ts">
     import { imageIcon } from "$lib/resources/image-icons";
-    import Box from "phosphor-svelte/lib/CubeIcon";
-    import Database from "phosphor-svelte/lib/DatabaseIcon";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
+    import Box from "$lib/lunicons/CubeIcon.svelte";
+    import Database from "$lib/lunicons/DatabaseIcon.svelte";
+    import BucketIcon from "$lib/lunicons/BucketIcon.svelte";
     import type { ProjectCardResource } from "./project-card.svelte";
 
     let {
@@ -41,7 +41,7 @@
             ]}
         />
     {:else if resource.type === "bucket"}
-        <HardDrive class={glyph} aria-hidden="true" />
+        <BucketIcon class={glyph} aria-hidden="true" />
     {:else if resource.type === "database"}
         <Database class={glyph} aria-hidden="true" />
     {:else}

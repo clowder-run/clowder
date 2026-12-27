@@ -21,7 +21,6 @@
         href: string;
         title?: string;
         icon?: Component<{
-            weight?: "fill";
             "aria-hidden"?: "true";
         }>;
         active: boolean;
@@ -46,10 +45,7 @@
             >
                 {#if icon}
                     {@const Icon = icon}
-                    <Icon
-                        aria-hidden="true"
-                        weight={active ? "fill" : undefined}
-                    />
+                    <Icon aria-hidden="true" />
                 {/if}
                 <span>{@render children()}</span>
                 <NotificationCount {notifications} />

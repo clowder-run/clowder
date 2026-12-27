@@ -34,20 +34,20 @@
         ToggleGroupItem,
     } from "$lib/components/ui/toggle-group";
     import { buttonVariants } from "$lib/components/ui/button";
-    import ArrowUpDown from "phosphor-svelte/lib/ArrowsDownUpIcon";
-    import ChevronLeft from "phosphor-svelte/lib/CaretLeftIcon";
-    import ChevronRight from "phosphor-svelte/lib/CaretRightIcon";
-    import Columns3 from "phosphor-svelte/lib/ColumnsIcon";
-    import Database from "phosphor-svelte/lib/DatabaseIcon";
-    import FileCode from "phosphor-svelte/lib/FileCodeIcon";
-    import ListFilter from "phosphor-svelte/lib/FunnelSimpleIcon";
-    import Network from "phosphor-svelte/lib/TreeStructureIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import RefreshCw from "phosphor-svelte/lib/ArrowsClockwiseIcon";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
-    import Sheet from "phosphor-svelte/lib/RowsIcon";
-    import TableIcon from "phosphor-svelte/lib/TableIcon";
-    import X from "phosphor-svelte/lib/XIcon";
+    import ArrowUpDown from "$lib/lunicons/ArrowUpDownIcon.svelte";
+    import ChevronLeft from "$lib/lunicons/ChevronLeftIcon.svelte";
+    import ChevronRight from "$lib/lunicons/ChevronRightIcon.svelte";
+    import Columns3 from "$lib/lunicons/LayoutColumnsIcon.svelte";
+    import Database from "$lib/lunicons/DatabaseIcon.svelte";
+    import FileCode from "$lib/lunicons/FileCodeIcon.svelte";
+    import ListFilter from "$lib/lunicons/Filter2Icon.svelte";
+    import Network from "$lib/lunicons/HierarchyIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import RefreshCw from "$lib/lunicons/Refresh2Icon.svelte";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
+    import Sheet from "$lib/lunicons/LayoutListIcon.svelte";
+    import TableIcon from "$lib/lunicons/TableIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import {
         parseAsBoolean,

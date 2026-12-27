@@ -1,8 +1,8 @@
 <!-- What a cluster's own diagnostics say about it, beside its name. -->
 <script lang="ts">
     import { Badge } from "$lib/components/ui/badge";
-    import CircleAlert from "phosphor-svelte/lib/WarningCircleIcon";
-    import CircleCheck from "phosphor-svelte/lib/CheckCircleIcon";
+    import CircleAlert from "$lib/lunicons/AlertCircleIcon.svelte";
+    import CircleCheck from "$lib/lunicons/CheckCircleIcon.svelte";
 
     let {
         status,

@@ -1,6 +1,6 @@
 <script lang="ts">
     import { imageIcon } from "$lib/resources/image-icons";
-    import Box from "phosphor-svelte/lib/CubeIcon";
+    import Box from "$lib/lunicons/CubeIcon.svelte";
 
     let { image }: { image: string | null | undefined } = $props();
 

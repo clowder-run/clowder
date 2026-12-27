@@ -1,12 +1,12 @@
-import BellRinging from "phosphor-svelte/lib/BellRingingIcon";
-import FolderOpen from "phosphor-svelte/lib/FolderOpenIcon";
-import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
-import HardDrive from "phosphor-svelte/lib/DatabaseIcon";
-import LayoutDashboard from "phosphor-svelte/lib/HouseIcon";
-import Rocket from "phosphor-svelte/lib/RocketIcon";
-import Server from "phosphor-svelte/lib/HardDrivesIcon";
-import Stack from "phosphor-svelte/lib/StackIcon";
-import Settings from "phosphor-svelte/lib/GearSixIcon";
+import BellRinging from "$lib/lunicons/BellRingIcon.svelte";
+import FolderOpen from "$lib/lunicons/FolderOpenIcon.svelte";
+import GitBranch from "$lib/lunicons/BranchIcon.svelte";
+import HardDrive from "$lib/lunicons/DatabaseIcon.svelte";
+import LayoutDashboard from "$lib/lunicons/HomeIcon.svelte";
+import Rocket from "$lib/lunicons/RocketIcon.svelte";
+import Server from "$lib/lunicons/ServerIcon.svelte";
+import Stack from "$lib/lunicons/LayersIcon.svelte";
+import Settings from "$lib/lunicons/SettingsIcon.svelte";
 
 /** The sidebar's sections; the header title reads the same names. */
 export const mainSections = [

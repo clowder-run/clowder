@@ -9,8 +9,8 @@
         EmptyMedia,
         EmptyTitle,
     } from "$lib/components/ui/empty";
-    import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
-    import TriangleAlert from "phosphor-svelte/lib/WarningIcon";
+    import ArrowLeft from "$lib/lunicons/ArrowLeftIcon.svelte";
+    import TriangleAlert from "$lib/lunicons/AlertTriangleIcon.svelte";
 
     const notFound = $derived(page.status === 404);
 </script>

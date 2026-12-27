@@ -15,9 +15,9 @@
         FrameTitle,
     } from "$lib/components/ui/frame";
     import { orpc } from "$lib/api/orpc";
-    import Container from "phosphor-svelte/lib/ShippingContainerIcon";
-    import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
+    import Container from "$lib/lunicons/PackageIcon.svelte";
+    import GitBranch from "$lib/lunicons/BranchIcon.svelte";
+    import BucketIcon from "$lib/lunicons/BucketIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
 
     const projectId = $derived(page.params.projectId ?? "");
@@ -67,7 +67,7 @@
             description:
                 "Provision a bucket and its access keys from an S3 connection.",
             logo: null,
-            icon: HardDrive,
+            icon: BucketIcon,
             tags: [],
         },
     ]);

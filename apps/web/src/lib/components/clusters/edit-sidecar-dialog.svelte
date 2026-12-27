@@ -20,7 +20,7 @@
     import { Input } from "$lib/components/ui/input";
     import { Label } from "$lib/components/ui/label";
     import { orpc, queryClient } from "$lib/api/orpc";
-    import Info from "phosphor-svelte/lib/InfoIcon";
+    import Info from "$lib/lunicons/InfoIcon.svelte";
     import { createMutation } from "@tanstack/svelte-query";
     import { parseAsString, useQueryState } from "nuqs-svelte";
     import { watch } from "runed";

@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { NotificationChannelType } from "@clowder/db/schema/index";
     import { cn } from "$lib/utils";
-    import WebhooksLogo from "phosphor-svelte/lib/WebhooksLogoIcon";
+    import WebhooksLogo from "$lib/lunicons/WorkflowIcon.svelte";
 
     let {
         type,

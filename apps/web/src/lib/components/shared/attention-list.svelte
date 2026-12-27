@@ -11,8 +11,8 @@
 <script lang="ts">
     import { Button } from "$lib/components/ui/button";
     import { Frame, FramePanel } from "$lib/components/ui/frame";
-    import Info from "phosphor-svelte/lib/InfoIcon";
-    import Warning from "phosphor-svelte/lib/WarningCircleIcon";
+    import Info from "$lib/lunicons/InfoIcon.svelte";
+    import Warning from "$lib/lunicons/AlertCircleIcon.svelte";
 
     let { items }: { items: AttentionItem[] } = $props();
 

@@ -10,8 +10,8 @@
         announceS3Test,
         testS3Connection,
     } from "$lib/components/s3/s3-test";
-    import BucketIcon from "$lib/components/shared/bucket-icon.svelte";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
+    import BucketIcon from "$lib/lunicons/BucketIcon.svelte";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
     import { useHeaderActions } from "$lib/components/sidebar/header-actions";
     import {
         Alert,
@@ -59,13 +59,13 @@
         createQuery,
     } from "@tanstack/svelte-query";
     import { parseAsString, useQueryStates } from "nuqs-svelte";
-    import Database from "phosphor-svelte/lib/DatabaseIcon";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Pencil from "phosphor-svelte/lib/PencilSimpleIcon";
-    import Plugs from "phosphor-svelte/lib/PlugsConnectedIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Pulse from "phosphor-svelte/lib/PulseIcon";
-    import Trash from "phosphor-svelte/lib/TrashIcon";
+    import Database from "$lib/lunicons/DatabaseIcon.svelte";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import Pencil from "$lib/lunicons/EditIcon.svelte";
+    import Plugs from "$lib/lunicons/PlugIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Pulse from "$lib/lunicons/ActivityIcon.svelte";
+    import Trash from "$lib/lunicons/TrashIcon.svelte";
     import { onMount } from "svelte";
 
     let ready = $state(false);

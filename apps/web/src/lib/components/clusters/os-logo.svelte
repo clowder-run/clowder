@@ -1,8 +1,8 @@
 <!-- A machine's OS as its logo. The name is always written beside it, so it's decorative. -->
 <script lang="ts">
     import { cn } from "$lib/utils";
-    import HardDrives from "phosphor-svelte/lib/HardDrivesIcon";
-    import LinuxLogo from "phosphor-svelte/lib/LinuxLogoIcon";
+    import HardDrives from "$lib/lunicons/ServerIcon.svelte";
+    import LinuxLogo from "$lib/lunicons/BrandLinuxIcon.svelte";
     import { osLogo } from "./os";
 
     let {

@@ -14,8 +14,8 @@
     import { Skeleton } from "$lib/components/ui/skeleton";
     import { client, orpc } from "$lib/api/orpc";
     import { bucketJobPollInterval } from "$lib/s3";
-    import Braces from "phosphor-svelte/lib/BracketsCurlyIcon";
-    import EllipsisVertical from "phosphor-svelte/lib/DotsThreeVerticalIcon";
+    import Braces from "$lib/lunicons/CodeBracesIcon.svelte";
+    import EllipsisVertical from "$lib/lunicons/MoreVerticalIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import { parseAsString, useQueryState } from "nuqs-svelte";
     import type { CanvasResource } from "../graph";

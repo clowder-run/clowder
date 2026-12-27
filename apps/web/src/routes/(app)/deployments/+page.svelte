@@ -53,7 +53,7 @@
         parseAsStringLiteral,
         useQueryStates,
     } from "nuqs-svelte";
-    import Rocket from "phosphor-svelte/lib/RocketIcon";
+    import Rocket from "$lib/lunicons/RocketIcon.svelte";
 
     const statuses = [
         "queued",

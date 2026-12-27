@@ -37,9 +37,9 @@
         createQuery,
     } from "@tanstack/svelte-query";
     import { parseAsString, useQueryState } from "nuqs-svelte";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import PencilSimple from "phosphor-svelte/lib/PencilSimpleIcon";
-    import Trash2 from "phosphor-svelte/lib/TrashIcon";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import PencilSimple from "$lib/lunicons/EditIcon.svelte";
+    import Trash2 from "$lib/lunicons/TrashIcon.svelte";
     import ConfirmDialog from "./confirm-dialog.svelte";
     import SettingsSection from "./settings-section.svelte";
 

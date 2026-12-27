@@ -1,9 +1,9 @@
 <script lang="ts">
     import { Compartment, StateEffect } from "@codemirror/state";
     import type { EditorView } from "@codemirror/view";
-    import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
-    import ChevronRight from "phosphor-svelte/lib/CaretRightIcon";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
+    import ArrowLeft from "$lib/lunicons/ArrowLeftIcon.svelte";
+    import ChevronRight from "$lib/lunicons/ChevronRightIcon.svelte";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
     import {
         Command,
         CommandCollection,

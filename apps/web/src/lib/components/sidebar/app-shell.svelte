@@ -28,7 +28,7 @@
     } from "$lib/observability/navigation";
     import { createQuery } from "@tanstack/svelte-query";
     import { parseAsBoolean, useQueryState } from "nuqs-svelte";
-    import Pulse from "phosphor-svelte/lib/PulseIcon";
+    import Pulse from "$lib/lunicons/ActivityIcon.svelte";
     import { onMount } from "svelte";
     import BreadcrumbTrail, {
         type Crumb,

@@ -12,11 +12,11 @@
         TableRow,
     } from "$lib/components/ui/table";
     import { ago } from "$lib/format";
-    import Clock from "phosphor-svelte/lib/ClockCounterClockwiseIcon";
-    import Globe from "phosphor-svelte/lib/GlobeSimpleIcon";
-    import KeyRound from "phosphor-svelte/lib/KeyIcon";
-    import Lightning from "phosphor-svelte/lib/LightningIcon";
-    import User from "phosphor-svelte/lib/UserIcon";
+    import Clock from "$lib/lunicons/HistoryIcon.svelte";
+    import Globe from "$lib/lunicons/GlobeIcon.svelte";
+    import KeyRound from "$lib/lunicons/KeyIcon.svelte";
+    import Lightning from "$lib/lunicons/LightningIcon.svelte";
+    import User from "$lib/lunicons/UserIcon.svelte";
     import { onMount, type Snippet } from "svelte";
     import PersonAvatar from "$lib/components/shared/person-avatar.svelte";
     import ColumnHead from "./column-head.svelte";

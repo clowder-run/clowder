@@ -1,6 +1,6 @@
 <script lang="ts">
     import type { Snippet } from "svelte";
-    import Inbox from "phosphor-svelte/lib/TrayIcon";
+    import Inbox from "$lib/lunicons/InboxIcon.svelte";
     import {
         Empty,
         EmptyContent,

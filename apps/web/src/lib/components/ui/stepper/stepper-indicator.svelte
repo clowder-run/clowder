@@ -1,6 +1,6 @@
 <script lang="ts">
-    import CheckIcon from "phosphor-svelte/lib/CheckIcon";
-    import LoaderCircleIcon from "phosphor-svelte/lib/CircleNotchIcon";
+    import CheckIcon from "$lib/lunicons/CheckIcon.svelte";
+    import LoaderCircleIcon from "$lib/lunicons/Loader2Icon.svelte";
     import { getContext, type Snippet } from "svelte";
     import { cn } from "$lib/utils";
 

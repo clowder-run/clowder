@@ -39,7 +39,7 @@
     import { client, orpc, queryClient } from "$lib/api/orpc";
     import { createQuery } from "@tanstack/svelte-query";
     import { useQueryStates } from "nuqs-svelte";
-    import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
+    import ArrowLeft from "$lib/lunicons/ArrowLeftIcon.svelte";
     import { watch } from "runed";
     import { onDestroy, tick, untrack } from "svelte";
 

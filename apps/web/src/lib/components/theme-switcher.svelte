@@ -9,9 +9,9 @@
         themeLabels,
         themes,
     } from "$lib/theme.svelte";
-    import Monitor from "phosphor-svelte/lib/MonitorIcon";
-    import Moon from "phosphor-svelte/lib/MoonIcon";
-    import Sun from "phosphor-svelte/lib/SunIcon";
+    import Monitor from "$lib/lunicons/MonitorIcon.svelte";
+    import Moon from "$lib/lunicons/MoonIcon.svelte";
+    import Sun from "$lib/lunicons/SunIcon.svelte";
     import { onMount } from "svelte";
 
     const options = [

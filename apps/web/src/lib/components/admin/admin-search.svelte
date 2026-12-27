@@ -4,7 +4,7 @@
         InputGroupAddon,
         InputGroupInput,
     } from "$lib/components/ui/input-group";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
 
     let {
         label,

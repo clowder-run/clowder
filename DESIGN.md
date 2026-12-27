@@ -160,7 +160,7 @@ Neither the overview nor Variables is a table, and the container list stays a li
 
 Use `Table variant="card"` for entity and monitoring tables: clusters, machines, builders, repositories, HTTP services, and comparable row-per-record data. It is a single inset card inside the muted Frame: one `rounded-xl border bg-card` surface with the shared one-pixel inset highlight. Place the card table directly after `FrameHeader`; do not wrap it in a `FramePanel` (that would make a card inside a panel). Use an unpadded `FramePanel` only for the loading or empty state that replaces the table.
 
-- **Headers:** 40px high, 14px medium muted text, left aligned unless the column is numeric. Give columns a leading 14px (`size-3.5`) Phosphor icon at `opacity-70` where it helps scanning; action and visually hidden columns have no icon. Use the shared `TableHead` wrapper:
+- **Headers:** 40px high, 14px medium muted text, left aligned unless the column is numeric. Give columns a leading 14px (`size-3.5`) icon at `opacity-70` where it helps scanning; action and visually hidden columns have no icon. Use the shared `TableHead` wrapper:
     ```svelte
     <TableHead>
         <span class="inline-flex items-center gap-1.5">
@@ -185,7 +185,7 @@ The shared scroller defaults to a 22rem minimum and 32rem maximum height with in
 
 ### Icons
 
-Clowder uses Phosphor through `phosphor-svelte`, imported per icon from `phosphor-svelte/lib/<Name>Icon`. The root layout sets bold weight, a 24px default size and `aria-hidden` for every icon, so an icon that carries meaning must set `aria-hidden={false}` and its own name. Active navigation items use the `fill` weight. Icons Phosphor doesn't ship live in `$lib/components/shared/*-icon.svelte`, drawn on its 256 grid with round 24-unit strokes. Use 16–18px icons within controls. Icon-only actions need an accessible name.
+The web app uses [Lunicons](https://lunicons.app) in the outline style, one component per icon in `$lib/lunicons/<Name>Icon.svelte`, named after the icon. To add one, copy its SVG from the library into a component like the others; commit only the icons the app uses, as the license asks. Active navigation items stay outline too; only a starred project's star is `solid`. Icons default to 24px, a 2px stroke and `aria-hidden`, so an icon that carries meaning must set `aria-hidden={false}` and its own name. Large card icons take `stroke-width={1.5}`. The site's own pages still use Phosphor. Use 16–18px icons within controls. Icon-only actions need an accessible name.
 
 ## Layout recipes
 

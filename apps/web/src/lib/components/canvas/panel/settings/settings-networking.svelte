@@ -7,15 +7,15 @@
         AlertDescription,
     } from "$lib/components/ui/alert";
     import { Button } from "$lib/components/ui/button";
-    import ArrowRight from "phosphor-svelte/lib/ArrowRightIcon";
-    import Cable from "phosphor-svelte/lib/PlugsConnectedIcon";
-    import CircleCheck from "phosphor-svelte/lib/CheckCircleIcon";
-    import Copy from "phosphor-svelte/lib/CopyIcon";
-    import Globe from "phosphor-svelte/lib/GlobeIcon";
-    import Pencil from "phosphor-svelte/lib/PencilSimpleIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Trash2 from "phosphor-svelte/lib/TrashIcon";
-    import Warning from "phosphor-svelte/lib/WarningIcon";
+    import ArrowRight from "$lib/lunicons/ArrowRightIcon.svelte";
+    import Cable from "$lib/lunicons/PlugIcon.svelte";
+    import CircleCheck from "$lib/lunicons/CheckCircleIcon.svelte";
+    import Copy from "$lib/lunicons/CopyIcon.svelte";
+    import Globe from "$lib/lunicons/GlobeIcon.svelte";
+    import Pencil from "$lib/lunicons/EditIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Trash2 from "$lib/lunicons/TrashIcon.svelte";
+    import Warning from "$lib/lunicons/AlertTriangleIcon.svelte";
     import { railpackPortWarning } from "@clowder/uncloud/build-settings";
     import {
         parseEnvText,

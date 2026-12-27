@@ -43,13 +43,13 @@
         isActiveDeploymentStatus,
     } from "$lib/deployments/status";
     import { cn } from "$lib/utils";
-    import Cube from "phosphor-svelte/lib/CubeIcon";
-    import Database from "phosphor-svelte/lib/DatabaseIcon";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Hammer from "phosphor-svelte/lib/HammerIcon";
-    import HardDrives from "phosphor-svelte/lib/HardDrivesIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Pulse from "phosphor-svelte/lib/PulseIcon";
+    import Cube from "$lib/lunicons/CubeIcon.svelte";
+    import Database from "$lib/lunicons/DatabaseIcon.svelte";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import Hammer from "$lib/lunicons/HammerIcon.svelte";
+    import HardDrives from "$lib/lunicons/ServerIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Pulse from "$lib/lunicons/ActivityIcon.svelte";
     import {
         createMutation,
         createQuery,

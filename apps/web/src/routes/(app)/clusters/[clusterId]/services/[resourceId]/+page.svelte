@@ -38,11 +38,11 @@
         parseAsStringLiteral,
         useQueryState,
     } from "nuqs-svelte";
-    import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
-    import Box from "phosphor-svelte/lib/CubeIcon";
-    import Hammer from "phosphor-svelte/lib/HammerIcon";
-    import Pulse from "phosphor-svelte/lib/PulseIcon";
-    import Shuffle from "phosphor-svelte/lib/ShuffleIcon";
+    import ArrowLeft from "$lib/lunicons/ArrowLeftIcon.svelte";
+    import Box from "$lib/lunicons/CubeIcon.svelte";
+    import Hammer from "$lib/lunicons/HammerIcon.svelte";
+    import Pulse from "$lib/lunicons/ActivityIcon.svelte";
+    import Shuffle from "$lib/lunicons/ShuffleIcon.svelte";
     import { onMount } from "svelte";
 
     useHeaderActions(serviceActions);

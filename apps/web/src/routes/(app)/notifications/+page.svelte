@@ -56,16 +56,16 @@
         createQuery,
     } from "@tanstack/svelte-query";
     import { parseAsString, useQueryStates } from "nuqs-svelte";
-    import BellRinging from "phosphor-svelte/lib/BellRingingIcon";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Lightning from "phosphor-svelte/lib/LightningIcon";
-    import PaperPlaneTilt from "phosphor-svelte/lib/PaperPlaneTiltIcon";
-    import Pause from "phosphor-svelte/lib/PauseIcon";
-    import Pencil from "phosphor-svelte/lib/PencilSimpleIcon";
-    import Play from "phosphor-svelte/lib/PlayIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Pulse from "phosphor-svelte/lib/PulseIcon";
-    import Trash from "phosphor-svelte/lib/TrashIcon";
+    import BellRinging from "$lib/lunicons/BellRingIcon.svelte";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import Lightning from "$lib/lunicons/LightningIcon.svelte";
+    import PaperPlaneTilt from "$lib/lunicons/SendIcon.svelte";
+    import Pause from "$lib/lunicons/PauseIcon.svelte";
+    import Pencil from "$lib/lunicons/EditIcon.svelte";
+    import Play from "$lib/lunicons/PlayIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Pulse from "$lib/lunicons/ActivityIcon.svelte";
+    import Trash from "$lib/lunicons/TrashIcon.svelte";
     import { onMount } from "svelte";
 
     let ready = $state(false);

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import X from "phosphor-svelte/lib/XIcon";
+    import X from "$lib/lunicons/XIcon.svelte";
     import { Dialog as SheetPrimitive } from "@shardsui/svelte/dialog";
     import type { ComponentProps, Snippet } from "svelte";
     import { buttonVariants } from "$lib/components/ui/button/button-variants";

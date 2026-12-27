@@ -68,13 +68,13 @@
         useMetricSeries,
         type MetricRequest,
     } from "$lib/observability/metric-store.svelte";
-    import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
-    import ChartBar from "phosphor-svelte/lib/ChartBarIcon";
-    import ChartLine from "phosphor-svelte/lib/ChartLineIcon";
-    import Cube from "phosphor-svelte/lib/CubeIcon";
-    import Database from "phosphor-svelte/lib/DatabaseIcon";
-    import Timer from "phosphor-svelte/lib/TimerIcon";
-    import WarningCircle from "phosphor-svelte/lib/WarningCircleIcon";
+    import ChevronDown from "$lib/lunicons/ChevronDownIcon.svelte";
+    import ChartBar from "$lib/lunicons/BarChartIcon.svelte";
+    import ChartLine from "$lib/lunicons/LineChartIcon.svelte";
+    import Cube from "$lib/lunicons/CubeIcon.svelte";
+    import Database from "$lib/lunicons/DatabaseIcon.svelte";
+    import Timer from "$lib/lunicons/TimerIcon.svelte";
+    import WarningCircle from "$lib/lunicons/AlertCircleIcon.svelte";
     import {
         httpTrafficMetricNames,
         type HttpBreakdown as Breakdown,

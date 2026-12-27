@@ -44,15 +44,15 @@
     import { projectHref, resourceHref } from "$lib/api/hrefs";
     import { orpc, queryClient } from "$lib/api/orpc";
     import { cn } from "$lib/utils";
-    import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
+    import ArrowLeft from "$lib/lunicons/ArrowLeftIcon.svelte";
     import ImageIcon from "$lib/components/shared/image-icon.svelte";
     import UnsavedChangesGuard from "$lib/components/shared/unsaved-changes-guard.svelte";
-    import Container from "phosphor-svelte/lib/ShippingContainerIcon";
-    import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
-    import KeyRound from "phosphor-svelte/lib/KeyIcon";
-    import LayoutTemplate from "phosphor-svelte/lib/LayoutIcon";
-    import X from "phosphor-svelte/lib/XIcon";
+    import Container from "$lib/lunicons/PackageIcon.svelte";
+    import GitBranch from "$lib/lunicons/BranchIcon.svelte";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
+    import KeyRound from "$lib/lunicons/KeyIcon.svelte";
+    import LayoutTemplate from "$lib/lunicons/LayoutDashboardIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
     import {
         createMutation,
         createQuery,

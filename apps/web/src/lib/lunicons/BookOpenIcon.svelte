@@ -1,0 +1,27 @@
+<script lang="ts">
+    import type { SVGAttributes } from "svelte/elements";
+
+    const props: SVGAttributes<SVGSVGElement> = $props();
+</script>
+
+<!-- Lunicons "book-open" (https://lunicons.app) -->
+<svg
+    width="24"
+    height="24"
+    viewBox="0 0 24 24"
+    aria-hidden="true"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    {...props}
+>
+    <path
+        d="M12 6C10.5 4.7 8.4 4 6 4H5A2 2 0 0 0 3 6V16A2 2 0 0 0 5 18H6C8.4 18 10.5 18.7 12 20"
+    />
+    <path
+        d="M12 6C13.5 4.7 15.6 4 18 4H19A2 2 0 0 1 21 6V16A2 2 0 0 1 19 18H18C15.6 18 13.5 18.7 12 20"
+    />
+    <path d="M12 6V20" />
+</svg>
