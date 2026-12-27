@@ -1,13 +1,15 @@
 import { s3ProviderIcons } from "$lib/components/s3/provider-icon.svelte";
-import Box from "phosphor-svelte/lib/CubeIcon";
-import Container from "phosphor-svelte/lib/ShippingContainerIcon";
-import Database from "phosphor-svelte/lib/DatabaseIcon";
-import FileCog from "$lib/components/shared/file-gear-icon.svelte";
-import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
-import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
-import Layers from "phosphor-svelte/lib/StackIcon";
-import Settings from "phosphor-svelte/lib/GearSixIcon";
-import SquareTerminal from "phosphor-svelte/lib/TerminalWindowIcon";
+import Box from "$lib/lunicons/CubeIcon.svelte";
+import Container from "$lib/lunicons/PackageIcon.svelte";
+import Database from "$lib/lunicons/DatabaseIcon.svelte";
+import FileCode from "$lib/lunicons/FileCodeIcon.svelte";
+import FileCog from "$lib/lunicons/FileGearIcon.svelte";
+import GitBranch from "$lib/lunicons/BranchIcon.svelte";
+import BucketIcon from "$lib/lunicons/BucketIcon.svelte";
+import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
+import Layers from "$lib/lunicons/LayersIcon.svelte";
+import Settings from "$lib/lunicons/SettingsIcon.svelte";
+import SquareTerminal from "$lib/lunicons/TerminalIcon.svelte";
 import { dockerHubLogoUrl, dockerHubRepository } from "@clowder/api/docker-hub";
 import { parseImageReference } from "@clowder/api/image-reference";
 import type { AppRouterClient } from "@clowder/api/routers/index";
@@ -126,13 +128,13 @@ export function rootEntries(hasVolumeTargets: boolean): Entry[] {
         ...(hasVolumeTargets
             ? [pageEntry("volume", "Volume", HardDrive), pageEntry("config", "Config", FileCog)]
             : []),
-        pageEntry("bucket", "Bucket", HardDrive),
+        pageEntry("bucket", "Bucket", BucketIcon),
         {
             id: "sandbox",
             label: "Sandbox",
             description: undefined,
             logo: null,
-            icon: Box,
+            icon: SquareTerminal,
             provider: undefined,
             target: { dialog: "sandbox" },
         },
@@ -141,7 +143,7 @@ export function rootEntries(hasVolumeTargets: boolean): Entry[] {
             label: "Empty Service",
             description: undefined,
             logo: null,
-            icon: SquareTerminal,
+            icon: FileCode,
             provider: undefined,
             target: { create: { name: "Empty Service" } },
         },
@@ -157,13 +159,13 @@ export function kubernetesRootEntries(): Entry[] {
         pageEntry("git", "Git Repository", GitBranch),
         pageEntry("database", "Database", Database),
         pageEntry("docker", "Docker Image", Container),
-        pageEntry("bucket", "Bucket", HardDrive),
+        pageEntry("bucket", "Bucket", BucketIcon),
         {
             id: "empty",
             label: "Empty Manifests",
             description: undefined,
             logo: null,
-            icon: SquareTerminal,
+            icon: FileCode,
             provider: undefined,
             target: { create: { name: "Manifests", type: "manifests", manifests: "" } },
         },

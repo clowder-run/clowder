@@ -14,7 +14,7 @@
     } from "$lib/components/ui/sidebar";
     import { useSidebar } from "$lib/components/ui/sidebar/context.svelte";
     import { useNotifications } from "$lib/hooks/use-notifications.svelte";
-    import Shield from "phosphor-svelte/lib/ShieldCheckIcon";
+    import Shield from "$lib/lunicons/ShieldCheckIcon.svelte";
     import Notifications from "./notifications.svelte";
     import OrgSwitcher from "./org-switcher.svelte";
     import ObservabilityNav from "./observability-nav.svelte";

@@ -5,7 +5,7 @@
         SidebarMenuButton,
         SidebarMenuItem,
     } from "$lib/components/ui/sidebar";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
     import { parseAsBoolean, useQueryState } from "nuqs-svelte";
     import { useModKey } from "$lib/hooks/use-mod-key.svelte";
 

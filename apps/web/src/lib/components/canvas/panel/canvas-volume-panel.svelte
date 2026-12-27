@@ -6,10 +6,10 @@
     } from "$lib/components/ui/alert";
     import { Button } from "$lib/components/ui/button";
     import { Input } from "$lib/components/ui/input";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
-    import Trash2 from "phosphor-svelte/lib/TrashIcon";
-    import Unplug from "phosphor-svelte/lib/PlugsIcon";
-    import X from "phosphor-svelte/lib/XIcon";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
+    import Trash2 from "$lib/lunicons/TrashIcon.svelte";
+    import Unplug from "$lib/lunicons/UnplugIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
     import {
         parseAsString,
         parseAsStringLiteral,
@@ -240,7 +240,7 @@
     >
         <HardDrive
             class="size-8 shrink-0"
-            weight="regular"
+            stroke-width={1.5}
             aria-hidden="true"
         />
         <h2 class="min-w-0 flex-1 truncate text-2xl font-semibold">

@@ -8,8 +8,8 @@
         InputGroupTextarea,
     } from "$lib/components/ui/input-group";
     import { Label } from "$lib/components/ui/label";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import Copy from "phosphor-svelte/lib/CopyIcon";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import Copy from "$lib/lunicons/CopyIcon.svelte";
 
     let {
         label,

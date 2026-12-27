@@ -49,8 +49,8 @@
         createMutation,
         createQuery,
     } from "@tanstack/svelte-query";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import Copy from "phosphor-svelte/lib/CopyIcon";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import Copy from "$lib/lunicons/CopyIcon.svelte";
     import ApiKeyTargetPicker from "./api-key-target-picker.svelte";
     import {
         ALL_PROJECTS,

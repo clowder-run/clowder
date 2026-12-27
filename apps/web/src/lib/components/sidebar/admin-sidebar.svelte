@@ -14,12 +14,12 @@
         SidebarSeparator,
     } from "$lib/components/ui/sidebar";
     import { useSidebar } from "$lib/components/ui/sidebar/context.svelte";
-    import Buildings from "phosphor-svelte/lib/BuildingsIcon";
-    import ChartColumn from "phosphor-svelte/lib/ChartBarIcon";
-    import ClockCounterClockwise from "phosphor-svelte/lib/ClockCounterClockwiseIcon";
-    import Gear from "phosphor-svelte/lib/GearIcon";
-    import Shield from "phosphor-svelte/lib/ShieldIcon";
-    import Users from "phosphor-svelte/lib/UsersIcon";
+    import Buildings from "$lib/lunicons/BuildingsIcon.svelte";
+    import ChartColumn from "$lib/lunicons/BarChartIcon.svelte";
+    import ClockCounterClockwise from "$lib/lunicons/HistoryIcon.svelte";
+    import Gear from "$lib/lunicons/SettingsIcon.svelte";
+    import Shield from "$lib/lunicons/ShieldIcon.svelte";
+    import Users from "$lib/lunicons/UsersIcon.svelte";
     import BackToApp from "./back-to-app.svelte";
     import SidebarNavLink from "./sidebar-nav-link.svelte";
     import UserMenu from "./user-menu.svelte";

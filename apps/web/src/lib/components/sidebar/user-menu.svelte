@@ -24,9 +24,9 @@
         MenuSeparator,
     } from "$lib/components/ui/menu";
     import { sidebarMenuButtonVariants } from "$lib/components/ui/sidebar/sidebar-menu-button.svelte";
-    import ChevronsUpDown from "phosphor-svelte/lib/CaretUpDownIcon";
-    import LogOut from "phosphor-svelte/lib/SignOutIcon";
-    import UserIcon from "phosphor-svelte/lib/UserIcon";
+    import ChevronsUpDown from "$lib/lunicons/ChevronUpDownIcon.svelte";
+    import LogOut from "$lib/lunicons/LogOutIcon.svelte";
+    import UserIcon from "$lib/lunicons/UserIcon.svelte";
     import ThemeSwitcher from "$lib/components/theme-switcher.svelte";
     import { watch } from "runed";
 

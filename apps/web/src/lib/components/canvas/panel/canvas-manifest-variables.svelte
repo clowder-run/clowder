@@ -24,13 +24,13 @@
         hasReference,
     } from "$lib/components/variables/reference-options";
     import { client, orpc, queryClient } from "$lib/api/orpc";
-    import Braces from "phosphor-svelte/lib/BracketsCurlyIcon";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import EllipsisVertical from "phosphor-svelte/lib/DotsThreeVerticalIcon";
-    import FileCode from "phosphor-svelte/lib/FileCodeIcon";
-    import Link2 from "phosphor-svelte/lib/LinkSimpleIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import X from "phosphor-svelte/lib/XIcon";
+    import Braces from "$lib/lunicons/CodeBracesIcon.svelte";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import EllipsisVertical from "$lib/lunicons/MoreVerticalIcon.svelte";
+    import FileCode from "$lib/lunicons/FileCodeIcon.svelte";
+    import Link2 from "$lib/lunicons/Link2Icon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import { parseAsString, useQueryState } from "nuqs-svelte";
     import { manifestWorkloads } from "@clowder/kubernetes/documents";

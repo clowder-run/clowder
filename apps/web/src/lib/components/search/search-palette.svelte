@@ -15,11 +15,11 @@
         CommandItem,
         CommandList,
     } from "$lib/components/ui/command";
-    import Box from "phosphor-svelte/lib/CubeIcon";
-    import Database from "phosphor-svelte/lib/DatabaseIcon";
-    import FolderOpen from "phosphor-svelte/lib/FolderOpenIcon";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
+    import Box from "$lib/lunicons/CubeIcon.svelte";
+    import Database from "$lib/lunicons/DatabaseIcon.svelte";
+    import FolderOpen from "$lib/lunicons/FolderOpenIcon.svelte";
+    import BucketIcon from "$lib/lunicons/BucketIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import { parseAsBoolean, useQueryState } from "nuqs-svelte";
     import {
@@ -115,7 +115,7 @@
                                                 aria-hidden="true"
                                             />
                                         {:else if entry.type === "bucket"}
-                                            <HardDrive
+                                            <BucketIcon
                                                 class="size-4 shrink-0 text-muted-foreground"
                                                 aria-hidden="true"
                                             />

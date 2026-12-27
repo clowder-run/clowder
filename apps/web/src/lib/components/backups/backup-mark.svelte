@@ -3,7 +3,7 @@
     import { orpc } from "$lib/api/orpc";
     import { Spinner } from "$lib/components/ui/spinner";
     import { createQuery } from "@tanstack/svelte-query";
-    import Warning from "phosphor-svelte/lib/WarningIcon";
+    import Warning from "$lib/lunicons/AlertTriangleIcon.svelte";
 
     let {
         resource,

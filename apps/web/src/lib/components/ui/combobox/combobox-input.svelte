@@ -1,6 +1,6 @@
 <script lang="ts">
-    import ChevronsUpDown from "phosphor-svelte/lib/CaretUpDownIcon";
-    import X from "phosphor-svelte/lib/XIcon";
+    import ChevronsUpDown from "$lib/lunicons/ChevronUpDownIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
     import { Combobox as ComboboxPrimitive } from "@shardsui/svelte/combobox";
     import type { Snippet } from "svelte";
     import type {

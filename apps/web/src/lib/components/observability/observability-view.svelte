@@ -70,9 +70,9 @@
         usageDisplay,
     } from "$lib/observability/usage-display.svelte";
     import type { MachineMetricName } from "@clowder/api/observability";
-    import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
-    import Hash from "phosphor-svelte/lib/HashIcon";
-    import Percent from "phosphor-svelte/lib/PercentIcon";
+    import ChevronDown from "$lib/lunicons/ChevronDownIcon.svelte";
+    import Hash from "$lib/lunicons/HashtagIcon.svelte";
+    import Percent from "$lib/lunicons/PercentIcon.svelte";
     import {
         createQueries,
         createQuery,

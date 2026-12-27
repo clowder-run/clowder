@@ -2,7 +2,7 @@
 <script lang="ts">
     import { orpc, queryClient } from "$lib/api/orpc";
     import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
-    import BucketIcon from "$lib/components/shared/bucket-icon.svelte";
+    import BucketIcon from "$lib/lunicons/BucketIcon.svelte";
     import {
         Alert,
         AlertDescription,
@@ -45,8 +45,8 @@
         createQuery,
     } from "@tanstack/svelte-query";
     import { parseAsString, useQueryStates } from "nuqs-svelte";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
     import { volumeNodeId } from "$lib/components/canvas/graph";
     import AddBucketDialog from "./add-bucket-dialog.svelte";
     import type { ClusterVolume } from "./backup-clock";

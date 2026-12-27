@@ -1,14 +1,14 @@
 <script lang="ts">
     import BackupMark from "$lib/components/backups/backup-mark.svelte";
-    import BucketIcon from "$lib/components/shared/bucket-icon.svelte";
+    import BucketIcon from "$lib/lunicons/BucketIcon.svelte";
     import { Frame, FramePanel } from "$lib/components/ui/frame";
     import { cn } from "$lib/utils";
-    import Box from "phosphor-svelte/lib/CubeIcon";
-    import ChartLine from "phosphor-svelte/lib/ChartLineIcon";
-    import Folder from "phosphor-svelte/lib/FolderIcon";
-    import Stack from "phosphor-svelte/lib/StackIcon";
-    import FileCog from "$lib/components/shared/file-gear-icon.svelte";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
+    import Box from "$lib/lunicons/CubeIcon.svelte";
+    import ChartLine from "$lib/lunicons/LineChartIcon.svelte";
+    import Folder from "$lib/lunicons/FolderIcon.svelte";
+    import Stack from "$lib/lunicons/LayersIcon.svelte";
+    import FileCog from "$lib/lunicons/FileGearIcon.svelte";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
     import type { Node, NodeProps } from "@xyflow/svelte";
     import { getCanvasActions, getCanvasCluster } from "../context";
     import {
@@ -102,7 +102,7 @@
                 <div class="flex min-w-0 items-center gap-3">
                     <FileCog
                         class="size-6 shrink-0"
-                        weight="regular"
+                        stroke-width={1.5}
                         aria-hidden="true"
                     />
                     <p
@@ -124,7 +124,7 @@
                 <div class="flex min-w-0 items-center gap-3">
                     <HardDrive
                         class="size-6 shrink-0"
-                        weight="regular"
+                        stroke-width={1.5}
                         aria-hidden="true"
                     />
                     <p
@@ -174,12 +174,13 @@
                     {:else if resource.type === "bucket"}
                         <BucketIcon
                             class="size-6 shrink-0"
+                            stroke-width={1.5}
                             aria-hidden="true"
                         />
                     {:else}
                         <Box
                             class="size-6 shrink-0"
-                            weight="regular"
+                            stroke-width={1.5}
                             aria-hidden="true"
                         />
                     {/if}

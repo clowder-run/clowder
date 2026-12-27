@@ -7,8 +7,8 @@
     import { Button } from "$lib/components/ui/button";
     import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
     import { Skeleton } from "$lib/components/ui/skeleton";
-    import ArrowDown from "phosphor-svelte/lib/ArrowDownIcon";
-    import RefreshCw from "phosphor-svelte/lib/ArrowsClockwiseIcon";
+    import ArrowDown from "$lib/lunicons/ArrowDownIcon.svelte";
+    import RefreshCw from "$lib/lunicons/Refresh2Icon.svelte";
     import { parseAsStringLiteral, useQueryState } from "nuqs-svelte";
     import {
         createMutation,

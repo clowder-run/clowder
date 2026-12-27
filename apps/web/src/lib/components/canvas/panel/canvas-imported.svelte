@@ -6,11 +6,11 @@
         allExited,
         containerInfo,
     } from "$lib/resources/container-info";
-    import CircleCheck from "phosphor-svelte/lib/CheckCircleIcon";
-    import CircleX from "phosphor-svelte/lib/XCircleIcon";
-    import EyeOff from "phosphor-svelte/lib/EyeSlashIcon";
-    import Globe from "phosphor-svelte/lib/GlobeIcon";
-    import Layers from "phosphor-svelte/lib/StackIcon";
+    import CircleCheck from "$lib/lunicons/CheckCircleIcon.svelte";
+    import CircleX from "$lib/lunicons/XCircleIcon.svelte";
+    import EyeOff from "$lib/lunicons/EyeOffIcon.svelte";
+    import Globe from "$lib/lunicons/GlobeIcon.svelte";
+    import Layers from "$lib/lunicons/LayersIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import * as v from "valibot";
     import type {

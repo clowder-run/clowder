@@ -1,7 +1,7 @@
 <script lang="ts">
     import ConnectionField from "$lib/components/clusters/connection-field.svelte";
-    import BucketIcon from "$lib/components/shared/bucket-icon.svelte";
-    import WrapText from "$lib/components/shared/wrap-text-icon.svelte";
+    import BucketIcon from "$lib/lunicons/BucketIcon.svelte";
+    import WrapText from "$lib/lunicons/WordWrapIcon.svelte";
     import { Badge } from "$lib/components/ui/badge";
     import { Button } from "$lib/components/ui/button";
     import { Frame, FramePanel } from "$lib/components/ui/frame";
@@ -13,24 +13,23 @@
         VariableValue,
     } from "$lib/components/ui/variable";
     import SettingsTitle from "$lib/components/canvas/panel/settings/settings-title.svelte";
-    import ArrowRight from "phosphor-svelte/lib/ArrowRightIcon";
-    import Braces from "phosphor-svelte/lib/BracketsCurlyIcon";
-    import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
-    import CircleCheck from "phosphor-svelte/lib/CheckCircleIcon";
-    import Copy from "phosphor-svelte/lib/CopyIcon";
-    import Box from "phosphor-svelte/lib/CubeIcon";
-    import EllipsisVertical from "phosphor-svelte/lib/DotsThreeVerticalIcon";
-    import Download from "phosphor-svelte/lib/DownloadSimpleIcon";
-    import Globe from "phosphor-svelte/lib/GlobeIcon";
-    import Server from "phosphor-svelte/lib/HardDrivesIcon";
-    import Heartbeat from "phosphor-svelte/lib/HeartbeatIcon";
-    import IconContext from "phosphor-svelte/lib/IconContext";
-    import Link2 from "phosphor-svelte/lib/LinkSimpleIcon";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
-    import Pencil from "phosphor-svelte/lib/PencilSimpleIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Layers from "phosphor-svelte/lib/StackIcon";
-    import Trash2 from "phosphor-svelte/lib/TrashIcon";
+    import ArrowRight from "$lib/lunicons/ArrowRightIcon.svelte";
+    import Braces from "$lib/lunicons/CodeBracesIcon.svelte";
+    import ChevronDown from "$lib/lunicons/ChevronDownIcon.svelte";
+    import CircleCheck from "$lib/lunicons/CheckCircleIcon.svelte";
+    import Copy from "$lib/lunicons/CopyIcon.svelte";
+    import Box from "$lib/lunicons/CubeIcon.svelte";
+    import EllipsisVertical from "$lib/lunicons/MoreVerticalIcon.svelte";
+    import Download from "$lib/lunicons/DownloadIcon.svelte";
+    import Globe from "$lib/lunicons/GlobeIcon.svelte";
+    import Server from "$lib/lunicons/ServerIcon.svelte";
+    import Heartbeat from "$lib/lunicons/HeartPulseIcon.svelte";
+    import Link2 from "$lib/lunicons/Link2Icon.svelte";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
+    import Pencil from "$lib/lunicons/EditIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Layers from "$lib/lunicons/LayersIcon.svelte";
+    import Trash2 from "$lib/lunicons/TrashIcon.svelte";
     import type { Snippet } from "svelte";
 
     // The landing page's feature cards: each one is a crop of the canvas resource panel
@@ -156,9 +155,12 @@
         <Frame class="min-h-0 flex-1 rounded-[inherit]">
             <header class="flex items-center gap-4 px-8 pt-8 pb-4">
                 {#if bucket}
-                    <BucketIcon class="size-8 shrink-0" />
+                    <BucketIcon
+                        class="size-8 shrink-0"
+                        stroke-width={1.5}
+                    />
                 {:else}
-                    <Box class="size-8 shrink-0" weight="regular" />
+                    <Box class="size-8 shrink-0" stroke-width={1.5} />
                 {/if}
                 <h2
                     class="min-w-0 flex-1 truncate text-2xl font-semibold"
@@ -336,7 +338,10 @@
     <span
         class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted"
     >
-        <Box class="size-5 text-muted-foreground" weight="regular" />
+        <Box
+            class="size-5 text-muted-foreground"
+            stroke-width={1.5}
+        />
     </span>
     <div class="min-w-0 flex-1">
         <p class="truncate text-sm font-medium">{message}</p>
@@ -721,55 +726,51 @@
 {/snippet}
 
 <!-- The web app's root layout icon defaults (apps/web/src/routes/+layout.svelte). -->
-<IconContext
-    values={{ weight: "bold", size: 24, "aria-hidden": "true" }}
->
-    <div class="grid gap-3 lg:grid-cols-2">
-        {@render card(
-            "Push, and it builds.",
-            "/docs/deploy/builds",
-            buildsPlate,
-            "Connect GitHub, Forgejo or any Git server. Your Dockerfile builds on your own cluster and the image goes straight to each machine, with no registry to run.",
-        )}
-        {@render card(
-            "Services that find each other.",
-            "/docs/deploy/templates",
-            variablesPlate,
-            "Start from PostgreSQL, Redis and other templates with passwords generated. Reference another service's variables and Clowder fills them in on deploy.",
-        )}
-        {@render card(
-            "Domains with HTTPS.",
-            "/docs/deploy/networking",
-            networkingPlate,
-            "Every service gets a free cluster domain, or bring your own. Caddy on each machine issues the certificates.",
-        )}
-        {@render card(
-            "Logs from every container.",
-            "/docs/deploy/logs-and-terminal",
-            logsPlate,
-            "Stream every replica's logs live, search back through their history and hide the health checks.",
-        )}
-        {@render card(
-            "A shell in any container.",
-            "/docs/deploy/logs-and-terminal",
-            terminalPlate,
-            "Open a terminal from the browser into any running container, on whichever machine it landed.",
-        )}
-        {@render card(
-            "Buckets on any S3.",
-            "/docs/deploy/buckets",
-            bucketPlate,
-            "Run RustFS on your cluster or connect Cloudflare R2 or any S3 provider. Each bucket gets its own key.",
-        )}
-        {@render card(
-            "Sandboxes you can SSH into.",
-            "/docs/deploy/sandboxes",
-            sandboxPlate,
-            "Start a Debian or Ubuntu container for experiments, dev environments or AI agents, and log in as root with your own key. For more isolation, run it in a microVM with a runtime such as Kata Containers.",
-            true,
-        )}
-    </div>
-</IconContext>
+<div class="grid gap-3 lg:grid-cols-2">
+    {@render card(
+        "Push, and it builds.",
+        "/docs/deploy/builds",
+        buildsPlate,
+        "Connect GitHub, Forgejo or any Git server. Your Dockerfile builds on your own cluster and the image goes straight to each machine, with no registry to run.",
+    )}
+    {@render card(
+        "Services that find each other.",
+        "/docs/deploy/templates",
+        variablesPlate,
+        "Start from PostgreSQL, Redis and other templates with passwords generated. Reference another service's variables and Clowder fills them in on deploy.",
+    )}
+    {@render card(
+        "Domains with HTTPS.",
+        "/docs/deploy/networking",
+        networkingPlate,
+        "Every service gets a free cluster domain, or bring your own. Caddy on each machine issues the certificates.",
+    )}
+    {@render card(
+        "Logs from every container.",
+        "/docs/deploy/logs-and-terminal",
+        logsPlate,
+        "Stream every replica's logs live, search back through their history and hide the health checks.",
+    )}
+    {@render card(
+        "A shell in any container.",
+        "/docs/deploy/logs-and-terminal",
+        terminalPlate,
+        "Open a terminal from the browser into any running container, on whichever machine it landed.",
+    )}
+    {@render card(
+        "Buckets on any S3.",
+        "/docs/deploy/buckets",
+        bucketPlate,
+        "Run RustFS on your cluster or connect Cloudflare R2 or any S3 provider. Each bucket gets its own key.",
+    )}
+    {@render card(
+        "Sandboxes you can SSH into.",
+        "/docs/deploy/sandboxes",
+        sandboxPlate,
+        "Start a Debian or Ubuntu container for experiments, dev environments or AI agents, and log in as root with your own key. For more isolation, run it in a microVM with a runtime such as Kata Containers.",
+        true,
+    )}
+</div>
 
 <style>
     /* canvas-log-table.svelte's columns: time, source, then the message. */

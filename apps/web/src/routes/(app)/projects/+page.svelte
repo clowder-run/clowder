@@ -41,14 +41,14 @@
         segmentedControlRootClassName,
     } from "$lib/components/ui/tabs/segmented-control";
     import { orpc } from "$lib/api/orpc";
-    import ArrowRight from "phosphor-svelte/lib/ArrowRightIcon";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
-    import FolderOpen from "phosphor-svelte/lib/FolderOpenIcon";
-    import LayoutGrid from "phosphor-svelte/lib/GridFourIcon";
-    import List from "phosphor-svelte/lib/ListIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
+    import ArrowRight from "$lib/lunicons/ArrowRightIcon.svelte";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import ChevronDown from "$lib/lunicons/ChevronDownIcon.svelte";
+    import FolderOpen from "$lib/lunicons/FolderOpenIcon.svelte";
+    import LayoutGrid from "$lib/lunicons/LayoutGridIcon.svelte";
+    import List from "$lib/lunicons/ListIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import {
         parseAsString,

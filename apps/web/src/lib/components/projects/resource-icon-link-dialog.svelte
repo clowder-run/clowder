@@ -17,7 +17,7 @@
     import { Field, FieldError } from "$lib/components/ui/field";
     import { Input } from "$lib/components/ui/input";
     import { Label } from "$lib/components/ui/label";
-    import Boxes from "phosphor-svelte/lib/CubeIcon";
+    import Boxes from "$lib/lunicons/CubeIcon.svelte";
     import { watch } from "runed";
 
     let {

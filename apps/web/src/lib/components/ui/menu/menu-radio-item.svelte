@@ -1,5 +1,5 @@
 <script lang="ts">
-    import CheckIcon from "phosphor-svelte/lib/CheckIcon";
+    import CheckIcon from "$lib/lunicons/CheckIcon.svelte";
     import { Menu as MenuPrimitive } from "@shardsui/svelte/menu";
     import type { ComponentProps, Snippet } from "svelte";
     import { cn } from "$lib/utils";

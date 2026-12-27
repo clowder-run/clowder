@@ -51,7 +51,7 @@
         parseAsStringLiteral,
         useQueryStates,
     } from "nuqs-svelte";
-    import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwiseIcon";
+    import ArrowsClockwise from "$lib/lunicons/Refresh2Icon.svelte";
 
     const environment = useEnvironment();
 

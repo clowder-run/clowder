@@ -62,17 +62,17 @@
         type UsageAmount,
     } from "$lib/observability";
     import { cn } from "$lib/utils";
-    import ChartLine from "phosphor-svelte/lib/ChartLineIcon";
-    import Cpu from "phosphor-svelte/lib/CpuIcon";
-    import Cube from "phosphor-svelte/lib/CubeIcon";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import HardDrive from "phosphor-svelte/lib/HardDriveIcon";
-    import HardDrives from "phosphor-svelte/lib/HardDrivesIcon";
-    import Info from "phosphor-svelte/lib/InfoIcon";
-    import Memory from "phosphor-svelte/lib/MemoryIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Stack from "phosphor-svelte/lib/StackIcon";
-    import Trash from "phosphor-svelte/lib/TrashIcon";
+    import ChartLine from "$lib/lunicons/LineChartIcon.svelte";
+    import Cpu from "$lib/lunicons/CpuIcon.svelte";
+    import Cube from "$lib/lunicons/CubeIcon.svelte";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
+    import HardDrives from "$lib/lunicons/ServerIcon.svelte";
+    import Info from "$lib/lunicons/InfoIcon.svelte";
+    import Memory from "$lib/lunicons/MemoryIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Stack from "$lib/lunicons/LayersIcon.svelte";
+    import Trash from "$lib/lunicons/TrashIcon.svelte";
     import { outdatedVersions, type MachineUsage } from "./attention";
     import OsLogo from "./os-logo.svelte";
     import { machineSystem } from "./os";

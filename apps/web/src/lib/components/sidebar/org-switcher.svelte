@@ -23,8 +23,8 @@
         SidebarMenuItem,
     } from "$lib/components/ui/sidebar";
     import { useSidebar } from "$lib/components/ui/sidebar/context.svelte";
-    import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
+    import ChevronDown from "$lib/lunicons/ChevronDownIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
     import { parseAsString, useQueryState } from "nuqs-svelte";
     import { watch } from "runed";
     import { onMount } from "svelte";

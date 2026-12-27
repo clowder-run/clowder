@@ -20,13 +20,13 @@
         streamErrorToast,
         subscribeToStream,
     } from "$lib/deployments/stream";
-    import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwiseIcon";
-    import GitPullRequest from "phosphor-svelte/lib/GitPullRequestIcon";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
-    import PencilSimple from "phosphor-svelte/lib/PencilSimpleIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Trash from "phosphor-svelte/lib/TrashIcon";
+    import ArrowsClockwise from "$lib/lunicons/Refresh2Icon.svelte";
+    import GitPullRequest from "$lib/lunicons/PullRequestIcon.svelte";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import ChevronDown from "$lib/lunicons/ChevronDownIcon.svelte";
+    import PencilSimple from "$lib/lunicons/EditIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Trash from "$lib/lunicons/TrashIcon.svelte";
     import {
         createMutation,
         createQuery,

@@ -1,6 +1,6 @@
 <script lang="ts">
-    import CheckIcon from "phosphor-svelte/lib/CheckIcon";
-    import MinusIcon from "phosphor-svelte/lib/MinusIcon";
+    import CheckIcon from "$lib/lunicons/CheckIcon.svelte";
+    import MinusIcon from "$lib/lunicons/MinusIcon.svelte";
     import { Checkbox as CheckboxPrimitive } from "@shardsui/svelte/checkbox";
     import type { ComponentProps } from "svelte";
     import { cn } from "$lib/utils.js";

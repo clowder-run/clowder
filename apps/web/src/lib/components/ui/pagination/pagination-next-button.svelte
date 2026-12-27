@@ -1,5 +1,5 @@
 <script lang="ts">
-    import ChevronRight from "phosphor-svelte/lib/CaretRightIcon";
+    import ChevronRight from "$lib/lunicons/ChevronRightIcon.svelte";
     import { cn } from "$lib/utils";
     import PaginationLink, {
         type Props as PaginationLinkProps,

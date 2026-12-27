@@ -2,8 +2,8 @@
 <script lang="ts">
     import { Button } from "$lib/components/ui/button";
     import type { DnsRecord } from "$lib/dns";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import Copy from "phosphor-svelte/lib/CopyIcon";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import Copy from "$lib/lunicons/CopyIcon.svelte";
 
     let {
         record,

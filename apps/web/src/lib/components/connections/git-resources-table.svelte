@@ -22,11 +22,11 @@
         TableRow,
     } from "$lib/components/ui/table";
     import { ago } from "$lib/format";
-    import BookOpen from "phosphor-svelte/lib/BookOpenIcon";
-    import Cube from "phosphor-svelte/lib/CubeIcon";
-    import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
-    import GitCommit from "phosphor-svelte/lib/GitCommitIcon";
-    import Rocket from "phosphor-svelte/lib/RocketIcon";
+    import BookOpen from "$lib/lunicons/BookOpenIcon.svelte";
+    import Cube from "$lib/lunicons/CubeIcon.svelte";
+    import GitBranch from "$lib/lunicons/BranchIcon.svelte";
+    import GitCommit from "$lib/lunicons/CommitIcon.svelte";
+    import Rocket from "$lib/lunicons/RocketIcon.svelte";
     import { repositoryName, type GitResource } from "./git";
     import GitResourceTile from "./git-resource-tile.svelte";
 

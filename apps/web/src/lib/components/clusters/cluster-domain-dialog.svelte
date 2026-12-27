@@ -23,7 +23,7 @@
     import { Label } from "$lib/components/ui/label";
     import { orpc, queryClient } from "$lib/api/orpc";
     import { isClusterDomain } from "@clowder/uncloud/ingress";
-    import Info from "phosphor-svelte/lib/InfoIcon";
+    import Info from "$lib/lunicons/InfoIcon.svelte";
     import {
         createMutation,
         createQuery,

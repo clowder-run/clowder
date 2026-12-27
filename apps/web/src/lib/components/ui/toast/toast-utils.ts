@@ -1,8 +1,8 @@
-import CircleAlertIcon from "phosphor-svelte/lib/WarningCircleIcon";
-import CircleCheckIcon from "phosphor-svelte/lib/CheckCircleIcon";
-import InfoIcon from "phosphor-svelte/lib/InfoIcon";
-import LoaderCircleIcon from "phosphor-svelte/lib/CircleNotchIcon";
-import TriangleAlertIcon from "phosphor-svelte/lib/WarningIcon";
+import CircleAlertIcon from "$lib/lunicons/AlertCircleIcon.svelte";
+import CircleCheckIcon from "$lib/lunicons/CheckCircleIcon.svelte";
+import InfoIcon from "$lib/lunicons/InfoIcon.svelte";
+import LoaderCircleIcon from "$lib/lunicons/Loader2Icon.svelte";
+import TriangleAlertIcon from "$lib/lunicons/AlertTriangleIcon.svelte";
 
 export const TOAST_ICONS = {
     error: CircleAlertIcon,

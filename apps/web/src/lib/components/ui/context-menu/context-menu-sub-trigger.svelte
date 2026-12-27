@@ -1,5 +1,5 @@
 <script lang="ts">
-    import ChevronRight from "phosphor-svelte/lib/CaretRightIcon";
+    import ChevronRight from "$lib/lunicons/ChevronRightIcon.svelte";
     import { ContextMenu as ContextMenuPrimitive } from "@shardsui/svelte/context-menu";
     import type { ComponentProps, Snippet } from "svelte";
     import { cn } from "$lib/utils";

@@ -40,8 +40,9 @@
     } from "$lib/components/ui/select";
     import { Skeleton } from "$lib/components/ui/skeleton";
     import { orpc, queryClient } from "$lib/api/orpc";
-    import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
+    import ArrowLeft from "$lib/lunicons/ArrowLeftIcon.svelte";
+    import BucketIcon from "$lib/lunicons/BucketIcon.svelte";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
     import { s3Providers } from "@clowder/s3/providers";
     import {
         createMutation,
@@ -167,7 +168,7 @@
             >
                 <ArrowLeft aria-hidden="true" />
             </Button>
-            <HardDrive
+            <BucketIcon
                 class="size-10 shrink-0 text-muted-foreground sm:size-14"
                 aria-hidden="true"
             />

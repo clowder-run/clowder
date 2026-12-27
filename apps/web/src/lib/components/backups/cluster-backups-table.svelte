@@ -2,7 +2,7 @@
 <script lang="ts">
     import { resourceHref } from "$lib/api/hrefs";
     import { volumeNodeId } from "$lib/components/canvas/graph";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
     import { Badge } from "$lib/components/ui/badge";
     import { Button } from "$lib/components/ui/button";
     import { Spinner } from "$lib/components/ui/spinner";
@@ -26,8 +26,8 @@
         parseAsString,
         useQueryStates,
     } from "nuqs-svelte";
-    import CaretRight from "phosphor-svelte/lib/CaretRightIcon";
-    import Database from "phosphor-svelte/lib/DatabaseIcon";
+    import CaretRight from "$lib/lunicons/ChevronRightIcon.svelte";
+    import Database from "$lib/lunicons/DatabaseIcon.svelte";
     import type { Snippet } from "svelte";
     import {
         type Block,

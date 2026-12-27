@@ -1,7 +1,7 @@
 <script lang="ts">
     import { Lazy } from "$lib/lazy.svelte";
     import LazyError from "$lib/components/shared/lazy-error.svelte";
-    import BucketIcon from "$lib/components/shared/bucket-icon.svelte";
+    import BucketIcon from "$lib/lunicons/BucketIcon.svelte";
     import { Button } from "$lib/components/ui/button";
     import { Frame, FramePanel } from "$lib/components/ui/frame";
     import { Skeleton } from "$lib/components/ui/skeleton";
@@ -11,9 +11,9 @@
         MenuPopup,
         MenuTrigger,
     } from "$lib/components/ui/menu";
-    import EllipsisVertical from "phosphor-svelte/lib/DotsThreeVerticalIcon";
-    import Box from "phosphor-svelte/lib/CubeIcon";
-    import X from "phosphor-svelte/lib/XIcon";
+    import EllipsisVertical from "$lib/lunicons/MoreVerticalIcon.svelte";
+    import Box from "$lib/lunicons/CubeIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
     import {
         parseAsBoolean,
         parseAsString,
@@ -422,11 +422,15 @@
             class="size-8 shrink-0 object-contain"
         />
     {:else if isBucket}
-        <BucketIcon class="size-8 shrink-0" aria-hidden="true" />
+        <BucketIcon
+            class="size-8 shrink-0"
+            stroke-width={1.5}
+            aria-hidden="true"
+        />
     {:else}
         <Box
             class="size-8 shrink-0"
-            weight="regular"
+            stroke-width={1.5}
             aria-hidden="true"
         />
     {/if}

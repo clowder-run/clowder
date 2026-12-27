@@ -1,6 +1,6 @@
 <script lang="ts">
-    import ChevronsUpDown from "phosphor-svelte/lib/CaretUpDownIcon";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
+    import ChevronsUpDown from "$lib/lunicons/ChevronUpDownIcon.svelte";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
     import { Autocomplete as AutocompletePrimitive } from "@shardsui/svelte/autocomplete";
     import type { Snippet } from "svelte";
     import type {

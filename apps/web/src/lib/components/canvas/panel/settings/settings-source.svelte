@@ -13,10 +13,10 @@
     import { Button } from "$lib/components/ui/button";
     import { Input } from "$lib/components/ui/input";
     import type { GitSourceActions } from "$lib/resources/git-source-actions.svelte";
-    import FileCode2 from "phosphor-svelte/lib/FileCodeIcon";
-    import FolderGit2 from "phosphor-svelte/lib/GitBranchIcon";
-    import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
-    import Pencil from "phosphor-svelte/lib/PencilSimpleIcon";
+    import FileCode2 from "$lib/lunicons/FileCodeIcon.svelte";
+    import FolderGit2 from "$lib/lunicons/BranchIcon.svelte";
+    import GitBranch from "$lib/lunicons/BranchIcon.svelte";
+    import Pencil from "$lib/lunicons/EditIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import { parseAsString, useQueryState } from "nuqs-svelte";
     import CanvasSourceDialog from "../canvas-source-dialog.svelte";

@@ -27,7 +27,7 @@
     } from "$lib/components/ui/select";
     import { Skeleton } from "$lib/components/ui/skeleton";
     import { client, orpc, queryClient } from "$lib/api/orpc";
-    import Info from "phosphor-svelte/lib/InfoIcon";
+    import Info from "$lib/lunicons/InfoIcon.svelte";
     import {
         createMutation,
         createQuery,

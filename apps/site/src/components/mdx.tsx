@@ -1,4 +1,11 @@
-import { InfoIcon, WarningCircleIcon, WarningIcon } from "@phosphor-icons/react/ssr";
+import alertCircle from "$lib/lunicons/AlertCircleIcon.svelte?raw";
+import alertTriangle from "$lib/lunicons/AlertTriangleIcon.svelte?raw";
+import brandTypescript from "$lib/lunicons/BrandTypescriptIcon.svelte?raw";
+import codeBraces from "$lib/lunicons/CodeBracesIcon.svelte?raw";
+import fileCode from "$lib/lunicons/FileCodeIcon.svelte?raw";
+import info from "$lib/lunicons/InfoIcon.svelte?raw";
+import key from "$lib/lunicons/KeyIcon.svelte?raw";
+import { lunicon } from "@/components/lunicon";
 import defaultMdxComponents from "fumadocs-ui/mdx";
 import { DocsBody } from "fumadocs-ui/layouts/docs/page";
 import { CodeBlock, Pre } from "fumadocs-ui/components/codeblock";
@@ -14,16 +21,25 @@ import { tableVariants } from "$lib/components/ui/table/table-variants";
 const uncloudIcon =
     '<svg viewBox="0 0 80 80"><path fill="currentColor" fill-rule="evenodd" d="M16 0h48a16 16 0 0 1 16 16v48a16 16 0 0 1-16 16H16A16 16 0 0 1 0 64V16A16 16 0 0 1 16 0Zm-3.5 27.5h7v18h11v-18h7v25h-25Zm55 0v7h-18v11h18v7h-25v-25Z"/></svg>';
 
-const keyIcon =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>';
+const KeyIcon = lunicon(key);
 
-// Fumadocs picks the icon from the language, these files get theirs from the title.
-function fileIcon(title?: string) {
-    if (!title) return;
+const TypescriptIcon = lunicon(brandTypescript);
 
+const JsonIcon = lunicon(codeBraces);
+
+const FileIcon = lunicon(fileCode);
+
+// Only a block with a title shows an icon. Fumadocs would pick its own from the language.
+function fileIcon(title = "") {
     if (/compose(\.[\w-]+)?\.ya?ml$/.test(title)) return uncloudIcon;
 
-    if (title.startsWith(".env")) return keyIcon;
+    if (title.startsWith(".env")) return <KeyIcon className="size-3.5" />;
+
+    if (title.endsWith(".ts")) return <TypescriptIcon className="size-3.5" />;
+
+    if (title.endsWith(".json")) return <JsonIcon className="size-3.5" />;
+
+    return <FileIcon className="size-3.5" />;
 }
 
 const copyButton = buttonVariants({
@@ -45,16 +61,16 @@ function CodeBlockActions({ className, children }: ComponentProps<"div">) {
 
 function CodeBlockPre(props: ComponentProps<"pre"> & { icon?: string }) {
     return (
-        <CodeBlock {...props} icon={fileIcon(props.title) ?? props.icon} Actions={CodeBlockActions}>
+        <CodeBlock {...props} icon={fileIcon(props.title)} Actions={CodeBlockActions}>
             <Pre>{props.children}</Pre>
         </CodeBlock>
     );
 }
 
 const alerts = {
-    info: { variant: "info", Icon: InfoIcon },
-    warn: { variant: "warning", Icon: WarningIcon },
-    error: { variant: "error", Icon: WarningCircleIcon },
+    info: { variant: "info", Icon: lunicon(info) },
+    warn: { variant: "warning", Icon: lunicon(alertTriangle) },
+    error: { variant: "error", Icon: lunicon(alertCircle) },
 } as const;
 
 /** The web app's Alert. A note in the text, so without its `role="alert"`. */
@@ -69,7 +85,7 @@ function Callout({
 
     return (
         <div role="note" className={alertVariants({ variant, class: "my-6" })}>
-            <Icon weight="bold" aria-hidden="true" />
+            <Icon aria-hidden="true" />
             <div className="prose-no-margin min-w-0 text-muted-foreground">{children}</div>
         </div>
     );

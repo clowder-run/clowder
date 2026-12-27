@@ -45,13 +45,13 @@
         listPageSize,
         pageParser,
     } from "$lib/params/query-params";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Folder from "phosphor-svelte/lib/FolderIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
-    import Pulse from "phosphor-svelte/lib/PulseIcon";
-    import Stack from "phosphor-svelte/lib/StackIcon";
-    import Trash2 from "phosphor-svelte/lib/TrashIcon";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import Folder from "$lib/lunicons/FolderIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
+    import Pulse from "$lib/lunicons/ActivityIcon.svelte";
+    import Stack from "$lib/lunicons/LayersIcon.svelte";
+    import Trash2 from "$lib/lunicons/TrashIcon.svelte";
     import {
         createMutation,
         createQuery,

@@ -20,9 +20,9 @@
         invitationIdFrom,
         safeNextPath,
     } from "$lib/params/safe-next";
-    import AtSign from "phosphor-svelte/lib/AtIcon";
-    import Lock from "phosphor-svelte/lib/LockIcon";
-    import User from "phosphor-svelte/lib/UserIcon";
+    import AtSign from "$lib/lunicons/AtSignIcon.svelte";
+    import Lock from "$lib/lunicons/LockIcon.svelte";
+    import User from "$lib/lunicons/UserIcon.svelte";
     import { useQueryState } from "nuqs-svelte";
     import { onMount } from "svelte";
     import AuthShell from "./auth-shell.svelte";

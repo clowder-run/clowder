@@ -16,9 +16,9 @@
     } from "$lib/components/ui/dialog";
     import { Skeleton } from "$lib/components/ui/skeleton";
     import { orpc } from "$lib/api/orpc";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import Copy from "phosphor-svelte/lib/CopyIcon";
-    import Info from "phosphor-svelte/lib/InfoIcon";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import Copy from "$lib/lunicons/CopyIcon.svelte";
+    import Info from "$lib/lunicons/InfoIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import ConnectionField from "./connection-field.svelte";
 

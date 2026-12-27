@@ -12,9 +12,9 @@
     } from "$lib/components/ui/table";
     import { ago } from "$lib/format";
     import { describeUserAgent } from "$lib/user-agent";
-    import Clock from "phosphor-svelte/lib/ClockCounterClockwiseIcon";
-    import Globe from "phosphor-svelte/lib/GlobeSimpleIcon";
-    import Monitor from "phosphor-svelte/lib/MonitorIcon";
+    import Clock from "$lib/lunicons/HistoryIcon.svelte";
+    import Globe from "$lib/lunicons/GlobeIcon.svelte";
+    import Monitor from "$lib/lunicons/MonitorIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import { parseAsString, useQueryState } from "nuqs-svelte";
     import ColumnHead from "./column-head.svelte";

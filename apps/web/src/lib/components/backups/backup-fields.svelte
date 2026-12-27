@@ -24,7 +24,7 @@
     import { isCron } from "@clowder/config/cron";
     import { untrack } from "svelte";
     import type { Attachment } from "svelte/attachments";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
     import AddBucketDialog from "./add-bucket-dialog.svelte";
     import {
         type BackupBucket,

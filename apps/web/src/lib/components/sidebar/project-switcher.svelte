@@ -11,9 +11,9 @@
         MenuSeparator,
         MenuTrigger,
     } from "$lib/components/ui/menu";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
-    import FolderOpen from "phosphor-svelte/lib/FolderOpenIcon";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import ChevronDown from "$lib/lunicons/ChevronDownIcon.svelte";
+    import FolderOpen from "$lib/lunicons/FolderOpenIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import { watch } from "runed";
 

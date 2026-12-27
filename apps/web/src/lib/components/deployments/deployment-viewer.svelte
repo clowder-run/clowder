@@ -45,10 +45,10 @@
     import { resourceHref as canvasAwareResourceHref } from "$lib/api/hrefs";
     import { orpc, queryClient } from "$lib/api/orpc";
     import { logsAsText } from "$lib/deployments/log-text";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import Copy from "phosphor-svelte/lib/CopyIcon";
-    import Download from "phosphor-svelte/lib/DownloadSimpleIcon";
-    import EllipsisVertical from "phosphor-svelte/lib/DotsThreeVerticalIcon";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import Copy from "$lib/lunicons/CopyIcon.svelte";
+    import Download from "$lib/lunicons/DownloadIcon.svelte";
+    import EllipsisVertical from "$lib/lunicons/MoreVerticalIcon.svelte";
     import { createMutation } from "@tanstack/svelte-query";
     import {
         parseAsBoolean,

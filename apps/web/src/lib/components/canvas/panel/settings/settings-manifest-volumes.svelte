@@ -2,7 +2,7 @@
 <script lang="ts">
     import { orpc } from "$lib/api/orpc";
     import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
     import {
         Alert,
         AlertDescription,
@@ -30,10 +30,10 @@
         type ManifestVolume,
     } from "@clowder/kubernetes/documents";
     import { createQuery } from "@tanstack/svelte-query";
-    import ArrowsOut from "phosphor-svelte/lib/ArrowsOutSimpleIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Trash2 from "phosphor-svelte/lib/TrashIcon";
-    import X from "phosphor-svelte/lib/XIcon";
+    import ArrowsOut from "$lib/lunicons/MaximizeIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Trash2 from "$lib/lunicons/TrashIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
     import { getCanvasCluster } from "../../context";
     import ManifestContainerField from "../manifest-container-field.svelte";
     import {

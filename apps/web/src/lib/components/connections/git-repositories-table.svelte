@@ -52,12 +52,12 @@
     import { pageParser } from "$lib/params/query-params";
     import { createQuery } from "@tanstack/svelte-query";
     import { parseAsString, useQueryStates } from "nuqs-svelte";
-    import Archive from "phosphor-svelte/lib/ArchiveIcon";
-    import BookOpen from "phosphor-svelte/lib/BookOpenIcon";
-    import Clock from "phosphor-svelte/lib/ClockIcon";
-    import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
-    import Lock from "phosphor-svelte/lib/LockSimpleIcon";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
+    import Archive from "$lib/lunicons/ArchiveIcon.svelte";
+    import BookOpen from "$lib/lunicons/BookOpenIcon.svelte";
+    import Clock from "$lib/lunicons/ClockIcon.svelte";
+    import GitBranch from "$lib/lunicons/BranchIcon.svelte";
+    import Lock from "$lib/lunicons/LockIcon.svelte";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
     import { repositoryHref } from "./git";
 
     let {

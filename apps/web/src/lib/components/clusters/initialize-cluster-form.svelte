@@ -23,9 +23,9 @@
     } from "$lib/components/ui/select";
     import { Skeleton } from "$lib/components/ui/skeleton";
     import { orpc, queryClient } from "$lib/api/orpc";
-    import Info from "phosphor-svelte/lib/InfoIcon";
-    import Server from "phosphor-svelte/lib/HardDrivesIcon";
-    import ShieldCheck from "phosphor-svelte/lib/ShieldCheckIcon";
+    import Info from "$lib/lunicons/InfoIcon.svelte";
+    import Server from "$lib/lunicons/ServerIcon.svelte";
+    import ShieldCheck from "$lib/lunicons/ShieldCheckIcon.svelte";
     import {
         createMutation,
         createQuery,

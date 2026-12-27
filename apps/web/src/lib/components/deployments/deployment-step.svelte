@@ -8,11 +8,11 @@
         DeploymentStep,
         StepState,
     } from "$lib/deployments/steps";
-    import ChevronRight from "phosphor-svelte/lib/CaretRightIcon";
-    import CornerDownRight from "phosphor-svelte/lib/ArrowElbowDownRightIcon";
-    import Minus from "phosphor-svelte/lib/MinusIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Server from "phosphor-svelte/lib/HardDrivesIcon";
+    import ChevronRight from "$lib/lunicons/ChevronRightIcon.svelte";
+    import CornerDownRight from "$lib/lunicons/ArrowCornerDownRightIcon.svelte";
+    import Minus from "$lib/lunicons/MinusIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Server from "$lib/lunicons/ServerIcon.svelte";
     import StepNode from "./step-node.svelte";
 
     let {

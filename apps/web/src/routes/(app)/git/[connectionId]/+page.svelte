@@ -50,11 +50,11 @@
         createQuery,
     } from "@tanstack/svelte-query";
     import { parseAsString, useQueryState } from "nuqs-svelte";
-    import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
-    import Plugs from "phosphor-svelte/lib/PlugsConnectedIcon";
-    import Trash from "phosphor-svelte/lib/TrashIcon";
+    import ArrowLeft from "$lib/lunicons/ArrowLeftIcon.svelte";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import GitBranch from "$lib/lunicons/BranchIcon.svelte";
+    import Plugs from "$lib/lunicons/PlugIcon.svelte";
+    import Trash from "$lib/lunicons/TrashIcon.svelte";
 
     const connectionId = $derived(page.params.connectionId ?? "");
 

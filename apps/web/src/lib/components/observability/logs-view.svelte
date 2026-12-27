@@ -36,10 +36,10 @@
         rangeDurationMs,
         type LogBucket,
     } from "$lib/resources/logs";
-    import Cube from "phosphor-svelte/lib/CubeIcon";
-    import FolderOpen from "phosphor-svelte/lib/FolderOpenIcon";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
-    import X from "phosphor-svelte/lib/XIcon";
+    import Cube from "$lib/lunicons/CubeIcon.svelte";
+    import FolderOpen from "$lib/lunicons/FolderOpenIcon.svelte";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
     import {
         createQueries,
         createQuery,

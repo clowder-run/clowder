@@ -1,9 +1,9 @@
 <!-- Railway's masked value, with reveal and copy on hover; a revealed value sits in a box that wraps. -->
 <script lang="ts">
     import { Button } from "$lib/components/ui/button";
-    import Copy from "phosphor-svelte/lib/CopyIcon";
-    import Eye from "phosphor-svelte/lib/EyeIcon";
-    import EyeOff from "phosphor-svelte/lib/EyeSlashIcon";
+    import Copy from "$lib/lunicons/CopyIcon.svelte";
+    import Eye from "$lib/lunicons/EyeIcon.svelte";
+    import EyeOff from "$lib/lunicons/EyeOffIcon.svelte";
 
     let {
         name,

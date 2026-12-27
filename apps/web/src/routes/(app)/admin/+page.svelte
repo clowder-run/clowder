@@ -34,7 +34,7 @@
         keepPreviousData,
     } from "@tanstack/svelte-query";
     import { parseAsNumberLiteral, useQueryState } from "nuqs-svelte";
-    import CheckCircle from "phosphor-svelte/lib/CheckCircleIcon";
+    import CheckCircle from "$lib/lunicons/CheckCircleIcon.svelte";
 
     let { data } = $props();
 

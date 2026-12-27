@@ -42,11 +42,11 @@
         useQueryState,
         useQueryStates,
     } from "nuqs-svelte";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Stop from "phosphor-svelte/lib/StopIcon";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import Stop from "$lib/lunicons/StopIcon.svelte";
     import { SvelteDate } from "svelte/reactivity";
-    import Warning from "phosphor-svelte/lib/WarningIcon";
+    import Warning from "$lib/lunicons/AlertTriangleIcon.svelte";
     import BackupDialog from "./backup-dialog.svelte";
     import {
         idleInterval,

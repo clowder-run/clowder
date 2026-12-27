@@ -51,8 +51,8 @@
     } from "$lib/components/ui/frame";
     import { clusterServiceHref } from "$lib/api/hrefs";
     import { formatDate } from "$lib/format";
-    import CircleAlert from "phosphor-svelte/lib/WarningCircleIcon";
-    import PencilSimple from "phosphor-svelte/lib/PencilSimpleIcon";
+    import CircleAlert from "$lib/lunicons/AlertCircleIcon.svelte";
+    import PencilSimple from "$lib/lunicons/EditIcon.svelte";
     import type { AppRouterClient } from "@clowder/api/routers/index";
 
     type Cluster = NonNullable<

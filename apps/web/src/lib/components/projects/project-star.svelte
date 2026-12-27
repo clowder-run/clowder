@@ -1,7 +1,7 @@
 <!-- Railway's favorite star; it sits above the card's full-size link. -->
 <script lang="ts">
     import { Button } from "$lib/components/ui/button";
-    import Star from "phosphor-svelte/lib/StarIcon";
+    import Star from "$lib/lunicons/StarIcon.svelte";
 
     let {
         name,
@@ -28,7 +28,7 @@
 >
     <Star
         class={["size-4", favorite && "text-warning"]}
-        weight={favorite ? "fill" : undefined}
+        solid={favorite}
         aria-hidden="true"
     />
 </Button>

@@ -32,13 +32,13 @@
     import { orpc, queryClient } from "$lib/api/orpc";
     import { DeploymentStream } from "$lib/deployments/deployment-stream.svelte";
     import { logsAsText } from "$lib/deployments/log-text";
-    import Box from "phosphor-svelte/lib/CubeIcon";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import Copy from "phosphor-svelte/lib/CopyIcon";
-    import Download from "phosphor-svelte/lib/DownloadSimpleIcon";
-    import EllipsisVertical from "phosphor-svelte/lib/DotsThreeVerticalIcon";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
-    import X from "phosphor-svelte/lib/XIcon";
+    import Box from "$lib/lunicons/CubeIcon.svelte";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import Copy from "$lib/lunicons/CopyIcon.svelte";
+    import Download from "$lib/lunicons/DownloadIcon.svelte";
+    import EllipsisVertical from "$lib/lunicons/MoreVerticalIcon.svelte";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
     import { createMutation } from "@tanstack/svelte-query";
     import {
         parseAsBoolean,
@@ -280,7 +280,7 @@
         {:else}
             <Box
                 class="size-8 shrink-0"
-                weight="regular"
+                stroke-width={1.5}
                 aria-hidden="true"
             />
         {/if}

@@ -108,6 +108,8 @@ clowder/
 
 This project is licensed under the [Apache 2.0 License](LICENSE).
 
+The icons in `apps/web/src/lib/lunicons` are from [Lunicons](https://lunicons.app) and are not covered by this project's license. You may use them as part of this project and its forks. To use them anywhere else, get a license at https://lunicons.app/license.
+
 ## Credits
 
 Kudos to the contributors of [Coolify](https://coolify.io/) and [Dokploy](https://dokploy.com/), these 2 are the inspiration that Clowder is based on. Coolify's way of being more of a PaaS and Dokploy's of being closer to docker compose. The software Clowder uses [Uncloud](https://uncloud.run/). And Railway for letting me copy their ui lol, great platform if you dont want to manage your own infrastructure ♥️

@@ -1,6 +1,6 @@
 ---
 import type { GetStaticPaths, InferGetStaticPropsType } from 'astro';
-import ArrowLeft from 'phosphor-svelte/lib/ArrowLeftIcon';
+import ArrowLeft from '$lib/lunicons/ArrowLeftIcon.svelte';
 import { Button } from '$lib/components/ui/button';
 import Layout from '@/layouts/Layout.astro';
 import '@/styles/landing.css';
@@ -87,7 +87,7 @@ const structuredData = [
       href="/templates"
       class="inline-flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
     >
-      <ArrowLeft weight="bold" class="size-4" aria-hidden="true" />
+      <ArrowLeft class="size-4" aria-hidden="true" />
       All templates
     </a>
 

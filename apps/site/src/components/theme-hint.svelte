@@ -1,5 +1,5 @@
 <script lang="ts">
-    import Close from "phosphor-svelte/lib/XIcon";
+    import Close from "$lib/lunicons/XIcon.svelte";
     import { fade } from "svelte/transition";
 
     // A pixel cat pointing at the theme button. It goes through the accents, naming each one.
@@ -63,11 +63,7 @@
             class="grid size-6 cursor-pointer place-items-center opacity-70 outline-current hover:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2"
             onclick={ondismiss}
         >
-            <Close
-                weight="bold"
-                class="size-3.5"
-                aria-hidden="true"
-            />
+            <Close class="size-3.5" aria-hidden="true" />
         </button>
     </div>
 </div>

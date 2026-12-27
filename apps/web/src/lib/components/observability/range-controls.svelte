@@ -18,10 +18,10 @@
         rangePresets,
         type RangePreset,
     } from "@clowder/api/observability";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
-    import Clock from "phosphor-svelte/lib/ClockIcon";
-    import RefreshCw from "phosphor-svelte/lib/ArrowsClockwiseIcon";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import ChevronDown from "$lib/lunicons/ChevronDownIcon.svelte";
+    import Clock from "$lib/lunicons/ClockIcon.svelte";
+    import RefreshCw from "$lib/lunicons/Refresh2Icon.svelte";
     import type { ObservabilityRangeState } from "./range";
     import { parseAsBoolean, useQueryState } from "nuqs-svelte";
 

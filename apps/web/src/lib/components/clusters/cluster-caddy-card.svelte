@@ -15,7 +15,7 @@
     import { Skeleton } from "$lib/components/ui/skeleton";
     import { clusterServiceHref } from "$lib/api/hrefs";
     import { orpc } from "$lib/api/orpc";
-    import CircleAlert from "phosphor-svelte/lib/WarningCircleIcon";
+    import CircleAlert from "$lib/lunicons/AlertCircleIcon.svelte";
     import { createQuery } from "@tanstack/svelte-query";
 
     let { clusterId }: { clusterId: string } = $props();

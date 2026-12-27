@@ -19,7 +19,7 @@
         SelectValue,
     } from "$lib/components/ui/select";
     import { Skeleton } from "$lib/components/ui/skeleton";
-    import CircleAlert from "phosphor-svelte/lib/WarningCircleIcon";
+    import CircleAlert from "$lib/lunicons/AlertCircleIcon.svelte";
     import {
         createMutation,
         createQuery,

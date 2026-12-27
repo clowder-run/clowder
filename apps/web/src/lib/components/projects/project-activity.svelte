@@ -32,14 +32,14 @@
         parseAsStringLiteral,
         useQueryStates,
     } from "nuqs-svelte";
-    import CheckCircle from "phosphor-svelte/lib/CheckCircleIcon";
-    import CircleNotch from "phosphor-svelte/lib/CircleNotchIcon";
-    import GitCommit from "phosphor-svelte/lib/GitCommitIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Prohibit from "phosphor-svelte/lib/ProhibitIcon";
-    import Trash from "phosphor-svelte/lib/TrashIcon";
-    import X from "phosphor-svelte/lib/XIcon";
-    import XCircle from "phosphor-svelte/lib/XCircleIcon";
+    import CheckCircle from "$lib/lunicons/CheckCircleIcon.svelte";
+    import CircleNotch from "$lib/lunicons/Loader2Icon.svelte";
+    import GitCommit from "$lib/lunicons/CommitIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Prohibit from "$lib/lunicons/BanIcon.svelte";
+    import Trash from "$lib/lunicons/TrashIcon.svelte";
+    import X from "$lib/lunicons/XIcon.svelte";
+    import XCircle from "$lib/lunicons/XCircleIcon.svelte";
     import { onMount, type Component } from "svelte";
 
     let {

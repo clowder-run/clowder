@@ -16,10 +16,10 @@
         BuildSettings,
         BuildWith,
     } from "@clowder/uncloud/build-settings";
-    import ArrowSquareOut from "phosphor-svelte/lib/ArrowSquareOutIcon";
-    import Check from "phosphor-svelte/lib/CheckIcon";
-    import MagicWand from "phosphor-svelte/lib/MagicWandIcon";
-    import Package from "phosphor-svelte/lib/PackageIcon";
+    import ArrowSquareOut from "$lib/lunicons/ExternalLinkIcon.svelte";
+    import Check from "$lib/lunicons/CheckIcon.svelte";
+    import MagicWand from "$lib/lunicons/MagicWandIcon.svelte";
+    import Package from "$lib/lunicons/PackageIcon.svelte";
     import type { Component } from "svelte";
     import SettingsTitle from "./settings-title.svelte";
 

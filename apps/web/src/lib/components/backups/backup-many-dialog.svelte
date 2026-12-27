@@ -1,7 +1,7 @@
 <!-- Sets up the same backups for many of a cluster's volumes and databases. -->
 <script lang="ts">
     import { orpc, queryClient } from "$lib/api/orpc";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
     import {
         Alert,
         AlertDescription,
@@ -18,7 +18,7 @@
     } from "$lib/components/ui/dialog";
     import type { BackupKind } from "@clowder/db/schema/index";
     import { createMutation } from "@tanstack/svelte-query";
-    import Database from "phosphor-svelte/lib/DatabaseIcon";
+    import Database from "$lib/lunicons/DatabaseIcon.svelte";
     import { untrack } from "svelte";
     import { SvelteSet } from "svelte/reactivity";
     import BackupFields from "./backup-fields.svelte";

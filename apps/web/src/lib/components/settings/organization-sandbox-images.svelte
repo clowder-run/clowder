@@ -36,8 +36,8 @@
         createMutation,
         createQuery,
     } from "@tanstack/svelte-query";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Trash2 from "phosphor-svelte/lib/TrashIcon";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import Trash2 from "$lib/lunicons/TrashIcon.svelte";
     import ConfirmDialog from "./confirm-dialog.svelte";
     import SettingsSection from "./settings-section.svelte";
 

@@ -1,7 +1,7 @@
 <!-- One row of the backup clock: what ran in the last day, and what comes in the next one. -->
 <script lang="ts">
     import { cn } from "$lib/utils";
-    import X from "phosphor-svelte/lib/XIcon";
+    import X from "$lib/lunicons/XIcon.svelte";
     import {
         type Block,
         clockPosition,

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
     import { Input } from "$lib/components/ui/input";
     import type { TemplateCard } from "@/lib/templates";
     import TemplateRow from "./template-row.svelte";
@@ -44,7 +44,6 @@
     <div class="min-w-0 md:sticky md:top-24">
         <div class="relative">
             <Search
-                weight="bold"
                 class="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
             />

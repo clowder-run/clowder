@@ -12,7 +12,7 @@
     import { s3Problems } from "$lib/components/s3/s3";
     import StorageMap from "$lib/components/s3/storage-map.svelte";
     import AttentionList from "$lib/components/shared/attention-list.svelte";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
     import SummaryCard, {
         type SummaryRow,
     } from "$lib/components/shared/summary-card.svelte";
@@ -54,9 +54,9 @@
         createQuery,
     } from "@tanstack/svelte-query";
     import { parseAsString, useQueryStates } from "nuqs-svelte";
-    import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import Trash from "phosphor-svelte/lib/TrashIcon";
+    import ArrowLeft from "$lib/lunicons/ArrowLeftIcon.svelte";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import Trash from "$lib/lunicons/TrashIcon.svelte";
 
     const connectionId = $derived(page.params.connectionId ?? "");
 

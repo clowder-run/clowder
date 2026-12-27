@@ -11,10 +11,10 @@
 </script>
 
 <script lang="ts">
-    import ArrowDown from "phosphor-svelte/lib/ArrowDownIcon";
-    import ArrowUp from "phosphor-svelte/lib/ArrowUpIcon";
-    import ArrowUpDown from "phosphor-svelte/lib/ArrowsDownUpIcon";
-    import KeyRound from "phosphor-svelte/lib/KeyIcon";
+    import ArrowDown from "$lib/lunicons/ArrowDownIcon.svelte";
+    import ArrowUp from "$lib/lunicons/ArrowUpIcon.svelte";
+    import ArrowUpDown from "$lib/lunicons/ArrowUpDownIcon.svelte";
+    import KeyRound from "$lib/lunicons/KeyIcon.svelte";
 
     let {
         columns,

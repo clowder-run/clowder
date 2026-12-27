@@ -1,13 +1,13 @@
 <script lang="ts">
-    import ChevronDown from "phosphor-svelte/lib/CaretDownIcon";
-    import Close from "phosphor-svelte/lib/XIcon";
-    import Github from "phosphor-svelte/lib/GithubLogoIcon";
-    import Menu from "phosphor-svelte/lib/ListIcon";
-    import ArrowUpRight from "phosphor-svelte/lib/ArrowUpRightIcon";
-    import Search from "phosphor-svelte/lib/MagnifyingGlassIcon";
-    import Monitor from "phosphor-svelte/lib/MonitorIcon";
-    import Moon from "phosphor-svelte/lib/MoonIcon";
-    import Sun from "phosphor-svelte/lib/SunIcon";
+    import ChevronDown from "$lib/lunicons/ChevronDownIcon.svelte";
+    import Close from "$lib/lunicons/XIcon.svelte";
+    import Github from "$lib/lunicons/BrandGithubIcon.svelte";
+    import Menu from "$lib/lunicons/MenuIcon.svelte";
+    import ArrowUpRight from "$lib/lunicons/ArrowUpRightIcon.svelte";
+    import Search from "$lib/lunicons/SearchIcon.svelte";
+    import Monitor from "$lib/lunicons/MonitorIcon.svelte";
+    import Moon from "$lib/lunicons/MoonIcon.svelte";
+    import Sun from "$lib/lunicons/SunIcon.svelte";
     import { onMount, tick } from "svelte";
     import { fade } from "svelte/transition";
     import ClowderFavicon from "$lib/components/clowder-favicon.svelte";
@@ -301,11 +301,7 @@
 
 {#snippet externalIcon(url: string, className: string)}
     {#if isExternal(url)}
-        <ArrowUpRight
-            weight="bold"
-            class={className}
-            aria-hidden="true"
-        />
+        <ArrowUpRight class={className} aria-hidden="true" />
         <span class="sr-only">(opens in a new tab)</span>
     {/if}
 {/snippet}
@@ -321,7 +317,7 @@
         onfocus={ensureSearch}
         onclick={openSearch}
     >
-        <Search weight="bold" aria-hidden="true" />
+        <Search aria-hidden="true" />
     </button>
 {/snippet}
 
@@ -347,7 +343,7 @@
                     aria-label={option.label}
                     title={option.label}
                 >
-                    <Icon weight="bold" aria-hidden="true" />
+                    <Icon aria-hidden="true" />
                 </ToggleGroupItem>
             {/each}
         </ToggleGroup>
@@ -421,7 +417,6 @@
                 >
                     Docs
                     <ChevronDown
-                        weight="bold"
                         class={[
                             "size-3 transition-transform",
                             docsOpen && "rotate-180",
@@ -509,17 +504,14 @@
                             ]}
                         >
                             <Sun
-                                weight="bold"
                                 class="dark:hidden"
                                 aria-hidden="true"
                             />
                             <Moon
-                                weight="bold"
                                 class="not-dark:hidden"
                                 aria-hidden="true"
                             />
                             <ChevronDown
-                                weight="bold"
                                 class={[
                                     "size-3 transition-transform",
                                     themeOpen && "rotate-180",
@@ -548,7 +540,7 @@
                     aria-label="GitHub"
                     class={iconButton}
                 >
-                    <Github weight="fill" aria-hidden="true" />
+                    <Github aria-hidden="true" />
                 </a>
             </div>
             <a
@@ -564,7 +556,7 @@
                 class={[iconButton, "-me-2 lg:hidden"]}
                 onclick={openMenu}
             >
-                <Menu weight="bold" aria-hidden="true" />
+                <Menu aria-hidden="true" />
             </button>
         </div>
     </nav>
@@ -588,7 +580,7 @@
                 class={[iconButton, "-me-2"]}
                 onclick={() => menu?.close()}
             >
-                <Close weight="bold" aria-hidden="true" />
+                <Close aria-hidden="true" />
             </button>
         </div>
         <ul class="flex-1 overflow-y-auto px-6 py-4">
@@ -657,11 +649,7 @@
                         searchPromise = undefined;
                     }}
                 >
-                    <Close
-                        weight="bold"
-                        class="size-4"
-                        aria-hidden="true"
-                    />
+                    <Close class="size-4" aria-hidden="true" />
                 </button>
             </div>
         {/if}

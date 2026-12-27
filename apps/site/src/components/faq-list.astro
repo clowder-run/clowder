@@ -1,5 +1,5 @@
 ---
-import CaretDown from 'phosphor-svelte/lib/CaretDownIcon';
+import CaretDown from '$lib/lunicons/ChevronDownIcon.svelte';
 
 interface Props {
   faqs: readonly { question: string; answer: string }[];
@@ -14,7 +14,6 @@ const { faqs } = Astro.props;
       <summary class="flex cursor-pointer list-none items-center justify-between gap-4 rounded-sm py-4.5 text-lg font-medium group-first:pt-0.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden">
         {faq.question}
         <CaretDown
-          weight="bold"
           class="size-4 shrink-0 text-muted-foreground transition duration-250 group-open:rotate-180 in-[summary:hover]:text-foreground"
           aria-hidden="true"
         />

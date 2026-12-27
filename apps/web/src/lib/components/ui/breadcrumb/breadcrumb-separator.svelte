@@ -1,5 +1,5 @@
 <script lang="ts">
-    import ChevronRight from "phosphor-svelte/lib/CaretRightIcon";
+    import ChevronRight from "$lib/lunicons/ChevronRightIcon.svelte";
     import type { HTMLAttributes } from "svelte/elements";
     import { cn, type WithElementRef } from "$lib/utils";
 

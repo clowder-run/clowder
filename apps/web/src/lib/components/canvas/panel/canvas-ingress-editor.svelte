@@ -31,9 +31,9 @@
         type HttpIngress,
         type IngressEntry,
     } from "@clowder/uncloud/ingress";
-    import ArrowRight from "phosphor-svelte/lib/ArrowRightIcon";
-    import Cable from "phosphor-svelte/lib/PlugsConnectedIcon";
-    import Globe from "phosphor-svelte/lib/GlobeIcon";
+    import ArrowRight from "$lib/lunicons/ArrowRightIcon.svelte";
+    import Cable from "$lib/lunicons/PlugIcon.svelte";
+    import Globe from "$lib/lunicons/GlobeIcon.svelte";
     import { untrack } from "svelte";
 
     let {

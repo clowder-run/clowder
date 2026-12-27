@@ -56,16 +56,16 @@
         createMutation,
         createQuery,
     } from "@tanstack/svelte-query";
-    import Cube from "phosphor-svelte/lib/CubeIcon";
-    import Ellipsis from "phosphor-svelte/lib/DotsThreeIcon";
-    import GitBranch from "phosphor-svelte/lib/GitBranchIcon";
-    import Pencil from "phosphor-svelte/lib/PencilSimpleIcon";
-    import Plugs from "phosphor-svelte/lib/PlugsConnectedIcon";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
-    import Pulse from "phosphor-svelte/lib/PulseIcon";
-    import Rocket from "phosphor-svelte/lib/RocketIcon";
-    import Trash from "phosphor-svelte/lib/TrashIcon";
-    import User from "phosphor-svelte/lib/UserIcon";
+    import Cube from "$lib/lunicons/CubeIcon.svelte";
+    import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
+    import GitBranch from "$lib/lunicons/BranchIcon.svelte";
+    import Pencil from "$lib/lunicons/EditIcon.svelte";
+    import Plugs from "$lib/lunicons/PlugIcon.svelte";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
+    import Pulse from "$lib/lunicons/ActivityIcon.svelte";
+    import Rocket from "$lib/lunicons/RocketIcon.svelte";
+    import Trash from "$lib/lunicons/TrashIcon.svelte";
+    import User from "$lib/lunicons/UserIcon.svelte";
     import { onMount } from "svelte";
 
     let ready = $state(false);

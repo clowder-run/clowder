@@ -9,7 +9,7 @@
         AlertDescription,
     } from "$lib/components/ui/alert";
     import { Button } from "$lib/components/ui/button";
-    import Plus from "phosphor-svelte/lib/PlusIcon";
+    import Plus from "$lib/lunicons/PlusIcon.svelte";
     import {
         ConnectionMode,
         MarkerType,

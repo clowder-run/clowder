@@ -1,12 +1,12 @@
 <script lang="ts">
-    import BucketIcon from "$lib/components/shared/bucket-icon.svelte";
-    import FileCog from "$lib/components/shared/file-gear-icon.svelte";
+    import BucketIcon from "$lib/lunicons/BucketIcon.svelte";
+    import FileCog from "$lib/lunicons/FileGearIcon.svelte";
     import BackupMark from "$lib/components/backups/backup-mark.svelte";
-    import HardDrive from "$lib/components/shared/hard-drive-icon.svelte";
-    import Box from "phosphor-svelte/lib/CubeIcon";
-    import ChartLine from "phosphor-svelte/lib/ChartLineIcon";
-    import Folder from "phosphor-svelte/lib/FolderIcon";
-    import Stack from "phosphor-svelte/lib/StackIcon";
+    import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
+    import Box from "$lib/lunicons/CubeIcon.svelte";
+    import ChartLine from "$lib/lunicons/LineChartIcon.svelte";
+    import Folder from "$lib/lunicons/FolderIcon.svelte";
+    import Stack from "$lib/lunicons/LayersIcon.svelte";
     import { getCanvasActions, getCanvasCluster } from "./context";
     import {
         cardTrays,
@@ -70,13 +70,13 @@
     {#if data.volume}
         <HardDrive
             class="size-6 shrink-0"
-            weight="regular"
+            stroke-width={1.5}
             aria-hidden="true"
         />
     {:else if data.config}
         <FileCog
             class="size-6 shrink-0"
-            weight="regular"
+            stroke-width={1.5}
             aria-hidden="true"
         />
     {:else if data.icon}
@@ -87,11 +87,15 @@
             class="size-6 shrink-0 object-contain"
         />
     {:else if data.resource.type === "bucket"}
-        <BucketIcon class="size-6 shrink-0" aria-hidden="true" />
+        <BucketIcon
+            class="size-6 shrink-0"
+            stroke-width={1.5}
+            aria-hidden="true"
+        />
     {:else}
         <Box
             class="size-6 shrink-0"
-            weight="regular"
+            stroke-width={1.5}
             aria-hidden="true"
         />
     {/if}

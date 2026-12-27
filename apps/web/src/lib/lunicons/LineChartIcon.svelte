@@ -1,0 +1,24 @@
+<script lang="ts">
+    import type { SVGAttributes } from "svelte/elements";
+
+    const props: SVGAttributes<SVGSVGElement> = $props();
+</script>
+
+<!-- Lunicons "line-chart" (https://lunicons.app) -->
+<svg
+    width="24"
+    height="24"
+    viewBox="0 0 24 24"
+    aria-hidden="true"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    {...props}
+>
+    <path d="M3 3v15a3 3 0 0 0 3 3h15" />
+    <path
+        d="M7 15L9.95 11.31A1.5 1.5 0 0 1 12.19 11.19L12.84 11.84A1.5 1.5 0 0 0 15.05 11.74L19 7"
+    />
+</svg>

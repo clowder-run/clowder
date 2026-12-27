@@ -1,5 +1,5 @@
 <script lang="ts">
-    import MinusIcon from "phosphor-svelte/lib/MinusIcon";
+    import MinusIcon from "$lib/lunicons/MinusIcon.svelte";
     import type { Snippet } from "svelte";
     import { getContext } from "svelte";
     import type { HTMLButtonAttributes } from "svelte/elements";

@@ -27,7 +27,7 @@
     import { Label } from "$lib/components/ui/label";
     import { createMutation } from "@tanstack/svelte-query";
     import { parseAsStringLiteral, useQueryState } from "nuqs-svelte";
-    import ArrowLeft from "phosphor-svelte/lib/ArrowLeftIcon";
+    import ArrowLeft from "$lib/lunicons/ArrowLeftIcon.svelte";
     import { watch } from "runed";
     import { onDestroy, tick } from "svelte";
     import { testChannel } from "./channel-test";
