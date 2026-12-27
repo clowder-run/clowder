@@ -46,7 +46,7 @@
     } = $props();
 
     // The API takes this many at once.
-    const MAX_SELECTED = 50;
+    const BATCH = 50;
 
     const NEW_PROJECT = "new";
 
@@ -139,15 +139,19 @@
                 });
             }
 
-            await client.resources.importWorkloads({
-                projectId: target,
-                workloads: (workloadsQuery.data ?? []).flatMap(
-                    ({ namespace, kind, name }) =>
-                        selected.has(key({ namespace, kind, name }))
-                            ? [{ namespace, kind, name }]
-                            : [],
-                ),
-            });
+            const workloads = (workloadsQuery.data ?? []).flatMap(
+                ({ namespace, kind, name }) =>
+                    selected.has(key({ namespace, kind, name }))
+                        ? [{ namespace, kind, name }]
+                        : [],
+            );
+
+            // A retry sends them all again: the API skips the ones already imported.
+            for (let from = 0; from < workloads.length; from += BATCH)
+                await client.resources.importWorkloads({
+                    projectId: target,
+                    workloads: workloads.slice(from, from + BATCH),
+                });
 
             return target;
         },
@@ -174,8 +178,7 @@
 
     function toggle(workloadKey: string, checked: boolean) {
         if (!checked) selected.delete(workloadKey);
-        else if (selected.size < MAX_SELECTED)
-            selected.add(workloadKey);
+        else selected.add(workloadKey);
     }
 
     function submit(event: SubmitEvent) {

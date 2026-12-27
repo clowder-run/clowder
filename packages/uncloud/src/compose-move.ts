@@ -11,6 +11,7 @@ import { parseAllAssignments, parseEnv } from "@clowder/config/env-lines";
 import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import YAML, { isAlias, isMap, isScalar, isSeq } from "yaml";
 import type { Document, YAMLMap } from "yaml";
+import { parseComposeDocument } from "./compose-document";
 
 // Top-level sections a service can point into by key.
 const SHARED_SECTIONS = ["volumes", "configs", "secrets"] as const;
@@ -571,7 +572,7 @@ function unusedLinks(services: YAMLMap[], envText: string) {
 
 /** The relative `configs.*.file` paths `service` uses, as written. Empty when it can't tell. */
 export function serviceConfigFiles(compose: string, name: string): string[] {
-    const doc = YAML.parseDocument(compose, { merge: true });
+    const doc = parseComposeDocument(compose, { merge: true });
     const services = doc.get("services", true);
     const node = isMap(services) ? services.get(name, true) : undefined;
     const configs = doc.get("configs", true);
@@ -610,8 +611,8 @@ export function moveComposeService(options: {
     configFiles?: Record<string, string>;
 }): ComposeMove {
     const { service: name, sourceId, targetId, sourcePrefix } = options;
-    const sourceDoc = YAML.parseDocument(options.source, { merge: true });
-    const targetDoc = YAML.parseDocument(options.target, { merge: true });
+    const sourceDoc = parseComposeDocument(options.source, { merge: true });
+    const targetDoc = parseComposeDocument(options.target, { merge: true });
 
     if (sourceDoc.errors.length || targetDoc.errors.length)
         throw new ComposeMoveError("Fix the Compose YAML errors before moving services.");
@@ -881,7 +882,7 @@ function rewriteUsedEnv(envText: string, keys: Set<string>, rewrite: (text: stri
  * opening the original's data. External volumes keep their names; they are shared on purpose.
  */
 export function unpinVolumeNames(compose: string) {
-    const doc = YAML.parseDocument(compose);
+    const doc = parseComposeDocument(compose);
 
     if (doc.errors.length || !expandAliases(doc)) return compose;
 

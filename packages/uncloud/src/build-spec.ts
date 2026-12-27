@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import * as v from "valibot";
 import YAML from "yaml";
+import { parseComposeDocument } from "./compose-document";
 import { ComposeVariableError } from "./compose";
 import { buildHttpSpec } from "./ingress";
 import { isObject } from "./guards";
@@ -241,7 +242,7 @@ export function builtImage(slug: string, commit: string, build: ImageBuild) {
 
 /** The Compose file with each built service running its image instead of building it. */
 export function withBuiltImages(compose: string, images: Record<string, string>) {
-    const doc = YAML.parseDocument(compose);
+    const doc = parseComposeDocument(compose);
 
     for (const [name, image] of Object.entries(images)) {
         const node = doc.getIn(["services", name], true);

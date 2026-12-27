@@ -3,6 +3,7 @@ import { composeDatabaseService } from "./database-engines";
 import { setEnvVariable } from "@clowder/config/env-lines";
 import * as v from "valibot";
 import YAML, { isMap, isScalar, isSeq } from "yaml";
+import { parseComposeDocument } from "./compose-document";
 
 export {
     composeConfigFiles,
@@ -120,7 +121,7 @@ export function enablePostgresPort(compose: string, occupied: Set<number>): stri
     while (port <= 65535 && occupied.has(port)) port++;
 
     if (port > 65535) throw new Error("No unused external TCP port is available.");
-    const document = YAML.parseDocument(compose);
+    const document = parseComposeDocument(compose);
     const path = ["services", service.name];
     const usesStandardPorts = document.hasIn([...path, "ports"]);
     const key = usesStandardPorts ? "ports" : "x-ports";
@@ -145,7 +146,7 @@ export function enablePostgresPort(compose: string, occupied: Set<number>): stri
  * in file order, and Variables feed every `${...}`.
  */
 export function moveComposeEnvironment(compose: string, env: string) {
-    const document = YAML.parseDocument(compose);
+    const document = parseComposeDocument(compose);
     const services = document.get("services", true);
 
     const service =

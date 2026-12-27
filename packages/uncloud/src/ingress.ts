@@ -5,6 +5,7 @@
 import { isNumber, isObject, isString } from "./guards";
 import YAML, { Scalar, isMap, isScalar, isSeq } from "yaml";
 import type { Document, YAMLMap } from "yaml";
+import { parseComposeDocument } from "./compose-document";
 
 export type HttpProtocol = "http" | "https";
 
@@ -889,7 +890,7 @@ export function buildHostSpec(
 }
 
 function openDocument(composeText: string): Document {
-    const doc = YAML.parseDocument(composeText);
+    const doc = parseComposeDocument(composeText);
 
     if (doc.errors.length > 0) throw new Error("Invalid compose YAML");
 

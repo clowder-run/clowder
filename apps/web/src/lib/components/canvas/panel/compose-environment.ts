@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { formatEnvValue, parseAllAssignments, parseEnvLines } from "@clowder/config/env-lines";
-import { isMap, isScalar, isSeq, parse, parseDocument } from "yaml";
+import { parseComposeDocument } from "@clowder/uncloud/compose-document";
+import { isMap, isScalar, isSeq, parse } from "yaml";
 
 const scalar = v.pipe(v.union([v.string(), v.number(), v.boolean()]), v.transform(String));
 
@@ -90,7 +91,7 @@ export function setComposeEnvironment(
     key: string,
     value: string | undefined,
 ) {
-    const document = parseDocument(compose);
+    const document = parseComposeDocument(compose);
     const environment = document.getIn(["services", service, "environment"], true);
 
     if (isSeq(environment)) {

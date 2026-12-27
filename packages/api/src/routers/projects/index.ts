@@ -611,7 +611,8 @@ export const projectsRouter = {
                 projectId: v.pipe(v.string(), v.uuid()),
                 layout: v.pipe(
                     v.record(
-                        v.pipe(v.string(), v.maxLength(100)),
+                        // A card's key ends in the name its Compose file gives it, which can be long.
+                        v.pipe(v.string(), v.maxLength(512)),
                         v.object({
                             x: v.pipe(v.number(), v.finite()),
                             y: v.pipe(v.number(), v.finite()),

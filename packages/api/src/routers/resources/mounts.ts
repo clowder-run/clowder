@@ -17,6 +17,7 @@ import {
     attachVolume,
     ComposeVolumeError,
     detachVolume,
+    NAMED_VOLUME,
     nextVolumeName,
     remountVolume,
     removeVolume,
@@ -31,29 +32,39 @@ import {
     setConfigContent,
     updateConfigMount,
 } from "@clowder/uncloud/compose-configs";
+import { fileModeInput, mountPathInput, volumePathInput } from "@clowder/uncloud/mount-input";
+
+// A name or path already in the Compose file, which sets no limits of its own: looking it up either
+// finds it or answers that it isn't there. Only names Clowder writes are limited.
+const existing = v.pipe(v.string(), v.minLength(1));
+
+const newName = v.pipe(
+    v.string(),
+    v.maxLength(63, "Use at most 63 characters."),
+    v.regex(NAMED_VOLUME, "Names use letters, digits, dots, hyphens and underscores."),
+);
 
 const volumeInput = {
     projectId: v.pipe(v.string(), v.uuid()),
     resourceId: v.pipe(v.string(), v.uuid()),
-    volume: v.pipe(v.string(), v.minLength(1), v.maxLength(63)),
+    volume: existing,
 };
 
 const newVolumeInput = {
     projectId: v.pipe(v.string(), v.uuid()),
     resourceId: v.pipe(v.string(), v.uuid()),
     // Left out, the volume is named after its service, like Railway's `redis-volume`.
-    volume: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(63))),
+    volume: v.optional(newName),
 };
 
-const volumeMountInput = {
-    service: v.pipe(v.string(), v.minLength(1)),
-    target: v.pipe(v.string(), v.minLength(1), v.maxLength(512)),
-};
+const volumeMountInput = { service: existing, target: volumePathInput };
+
+const configMountInput = { service: existing, target: mountPathInput };
 
 const configInput = {
     projectId: v.pipe(v.string(), v.uuid()),
     resourceId: v.pipe(v.string(), v.uuid()),
-    config: v.pipe(v.string(), v.minLength(1), v.maxLength(63)),
+    config: existing,
 };
 
 // A Git config file, by its `configs.*.file` path as written in Compose.
@@ -155,7 +166,7 @@ export const resourceMountsRouter = {
                 ...volumeInput,
                 ...volumeMountInput,
                 // The path it is mounted at now, when the service mounts it at several.
-                from: v.optional(v.pipe(v.string(), v.maxLength(512))),
+                from: v.optional(v.string()),
             }),
         )
         .use(resourceMiddleware)
@@ -179,7 +190,7 @@ export const resourceMountsRouter = {
     detachVolume: organizationProcedure
         .meta(scope("resources", "write"))
         .meta(audit("resource.detach_volume", "resource", ["volume", "service"]))
-        .input(v.object({ ...volumeInput, service: v.pipe(v.string(), v.minLength(1)) }))
+        .input(v.object({ ...volumeInput, service: existing }))
         .use(resourceMiddleware)
         .handler(({ context: { db }, input }) =>
             editComposeDraft(db, input.resourceId, (compose) =>
@@ -206,8 +217,8 @@ export const resourceMountsRouter = {
             v.object({
                 ...configInput,
                 // Left out, the config is named after the file it mounts as.
-                config: v.optional(configInput.config),
-                ...volumeMountInput,
+                config: v.optional(newName),
+                ...configMountInput,
             }),
         )
         .use(resourceMiddleware)
@@ -226,7 +237,7 @@ export const resourceMountsRouter = {
     attachConfig: organizationProcedure
         .meta(scope("resources", "write"))
         .meta(audit("resource.attach_config", "resource", ["config", "service"]))
-        .input(v.object({ ...configInput, ...volumeMountInput }))
+        .input(v.object({ ...configInput, ...configMountInput }))
         .use(resourceMiddleware)
         .handler(({ context: { db }, input }) =>
             editComposeDraft(db, input.resourceId, (compose) =>
@@ -240,9 +251,11 @@ export const resourceMountsRouter = {
         .input(
             v.object({
                 ...configInput,
-                ...volumeMountInput,
+                service: existing,
+                // Left out, each stays as the Compose file has it, however it's written there.
+                target: v.optional(mountPathInput),
                 // Octal, like 0444; empty leaves the container's default.
-                mode: v.pipe(v.string(), v.maxLength(4)),
+                mode: v.optional(fileModeInput),
             }),
         )
         .use(resourceMiddleware)
@@ -255,7 +268,7 @@ export const resourceMountsRouter = {
     detachConfig: organizationProcedure
         .meta(scope("resources", "write"))
         .meta(audit("resource.detach_config", "resource", ["config", "service"]))
-        .input(v.object({ ...configInput, service: v.pipe(v.string(), v.minLength(1)) }))
+        .input(v.object({ ...configInput, service: existing }))
         .use(resourceMiddleware)
         .handler(({ context: { db }, input }) =>
             editComposeDraft(db, input.resourceId, (compose) =>

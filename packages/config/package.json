@@ -15,7 +15,8 @@
         "check-types": "tsc -b"
     },
     "dependencies": {
-        "undici": "^8.10.2"
+        "undici": "^8.10.2",
+        "yaml": "catalog:"
     },
     "devDependencies": {
         "typescript": "catalog:"

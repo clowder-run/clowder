@@ -21,6 +21,11 @@
     import VolumeDialog from "../controls/volume-dialog.svelte";
     import BackupLogs from "$lib/components/backups/backup-logs.svelte";
     import BackupsTab from "$lib/components/backups/backups-tab.svelte";
+    import {
+        isVolumePath,
+        VOLUME_PATH_HINT,
+        type MountPath,
+    } from "@clowder/uncloud/mount-input";
     import CanvasStackedPanel from "./canvas-stacked-panel.svelte";
     import CanvasVolumeMetrics from "./canvas-volume-metrics.svelte";
     import type {
@@ -158,7 +163,7 @@
         volume: volume.name,
     });
 
-    async function connect(target: VolumeTarget, path: string) {
+    async function connect(target: VolumeTarget, path: MountPath) {
         const done = await run(
             () =>
                 client.resources.attachVolume({
@@ -177,7 +182,17 @@
             typed[`${service}:${current}`] ?? current
         ).trim();
 
-        if (path === current) return;
+        if (path === current) {
+            error = "";
+
+            return;
+        }
+
+        if (!isVolumePath(path)) {
+            error = VOLUME_PATH_HINT;
+
+            return;
+        }
 
         const done = await run(
             () =>

@@ -37,7 +37,7 @@ import { runningPod, workloadNames } from "@clowder/kubernetes/pods";
 import { and, eq } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
 import * as v from "valibot";
-import YAML, { isSeq } from "yaml";
+import { isSeq } from "yaml";
 
 import { audit } from "../../audit";
 import {
@@ -56,6 +56,7 @@ import {
     scope,
     type Access,
 } from "../../scopes";
+import { parseComposeDocument } from "@clowder/uncloud/compose-document";
 import { postgresService } from "@clowder/uncloud/compose-ports";
 import { databaseEngine } from "../../databases";
 import { composeServices } from "../../project-graph";
@@ -615,7 +616,7 @@ export function replacePostgresPassword(envText: string, password: string) {
 /** Adds pg_stat_statements to the first service's `command`, keeping any arguments it has. */
 export function preloadStatements(compose: string, preloaded: string) {
     const library = statementsLibrary(preloaded);
-    const document = YAML.parseDocument(compose);
+    const document = parseComposeDocument(compose);
     const service = postgresService(compose);
 
     if (!service) throw new Error("The Compose file has no PostgreSQL service.");
