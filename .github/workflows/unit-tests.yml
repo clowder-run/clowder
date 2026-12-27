@@ -1,0 +1,57 @@
+name: Unit Tests
+
+# Pull requests don't run these; the canary and release workflows do, before they publish anything.
+on:
+    workflow_call:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+# Placeholders so varlock validation passes in `svelte-kit sync` (postinstall); tests set their own values.
+env:
+    APP_SECRET: ci-secret-that-is-at-least-32-characters-long
+    APP_URL: http://localhost:3000
+    DATABASE_URL: postgresql://build:build@localhost:5432/build
+
+jobs:
+    typescript:
+        name: TypeScript
+        runs-on: blacksmith-4vcpu-ubuntu-2404
+        steps:
+            - name: Checkout Repo
+              uses: actions/checkout@v4
+
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v4
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 24
+                  cache: pnpm
+
+            - name: Install Dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Run Unit Tests
+              run: pnpm run test
+
+    go:
+        name: Go
+        runs-on: blacksmith-4vcpu-ubuntu-2404
+        steps:
+            - name: Checkout Repo
+              uses: actions/checkout@v4
+
+            - name: Setup Go
+              uses: actions/setup-go@v5
+              with:
+                  go-version-file: apps/sidecar/go.mod
+                  cache-dependency-path: apps/*/go.sum
+
+            - name: Test the Sidecar
+              run: go -C apps/sidecar test ./...
+
+            - name: Test the Backup Agent
+              run: go -C apps/backup-agent test ./...
