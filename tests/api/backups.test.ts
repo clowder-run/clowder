@@ -353,7 +353,7 @@ volumes:
             backupVolumes({ slug: "a", settings: null, spec }, false).map(
                 (item) => item.dockerVolume,
             ),
-        ).toEqual(["data", "shared"]);
+        ).toEqual(["a-data", "shared"]);
     });
 });
 

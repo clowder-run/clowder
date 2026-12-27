@@ -702,36 +702,8 @@ export function interpolateCompose(
             if (isMap(service)) mergeEnvironment(doc, service, builtIns, env);
 
     explicitPortProtocols(doc);
-    pinExternalVolumes(doc);
 
     return doc.toString();
-}
-
-/** Names each external volume after its key, as Compose does, before a deploy prefixes the key. */
-function pinExternalVolumes(doc: YAML.Document) {
-    const volumes = doc.get("volumes", true);
-
-    if (!isMap(volumes)) return;
-
-    for (const pair of volumes.items) {
-        const volume = isNode(pair.value) ? resolvedNode(doc, pair.value) : undefined;
-
-        if (!isMap(volume)) continue;
-
-        const entries = mergedEntries(doc, volume);
-        const external = resolvedNode(doc, entries.get("external"));
-
-        // Interpolated, `external: ${SHARED}` is text.
-        if (entries.has("name") || !isScalar(external) || String(external.value) !== "true")
-            continue;
-
-        // Volumes sharing it through an anchor each get their own name.
-        if (isAlias(pair.value)) pair.value = anchorlessCopy(doc, volume);
-        else detachAliases(doc, volume);
-
-        if (isMap(pair.value))
-            pair.value.set("name", String(isScalar(pair.key) ? pair.key.value : pair.key));
-    }
 }
 
 /**
@@ -801,7 +773,8 @@ function envFiles(
 ) {
     const entries = resolvedNode(doc, mergedEntries(doc, service).get("env_file"));
 
-    if (entries === undefined) return [];
+    // An empty one loads nothing.
+    if (entries === undefined || (isScalar(entries) && entries.value === null)) return [];
 
     return (isSeq(entries) ? entries.items : [entries]).map((item) => {
         const entry = isNode(item) ? resolvedNode(doc, item) : item;
@@ -893,6 +866,10 @@ function inlineEnvFiles(doc: YAML.Document, variables: Record<string, string>) {
 
     // Only now, since services can share one through an anchor.
     for (const { value: service } of services.items) if (isMap(service)) dropEnvFiles(doc, service);
+
+    // The others first, while an environment they get from one of these doesn't hold the Variables yet.
+    for (const { value: service } of services.items)
+        if (isMap(service) && !loading.includes(service)) mergeEnvironment(doc, service, {});
 
     for (const service of loading) mergeEnvironment(doc, service, variables);
 }

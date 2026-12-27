@@ -2168,32 +2168,6 @@ describe("interpolateCompose", () => {
         });
     });
 
-    it("names external volumes after their keys, which a deploy prefixes", () => {
-        const compose = [
-            "x-shared: &shared { external: true }",
-            "services:",
-            "  web:",
-            "    image: x",
-            '    volumes: ["data:/data", "media:/media", "own:/own"]',
-            "volumes:",
-            '  data: { external: "${SHARED}" }',
-            "  media: *shared",
-            "  files: *shared",
-            "  named: { external: true, name: nas }",
-            "  own: { external: false }",
-        ].join("\n");
-
-        const resolved = interpolateCompose(compose, "SHARED=true", "app-abc123");
-
-        expect(YAML.parse(formatComposeFile(resolved, "app-abc123").yaml).volumes).toEqual({
-            "app-abc123-data": { external: "true", name: "data" },
-            "app-abc123-media": { external: true, name: "media" },
-            "app-abc123-files": { external: true, name: "files" },
-            "app-abc123-named": { external: true, name: "nas" },
-            "app-abc123-own": { external: false },
-        });
-    });
-
     it("fills in environment keys without a value, as Compose does", () => {
         const resolved = YAML.parse(
             interpolateCompose(
@@ -2244,6 +2218,25 @@ describe("interpolateCompose", () => {
             expect(services[name]).toMatchObject({ image: "x", environment: { TOKEN: "a" } });
             expect(services[name]).not.toHaveProperty("env_file");
         }
+    });
+
+    it("keeps Variables from a service that takes another's settings but not its env_file", () => {
+        const { services } = YAML.parse(
+            interpolateCompose(
+                [
+                    "services:",
+                    "  web: &web { image: x, env_file: .env }",
+                    "  list: { <<: *web, env_file: [] }",
+                    "  empty: { <<: *web, env_file: }",
+                ].join("\n"),
+                "TOKEN=a",
+            ),
+            { merge: true },
+        );
+
+        expect(services.web.environment).toMatchObject({ TOKEN: "a" });
+        expect(services.list.environment).not.toHaveProperty("TOKEN");
+        expect(services.empty.environment).not.toHaveProperty("TOKEN");
     });
 
     it("keeps anchored and merged environment keys ahead of env_file: .env", () => {

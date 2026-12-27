@@ -38,8 +38,9 @@ export async function checkoutSource(
 
         await checkoutGitCommit(repo, commit, directory, signal);
     } catch (error) {
-        // These messages are written for users and never hold credentials.
-        if (error instanceof ORPCError) throw new DeploymentError(`${error.message}.`);
+        // These messages are written for users and never hold credentials. Cancelling isn't a failure.
+        if (error instanceof ORPCError && !signal.aborted)
+            throw new DeploymentError(`${error.message}.`);
 
         throw error;
     }
