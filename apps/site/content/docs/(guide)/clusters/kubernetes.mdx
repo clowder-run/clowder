@@ -76,6 +76,8 @@ On a cluster limited to some namespaces, importing needs `cluster-workloads.yaml
 
 `Install monitoring` on the cluster page gives you `clowder-components.yaml`: GreptimeDB, Alloy and kube-state-metrics in the `clowder-system` namespace. Apply it with `kubectl apply -f clowder-components.yaml`.
 
+It turns off the anonymous usage reports GreptimeDB and Alloy send by default. Files downloaded from Clowder v1.6.1 or older don't. To turn the reports off on a cluster that already runs one, update Clowder first, reload the dashboard, then download the file again and apply it.
+
 Alloy reads container metrics from each node's kubelet on port `10250`. On a host with a firewall (NixOS, firewalld, ufw), allow the pod network to reach it, or CPU and memory charts stay empty. On k3s with Flannel:
 
 ```bash

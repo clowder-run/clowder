@@ -56,7 +56,7 @@ Use the free domain that Uncloud provides or point your own domain to the server
 
 ### Quick Install
 
-Run this on your own computer:
+Run this on your own computer, not on the server: Uncloud sets servers up over SSH and can't set up the machine it runs on yet. For a new cluster, your SSH key must already be authorized on the server.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/clowder-run/Clowder/master/scripts/install.sh | bash

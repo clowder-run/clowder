@@ -18,7 +18,7 @@ export const MONITORING_DATABASE = "monitoring";
  * version out to every initialized cluster, and never a lower one. The pinned-hash test in
  * tests/workflows/monitoring.test.ts fails until this is bumped alongside a template edit.
  */
-export const MONITORING_VERSION = 10;
+export const MONITORING_VERSION = 11;
 
 export const GREPTIME_USERNAME = "clowder";
 
