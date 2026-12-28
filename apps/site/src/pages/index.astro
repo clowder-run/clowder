@@ -39,7 +39,7 @@ const included = [
 ] as const;
 
 const steps = [
-  ['Install on a server', 'Run the script on your computer. It sets the server up over SSH and starts Clowder.'],
+  ['Install Clowder', 'Run the script on your computer. It saves the configuration there and deploys Clowder to your server.'],
   ['Connect your machines', 'Create a cluster over SSH, or connect one you already run.'],
   ['Deploy a project', 'Pick a template, an image or a Git repository and press deploy.'],
 ];
@@ -53,7 +53,7 @@ const faqs = [
   {
     question: 'What do I need to run it?',
     answer:
-      'A Linux server you can SSH into as root, or as a user with passwordless sudo, reachable from the internet on ports 80 and 443. You run the installer on your own computer, and Clowder gets a free uncld.dev domain or uses your own.',
+      'You need SSH access to a Linux server as root or as a user with passwordless sudo. Open ports 80 and 443 to the internet. Use the free Uncloud domain or point your own domain to the server.',
   },
   {
     question: 'Can I bring my Docker Compose files?',

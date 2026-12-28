@@ -49,18 +49,22 @@ Public servers also get a free `uncld.dev` domain for your apps, which needs por
 
 ### Prerequisites
 
-- A Linux server you can SSH into as `root`, or as a user with passwordless sudo.
-- Ports 80 and 443 on that server open to the internet. Clowder gets the cluster's free `uncld.dev` domain, or your own domain with a DNS record pointing to the server. A LAN IP address doesn't work.
+- You need SSH access to a Linux server as `root` or as a user with passwordless sudo.
+- The server must accept connections from the internet on ports `80` and `443`.
+
+Use the free domain that Uncloud provides or point your own domain to the server. The installer requires a domain name. You cannot use a LAN IP address instead.
 
 ### Quick Install
 
-Run this on your own computer, not on the server: Uncloud sets servers up over SSH and can't set up the machine it runs on yet.
+Run this on your own computer, not on the server: Uncloud sets servers up over SSH and can't set up the machine it runs on yet. For a new cluster, your SSH key must already be authorized on the server.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/clowder-run/Clowder/master/scripts/install.sh | bash
 ```
 
-The script installs the Uncloud CLI if it's missing, sets up an [Uncloud](https://uncloud.run/) cluster on your server (or uses the one you already have), saves `compose.yml` and a `.env` with random secrets in a directory on your computer (`./clowder` by default) and deploys Clowder with `uc deploy`. When it's done, open your domain and follow the setup wizard: the first account becomes the instance admin, then you name your organization and connect your cluster with the sidecar URL and token the script prints.
+The installer saves `compose.yml` and `.env` in the directory you select on your computer. It installs the [Uncloud CLI](https://uncloud.run/) on your computer if necessary. It creates a cluster on your server or uses an existing cluster. Then it deploys Clowder.
+
+Open the HTTPS address that the installer shows. Create the first account to become the instance admin. Name your organization. Then enter the sidecar URL and token from the installer to connect your cluster.
 
 ### Manual install
 

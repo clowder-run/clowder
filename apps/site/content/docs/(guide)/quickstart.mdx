@@ -6,22 +6,24 @@ description: Install Clowder and deploy your first template
 
 ## Prerequisites
 
-- Your own computer, with Linux, macOS or WSL.
-- A Linux server you can SSH into with a key, as root or a user with passwordless sudo, reachable from the internet on ports `80` and `443`.
+- You need SSH access to a Linux server as `root` or as a user with passwordless sudo.
+- The server must accept connections from the internet on ports `80` and `443`.
 
-Clowder gets a subdomain of the cluster's free Uncloud DNS domain, like `clowder.x9tx94.uncld.dev`, or your own domain pointing at the server, like `clowder.example.com`. A LAN IP address doesn't work.
+Use the free domain that Uncloud provides or point your own domain to the server. The installer requires a domain name. You cannot use a LAN IP address instead.
 
 ## Install
 
-Run this on your own computer, not on the server: Uncloud sets servers up over SSH and can't set up the machine it runs on yet. You can also follow the [manual installation](/docs/self-hosting/install#manual-installation).
+Run this command on your own computer, not on the server: Uncloud sets servers up over SSH and can't set up the machine it runs on yet. For a new cluster, your SSH key must already be authorized on the server.
+
+If you already have an Uncloud cluster, you can also [install Clowder manually](/docs/self-hosting/install#manual-installation).
 
 ```bash
 curl -fsSL https://clowder.run/install.sh | bash
 ```
 
-It asks for the server's SSH address, the domain and a directory on your computer, `clowder` in the current one by default. It saves `compose.yml` and `.env` there; keep both to update Clowder later.
+The installer saves `compose.yml` and `.env` in the directory you select on your computer. It installs the [Uncloud CLI](https://uncloud.run/) on your computer if necessary. It creates a cluster on your server or uses an existing cluster. Then it deploys Clowder.
 
-When it's done, you get a Sidecar URL, a token and the generated `.env`. Keep them safe! `APP_SECRET` encrypts the tokens and credentials Clowder stores, and your apps' Variables; if it's lost, so are they. See [Backups](/docs/self-hosting/backups).
+[Back up](/docs/self-hosting/backups) the `.env` file. You need its `APP_SECRET` to decrypt stored credentials and Variables.
 
 ```text
 Clowder is deployed.
