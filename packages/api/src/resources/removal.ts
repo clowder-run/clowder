@@ -135,8 +135,21 @@ export function composeVolumes(spec: string | null) {
 
     const document = YAML.parseDocument(spec, { merge: true });
 
-    // An alias without its anchor would throw, and hide the volumes a draft does name.
+    const isMap = <T>(node: T) => YAML.isMap(YAML.isAlias(node) ? node.resolve(document) : node);
+
+    const isMergeable = <T>(node: T) => {
+        const source = YAML.isAlias(node) ? node.resolve(document) : node;
+
+        return YAML.isSeq(source) ? source.items.every(isMap) : isMap(source);
+    };
+
+    // A merge of anything but maps, or an alias without its anchor, would throw, and hide the
+    // volumes a draft does name.
     YAML.visit(document, {
+        Pair: (_, { key, value }) =>
+            YAML.isScalar(key) && key.source === "<<" && !isMergeable(value)
+                ? YAML.visit.REMOVE
+                : undefined,
         Alias: (_, alias) => (alias.resolve(document) ? undefined : new YAML.YAMLMap()),
     });
 
