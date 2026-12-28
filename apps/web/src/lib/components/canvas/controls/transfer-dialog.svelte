@@ -29,6 +29,7 @@
     import { createQuery } from "@tanstack/svelte-query";
     import { untrack } from "svelte";
     import * as v from "valibot";
+    import { useEnvironment } from "../environment.svelte";
     import type { CanvasGroup, CanvasResource } from "../graph";
 
     let {
@@ -131,6 +132,45 @@
                 (item) => item.deploymentId !== null,
             ),
     );
+
+    const environment = useEnvironment();
+
+    // Both are already cached by the canvas under this dialog.
+    const canvasInput = $derived({
+        projectId,
+        environmentId: environment.current ?? undefined,
+    });
+
+    const graphQuery = createQuery(() =>
+        orpc.resources.getProjectGraph.queryOptions({
+            input: canvasInput,
+        }),
+    );
+
+    const resourcesQuery = createQuery(() =>
+        orpc.resources.listResources.queryOptions({
+            input: canvasInput,
+        }),
+    );
+
+    // What the originals reference and a copy keeps using, like a template's database.
+    const shared = $derived.by(() => {
+        const copied = new Set(
+            (group ? members : resource ? [resource] : []).map(
+                ({ id }) => id,
+            ),
+        );
+
+        const used = new Set(
+            graphQuery.data?.resources.flatMap((entry) =>
+                copied.has(entry.id) ? entry.references : [],
+            ),
+        ).difference(copied);
+
+        return (resourcesQuery.data ?? []).flatMap((item) =>
+            used.has(item.id) ? [item.name] : [],
+        );
+    });
 
     const ready = $derived(
         Boolean(target) &&
@@ -332,6 +372,19 @@
                             </AlertDescription>
                         </Alert>
                     {/if}
+                {/if}
+
+                {#if mode === "copy" && !otherCluster && shared.length}
+                    <Alert variant="warning">
+                        <AlertDescription>
+                            The copy keeps using {new Intl.ListFormat(
+                                "en",
+                            ).format(shared)}, including any data in
+                            {shared.length === 1 ? "it" : "them"}. To
+                            copy everything, put the resources in one
+                            group and duplicate the group.
+                        </AlertDescription>
+                    </Alert>
                 {/if}
 
                 {#if blocked && kubernetes}
