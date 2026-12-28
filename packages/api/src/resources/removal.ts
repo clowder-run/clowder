@@ -120,32 +120,31 @@ async function lastDeploy(tx: Transaction, resource: Resource) {
     };
 }
 
-const declaredVolumes = v.nullish(
-    v.record(
-        v.string(),
-        v.nullish(v.object({ external: v.optional(v.any()), name: v.optional(v.string()) })),
+const declaredVolumes = v.object({
+    volumes: v.nullish(
+        v.record(
+            v.string(),
+            v.nullish(v.object({ external: v.optional(v.any()), name: v.optional(v.string()) })),
+        ),
     ),
-);
+});
 
-/**
- * A Compose file's top-level volumes; none when they don't parse. Reads only them, so a draft that
- * is broken elsewhere still says which it uses.
- */
-function composeVolumes(spec: string | null) {
+/** A Compose file's top-level volumes, its own and merged ones; none when it doesn't parse. */
+export function composeVolumes(spec: string | null) {
     if (!spec?.trim()) return [];
 
-    const document = YAML.parseDocument(spec);
-    const node = document.get("volumes", true);
+    const document = YAML.parseDocument(spec, { merge: true });
+
+    // An alias without its anchor would throw, and hide the volumes a draft does name.
+    YAML.visit(document, {
+        Alias: (_, alias) => (alias.resolve(document) ? undefined : new YAML.YAMLMap()),
+    });
 
     try {
-        const parsed = v.safeParse(
-            declaredVolumes,
-            YAML.isNode(node) ? node.toJS(document) : undefined,
-        );
+        const parsed = v.safeParse(declaredVolumes, document.toJS());
 
-        return parsed.success ? Object.entries(parsed.output ?? {}) : [];
+        return parsed.success ? Object.entries(parsed.output.volumes ?? {}) : [];
     } catch {
-        // An alias without its anchor.
         return [];
     }
 }
