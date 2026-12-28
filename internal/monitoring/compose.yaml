@@ -17,6 +17,12 @@ services:
         # persistent volume and must not move away from the machine that owns that data.
         x-machines: ["${MONITORING_MACHINE:?rendered by InitializeCluster}"]
 
+        # Two GreptimeDBs can't share the data. Uncloud only stops the old one first by itself for a
+        # named volume, not for a bind mount.
+        deploy:
+            update_config:
+                order: stop-first
+
         command:
             - standalone
             - start
