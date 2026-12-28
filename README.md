@@ -52,7 +52,7 @@ Public servers also get a free `uncld.dev` domain for your apps, which needs por
 - You need SSH access to a Linux server as `root` or as a user with passwordless sudo.
 - The server must accept connections from the internet on ports `80` and `443`.
 
-Use the free domain that Uncloud provides or point your own domain to the server. The installer does not accept an IP address as the domain.
+Use the free domain that Uncloud provides or point your own domain to the server. The installer requires a domain name. You cannot use a LAN IP address instead.
 
 ### Quick Install
 
@@ -62,7 +62,7 @@ Run this on your own computer:
 curl -fsSL https://raw.githubusercontent.com/clowder-run/Clowder/master/scripts/install.sh | bash
 ```
 
-The installer saves `compose.yml` and `.env` in the directory you select on your computer. It deploys Clowder to your server with the [Uncloud](https://uncloud.run/) CLI.
+The installer saves `compose.yml` and `.env` in the directory you select on your computer. It installs the [Uncloud CLI](https://uncloud.run/) on your computer if necessary. It creates a cluster on your server or uses an existing cluster. Then it deploys Clowder.
 
 Open the HTTPS address that the installer shows. Create the first account to become the instance admin. Name your organization. Then enter the sidecar URL and token from the installer to connect your cluster.
 
