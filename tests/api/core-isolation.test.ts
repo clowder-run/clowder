@@ -935,6 +935,31 @@ describe("core project and resource isolation (PostgreSQL)", () => {
         }
     });
 
+    it("deletes a resource next to a draft that uses a YAML anchor nobody defined", async () => {
+        const removed = await resource({ spec: null });
+
+        const broken = await resource({
+            spec: null,
+            draftSpec: "services:\n  web:\n    image: nginx\n    environment: *shared\n",
+        });
+
+        try {
+            await db.$client.query(
+                `UPDATE member SET role = 'admin' WHERE user_id = 'core-member'`,
+            );
+            await client.deleteResource({ projectId, resourceIds: [removed.id] });
+
+            expect(await db.select().from(resources).where(eq(resources.id, removed.id))).toEqual(
+                [],
+            );
+        } finally {
+            await db.$client.query(
+                `UPDATE member SET role = 'member' WHERE user_id = 'core-member'`,
+            );
+            await db.delete(resources).where(inArray(resources.id, [removed.id, broken.id]));
+        }
+    });
+
     it("compares what a resource runs with what its next deploy ships", async () => {
         const staged = await resource({ settings: { env: "NEXT=1\n", prefixNames: true } });
 

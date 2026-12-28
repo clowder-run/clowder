@@ -1,4 +1,5 @@
 import type { Database } from "@clowder/db";
+import { openAdvisoryLock } from "@clowder/db/advisory-lock";
 import { createDeploymentLogBatcher, setDeploymentStatus } from "@clowder/db/deployments";
 import {
     getSandboxWork,
@@ -186,20 +187,10 @@ async function runAttempt(
         if (!event) await logs.flush();
     };
 
-    const lock = await db.$client.connect();
-    let acquired = false;
-
-    const tryLock = async () => {
-        const result = await lock.query<{ acquired: boolean }>(
-            "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired",
-            [sandboxLock(resourceId)],
-        );
-
-        acquired = result.rows[0]?.acquired === true;
-    };
+    const lock = await openAdvisoryLock(db, sandboxLock(resourceId));
 
     try {
-        await tryLock();
+        let acquired = await lock.tryAcquire();
 
         // A cancelled deploy keeps going until its worker's next heartbeat. A destroy waits it
         // out: it could create the container after the removal, or, once the name is free, remove a
@@ -209,7 +200,7 @@ async function runAttempt(
 
             while (!acquired) {
                 await sleep(LOCK_POLL_MS, undefined, { signal });
-                await tryLock();
+                acquired = await lock.tryAcquire();
             }
         }
 
@@ -247,14 +238,7 @@ async function runAttempt(
         // Released last, so a waiting destroy only starts after this attempt's final writes.
         await logs.flush();
 
-        try {
-            if (acquired)
-                await lock.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [
-                    sandboxLock(resourceId),
-                ]);
-        } finally {
-            lock.release();
-        }
+        await lock.release();
     }
 }
 

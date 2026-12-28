@@ -4,7 +4,6 @@ import { Agent, request } from "node:https";
 import { isIP } from "node:net";
 
 import { ORPCError } from "@orpc/server";
-import { Predicate } from "effect";
 import {
     bitbucket,
     type EventKind,
@@ -25,6 +24,7 @@ import {
     upstream,
 } from "forges";
 import { upsertComment } from "forges/helpers";
+import { isString } from "@clowder/uncloud/guards";
 
 import { pinnedAddress, validateGitBranch, validateGitUrl } from "./index";
 import { type GitForge, type GitProvider, gitProviders } from "./providers";
@@ -84,7 +84,7 @@ function requestFailed(): never {
 
 function parseUrl(value: string, ssh = false, query = false): URL {
     if (
-        !Predicate.isString(value) ||
+        !isString(value) ||
         value.length > 4096 ||
         /[\s\x00-\x1f\x7f\\]/u.test(value) ||
         !/^\w+:\/\/[^/?#]+(?:\/|\?|#|$)/u.test(value) ||
@@ -338,7 +338,7 @@ export async function gitProviderRequest(
 
     if (
         !["GET", "POST"].includes(method) ||
-        (options.body !== undefined && (method !== "POST" || !Predicate.isString(options.body)))
+        (options.body !== undefined && (method !== "POST" || !isString(options.body)))
     )
         invalid();
 
@@ -404,7 +404,7 @@ function forge(input: AccountInput, webhookSecret?: string): ForgeProvider {
     if (
         !Object.hasOwn(forgeFactories, input.provider) ||
         (webhookSecret === undefined &&
-            (!Predicate.isString(input.token) || !/^[\x21-\x7e]{1,16384}$/u.test(input.token)))
+            (!isString(input.token) || !/^[\x21-\x7e]{1,16384}$/u.test(input.token)))
     )
         invalid();
     let requests = 0;
@@ -450,7 +450,7 @@ async function forgeCall<T>(call: () => Promise<T>): Promise<T> {
 
 function safeText(value: string | undefined, limit: number): value is string {
     return (
-        Predicate.isString(value) &&
+        isString(value) &&
         value.length > 0 &&
         value.length <= limit &&
         value.isWellFormed() &&

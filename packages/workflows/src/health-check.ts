@@ -28,7 +28,6 @@ const S3_CONCURRENCY = 4;
 // Throwing fails this tick only; the next tick runs regardless.
 // Without a cluster it checks every cluster.
 export async function runHealthCheck(db: Database, signal: AbortSignal, clusterId?: string) {
-    // TODO: sidecar reachability.
     signal.throwIfAborted();
 
     // Run retention before slow network scans so it is never crowded out by the job timeout.

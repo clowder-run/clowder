@@ -124,18 +124,49 @@ const declaredVolumes = v.object({
     volumes: v.nullish(
         v.record(
             v.string(),
-            v.nullish(v.object({ external: v.optional(v.any()), name: v.optional(v.string()) })),
+            // One that is malformed mustn't hide the others.
+            v.fallback(
+                v.nullish(
+                    v.object({ external: v.optional(v.any()), name: v.optional(v.string()) }),
+                ),
+                null,
+            ),
         ),
     ),
 });
 
-/** A Compose file's top-level volumes; none when it doesn't parse. */
-function composeVolumes(spec: string | null) {
+/** A Compose file's top-level volumes, its own and merged ones; none when it doesn't parse. */
+export function composeVolumes(spec: string | null) {
     if (!spec?.trim()) return [];
 
-    const parsed = v.safeParse(declaredVolumes, YAML.parseDocument(spec).toJS());
+    const document = YAML.parseDocument(spec, { merge: true });
 
-    return parsed.success ? Object.entries(parsed.output.volumes ?? {}) : [];
+    const resolve = <T>(node: T) => (YAML.isAlias(node) ? node.resolve(document) : node);
+
+    // A merge of anything but maps, or an alias without its anchor, would throw, and hide the
+    // volumes a draft does name.
+    YAML.visit(document, {
+        Pair: (_, { key, value }) => {
+            if (!YAML.isScalar(key) || key.source !== "<<") return undefined;
+
+            const source = resolve(value);
+
+            if (YAML.isSeq(source))
+                source.items = source.items.filter((item) => YAML.isMap(resolve(item)));
+            else if (!YAML.isMap(source)) return YAML.visit.REMOVE;
+
+            return undefined;
+        },
+        Alias: (_, alias) => (alias.resolve(document) ? undefined : new YAML.YAMLMap()),
+    });
+
+    try {
+        const parsed = v.safeParse(declaredVolumes, document.toJS());
+
+        return parsed.success ? Object.entries(parsed.output.volumes ?? {}) : [];
+    } catch {
+        return [];
+    }
 }
 
 /**

@@ -1,4 +1,5 @@
 import type { Database } from "@clowder/db";
+import { openAdvisoryLock } from "@clowder/db/advisory-lock";
 import {
     getInitialization,
     getMonitoringVersion,
@@ -111,8 +112,10 @@ const GEOIP_CHECK = `test -s ${GEOIP_DATABASE} || { test -s /var/lib/stoat/geoip
 // The monitoring version that renamed the services Caddy pushes its metrics to.
 const RENAMED_MONITORING_VERSION = 4;
 
-export function bounded(signal: AbortSignal, ms: number) {
-    return AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+export function bounded(signal: AbortSignal | undefined, ms: number) {
+    const timeout = AbortSignal.timeout(ms);
+
+    return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
 /**
@@ -212,18 +215,12 @@ export function createInitializeClusterHandler(
     const log: DeployLogFn = async (text, level, event) => logs?.push(text, level, event);
 
     return async (clusterId: string, signal: AbortSignal) => {
-        const lock = await db.$client.connect();
-        let acquired = false;
+        const lock = await openAdvisoryLock(db, `stoat:initialize:${clusterId}`);
 
         try {
-            const result = await lock.query(
-                "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired",
-                [`stoat:initialize:${clusterId}`],
-            );
+            if (!(await lock.tryAcquire()))
+                throw new Error("Cluster initialization is already running.");
 
-            acquired = result.rows[0]?.acquired === true;
-
-            if (!acquired) throw new Error("Cluster initialization is already running.");
             signal.throwIfAborted();
             const cluster = await getInitialization(db, clusterId);
 
@@ -461,15 +458,7 @@ export function createInitializeClusterHandler(
         } finally {
             // Before the caller logs how it ended.
             await logs?.flush();
-
-            try {
-                if (acquired)
-                    await lock.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [
-                        `stoat:initialize:${clusterId}`,
-                    ]);
-            } finally {
-                lock.release();
-            }
+            await lock.release();
         }
     };
 }

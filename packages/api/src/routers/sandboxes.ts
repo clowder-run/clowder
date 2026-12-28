@@ -1,5 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import { dbOnClient, type Database } from "@clowder/db";
+import { openAdvisoryLock } from "@clowder/db/advisory-lock";
 import {
     clusters,
     deployments,
@@ -809,25 +810,17 @@ export const sandboxesRouter = {
             // Fast ownership check before taking a dedicated lock connection.
             await getSandbox(db, organizationId, input.projectId, input.resourceId, access);
 
-            const lock = await db.$client.connect();
-            let acquired = false;
+            const lock = await openAdvisoryLock(db, sandboxLock(input.resourceId));
 
             try {
-                const locked = await lock.query<{ acquired: boolean }>(
-                    "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired",
-                    [sandboxLock(input.resourceId)],
-                );
-
-                acquired = locked.rows[0]?.acquired === true;
-
-                if (!acquired)
+                if (!(await lock.tryAcquire()))
                     throw new ORPCError("CONFLICT", {
                         message: "Another operation is already running on this sandbox.",
                     });
 
                 // Run all queries on the connection already holding the lock so parallel requests
                 // can never exhaust the pool waiting for a second connection.
-                const lockedDb = dbOnClient(lock);
+                const lockedDb = dbOnClient(lock.client);
 
                 // Re-read under the same advisory lock DestroySandbox waits on, so a concurrent
                 // destroy cannot finish and free the slug before the sidecar call completes.
@@ -893,14 +886,7 @@ export const sandboxesRouter = {
 
                 return { status: input.running ? ("running" as const) : ("stopped" as const) };
             } finally {
-                try {
-                    if (acquired)
-                        await lock.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [
-                            sandboxLock(input.resourceId),
-                        ]);
-                } finally {
-                    lock.release();
-                }
+                await lock.release();
             }
         }),
     // Applied from the canvas like a bucket's removal: the job removes the container, then the resource.

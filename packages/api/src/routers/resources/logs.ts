@@ -44,6 +44,7 @@ import {
 } from "../..";
 import { accessFor, canAccessEnvironment, scope } from "../../scopes";
 import { formatComposeFile, resourceComposePrefix } from "@clowder/uncloud/compose";
+import { bounded } from "@clowder/uncloud/initialize-cluster";
 import { clusterReservedServices, deployedServiceNames } from "@clowder/uncloud/stale-services";
 import { greptimeProxy } from "@clowder/kubernetes/monitoring";
 import { describePod, resourcePods, workloadOf } from "@clowder/kubernetes/pods";
@@ -167,11 +168,7 @@ const historicalRow = v.tuple([
     nullableLabel,
 ]);
 
-function bounded(signal?: AbortSignal, ms = 20_000) {
-    const timeout = AbortSignal.timeout(ms);
-
-    return signal ? AbortSignal.any([signal, timeout]) : timeout;
-}
+const REQUEST_TIMEOUT_MS = 20_000;
 
 function canonicalTime(value: string) {
     const fraction = /\.(\d+)/u.exec(value)?.[1] ?? "";
@@ -1016,7 +1013,11 @@ export const resourceLogsRouter = {
         async ({ context: { db, logCluster, clusterId, resource }, signal }) => {
             if (!logCluster) {
                 const target = await kubernetesLogTarget(db, clusterId, resource);
-                const services = await kubernetesLogServices(target, bounded(signal));
+
+                const services = await kubernetesLogServices(
+                    target,
+                    bounded(signal, REQUEST_TIMEOUT_MS),
+                );
 
                 const monitoring = await kubernetesMonitoring(db, clusterId);
 
@@ -1035,7 +1036,7 @@ export const resourceLogsRouter = {
                     db,
                     logCluster,
                     resource,
-                    bounded(signal),
+                    bounded(signal, REQUEST_TIMEOUT_MS),
                 );
 
                 const history = await logHistory(db, logCluster);
@@ -1063,7 +1064,13 @@ export const resourceLogsRouter = {
                 });
 
             const { client, namespace } = await kubernetesLogTarget(db, clusterId, resource);
-            const pods = await resourcePods(client, namespace, [resource.id], bounded(signal));
+
+            const pods = await resourcePods(
+                client,
+                namespace,
+                [resource.id],
+                bounded(signal, REQUEST_TIMEOUT_MS),
+            );
 
             const readable = canReadSecrets(access, resource);
 
@@ -1114,7 +1121,12 @@ export const resourceLogsRouter = {
 
                         if (!resource) throw new ORPCError("NOT_FOUND");
 
-                        return deployedServices(db, logCluster, resource, bounded(combined));
+                        return deployedServices(
+                            db,
+                            logCluster,
+                            resource,
+                            bounded(combined, REQUEST_TIMEOUT_MS),
+                        );
                     })().finally(() => {
                         rediscovering = undefined;
                     });
@@ -1192,7 +1204,7 @@ export const resourceLogsRouter = {
                             db,
                             logCluster,
                             context.resource,
-                            bounded(combined),
+                            bounded(combined, REQUEST_TIMEOUT_MS),
                         );
 
                         services = discovered.services;

@@ -24,6 +24,10 @@ export function createDb(env: DatabaseConfig) {
         console.error("Idle database connection failed:", error.message),
     );
 
+    // One that drops while in use emits on the client instead, between the queries of a transaction
+    // or under an advisory lock. Its next query rejects, which is what whoever holds it handles.
+    db.$client.on("connect", (client) => client.on("error", () => {}));
+
     return db;
 }
 

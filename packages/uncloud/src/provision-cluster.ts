@@ -1,4 +1,5 @@
 import type { Database } from "@clowder/db";
+import { openAdvisoryLock } from "@clowder/db/advisory-lock";
 import { finishProvisioning, setProvisioningInitState } from "@clowder/db/clusters";
 import { createDeploymentLogBatcher, setDeploymentStatus } from "@clowder/db/deployments";
 import type { ClusterProvisioning } from "@clowder/db/schema/index";
@@ -261,19 +262,11 @@ export async function provisionCluster(
     };
 
     const workspace = await createWorkspace("clowder-provision-");
-    const lock = await db.$client.connect();
-    let acquired = false;
+    const lock = await openAdvisoryLock(db, provisioningLock(clusterId));
 
     try {
-        const result = await lock.query<{ acquired: boolean }>(
-            "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired",
-            [provisioningLock(clusterId)],
-        );
-
-        acquired = result.rows[0]?.acquired === true;
-
         // A cancelled attempt keeps going until its worker's next heartbeat.
-        if (!acquired)
+        if (!(await lock.tryAcquire()))
             throw new Error("An earlier attempt is still stopping. Retry in a few seconds.");
 
         const cluster = await db.query.clusters.findFirst({
@@ -348,13 +341,6 @@ export async function provisionCluster(
         await rm(workspace.dir, { recursive: true, force: true });
 
         // Released last, so the next attempt only starts after this one's final writes.
-        try {
-            if (acquired)
-                await lock.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [
-                    provisioningLock(clusterId),
-                ]);
-        } finally {
-            lock.release();
-        }
+        await lock.release();
     }
 }
