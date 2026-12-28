@@ -1,6 +1,6 @@
 services:
     dawarich:
-        image: freikin/dawarich:1.26.4
+        image: freikin/dawarich:1.26.5
         restart: unless-stopped
         entrypoint: web-entrypoint.sh
         command: ["bin/rails", "server", "-p", "3000", "-b", "::"]

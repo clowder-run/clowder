@@ -1,6 +1,6 @@
 services:
     rustrak:
-        image: rustrak/rustrak-server:v0.40.2
+        image: rustrak/rustrak-server:v0.41.0
         restart: unless-stopped
         stop_grace_period: 30s
         x-ports:

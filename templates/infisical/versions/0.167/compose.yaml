@@ -1,6 +1,6 @@
 services:
     infisical:
-        image: infisical/infisical:v0.167.29
+        image: infisical/infisical:v0.167.32
         restart: unless-stopped
         x-ports:
             - ${INFISICAL_HOST}:8080/https
