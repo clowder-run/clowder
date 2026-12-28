@@ -1,0 +1,6 @@
+{
+    "name": "Prometheus",
+    "description": "Collects and stores metrics from your apps, with queries and alerting rules.",
+    "type": "compose",
+    "tags": ["observability"]
+}
