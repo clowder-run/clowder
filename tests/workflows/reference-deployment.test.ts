@@ -244,6 +244,39 @@ describe("deploying resources that reference other resources (PostgreSQL)", () =
         });
     });
 
+    it("waits for the earlier deploy of the app whose volume it shares", async () => {
+        const ownerDeployment = randomUUID();
+
+        await db.insert(deployments).values({
+            id: ownerDeployment,
+            jobId: ownerDeployment,
+            clusterId,
+            resourceId: postgresId,
+            name: "DeployResource",
+            status: "running",
+            spec: postgresSpec,
+            createdAt: new Date(Date.now() - 1000),
+        });
+
+        const sharing = deploy(
+            `APP_PREFIX=${ref(postgresId, "CLOWDER_PREFIX")}\n`,
+            "services:\n  api:\n    image: app\n    volumes: [data:/data]\nvolumes:\n  data:\n    name: ${APP_PREFIX}-data\n",
+        );
+
+        await new Promise((done) => setTimeout(done, 1000));
+        expect(composes).toEqual([]);
+
+        await db
+            .update(deployments)
+            .set({ status: "ready" })
+            .where(eq(deployments.id, ownerDeployment));
+
+        const { failure, compose } = await sharing;
+
+        expect(failure).toBeUndefined();
+        expect(compose.volumes["p-data"].name).toBe("postgres-k3f9x2-data");
+    });
+
     it("saves the images it deployed with Variables and references resolved", async () => {
         const { saved } = await deploy(
             `TAG=2\nOWNER=${ref(postgresId, "POSTGRES_USER")}\nWEB_IMAGE=\${OWNER}/nginx:\${TAG}\n`,

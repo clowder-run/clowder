@@ -877,9 +877,14 @@ function rewriteUsedEnv(envText: string, keys: Set<string>, rewrite: (text: stri
     return lines.join("\n");
 }
 
+// How a template's companion names a volume it shares with its app (TEMPLATES.md).
+const APP_VOLUME = /^\$\{APP_PREFIX\}-/u;
+
 /**
  * Drops the Docker volume names moves pin, so a copy's volumes get its own names instead of
  * opening the original's data. External volumes keep their names; they are shared on purpose.
+ * So do an app's volumes its companions share: `APP_PREFIX` is a reference, which a copy of both
+ * already points at the copied app.
  */
 export function unpinVolumeNames(compose: string) {
     const doc = parseComposeDocument(compose);
@@ -892,7 +897,12 @@ export function unpinVolumeNames(compose: string) {
 
     // `external` may also be a variable, or a map with the name.
     const pinned = volumes.items.flatMap(({ value }) =>
-        isMap(value) && value.has("name") && !value.get("external") ? [value] : [],
+        isMap(value) &&
+        value.has("name") &&
+        !value.get("external") &&
+        !APP_VOLUME.test(String(value.get("name")))
+            ? [value]
+            : [],
     );
 
     for (const volume of pinned) volume.delete("name");

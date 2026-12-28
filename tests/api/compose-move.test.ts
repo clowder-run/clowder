@@ -596,6 +596,13 @@ volumes:
         });
     });
 
+    it("keeps a volume shared through a reference to the app's prefix", () => {
+        const compose =
+            "services:\n  worker:\n    image: app\nvolumes:\n  data:\n    name: ${APP_PREFIX}-data\n";
+
+        expect(unpinVolumeNames(compose)).toBe(compose);
+    });
+
     it("leaves files without pinned names untouched", () => {
         const compose = "services:\n  db:   {image: postgres}\nvolumes:\n  pg-data:\n";
 

@@ -6,7 +6,7 @@ description: Deploy ready-made apps and databases from the template catalog
 
 A template is a ready-made Compose file and `.env`. Click **Add → Template**, pick one and deploy it. Clowder generates its passwords and secrets, and asks for any value it can't make up, like Jellyfin's `MEDIA_PATH`.
 
-The resource it creates is a regular [Compose resource](/docs/deploy/compose): change its Compose file and [Variables](/docs/deploy/configs) like any other. Templates that need a database or cache, like Forgejo, add those as their own resources on the canvas, already wired together with [references](/docs/deploy/configs#reference-another-resource).
+The resource it creates is a regular [Compose resource](/docs/deploy/compose): change its Compose file and [Variables](/docs/deploy/configs) like any other. Templates that need more than one service, like a database or a worker, add each as its own resource in one group on the canvas, already wired together with [references](/docs/deploy/configs#reference-another-resource).
 
 ## Catalog
 

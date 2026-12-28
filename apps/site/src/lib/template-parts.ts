@@ -5,6 +5,7 @@ import {
     CARD_WIDTH,
     COLUMN_GAP,
     type CanvasGraph,
+    type CanvasGroup,
     type CanvasNode,
     type CanvasResource,
     cardTrays,
@@ -32,7 +33,7 @@ export interface CanvasCard {
     y: number;
     width: number;
     height: number;
-    /** The frame around the app's services, when it has several. */
+    /** The frame around the whole template. */
     frame: boolean;
     domain?: string;
     trays: ReturnType<typeof cardTrays>;
@@ -51,7 +52,15 @@ export function templateCanvas(template: SiteTemplate): TemplateCanvas {
 
     const logos = Object.fromEntries(templates.map((item) => [item.slug, item.logoUrl]));
 
-    const resources = parts.map((part) => {
+    // Like the API, which puts an app and what it comes with in one group.
+    const groups: CanvasGroup[] =
+        parts.length > 1
+            ? [{ id: "group", projectId: "", name: template.name, icon: template.logoUrl }]
+            : [];
+
+    const graph = parts.map((part) => graphEntry(part, template));
+
+    const resources = parts.map((part, index) => {
         // SAFETY: the canvas reads no other fields of a resource to lay it out.
         return {
             id: part.key,
@@ -59,29 +68,35 @@ export function templateCanvas(template: SiteTemplate): TemplateCanvas {
             name: part === parts[0] ? part.name : `${template.name} ${part.name}`,
             type: part.engine ? "database" : "compose",
             engine: part.engine ?? null,
-            icon: part === parts[0] ? template.logoUrl : null,
-            groupId: null,
+            // Like the API: a helper whose image no template claims wears the app's logo.
+            icon:
+                part === parts[0] || !graph[index]?.services.some((service) => service.template)
+                    ? template.logoUrl
+                    : null,
+            groupId: groups[0]?.id ?? null,
         } as CanvasResource;
     });
 
-    const graph = parts.map((part) => graphEntry(part, template));
-    const automatic = buildCanvas(resources, graph, [], logos, {}).nodes;
+    const automatic = buildCanvas(resources, graph, groups, logos, {}).nodes;
     const partOf = (id: string) => parts.findIndex((part) => part.key === id.split(":")[0]);
     const saved: Positions = {};
     const bottoms = [0, 0];
 
-    // The app's services on the left and what they need on the right, so the lines between show.
-    if (parts.length > 1)
+    // The app and its helpers on the left and what they need on the right, so the lines between show.
+    const columnOf = (id: string) =>
+        partOf(id) > 0 && !graph[partOf(id)]?.references.length ? 1 : 0;
+
+    if (groups.length)
         for (const node of automatic) {
             if (node.type !== "card") continue;
 
-            const column = partOf(node.id) > 0 ? 1 : 0;
+            const column = columnOf(node.id);
 
             saved[node.id] = { x: column * (CARD_WIDTH + COLUMN_GAP), y: bottoms[column] };
             bottoms[column] += (node.height ?? 0) + 24;
         }
 
-    const { nodes, edges } = buildCanvas(resources, graph, [], logos, saved);
+    const { nodes, edges } = buildCanvas(resources, graph, groups, logos, saved);
 
     const positions = new Map(nodes.map((node) => [node.id, node]));
     const left = Math.min(...nodes.map((node) => node.position.x));
@@ -115,7 +130,8 @@ export function templateCanvas(template: SiteTemplate): TemplateCanvas {
             const from = positions.get(source);
             const to = positions.get(target);
 
-            if (!from || !to) return [];
+            // Between two cards of one column there is no room for a line.
+            if (!from || !to || columnOf(source) === columnOf(target)) return [];
 
             return [
                 {
@@ -150,6 +166,9 @@ function elbow(startX: number, startY: number, endX: number, endY: number) {
     ].join("");
 }
 
+/** The name a template's `.env` files refer to a part by: `app` for the app itself. */
+const referenceKey = (key: string, slug: string) => (key === slug ? "app" : key);
+
 /** What the API's project graph says about a resource, read from the template's files. */
 function graphEntry(part: TemplatePart, { slug, parts }: SiteTemplate): CanvasGraph[number] {
     // SAFETY: the repository's own template files, which the API's tests parse as Compose.
@@ -167,7 +186,7 @@ function graphEntry(part: TemplatePart, { slug, parts }: SiteTemplate): CanvasGr
         volumes: [],
         configs: [],
         references: parts.flatMap(({ key }) =>
-            key && part.env.includes(`{{ ${key}.`) ? [key] : [],
+            part.env.includes(`{{ ${referenceKey(key, slug)}.`) ? [key] : [],
         ),
         services: Object.entries(compose.services).map(([name, service]) => {
             const volumes = (service.volumes ?? []).map((volume) => volume.split(":")[0]);
@@ -225,10 +244,10 @@ export function partVariables(part: TemplatePart, template: SiteTemplate): PartV
 }
 
 /** Where a value in a template's .env comes from (docs: deploy/templates). */
-function describeValue(value: string, { parts }: SiteTemplate) {
+function describeValue(value: string, { slug, parts }: SiteTemplate) {
     const automatic = (text: string) => ({ value: text, automatic: true });
     const length = /^\{\{ (?:HEX )?(\d+) \}\}$/.exec(value)?.[1];
-    const source = parts.find(({ key }) => value.includes(`{{ ${key}.`));
+    const source = parts.find(({ key }) => value.includes(`{{ ${referenceKey(key, slug)}.`));
 
     if (length) return automatic(`Random, ${length} characters`);
 

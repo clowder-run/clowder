@@ -53,7 +53,7 @@ Apps with a missing manifest, a manifest that fails the schema below, or no vers
 
 ## Companion resources
 
-An app that needs its own database or cache should not bundle it into one stack. Declare each companion in the manifest and put its files in a folder of that name inside the version:
+Every service is a resource of its own: a database, a cache, and the app's own workers and helpers too. Only a `-metrics` exporter shares its database's file. Declare each companion in the manifest and put its files in a folder of that name inside the version:
 
 ```json
 { "resources": { "db": { "name": "Database", "engine": "postgresql" } } }
@@ -66,7 +66,7 @@ versions/16/
     compose.yaml   .env      # the database, created as its own resource
 ```
 
-Creating the template creates one canvas resource per folder, named `<resource name> <companion name>` (`Forgejo Database` here). Each has its own Compose file and deploys on its own, so they aren't grouped; the canvas only draws a line from the app to what it references. `engine` makes the companion a `database` resource; omit it for a plain `compose` one. A version only ships the companions it needs, and a folder not named in `resources` is ignored.
+Creating the template creates one canvas resource per folder, named `<resource name> <companion name>` (`Forgejo Database` here), and puts the app and its companions in one canvas group named after the resource. The group only draws them together: each has its own Compose file and deploys on its own. `engine` makes the companion a `database` resource; omit it for a plain `compose` one. A version only ships the companions it needs, and a folder not named in `resources` is ignored.
 
 Variables stay with the resource that owns them. The app's `.env` reads what it needs with `{{ db.NAME }}`, which becomes a reference to the created resource (`{{ <resourceId>.NAME }}`), so the canvas draws the edge and the secret lives only on the database:
 
@@ -75,7 +75,24 @@ DB_HOST={{ db.POSTGRES_INTERNAL_HOST }}
 DB_PASSWORD={{ db.POSTGRES_PASSWORD }}
 ```
 
-`NAME` is a variable in the companion's `.env` or one of its built-ins. Built-ins are named after the companion's Compose service key, so a service called `postgres` gives `{{ db.POSTGRES_INTERNAL_HOST }}`. References only work in `.env`, never in `compose.yaml`, so pass them to containers through a variable (`DB_HOST: ${DB_HOST}`). Required variables and secrets are collected across all the resources. A reference may point at another reference (it resolves through each resource), but a cycle fails the deploy.
+`NAME` is a variable in the companion's `.env` or one of its built-ins. Built-ins are named after the companion's Compose service key, so a service called `postgres` gives `{{ db.POSTGRES_INTERNAL_HOST }}`. References only work in `.env`, never in `compose.yaml`, so pass them to containers through a variable (`DB_HOST: ${DB_HOST}`). Required variables and secrets are collected across all the resources. A reference may point at another reference (it resolves through each resource), but a value that leads back to itself fails the deploy.
+
+A companion reads the app with `{{ app.NAME }}`, and other companions by their key, so a worker never holds a second copy of a secret:
+
+```
+SECRET_KEY={{ app.SECRET_KEY }}
+DB_HOST={{ db.POSTGRES_INTERNAL_HOST }}
+```
+
+A volume a companion shares with the app keeps the app's name for it. Add `APP_PREFIX={{ app.CLOWDER_PREFIX }}` to the companion's `.env` and pin the name in its Compose file, exactly like this: copies and forks recognize `${APP_PREFIX}-`.
+
+```yaml
+volumes:
+    twenty_storage:
+        name: ${APP_PREFIX}-twenty_storage
+```
+
+Its deploy waits for the app's when both start together, so the volume exists on one machine only.
 
 Resources deploy independently, so `depends_on` cannot cross them: the app may start before its database is healthy and relies on `restart: unless-stopped` to retry.
 
@@ -90,6 +107,8 @@ If there is no local file, set `"icon"` in the manifest to an [SVGL](https://svg
 Name the main service after the app id (`windmill`) and its helpers `<appid>-<role>` (`windmill-worker`), never `server`, `worker` or `db`: the canvas shows these names. A service that is a product of its own keeps its name (`postgres`, `redis`, `temporal`).
 
 `compose.yaml` is copied onto the new resource as-is (after secret expansion). Do not use `env_file: .env` or a fixed `container_name`: Clowder stores `.env` values as the resource's Variables and substitutes them into the compose file at deploy time, so pass them to containers explicitly (`POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}`).
+
+A resource's only service also gets every Variable it doesn't list. If a name means something else to the app (Immich listens on `IMMICH_HOST`), set `x-clowder: { variables: false }` on the service, which then gets only what its `environment` passes. The services of an app split over several resources all set it.
 
 `.env` uses standard `NAME=value` syntax (quotes, `export`, and comments are supported). Those variables are created on the resource so they can be edited under **Environment**. Values are interpolated like Compose at deploy time, so they can build on other variables and built-ins (`FORGEJO_HOST=${FORGEJO_SERVICE_NAME}.${CLOWDER_DOMAIN}`); write `$$` for a literal `$`.
 

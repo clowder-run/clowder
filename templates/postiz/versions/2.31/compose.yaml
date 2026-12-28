@@ -3,17 +3,15 @@ services:
     postiz:
         image: ghcr.io/gitroomhq/postiz-app:v2.31.0
         restart: unless-stopped
+        x-clowder:
+            variables: false
         # Without Temporal it starts but never publishes, so wait for it.
         command:
             - sh
             - -c
             - |
-                until node -e "require('net').connect(7233, process.argv[1]).on('connect', () => process.exit(0)).on('error', () => process.exit(1))" "${TEMPORAL_INTERNAL_HOST}"; do sleep 2; done
+                until node -e "require('net').connect(7233, process.argv[1]).on('connect', () => process.exit(0)).on('error', () => process.exit(1))" "${TEMPORAL_HOST}"; do sleep 2; done
                 nginx && exec pnpm run pm2
-        # A deploy waits for each service to be healthy, so Temporal has to come first.
-        depends_on:
-            temporal:
-                condition: service_healthy
         x-ports:
             - ${POSTIZ_HOST}:5000/https
         environment:
@@ -24,7 +22,7 @@ services:
             JWT_SECRET: ${JWT_SECRET}
             DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
             REDIS_URL: redis://:${REDIS_PASSWORD}@${REDIS_HOST}:6379
-            TEMPORAL_ADDRESS: ${TEMPORAL_INTERNAL_HOST}:7233
+            TEMPORAL_ADDRESS: ${TEMPORAL_HOST}:7233
             IS_GENERAL: "true"
             DISABLE_REGISTRATION: ${DISABLE_REGISTRATION}
             STORAGE_PROVIDER: local
@@ -44,31 +42,8 @@ services:
             interval: 30s
             timeout: 10s
             retries: 3
-            start_period: 180s
-
-    # Publishes the posts on time. Keeps its own databases next to Postiz's.
-    temporal:
-        image: temporalio/auto-setup:1.29.7
-        restart: unless-stopped
-        environment:
-            DB: postgres12
-            DB_PORT: "5432"
-            POSTGRES_SEEDS: ${DB_HOST}
-            POSTGRES_USER: ${DB_USER}
-            POSTGRES_PWD: ${DB_PASSWORD}
-            DEFAULT_NAMESPACE_RETENTION: 72h
-            # Its sample fields use up the few Postgres has room for, and Postiz needs its own.
-            SKIP_ADD_CUSTOM_SEARCH_ATTRIBUTES: "true"
-        healthcheck:
-            test:
-                [
-                    "CMD-SHELL",
-                    "tctl --address $$(hostname -i | cut -d' ' -f1):7233 cluster health | grep -q SERVING",
-                ]
-            interval: 30s
-            timeout: 10s
-            retries: 3
-            start_period: 120s
+            # Includes the wait for Temporal.
+            start_period: 300s
 
 volumes:
     postiz_config:

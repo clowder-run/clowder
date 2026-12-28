@@ -6,6 +6,8 @@ import {
 } from "@clowder/db/deployments";
 import type { resourceDeploymentInputs } from "@clowder/db/schema/index";
 import { parseEnv } from "@clowder/config/env-lines";
+import { setTimeout } from "node:timers/promises";
+import * as v from "valibot";
 import YAML from "yaml";
 import {
     assertServiceNames,
@@ -33,6 +35,10 @@ export type UncloudReferences = {
     resolve: (domain: string | undefined) => VariableReferences;
 };
 
+const namedVolumes = v.object({
+    volumes: v.nullish(v.record(v.string(), v.nullish(v.object({ name: v.optional(v.string()) })))),
+});
+
 // How long Uncloud gets to deploy; the job's own limit leaves room for building images first.
 const DEPLOY_TIMEOUT = 15 * 60_000;
 
@@ -55,6 +61,35 @@ export function usesLegacyNames(compose: string) {
     });
 
     return found;
+}
+
+/**
+ * Waits for earlier deploys of the resources whose volumes `compose` uses by name, like an app's
+ * its worker shares. In parallel on several machines, both would create the volume, each on its own.
+ */
+async function waitForVolumeOwners(db: Database, attempt: DeploymentAttempt, compose: string) {
+    const config = v.parse(namedVolumes, YAML.parse(compose, { merge: true }));
+    const names = Object.values(config.volumes ?? {}).flatMap((volume) => volume?.name ?? []);
+
+    if (!names.length) return;
+
+    for (;;) {
+        attempt.signal.throwIfAborted();
+
+        // Only earlier ones, so two deploys never wait for each other.
+        const { rowCount } = await db.$client.query(
+            `SELECT 1 FROM deployments d JOIN resources r ON r.id = d.resource_id
+             WHERE d.cluster_id = $1 AND d.resource_id <> $2 AND d.status IN ('queued', 'running')
+               AND d.created_at < (SELECT created_at FROM deployments WHERE id = $3)
+               AND EXISTS (SELECT 1 FROM unnest($4::text[]) name WHERE starts_with(name, r.slug || '-'))
+             LIMIT 1`,
+            [attempt.clusterId, attempt.resourceId, attempt.deploymentId, names],
+        );
+
+        if (!rowCount) return;
+
+        await setTimeout(2000, undefined, { signal: attempt.signal });
+    }
 }
 
 /**
@@ -201,6 +236,9 @@ export async function deployToUncloud(
     }
 
     await log(`Formatted ${compose.serviceCount} service(s).`);
+
+    attempt.setStep("Waiting for the deployment that creates its shared volumes.");
+    await waitForVolumeOwners(db, attempt, compose.yaml);
 
     // Renamed, deleted or moved services would otherwise keep running beside their replacement,
     // possibly on the same volume, so they go before the new Compose starts. Volumes stay.

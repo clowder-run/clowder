@@ -2,6 +2,9 @@ services:
     trilium:
         image: triliumnext/trilium:latest
         restart: unless-stopped
+        # Trilium reads TRILIUM_HOST as the address to listen on.
+        x-clowder:
+            variables: false
         environment:
             - TRILIUM_DATA_DIR=/home/node/trilium-data
             - TZ=${TZ}

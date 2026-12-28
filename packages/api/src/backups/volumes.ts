@@ -1,5 +1,6 @@
 import type { Database } from "@clowder/db";
 import { liveDeploymentFirst } from "@clowder/db/deployments";
+import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import {
     type BackupKind,
     deployments,
@@ -184,7 +185,12 @@ export function backupVolumes(
         const declared = volumes?.[name];
         let kind: BackupKind = "volume";
         let service: string | null = null;
-        let unsupported: string | null = null;
+
+        // Nothing resolves references here, and a name built from one is another resource's volume.
+        let unsupported =
+            declared?.name && declared.name.search(VARIABLE_REFERENCE) !== -1
+                ? "This volume belongs to another resource. Back it up from there."
+                : null;
 
         for (const mount of mounts) {
             const owner = services[mount.service];

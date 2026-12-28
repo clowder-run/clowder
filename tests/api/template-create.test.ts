@@ -2,17 +2,28 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
-import { clusters, kubernetesClusters, projects, resources } from "@clowder/db/schema/index";
-import { inArray } from "drizzle-orm";
+import {
+    clusters,
+    kubernetesClusters,
+    projects,
+    resourceGroups,
+    resources,
+} from "@clowder/db/schema/index";
+import { asc, eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import YAML from "yaml";
 import { parseManifests } from "../../packages/kubernetes/src/manifests";
 import { containerEnv } from "../../packages/kubernetes/src/references";
 import { resourceEnv } from "../../packages/uncloud/src/compose";
 import type { Context } from "../../packages/api/src/context";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
 import { summarizeVersion, templates } from "../../packages/api/src/templates";
-import { composeServiceVariables, resourceComposePrefix } from "../../packages/uncloud/src/compose";
+import {
+    composeServiceVariables,
+    interpolateCompose,
+    resourceComposePrefix,
+} from "../../packages/uncloud/src/compose";
 import {
     referencedResourceIds,
     referenceTargets,
@@ -85,14 +96,29 @@ describe("creating every template (PostgreSQL)", () => {
             { context },
         );
 
-        const created = await db
-            .select()
-            .from(resources)
-            .where(inArray(resources.id, [app!.id, ...referencedResourceIds(resourceEnv(app!))]));
+        const companionCount = Object.keys(files.companions).length;
+        let created = [app!];
 
-        expect(created).toHaveLength(1 + Object.keys(files.companions).length);
-        // The app and its companions are apps of their own, so nothing groups them.
-        expect(created.every(({ groupId }) => groupId === null)).toBe(true);
+        // Only a template with companions gets a group; a lone resource stays ungrouped.
+        if (companionCount === 0) expect(app!.groupId).toBeNull();
+        else {
+            const [group] = await db
+                .select()
+                .from(resourceGroups)
+                .where(eq(resourceGroups.id, app!.groupId!));
+
+            expect(group).toMatchObject({ projectId, name: `${appId} ${version}` });
+
+            created = await db
+                .select()
+                .from(resources)
+                .where(eq(resources.groupId, app!.groupId!))
+                .orderBy(asc(resources.createdAt));
+
+            expect(created).toHaveLength(1 + companionCount);
+            // Deploys go in this order, and the app creates the volumes its companions share.
+            expect(created[0]!.id).toBe(app!.id);
+        }
 
         const empty = await Promise.all(
             created.map(async (resource) => {
@@ -107,6 +133,25 @@ describe("creating every template (PostgreSQL)", () => {
                     undefined,
                     references,
                 );
+
+                // A shared volume is one the app declares, under its name on the cluster.
+                const { volumes } = YAML.parse(
+                    interpolateCompose(
+                        resource.draftSpec!,
+                        env,
+                        resourceComposePrefix(resource),
+                        undefined,
+                        references,
+                    ),
+                );
+
+                const own = Object.keys(YAML.parse(app!.draftSpec!).volumes ?? {});
+
+                for (const [key, volume] of Object.entries<{ name?: string } | null>(volumes ?? {}))
+                    if (volume?.name) {
+                        expect(volume.name).toBe(`${app!.slug}-${key}`);
+                        expect(own).toContain(key);
+                    }
 
                 return Object.entries(resolved).flatMap(([key, value]) =>
                     value.trim() ? [] : [`${resource.name}: ${key}`],

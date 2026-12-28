@@ -1,0 +1,19 @@
+services:
+    # Completion and errors in the code editor.
+    windmill-extra:
+        image: ghcr.io/windmill-labs/windmill-extra:1.921.2
+        restart: unless-stopped
+        x-clowder:
+            variables: false
+        environment:
+            ENABLE_LSP: "true"
+            ENABLE_MULTIPLAYER: "false"
+            ENABLE_DEBUGGER: "false"
+            WINDMILL_BASE_URL: http://${SERVER_HOST}:8000
+        healthcheck:
+            # Any reply means it is up.
+            test: ["CMD", "curl", "-so", "/dev/null", "http://127.0.0.1:3000/"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 30s

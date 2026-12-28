@@ -2,6 +2,8 @@ services:
     seafile:
         image: seafileltd/seafile-mc:14.0.12
         restart: unless-stopped
+        x-clowder:
+            variables: false
         volumes:
             - seafile_data:/shared
         environment:
@@ -37,11 +39,11 @@ services:
             ${SEAFILE_SERVER_HOSTNAME} {
                 handle_path /socket.io/* {
                     rewrite * /socket.io{uri}
-                    reverse_proxy {{upstreams "seadoc" 80}}
+                    reverse_proxy {{upstreams "${SEADOC_SERVICE}" 80}}
                 }
                 handle_path /sdoc-server/* {
                     rewrite * {uri}
-                    reverse_proxy {{upstreams "seadoc" 80}}
+                    reverse_proxy {{upstreams "${SEADOC_SERVICE}" 80}}
                 }
                 reverse_proxy {{upstreams 80}}
             }
@@ -52,29 +54,5 @@ services:
             retries: 3
             start_period: 10s
 
-    seadoc:
-        image: seafileltd/sdoc-server:2.0.15
-        restart: unless-stopped
-        volumes:
-            - seadoc_data:/shared
-        environment:
-            DB_HOST: ${DB_HOST}
-            DB_PORT: "3306"
-            DB_USER: ${SEAFILE_MYSQL_DB_USER}
-            DB_PASSWORD: ${SEAFILE_MYSQL_DB_PASSWORD}
-            DB_NAME: seahub_db
-            TIME_ZONE: ${TIME_ZONE}
-            JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
-            NON_ROOT: "false"
-            SEAHUB_SERVICE_URL: http://${SEAFILE_INTERNAL_HOST}
-        healthcheck:
-            # nginx on :80 fronts the sdoc Node server on :7070; any HTTP reply means it is up.
-            test: ["CMD", "curl", "-so", "/dev/null", "http://localhost:7070/"]
-            interval: 30s
-            timeout: 5s
-            retries: 3
-            start_period: 30s
-
 volumes:
     seafile_data:
-    seadoc_data:

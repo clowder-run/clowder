@@ -7,6 +7,12 @@
         "db": {
             "name": "Database",
             "engine": "postgresql"
+        },
+        "worker": {
+            "name": "Worker"
+        },
+        "extra": {
+            "name": "Extra"
         }
     }
 }

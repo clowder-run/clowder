@@ -12,6 +12,9 @@
         "cache": {
             "name": "Cache",
             "engine": "redis"
+        },
+        "seadoc": {
+            "name": "SeaDoc"
         }
     }
 }

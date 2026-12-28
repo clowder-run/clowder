@@ -11,6 +11,9 @@
         "redis": {
             "name": "Redis",
             "engine": "redis"
+        },
+        "temporal": {
+            "name": "Temporal"
         }
     }
 }

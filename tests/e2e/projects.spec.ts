@@ -279,17 +279,12 @@ test.describe("resources", () => {
         await expect(dialog(page)).toContainText(`The copy keeps using ${name} Database`);
 
         // In one group, its copies use each other, so there is nothing to warn about.
-        const { id: groupId } = await rpc(page, "resources/createGroup", {
-            projectId,
-            name,
-            resourceIds: (
-                await sql<{ id: string }>("SELECT id FROM resources WHERE project_id = $1", [
-                    projectId,
-                ])
-            ).map(({ id }) => id),
-        });
+        const [group] = await sql<{ id: string }>(
+            "SELECT group_id AS id FROM resources WHERE id = $1",
+            [app.id],
+        );
 
-        await page.goto(`/projects/${projectId}/canvas?edit=duplicate:${groupId}`);
+        await page.goto(`/projects/${projectId}/canvas?edit=duplicate:${group!.id}`);
         await expect(dialog(page)).toContainText("Volumes aren't copied.");
         await expect(dialog(page)).not.toContainText("keeps using");
     });

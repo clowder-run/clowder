@@ -1,0 +1,28 @@
+services:
+    seadoc:
+        image: seafileltd/sdoc-server:2.0.15
+        restart: unless-stopped
+        x-clowder:
+            variables: false
+        volumes:
+            - seadoc_data:/shared
+        environment:
+            DB_HOST: ${DB_HOST}
+            DB_PORT: "3306"
+            DB_USER: ${SEAFILE_MYSQL_DB_USER}
+            DB_PASSWORD: ${SEAFILE_MYSQL_DB_PASSWORD}
+            DB_NAME: seahub_db
+            TIME_ZONE: ${TIME_ZONE}
+            JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
+            NON_ROOT: "false"
+            SEAHUB_SERVICE_URL: http://${SEAFILE_HOST}
+        healthcheck:
+            # nginx on :80 fronts the sdoc Node server on :7070; any HTTP reply means it is up.
+            test: ["CMD", "curl", "-so", "/dev/null", "http://localhost:7070/"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 30s
+
+volumes:
+    seadoc_data:
