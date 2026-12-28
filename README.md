@@ -50,17 +50,17 @@ Public servers also get a free `uncld.dev` domain for your apps, which needs por
 ### Prerequisites
 
 - A Linux server you can SSH into as `root`, or as a user with passwordless sudo.
-- A domain with a DNS record pointing to that server, or the server's LAN IP address (browsers then warn about Caddy's own certificate until you trust the root certificate the installer saves)
+- Ports 80 and 443 on that server open to the internet. Clowder gets the cluster's free `uncld.dev` domain, or your own domain with a DNS record pointing to the server. A LAN IP address doesn't work.
 
 ### Quick Install
 
-Run this on your own computer:
+Run this on your own computer, not on the server: Uncloud sets servers up over SSH and can't set up the machine it runs on yet.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/clowder-run/Clowder/master/scripts/install.sh | bash
 ```
 
-The script installs the Uncloud CLI if it's missing, sets up an [Uncloud](https://uncloud.run/) cluster on your server (or uses the one you already have), generates `.env` with random secrets and deploys Clowder with `uc deploy`. When it's done, open your domain or IP address and follow the setup wizard: the first account becomes the instance admin, then you name your organization and connect your cluster with the sidecar URL and token the script prints.
+The script installs the Uncloud CLI if it's missing, sets up an [Uncloud](https://uncloud.run/) cluster on your server (or uses the one you already have), saves `compose.yml` and a `.env` with random secrets in a directory on your computer (`./clowder` by default) and deploys Clowder with `uc deploy`. When it's done, open your domain and follow the setup wizard: the first account becomes the instance admin, then you name your organization and connect your cluster with the sidecar URL and token the script prints.
 
 ### Manual install
 

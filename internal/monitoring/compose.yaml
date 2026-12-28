@@ -24,6 +24,8 @@ services:
             - /etc/greptime/greptimedb.toml
 
         environment:
+            # No anonymous usage reports.
+            GREPTIMEDB_STANDALONE__ENABLE_TELEMETRY: "false"
             # InitializeCluster renders the username and password into this value before
             # deployment. Keep the credentials out of the checked-in template.
             GREPTIMEDB_STANDALONE__USER_PROVIDER: "static_user_provider:cmd:${GREPTIME_USERNAME:?rendered by InitializeCluster}=${GREPTIME_PASSWORD:?rendered by InitializeCluster}"
@@ -131,6 +133,8 @@ services:
 
         command:
             - run
+            # No anonymous usage reports.
+            - --disable-reporting
             - --server.http.listen-addr=127.0.0.1:12345
             - --storage.path=/var/lib/alloy/data
             - /etc/alloy/config.alloy

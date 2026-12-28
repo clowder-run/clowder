@@ -89,6 +89,9 @@ spec:
                       seccompProfile:
                           type: RuntimeDefault
                   env:
+                      # No anonymous usage reports.
+                      - name: GREPTIMEDB_STANDALONE__ENABLE_TELEMETRY
+                        value: "false"
                       # Return freed memory to the OS; also replaces the image's heap profiling.
                       - name: MALLOC_CONF
                         value: "background_thread:true,dirty_decay_ms:1000,narenas:4"
@@ -491,6 +494,8 @@ spec:
                           type: RuntimeDefault
                   args:
                       - run
+                      # No anonymous usage reports.
+                      - --disable-reporting
                       - --server.http.listen-addr=127.0.0.1:12345
                       - --storage.path=/var/lib/alloy/data
                       - /etc/alloy/config.alloy

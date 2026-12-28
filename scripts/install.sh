@@ -91,6 +91,8 @@ ${BOLD}Clowder installer${RESET}
   3. Download compose.yml and generate .env with random secrets
   4. Deploy Clowder with uc deploy
 
+Run this on your own computer, not on the server: Uncloud can't set up the machine it runs on yet.
+
 EOF
 }
 

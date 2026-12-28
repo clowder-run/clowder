@@ -11,6 +11,8 @@ Metrics and stored logs come from a monitoring stack Clowder deploys on each Unc
 
 Set it up in the setup wizard or from the cluster's page by picking GreptimeDB's machine and how long to keep data; 14 days is a good default. It uses about 1 GB of memory on larger clusters.
 
+Clowder turns off the anonymous usage reports GreptimeDB and Alloy send to their makers by default.
+
 Clowder updates the stack by itself when a new version needs it. Services whose name ends in `-metrics` are scraped as Prometheus exporters, which is how the database templates report their metrics.
 
 ## Stored metrics

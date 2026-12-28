@@ -6,15 +6,20 @@ description: Install Clowder and deploy your first template
 
 ## Prerequisites
 
-A Linux server with root or passwordless sudo, reachable from the internet on ports `80` and `443`. Clowder gets a subdomain of the cluster's free Uncloud DNS domain, like `clowder.x9tx94.uncld.dev`, or your own domain pointing at the server, like `clowder.example.com`.
+- Your own computer, with Linux, macOS or WSL.
+- A Linux server you can SSH into with a key, as root or a user with passwordless sudo, reachable from the internet on ports `80` and `443`.
+
+Clowder gets a subdomain of the cluster's free Uncloud DNS domain, like `clowder.x9tx94.uncld.dev`, or your own domain pointing at the server, like `clowder.example.com`. A LAN IP address doesn't work.
 
 ## Install
 
-Run this on the server (or follow the [manual installation](/docs/self-hosting/install#manual-installation)). It asks for the domain and a directory, and saves a `compose.yml` and a `.env` there:
+Run this on your own computer, not on the server: Uncloud sets servers up over SSH and can't set up the machine it runs on yet. You can also follow the [manual installation](/docs/self-hosting/install#manual-installation).
 
 ```bash
 curl -fsSL https://clowder.run/install.sh | bash
 ```
+
+It asks for the server's SSH address, the domain and a directory on your computer, `clowder` in the current one by default. It saves `compose.yml` and `.env` there; keep both to update Clowder later.
 
 When it's done, you get a Sidecar URL, a token and the generated `.env`. Keep them safe! `APP_SECRET` encrypts the tokens and credentials Clowder stores, and your apps' Variables; if it's lost, so are they. See [Backups](/docs/self-hosting/backups).
 
