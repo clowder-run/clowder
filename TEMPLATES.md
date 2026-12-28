@@ -66,7 +66,7 @@ versions/16/
     compose.yaml   .env      # the database, created as its own resource
 ```
 
-Creating the template creates one canvas resource per folder, named `<resource name> <companion name>` (`Forgejo Database` here), and puts the app and its companions in one canvas group named after the resource. The group only draws them together: each still has its own Compose file and deploys on its own. `engine` makes the companion a `database` resource; omit it for a plain `compose` one. A version only ships the companions it needs, and a folder not named in `resources` is ignored.
+Creating the template creates one canvas resource per folder, named `<resource name> <companion name>` (`Forgejo Database` here). Each has its own Compose file and deploys on its own, so they aren't grouped; the canvas only draws a line from the app to what it references. `engine` makes the companion a `database` resource; omit it for a plain `compose` one. A version only ships the companions it needs, and a folder not named in `resources` is ignored.
 
 Variables stay with the resource that owns them. The app's `.env` reads what it needs with `{{ db.NAME }}`, which becomes a reference to the created resource (`{{ <resourceId>.NAME }}`), so the canvas draws the edge and the secret lives only on the database:
 
@@ -86,6 +86,8 @@ Use the project's real SVG logo as `templates/<appid>/logo.svg`. Look on [selfh.
 If there is no local file, set `"icon"` in the manifest to an [SVGL](https://svgl.app) library name. Clowder loads it from `https://api.svgl.app/svg/<icon>.svg`.
 
 ## Compose and environment
+
+Name the main service after the app id (`windmill`) and its helpers `<appid>-<role>` (`windmill-worker`), never `server`, `worker` or `db`: the canvas shows these names. A service that is a product of its own keeps its name (`postgres`, `redis`, `temporal`).
 
 `compose.yaml` is copied onto the new resource as-is (after secret expansion). Do not use `env_file: .env` or a fixed `container_name`: Clowder stores `.env` values as the resource's Variables and substitutes them into the compose file at deploy time, so pass them to containers explicitly (`POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}`).
 

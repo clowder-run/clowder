@@ -82,6 +82,18 @@ describe("templates", () => {
         }
     });
 
+    it("names the main service after the app", () => {
+        const misnamed = templates.flatMap(({ appId, type, versions }) =>
+            Object.entries(versions).flatMap(([version, { compose }]) =>
+                type === "database" || appId in YAML.parse(compose).services
+                    ? []
+                    : [`${appId}@${version}`],
+            ),
+        );
+
+        expect(misnamed).toEqual([]);
+    });
+
     // An invalid manifest or a version without a compose file is skipped silently.
     it("loads every folder under templates/", () => {
         const folders = readdirSync(new URL("../../templates", import.meta.url));

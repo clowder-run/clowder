@@ -5,7 +5,6 @@ import {
     CARD_WIDTH,
     COLUMN_GAP,
     type CanvasGraph,
-    type CanvasGroup,
     type CanvasNode,
     type CanvasResource,
     cardTrays,
@@ -33,7 +32,7 @@ export interface CanvasCard {
     y: number;
     width: number;
     height: number;
-    /** The frame around the whole template, or around a lone resource's services. */
+    /** The frame around the app's services, when it has several. */
     frame: boolean;
     domain?: string;
     trays: ReturnType<typeof cardTrays>;
@@ -52,32 +51,27 @@ export function templateCanvas(template: SiteTemplate): TemplateCanvas {
 
     const logos = Object.fromEntries(templates.map((item) => [item.slug, item.logoUrl]));
 
-    // Like the API, which puts an app and what it comes with in one group.
-    const groups: CanvasGroup[] =
-        parts.length > 1
-            ? [{ id: "group", projectId: "", name: template.name, icon: template.logoUrl }]
-            : [];
-
     const resources = parts.map((part) => {
         // SAFETY: the canvas reads no other fields of a resource to lay it out.
         return {
             id: part.key,
-            name: part.name,
+            // Named like the API names them, e.g. Forgejo Database.
+            name: part === parts[0] ? part.name : `${template.name} ${part.name}`,
             type: part.engine ? "database" : "compose",
             engine: part.engine ?? null,
             icon: part === parts[0] ? template.logoUrl : null,
-            groupId: groups[0]?.id ?? null,
+            groupId: null,
         } as CanvasResource;
     });
 
     const graph = parts.map((part) => graphEntry(part, template));
-    const automatic = buildCanvas(resources, graph, groups, logos, {}).nodes;
+    const automatic = buildCanvas(resources, graph, [], logos, {}).nodes;
     const partOf = (id: string) => parts.findIndex((part) => part.key === id.split(":")[0]);
     const saved: Positions = {};
     const bottoms = [0, 0];
 
     // The app's services on the left and what they need on the right, so the lines between show.
-    if (groups.length)
+    if (parts.length > 1)
         for (const node of automatic) {
             if (node.type !== "card") continue;
 
@@ -87,7 +81,7 @@ export function templateCanvas(template: SiteTemplate): TemplateCanvas {
             bottoms[column] += (node.height ?? 0) + 24;
         }
 
-    const { nodes, edges } = buildCanvas(resources, graph, groups, logos, saved);
+    const { nodes, edges } = buildCanvas(resources, graph, [], logos, saved);
 
     const positions = new Map(nodes.map((node) => [node.id, node]));
     const left = Math.min(...nodes.map((node) => node.position.x));

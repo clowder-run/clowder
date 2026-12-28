@@ -1,5 +1,5 @@
 services:
-    server:
+    seafile:
         image: seafileltd/seafile-pro-mc:14.0.12
         restart: unless-stopped
         volumes:
@@ -67,7 +67,7 @@ services:
             TIME_ZONE: ${TIME_ZONE}
             JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
             NON_ROOT: "false"
-            SEAHUB_SERVICE_URL: http://${SERVER_INTERNAL_HOST}
+            SEAHUB_SERVICE_URL: http://${SEAFILE_INTERNAL_HOST}
         healthcheck:
             # nginx on :80 fronts the sdoc Node server on :7070; any HTTP reply means it is up.
             test: ["CMD", "curl", "-so", "/dev/null", "http://localhost:7070/"]

@@ -1,5 +1,5 @@
 services:
-    cache:
+    redis:
         image: redis:8-alpine
         restart: unless-stopped
         command:

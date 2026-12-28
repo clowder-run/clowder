@@ -1,5 +1,5 @@
 services:
-    server:
+    windmill:
         image: ghcr.io/windmill-labs/windmill:1.921.2
         restart: unless-stopped
         # Windmill creates its admin with a password everyone knows, so replace it before anyone can connect.
@@ -23,7 +23,7 @@ services:
         x-caddy: |
             ${WINDMILL_HOST} {
                 @extra path /ws/* /ws_mp/* /ws_debug/*
-                reverse_proxy @extra {{upstreams "extra" 3000}}
+                reverse_proxy @extra {{upstreams "windmill-extra" 3000}}
                 reverse_proxy {{upstreams 8000}}
             }
         environment:
@@ -41,7 +41,7 @@ services:
             start_period: 120s
 
     # Runs the scripts. Raise its replicas to run more at once.
-    worker:
+    windmill-worker:
         image: ghcr.io/windmill-labs/windmill:1.921.2
         restart: unless-stopped
         environment:
@@ -59,14 +59,14 @@ services:
             start_period: 60s
 
     # Completion and errors in the code editor.
-    extra:
+    windmill-extra:
         image: ghcr.io/windmill-labs/windmill-extra:1.921.2
         restart: unless-stopped
         environment:
             ENABLE_LSP: "true"
             ENABLE_MULTIPLAYER: "false"
             ENABLE_DEBUGGER: "false"
-            WINDMILL_BASE_URL: http://${SERVER_INTERNAL_HOST}:8000
+            WINDMILL_BASE_URL: http://${WINDMILL_INTERNAL_HOST}:8000
         healthcheck:
             # Any reply means it is up.
             test: ["CMD", "curl", "-so", "/dev/null", "http://127.0.0.1:3000/"]

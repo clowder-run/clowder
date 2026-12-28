@@ -1,5 +1,5 @@
 services:
-    uptimekit-dash:
+    uptimekit:
         image: ghcr.io/uptimekit/dash:latest
         restart: unless-stopped
         x-ports:

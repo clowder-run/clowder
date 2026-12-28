@@ -2,14 +2,8 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
-import {
-    clusters,
-    kubernetesClusters,
-    projects,
-    resourceGroups,
-    resources,
-} from "@clowder/db/schema/index";
-import { eq } from "drizzle-orm";
+import { clusters, kubernetesClusters, projects, resources } from "@clowder/db/schema/index";
+import { inArray } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { parseManifests } from "../../packages/kubernetes/src/manifests";
@@ -91,23 +85,14 @@ describe("creating every template (PostgreSQL)", () => {
             { context },
         );
 
-        const companionCount = Object.keys(files.companions).length;
-        let created = [app!];
+        const created = await db
+            .select()
+            .from(resources)
+            .where(inArray(resources.id, [app!.id, ...referencedResourceIds(resourceEnv(app!))]));
 
-        // Only a template with companions gets a group; a lone resource stays ungrouped.
-        if (companionCount === 0) expect(app!.groupId).toBeNull();
-        else {
-            const [group] = await db
-                .select()
-                .from(resourceGroups)
-                .where(eq(resourceGroups.id, app!.groupId!));
-
-            expect(group).toMatchObject({ projectId, name: `${appId} ${version}` });
-
-            created = await db.select().from(resources).where(eq(resources.groupId, app!.groupId!));
-
-            expect(created).toHaveLength(1 + companionCount);
-        }
+        expect(created).toHaveLength(1 + Object.keys(files.companions).length);
+        // The app and its companions are apps of their own, so nothing groups them.
+        expect(created.every(({ groupId }) => groupId === null)).toBe(true);
 
         const empty = await Promise.all(
             created.map(async (resource) => {

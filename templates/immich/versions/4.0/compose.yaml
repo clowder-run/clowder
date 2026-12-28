@@ -12,7 +12,7 @@ services:
             DB_PASSWORD: ${DB_PASSWORD}
             REDIS_HOSTNAME: ${REDIS_HOST}
             REDIS_PASSWORD: ${REDIS_PASSWORD}
-            IMMICH_CONFIG_MACHINE_LEARNING_URLS: http://${MACHINE_LEARNING_INTERNAL_HOST}:3003
+            IMMICH_CONFIG_MACHINE_LEARNING_URLS: http://${IMMICH_MACHINE_LEARNING_INTERNAL_HOST}:3003
         volumes:
             - immich_data:/data
         healthcheck:
@@ -22,7 +22,7 @@ services:
             retries: 3
             start_period: 120s
 
-    machine-learning:
+    immich-machine-learning:
         image: ghcr.io/immich-app/immich-machine-learning:v4.0.1
         restart: unless-stopped
         volumes:
