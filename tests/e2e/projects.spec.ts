@@ -265,6 +265,35 @@ test.describe("resources", () => {
         await expect(page.getByRole("button", { name: "Deploy", exact: true })).toBeEnabled();
     });
 
+    test("duplicating an app without its database says they share it", async ({ page }) => {
+        const { id: projectId } = await project(page);
+        const name = unique("Git");
+
+        const app = await rpc(page, "resources/createResource", {
+            projectId,
+            name,
+            template: { appId: "forgejo", version: "17" },
+        });
+
+        await page.goto(`/projects/${projectId}/canvas?edit=duplicate:${app.id}`);
+        await expect(dialog(page)).toContainText(`The copy keeps using ${name} Database`);
+
+        // In one group, its copies use each other, so there is nothing to warn about.
+        const { id: groupId } = await rpc(page, "resources/createGroup", {
+            projectId,
+            name,
+            resourceIds: (
+                await sql<{ id: string }>("SELECT id FROM resources WHERE project_id = $1", [
+                    projectId,
+                ])
+            ).map(({ id }) => id),
+        });
+
+        await page.goto(`/projects/${projectId}/canvas?edit=duplicate:${groupId}`);
+        await expect(dialog(page)).toContainText("Volumes aren't copied.");
+        await expect(dialog(page)).not.toContainText("keeps using");
+    });
+
     test("a resource's icon is set from a link in its settings", async ({ page }) => {
         const { id: projectId } = await project(page);
 

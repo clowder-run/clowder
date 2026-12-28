@@ -1,6 +1,6 @@
 services:
     # It runs commands for whoever can talk to it, so nothing here is reachable from the internet.
-    hermes:
+    hermes-agent:
         image: nousresearch/hermes-agent:v1.1.1
         restart: unless-stopped
         command: ["gateway", "run"]

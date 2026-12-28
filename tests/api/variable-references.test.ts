@@ -8,7 +8,6 @@ import {
     deployments,
     projects,
     resourceDeploymentInputs,
-    resourceGroups,
     resources,
 } from "@clowder/db/schema/index";
 import * as runtime from "@clowder/workflows/runtime";
@@ -492,14 +491,9 @@ describe("variable references API (PostgreSQL)", () => {
 
             const [row] = await db.select().from(resources).where(eq(resources.id, app!.id));
 
-            // Both land in one canvas group named after the app.
-            const [group] = await db
-                .select()
-                .from(resourceGroups)
-                .where(eq(resourceGroups.id, row!.groupId!));
-
-            expect(group).toMatchObject({ projectId, name: "Git" });
-            expect(database?.groupId).toBe(row?.groupId);
+            // Each is an app of its own, so nothing groups them.
+            expect(row?.groupId).toBeNull();
+            expect(database?.groupId).toBeNull();
 
             const env = parseEnv(resourceEnv({ settings: row?.settings }));
 

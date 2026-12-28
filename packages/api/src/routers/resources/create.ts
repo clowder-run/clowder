@@ -1,11 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import {
-    clusters,
-    kubernetesClusters,
-    projects,
-    resourceGroups,
-    resources,
-} from "@clowder/db/schema/index";
+import { clusters, kubernetesClusters, projects, resources } from "@clowder/db/schema/index";
 import { formatEnvValue } from "@clowder/config/env-lines";
 import { resourceSlug } from "@clowder/db/slug";
 import { unwrap } from "@clowder/uncloud";
@@ -283,76 +277,61 @@ export const resourceCreateRouter = {
                 },
             );
 
-            // A template with companions starts out in its own group, drawn around them on the canvas.
-            const groupId = companions.length ? randomUUID() : null;
-
-            const created = await db.transaction(async (tx) => {
-                if (groupId)
-                    await tx.insert(resourceGroups).values({
-                        id: groupId,
+            const created = await db
+                .insert(resources)
+                .values([
+                    {
+                        ...source,
+                        ...(pasted && {
+                            draftSpec: pasted.compose,
+                            settings: { env: pasted.env },
+                        }),
+                        ...(input.manifests !== undefined && { draftSpec: input.manifests }),
+                        id: randomUUID(),
+                        name: input.name.trim(),
+                        slug: resourceSlug(input.name),
+                        description,
+                        icon,
+                        type: template && !kubernetes ? template.type : type,
                         projectId: project.id,
                         environmentId,
-                        name: input.name.trim(),
-                        icon: template?.logo ?? null,
-                    });
-
-                return tx
-                    .insert(resources)
-                    .values([
-                        {
-                            groupId,
-                            ...source,
-                            ...(pasted && {
-                                draftSpec: pasted.compose,
-                                settings: { env: pasted.env },
+                        ...(template &&
+                            version?.k8s &&
+                            kubernetes && {
+                                icon: template.logo,
+                                // `.env` values fill the container env entries left empty.
+                                draftSpec: seedManifestEnv(
+                                    expandSecrets(version.k8s),
+                                    expandSecrets(version.env),
+                                    input.template?.variables ?? {},
+                                ),
+                                ...(template.type === "database" && {
+                                    settings: { engine: template.engine },
+                                }),
                             }),
-                            ...(input.manifests !== undefined && { draftSpec: input.manifests }),
-                            id: randomUUID(),
-                            name: input.name.trim(),
-                            slug: resourceSlug(input.name),
-                            description,
-                            icon,
-                            type: template && !kubernetes ? template.type : type,
-                            projectId: project.id,
-                            environmentId,
-                            ...(template &&
-                                version?.k8s &&
-                                kubernetes && {
-                                    icon: template.logo,
-                                    // `.env` values fill the container env entries left empty.
-                                    draftSpec: seedManifestEnv(
-                                        expandSecrets(version.k8s),
-                                        expandSecrets(version.env),
+                        ...(template &&
+                            version &&
+                            !kubernetes && {
+                                icon: template.logo,
+                                draftSpec: expandSecrets(version.compose, domain),
+                                settings: {
+                                    ...(template.type === "database" && {
+                                        engine: template.engine,
+                                    }),
+                                    prefixNames: true,
+                                    env: fillVariables(
+                                        linkCompanions(
+                                            expandSecrets(version.env, domain),
+                                            companionIds,
+                                        ),
                                         input.template?.variables ?? {},
                                     ),
-                                    ...(template.type === "database" && {
-                                        settings: { engine: template.engine },
-                                    }),
-                                }),
-                            ...(template &&
-                                version &&
-                                !kubernetes && {
-                                    icon: template.logo,
-                                    draftSpec: expandSecrets(version.compose, domain),
-                                    settings: {
-                                        ...(template.type === "database" && {
-                                            engine: template.engine,
-                                        }),
-                                        prefixNames: true,
-                                        env: fillVariables(
-                                            linkCompanions(
-                                                expandSecrets(version.env, domain),
-                                                companionIds,
-                                            ),
-                                            input.template?.variables ?? {},
-                                        ),
-                                    },
-                                }),
-                        },
-                        ...companions.map((companion) => ({ ...companion, groupId })),
-                    ])
-                    .returning();
-            });
+                                },
+                            }),
+                    },
+                    ...companions,
+                ])
+                .returning();
 
             return created[0];
         }),

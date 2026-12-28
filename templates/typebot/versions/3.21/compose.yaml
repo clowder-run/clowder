@@ -1,5 +1,5 @@
 services:
-    builder:
+    typebot:
         image: baptistearno/typebot-builder:3.21.2
         restart: unless-stopped
         # It creates its tables once and starts without them if that fails, so wait for the database.
@@ -41,7 +41,7 @@ services:
             retries: 3
             start_period: 60s
 
-    viewer:
+    typebot-viewer:
         image: baptistearno/typebot-viewer:3.21.2
         restart: unless-stopped
         x-ports:

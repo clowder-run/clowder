@@ -13,7 +13,7 @@ services:
             ADMIN_PASSWORD: ${ADMIN_PASSWORD}
             MEILI_ADDR: http://${SEARCH_HOST}:7700
             MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
-            BROWSER_WEB_URL: http://${BROWSER_INTERNAL_HOST}:9222
+            BROWSER_WEB_URL: http://${KARAKEEP_BROWSER_INTERNAL_HOST}:9222
         volumes:
             - karakeep_data:/data
         healthcheck:
@@ -33,7 +33,7 @@ services:
             start_period: 60s
 
     # Opens saved links to take screenshots and read pages that need JavaScript.
-    browser:
+    karakeep-browser:
         image: ghcr.io/karakeep-app/karakeep-chrome:release
         restart: unless-stopped
         init: true
