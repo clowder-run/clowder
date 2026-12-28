@@ -165,10 +165,12 @@
             graphQuery.data?.resources.flatMap((entry) =>
                 copied.has(entry.id) ? entry.references : [],
             ),
-        ).difference(copied);
+        );
 
         return (resourcesQuery.data ?? []).flatMap((item) =>
-            used.has(item.id) ? [item.name] : [],
+            used.has(item.id) && !copied.has(item.id)
+                ? [item.name]
+                : [],
         );
     });
 
