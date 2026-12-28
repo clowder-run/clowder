@@ -1,0 +1,26 @@
+services:
+    # Publishes the posts on time. Keeps its own databases next to Postiz's.
+    temporal:
+        image: temporalio/auto-setup:1.29.7
+        restart: unless-stopped
+        x-clowder:
+            variables: false
+        environment:
+            DB: postgres12
+            DB_PORT: "5432"
+            POSTGRES_SEEDS: ${DB_HOST}
+            POSTGRES_USER: ${DB_USER}
+            POSTGRES_PWD: ${DB_PASSWORD}
+            DEFAULT_NAMESPACE_RETENTION: 72h
+            # Its sample fields use up the few Postgres has room for, and Postiz needs its own.
+            SKIP_ADD_CUSTOM_SEARCH_ATTRIBUTES: "true"
+        healthcheck:
+            test:
+                [
+                    "CMD-SHELL",
+                    "tctl --address $$(hostname -i | cut -d' ' -f1):7233 cluster health | grep -q SERVING",
+                ]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 120s

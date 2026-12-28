@@ -69,7 +69,7 @@ export interface TemplateFiles {
 export interface TemplateVersion extends TemplateFiles {
     /** Kubernetes manifests for this version, if it runs on Kubernetes clusters too. */
     k8s?: string;
-    /** Companion resources by manifest key; the app reads their Variables as `{{ key.NAME }}`. */
+    /** Companion resources by manifest key: `{{ key.NAME }}` reads their Variables, `{{ app.NAME }}` the app's. */
     companions: Record<string, TemplateFiles>;
 }
 
@@ -236,7 +236,7 @@ export function summarizeVersion({
     };
 }
 
-/** Points `{{ key.NAME }}` at the companion's resource id, the form the canvas follows and resolves. */
+/** Points `{{ key.NAME }}` at that key's resource id, the form the canvas follows and resolves. */
 export function linkCompanions(env: string, ids: Record<string, string>) {
     return env.replaceAll(VARIABLE_REFERENCE, (reference, key: string, name: string) => {
         const id = ids[key];

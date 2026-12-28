@@ -6,6 +6,9 @@
     "resources": {
         "search": {
             "name": "Search"
+        },
+        "browser": {
+            "name": "Browser"
         }
     }
 }

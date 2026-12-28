@@ -94,6 +94,22 @@ describe("templates", () => {
         expect(misnamed).toEqual([]);
     });
 
+    it("gives every service a resource of its own, but for metrics exporters", () => {
+        const stacks = templates.flatMap(({ appId, versions }) =>
+            Object.entries(versions).flatMap(([version, { companions, ...app }]) =>
+                [app, ...Object.values(companions)].flatMap(({ compose }) => {
+                    const names = Object.keys(YAML.parse(compose).services);
+
+                    return names.filter((name) => !name.endsWith("-metrics")).length === 1
+                        ? []
+                        : [`${appId}@${version}: ${names.join(", ")}`];
+                }),
+            ),
+        );
+
+        expect(stacks).toEqual([]);
+    });
+
     // An invalid manifest or a version without a compose file is skipped silently.
     it("loads every folder under templates/", () => {
         const folders = readdirSync(new URL("../../templates", import.meta.url));
@@ -366,24 +382,33 @@ describe("templates", () => {
 
     it("only references variables its companion resources define", () => {
         const references = templates.flatMap(({ appId, resources, versions }) =>
-            Object.entries(versions).flatMap(([version, { env, companions }]) =>
-                Array.from(env.matchAll(VARIABLE_REFERENCE), ([, key = "", name = ""]) => {
-                    const companion = companions[key];
+            Object.entries(versions).flatMap(([version, { env, compose, companions }]) =>
+                Array.from(
+                    [env, ...Object.values(companions).map((companion) => companion.env)]
+                        .join("\n")
+                        .matchAll(VARIABLE_REFERENCE),
+                    ([, key = "", name = ""]) => {
+                        const companion = key === "app" ? { env, compose } : companions[key];
 
-                    const defined = companion
-                        ? [
-                              ...Object.keys(parseEnv(companion.env)),
-                              ...summarizeVersion(companion).services.map(
-                                  ({ name: service }) =>
-                                      `${service.toUpperCase().replaceAll(/[^A-Z0-9_]/gu, "_")}_INTERNAL_HOST`,
-                              ),
-                          ]
-                        : [];
+                        const defined = companion
+                            ? [
+                                  ...Object.keys(parseEnv(companion.env)),
+                                  ...summarizeVersion(companion).services.flatMap(
+                                      ({ name: service }) =>
+                                          ["INTERNAL_HOST", "SERVICE_NAME"].map(
+                                              (builtIn) =>
+                                                  `${service.toUpperCase().replaceAll(/[^A-Z0-9_]/gu, "_")}_${builtIn}`,
+                                          ),
+                                  ),
+                                  "CLOWDER_PREFIX",
+                              ]
+                            : [];
 
-                    return key in resources && defined.includes(name)
-                        ? null
-                        : `${appId}@${version} {{ ${key}.${name} }}`;
-                }),
+                        return (key === "app" || key in resources) && defined.includes(name)
+                            ? null
+                            : `${appId}@${version} {{ ${key}.${name} }}`;
+                    },
+                ),
             ),
         );
 
@@ -399,6 +424,23 @@ describe("templates", () => {
         ).toBe(
             "A={{ 11111111-1111-4111-8111-111111111111.PASSWORD }}:{{ 22222222-2222-4222-8222-222222222222.HOST }} {{ 32 }} {{ other.X }}",
         );
+    });
+
+    // Both apps listen on the address in this variable, so our public hostname would crash them.
+    it.each([
+        ["immich", "IMMICH_HOST"],
+        ["trilium", "TRILIUM_HOST"],
+    ])("keeps %s's own %s out of its container", (app, key) => {
+        const [version] = Object.values(
+            templates.find(({ appId }) => appId === app)?.versions ?? {},
+        );
+
+        const { services } = YAML.parse(
+            interpolateCompose(version!.compose, `${key}=app.example.com\nTZ=Etc/UTC\n`, "p"),
+        );
+
+        expect(JSON.stringify(services[app].environment)).not.toContain(`${key}"`);
+        expect(JSON.stringify(services[app].environment)).not.toContain(`${key}=`);
     });
 
     it("expands {{ DNS }} to the cluster domain", () => {

@@ -2,6 +2,8 @@ services:
     immich:
         image: ghcr.io/immich-app/immich-server:v4.0.1
         restart: unless-stopped
+        x-clowder:
+            variables: false
         x-ports:
             - ${IMMICH_HOST}:2283/https
         environment:
@@ -12,7 +14,7 @@ services:
             DB_PASSWORD: ${DB_PASSWORD}
             REDIS_HOSTNAME: ${REDIS_HOST}
             REDIS_PASSWORD: ${REDIS_PASSWORD}
-            IMMICH_CONFIG_MACHINE_LEARNING_URLS: http://${IMMICH_MACHINE_LEARNING_INTERNAL_HOST}:3003
+            IMMICH_CONFIG_MACHINE_LEARNING_URLS: http://${ML_HOST}:3003
         volumes:
             - immich_data:/data
         healthcheck:
@@ -22,18 +24,5 @@ services:
             retries: 3
             start_period: 120s
 
-    immich-machine-learning:
-        image: ghcr.io/immich-app/immich-machine-learning:v4.0.1
-        restart: unless-stopped
-        volumes:
-            - immich_models:/cache
-        healthcheck:
-            test: ["CMD", "python3", "healthcheck.py"]
-            interval: 30s
-            timeout: 10s
-            retries: 3
-            start_period: 60s
-
 volumes:
     immich_data:
-    immich_models:

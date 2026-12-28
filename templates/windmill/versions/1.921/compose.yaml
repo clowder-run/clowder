@@ -2,6 +2,8 @@ services:
     windmill:
         image: ghcr.io/windmill-labs/windmill:1.921.2
         restart: unless-stopped
+        x-clowder:
+            variables: false
         # Windmill creates its admin with a password everyone knows, so replace it before anyone can connect.
         command:
             - bash
@@ -23,7 +25,7 @@ services:
         x-caddy: |
             ${WINDMILL_HOST} {
                 @extra path /ws/* /ws_mp/* /ws_debug/*
-                reverse_proxy @extra {{upstreams "windmill-extra" 3000}}
+                reverse_proxy @extra {{upstreams "${EXTRA_SERVICE}" 3000}}
                 reverse_proxy {{upstreams 8000}}
             }
         environment:
@@ -40,41 +42,5 @@ services:
             retries: 3
             start_period: 120s
 
-    # Runs the scripts. Raise its replicas to run more at once.
-    windmill-worker:
-        image: ghcr.io/windmill-labs/windmill:1.921.2
-        restart: unless-stopped
-        environment:
-            DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}?sslmode=disable
-            MODE: worker
-            WORKER_GROUP: default
-        volumes:
-            - windmill_cache:/tmp/windmill/cache
-            - windmill_logs:/tmp/windmill/logs
-        healthcheck:
-            test: ["CMD-SHELL", "pgrep -x windmill >/dev/null"]
-            interval: 30s
-            timeout: 5s
-            retries: 3
-            start_period: 60s
-
-    # Completion and errors in the code editor.
-    windmill-extra:
-        image: ghcr.io/windmill-labs/windmill-extra:1.921.2
-        restart: unless-stopped
-        environment:
-            ENABLE_LSP: "true"
-            ENABLE_MULTIPLAYER: "false"
-            ENABLE_DEBUGGER: "false"
-            WINDMILL_BASE_URL: http://${WINDMILL_INTERNAL_HOST}:8000
-        healthcheck:
-            # Any reply means it is up.
-            test: ["CMD", "curl", "-so", "/dev/null", "http://127.0.0.1:3000/"]
-            interval: 30s
-            timeout: 5s
-            retries: 3
-            start_period: 30s
-
 volumes:
     windmill_logs:
-    windmill_cache:

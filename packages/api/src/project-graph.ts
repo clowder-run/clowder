@@ -1,6 +1,8 @@
 import { SANDBOX_DATA, sandboxServiceName } from "@clowder/db/sandboxes";
 import { interpolateCompose } from "@clowder/uncloud/compose";
 import { parseIngressCompose } from "@clowder/uncloud/ingress";
+import { parseEnv } from "@clowder/config/env-lines";
+import { referenceResourceId, VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import { referencedResourceIds, referenceEnv } from "@clowder/workflows/references";
 import * as v from "valibot";
 import YAML from "yaml";
@@ -433,6 +435,72 @@ function manifestMask(spec: string, visible: string | null) {
 const noMask: ReturnType<typeof manifestMask> = { text: (text) => text, volume: (name) => name };
 
 /**
+ * Each resource's Variables whose value the next deploy changes: ones edited since its last deploy,
+ * and ones built on such a variable, here or in another resource. A resource reading one has to
+ * deploy along with it.
+ * shortcut: edited container env in manifests isn't followed to its readers, when Kubernetes
+ * templates get companions.
+ */
+function changingVariables(rows: GraphResourceInput[]) {
+    const saved = new Map(
+        rows.map((row) => {
+            try {
+                return [row.id, parseEnv(referenceEnv(row, savedSpec(row)))] as const;
+            } catch {
+                // Unreadable Variables say nothing about what changed.
+                return [row.id, null] as const;
+            }
+        }),
+    );
+
+    const changing = new Map(
+        rows.map((row) => {
+            const next = saved.get(row.id);
+            const live = row.attempted?.env;
+
+            if (!next || row.type === "manifests" || live === null || live === undefined)
+                return [row.id, new Set<string>()] as const;
+
+            const before = parseEnv(live);
+
+            return [
+                row.id,
+                new Set(
+                    Object.keys({ ...before, ...next }).filter((key) => before[key] !== next[key]),
+                ),
+            ] as const;
+        }),
+    );
+
+    // Until a pass finds no more: a variable can be built on one that is itself built on another.
+    for (let found = true; found;) {
+        found = false;
+
+        for (const [id, variables] of saved)
+            for (const [key, value = ""] of Object.entries(variables ?? {})) {
+                const own = changing.get(id)!;
+
+                const follows =
+                    !own.has(key) &&
+                    (Array.from(value.matchAll(/\$\{?([A-Za-z_]\w*)/gu)).some(([, name = ""]) =>
+                        own.has(name),
+                    ) ||
+                        Array.from(value.matchAll(VARIABLE_REFERENCE)).some(
+                            ([, other = "", name = ""]) =>
+                                changing.get(referenceResourceId(other) ?? "")?.has(name),
+                        ));
+
+                if (follows) {
+                    own.add(key);
+                    found = true;
+                }
+            }
+    }
+
+    return changing;
+}
+
+/**
  * Services and same-project references for each resource on the project canvas.
  * The deployed spec wins over the draft, and a broken spec never fails the whole graph.
  * Logos are sent once per template rather than once per service.
@@ -445,6 +513,7 @@ export function buildProjectGraph(
     const ids = new Set(rows.map((row) => row.id));
     const images = templateImages(templates);
     const logos: Record<string, string> = {};
+    const changing = changingVariables(rows);
 
     const resources = rows.map((row) => {
         // The canvas shows staged edits, and what changed is flagged.
@@ -610,6 +679,7 @@ export function buildProjectGraph(
             (row.attempted
                 ? row.draftSpec !== row.attempted.spec ||
                   draftEnv !== row.attempted.env ||
+                  Boolean(changing.get(row.id)?.size) ||
                   (resourceComposePrefix(row) ?? "") !== row.attempted.prefix ||
                   (row.attempted.failed && removed.length > 0)
                 : draftOnly ||
@@ -630,7 +700,7 @@ export function buildProjectGraph(
             draftOnly,
             pendingDelete: row.pendingDelete ?? false,
             // Anything the next deploy would change: a first deploy, Compose edits, variables,
-            // or the prefix setting.
+            // ones it reads from another resource, or the prefix setting.
             changed,
             // Running services the next deploy stops and removes (their volumes stay).
             removed,

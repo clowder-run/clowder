@@ -162,10 +162,29 @@
                             data.env.live,
                             data.env.next,
                         )}
-                        {#if compose.some((line) => line.kind === "add" || line.kind === "remove")}
+                        {@const composeChanged = compose.some(
+                            (line) =>
+                                line.kind === "add" ||
+                                line.kind === "remove",
+                        )}
+                        {@const envChanged = env.some(
+                            (line) =>
+                                line.kind === "add" ||
+                                line.kind === "remove",
+                        )}
+                        {@const prefixChanged =
+                            data.prefix.live !== null &&
+                            data.prefix.live !== data.prefix.next}
+                        {#if !composeChanged && !envChanged && !prefixChanged && !data.configFiles.length && !removed.length}
+                            <p class="text-sm text-muted-foreground">
+                                Reads variables another resource
+                                changes.
+                            </p>
+                        {/if}
+                        {#if composeChanged}
                             {@render diffBlock("Compose", compose)}
                         {/if}
-                        {#if env.some((line) => line.kind === "add" || line.kind === "remove")}
+                        {#if envChanged}
                             {@render diffBlock(
                                 "Variables",
                                 env,
@@ -178,7 +197,7 @@
                                 lineDiff(live, next),
                             )}
                         {/each}
-                        {#if data.prefix.live !== null && data.prefix.live !== data.prefix.next}
+                        {#if prefixChanged}
                             <p class="text-sm text-muted-foreground">
                                 Every service is recreated under its
                                 new name, and volumes start empty,

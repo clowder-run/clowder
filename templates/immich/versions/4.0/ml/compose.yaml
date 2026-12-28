@@ -1,0 +1,17 @@
+services:
+    immich-machine-learning:
+        image: ghcr.io/immich-app/immich-machine-learning:v4.0.1
+        restart: unless-stopped
+        x-clowder:
+            variables: false
+        volumes:
+            - immich_models:/cache
+        healthcheck:
+            test: ["CMD", "python3", "healthcheck.py"]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 60s
+
+volumes:
+    immich_models:

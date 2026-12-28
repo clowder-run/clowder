@@ -1,5 +1,11 @@
 import { ORPCError } from "@orpc/server";
-import { clusters, kubernetesClusters, projects, resources } from "@clowder/db/schema/index";
+import {
+    clusters,
+    kubernetesClusters,
+    projects,
+    resourceGroups,
+    resources,
+} from "@clowder/db/schema/index";
 import { formatEnvValue } from "@clowder/config/env-lines";
 import { resourceSlug } from "@clowder/db/slug";
 import { unwrap } from "@clowder/uncloud";
@@ -26,6 +32,7 @@ import { gitText } from "../connections";
 import { fetchDockerHubLogo, searchDockerHub } from "../../docker-hub";
 import { validateManifests } from "../../resources/deployment";
 import { environmentIdInput, projectEnvironment } from "../../environments";
+import { templateMatcher } from "../../project-graph";
 
 export const resourceCreateRouter = {
     createResource: organizationProcedure
@@ -232,15 +239,21 @@ export const resourceCreateRouter = {
             const icon =
                 !template && input.logoImage ? await fetchDockerHubLogo(input.logoImage) : null;
 
-            // Companions get their ids first so the app's `{{ key.NAME }}` references can name them.
-            const companionIds = Object.fromEntries(
-                Object.keys(template?.resources ?? {}).map((key) => [key, randomUUID()]),
-            );
+            const appId = randomUUID();
+
+            // Ids first, so the app and its companions can reference each other: `{{ key.NAME }}`
+            // is a companion's variable, `{{ app.NAME }}` the app's.
+            const linkedIds = Object.fromEntries([
+                ...Object.keys(template?.resources ?? {}).map((key) => [key, randomUUID()]),
+                ["app", appId],
+            ]);
+
+            const templateFor = templateMatcher(templates);
 
             const companions = Object.entries(template?.resources ?? {}).flatMap(
                 ([key, { name, engine }]) => {
                     const files = version?.companions[key];
-                    const id = companionIds[key];
+                    const id = linkedIds[key];
 
                     return files && id
                         ? [
@@ -249,14 +262,19 @@ export const resourceCreateRouter = {
                                   name: `${input.name.trim()} ${name}`.slice(0, 100),
                                   slug: resourceSlug(`${input.name} ${name}`),
                                   type: engine ? ("database" as const) : ("compose" as const),
-                                  // A database companion wears the bundled template's logo for its engine.
+                                  // A database companion wears the bundled template's logo for its engine,
+                                  // any other the app's, unless the canvas knows its image (Meilisearch).
                                   icon: engine
                                       ? (templates.find(
                                             (entry) =>
                                                 entry.type === "database" &&
                                                 entry.engine === engine,
                                         )?.logo ?? null)
-                                      : null,
+                                      : summarizeVersion(files).services.some(({ image }) =>
+                                              templateFor(image),
+                                          )
+                                        ? null
+                                        : (template?.logo ?? null),
                                   projectId: project.id,
                                   environmentId,
                                   draftSpec: expandSecrets(files.compose, domain),
@@ -266,7 +284,7 @@ export const resourceCreateRouter = {
                                       env: fillVariables(
                                           linkCompanions(
                                               expandSecrets(files.env, domain),
-                                              companionIds,
+                                              linkedIds,
                                           ),
                                           input.template?.variables ?? {},
                                       ),
@@ -277,61 +295,83 @@ export const resourceCreateRouter = {
                 },
             );
 
-            const created = await db
-                .insert(resources)
-                .values([
-                    {
-                        ...source,
-                        ...(pasted && {
-                            draftSpec: pasted.compose,
-                            settings: { env: pasted.env },
+            const rows: (typeof resources.$inferInsert)[] = [
+                {
+                    ...source,
+                    ...(pasted && {
+                        draftSpec: pasted.compose,
+                        settings: { env: pasted.env },
+                    }),
+                    ...(input.manifests !== undefined && { draftSpec: input.manifests }),
+                    id: appId,
+                    name: input.name.trim(),
+                    slug: resourceSlug(input.name),
+                    description,
+                    icon,
+                    type: template && !kubernetes ? template.type : type,
+                    projectId: project.id,
+                    environmentId,
+                    ...(template &&
+                        version?.k8s &&
+                        kubernetes && {
+                            icon: template.logo,
+                            // `.env` values fill the container env entries left empty.
+                            draftSpec: seedManifestEnv(
+                                expandSecrets(version.k8s),
+                                expandSecrets(version.env),
+                                input.template?.variables ?? {},
+                            ),
+                            ...(template.type === "database" && {
+                                settings: { engine: template.engine },
+                            }),
                         }),
-                        ...(input.manifests !== undefined && { draftSpec: input.manifests }),
-                        id: randomUUID(),
-                        name: input.name.trim(),
-                        slug: resourceSlug(input.name),
-                        description,
-                        icon,
-                        type: template && !kubernetes ? template.type : type,
-                        projectId: project.id,
-                        environmentId,
-                        ...(template &&
-                            version?.k8s &&
-                            kubernetes && {
-                                icon: template.logo,
-                                // `.env` values fill the container env entries left empty.
-                                draftSpec: seedManifestEnv(
-                                    expandSecrets(version.k8s),
-                                    expandSecrets(version.env),
+                    ...(template &&
+                        version &&
+                        !kubernetes && {
+                            icon: template.logo,
+                            draftSpec: expandSecrets(version.compose, domain),
+                            settings: {
+                                ...(template.type === "database" && {
+                                    engine: template.engine,
+                                }),
+                                prefixNames: true,
+                                env: fillVariables(
+                                    linkCompanions(expandSecrets(version.env, domain), linkedIds),
                                     input.template?.variables ?? {},
                                 ),
-                                ...(template.type === "database" && {
-                                    settings: { engine: template.engine },
-                                }),
-                            }),
-                        ...(template &&
-                            version &&
-                            !kubernetes && {
-                                icon: template.logo,
-                                draftSpec: expandSecrets(version.compose, domain),
-                                settings: {
-                                    ...(template.type === "database" && {
-                                        engine: template.engine,
-                                    }),
-                                    prefixNames: true,
-                                    env: fillVariables(
-                                        linkCompanions(
-                                            expandSecrets(version.env, domain),
-                                            companionIds,
-                                        ),
-                                        input.template?.variables ?? {},
-                                    ),
-                                },
-                            }),
-                    },
-                    ...companions,
-                ])
-                .returning();
+                            },
+                        }),
+                },
+                ...companions,
+            ];
+
+            // A template with companions starts out in one group, drawn around them on the canvas.
+            const groupId = companions.length ? randomUUID() : null;
+            const now = Date.now();
+
+            const created = await db.transaction(async (tx) => {
+                if (groupId)
+                    await tx.insert(resourceGroups).values({
+                        id: groupId,
+                        projectId: project.id,
+                        environmentId,
+                        name: input.name.trim(),
+                        icon: template?.logo ?? null,
+                    });
+
+                return tx
+                    .insert(resources)
+                    .values(
+                        // Resources deploy in creation order, and the app creates the volumes its
+                        // companions share, so it comes first.
+                        rows.map((row, index) => ({
+                            ...row,
+                            groupId,
+                            createdAt: new Date(now + index),
+                        })),
+                    )
+                    .returning();
+            });
 
             return created[0];
         }),

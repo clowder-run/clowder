@@ -648,6 +648,7 @@ export function moveComposeService(options: {
     // Copy shared definitions the service uses; keep them in the source while others still do.
     // Deleting waits until every copy is made, since a later definition can alias an earlier one.
     const unused: [YAMLMap, string][] = [];
+    const definitions: string[] = [];
 
     for (const section of SHARED_SECTIONS) {
         const sourceEntries = sourceDoc.get(section, true);
@@ -667,6 +668,7 @@ export function moveComposeService(options: {
                 : targetDoc.createNode({});
 
             targetEntries.set(key, copied);
+            definitions.push(JSON.stringify(copied));
 
             if (
                 section === "volumes" &&
@@ -781,7 +783,11 @@ export function moveComposeService(options: {
     const targetKeys = new Set(Object.keys(parseEnv(targetEnv)));
 
     const needed = withDependencies(
-        variablesRead(service, sourceValues, remaining.length === 0),
+        [
+            ...variablesRead(service, sourceValues, remaining.length === 0),
+            // What it mounts can be named by one too, like a volume shared with an app.
+            ...Array.from(definitions.join().matchAll(VARIABLE), ([, key = ""]) => key),
+        ],
         sourceValues,
         targetKeys,
     );
@@ -877,9 +883,14 @@ function rewriteUsedEnv(envText: string, keys: Set<string>, rewrite: (text: stri
     return lines.join("\n");
 }
 
+// How a template's companion names a volume it shares with its app (TEMPLATES.md).
+const APP_VOLUME = /^\$\{APP_PREFIX:\+\$\{APP_PREFIX\}-\}/u;
+
 /**
  * Drops the Docker volume names moves pin, so a copy's volumes get its own names instead of
  * opening the original's data. External volumes keep their names; they are shared on purpose.
+ * So do an app's volumes its companions share: `APP_PREFIX` is a reference, which a copy of both
+ * already points at the copied app.
  */
 export function unpinVolumeNames(compose: string) {
     const doc = parseComposeDocument(compose);
@@ -892,7 +903,12 @@ export function unpinVolumeNames(compose: string) {
 
     // `external` may also be a variable, or a map with the name.
     const pinned = volumes.items.flatMap(({ value }) =>
-        isMap(value) && value.has("name") && !value.get("external") ? [value] : [],
+        isMap(value) &&
+        value.has("name") &&
+        !value.get("external") &&
+        !APP_VOLUME.test(String(value.get("name")))
+            ? [value]
+            : [],
     );
 
     for (const volume of pinned) volume.delete("name");

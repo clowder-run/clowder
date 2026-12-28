@@ -491,9 +491,9 @@ describe("variable references API (PostgreSQL)", () => {
 
             const [row] = await db.select().from(resources).where(eq(resources.id, app!.id));
 
-            // Each is an app of its own, so nothing groups them.
-            expect(row?.groupId).toBeNull();
-            expect(database?.groupId).toBeNull();
+            // Both land in one canvas group.
+            expect(row?.groupId).toBeTruthy();
+            expect(database?.groupId).toBe(row?.groupId);
 
             const env = parseEnv(resourceEnv({ settings: row?.settings }));
 

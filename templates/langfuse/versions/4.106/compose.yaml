@@ -2,6 +2,8 @@ services:
     langfuse:
         image: langfuse/langfuse:4.106.0
         restart: unless-stopped
+        x-clowder:
+            variables: false
         x-ports:
             - ${LANGFUSE_HOST}:3000/https
         environment:
@@ -46,48 +48,6 @@ services:
             LANGFUSE_INIT_USER_PASSWORD: ${ADMIN_PASSWORD}
         healthcheck:
             test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/public/ready"]
-            interval: 30s
-            timeout: 5s
-            retries: 3
-            start_period: 120s
-
-    langfuse-worker:
-        image: langfuse/langfuse-worker:4.106.0
-        restart: unless-stopped
-        environment:
-            HOSTNAME: 0.0.0.0
-            NEXTAUTH_URL: https://${LANGFUSE_HOST}
-            DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}
-            SALT: ${SALT}
-            ENCRYPTION_KEY: ${ENCRYPTION_KEY}
-            TELEMETRY_ENABLED: "false"
-            CLICKHOUSE_MIGRATION_URL: clickhouse://${CLICKHOUSE_HOST}:9000
-            CLICKHOUSE_URL: http://${CLICKHOUSE_HOST}:8123
-            CLICKHOUSE_DB: ${CLICKHOUSE_DB}
-            CLICKHOUSE_USER: ${CLICKHOUSE_USER}
-            CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
-            CLICKHOUSE_CLUSTER_ENABLED: "false"
-            REDIS_HOST: ${REDIS_HOST}
-            REDIS_PORT: "6379"
-            REDIS_AUTH: ${REDIS_PASSWORD}
-            LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
-            LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
-            LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
-            LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://${S3_HOST}:9000
-            LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
-            LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
-            LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
-            LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
-            LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
-            LANGFUSE_S3_MEDIA_UPLOAD_REGION: us-east-1
-            # Apps and browsers upload and open media themselves, so this one is public.
-            LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: https://${S3_PUBLIC_HOST}
-            LANGFUSE_S3_MEDIA_UPLOAD_INTERNAL_ENDPOINT: http://${S3_HOST}:9000
-            LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
-            LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
-            LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
-        healthcheck:
-            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3030/api/health"]
             interval: 30s
             timeout: 5s
             retries: 3

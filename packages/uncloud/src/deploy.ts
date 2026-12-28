@@ -58,6 +58,22 @@ export function usesLegacyNames(compose: string) {
 }
 
 /**
+ * The volumes a formatted Compose file may create, by their names on the cluster. Two deploys of
+ * one at once could each create it, on different machines. External ones already exist.
+ */
+function createdVolumes(compose: string) {
+    const volumes = YAML.parseDocument(compose, { merge: true }).get("volumes", true);
+
+    if (!YAML.isMap(volumes)) return [];
+
+    return volumes.items.flatMap(({ key, value }) =>
+        YAML.isMap(value) && value.get("external")
+            ? []
+            : [String((YAML.isMap(value) && value.get("name")) || key)],
+    );
+}
+
+/**
  * Deploys a resource's Compose to its Uncloud cluster: builds its images, removes the services it
  * no longer has, then deploys the rest through the sidecar. Returns the database engine the Compose declares.
  */
@@ -222,11 +238,13 @@ export async function deployToUncloud(
 
     // Every service this deploy creates or may remove. Deploys sharing none run in parallel;
     // one that shares a name (a service moved between resources) waits, so stale removal
-    // below always sees the other deploy's finished snapshot.
-    attempt.setStep("Waiting for deployments using the same services.");
-    await attempt.acquire(
-        [...compose.serviceNames, ...own, ...leftovers].map((name) => `service:${name}`),
-    );
+    // below always sees the other deploy's finished snapshot. So does one that shares a volume,
+    // like an app and its worker. One call takes them all, in one order, so none deadlock.
+    attempt.setStep("Waiting for deployments using the same services or volumes.");
+    await attempt.acquire([
+        ...[...compose.serviceNames, ...own, ...leftovers].map((name) => `service:${name}`),
+        ...createdVolumes(compose.yaml).map((name) => `volume:${name}`),
+    ]);
 
     // Read after locking: a deploy we waited for may have just taken one of these services.
     const { others } = await deployedServiceNames(db, clusterId, resourceId);

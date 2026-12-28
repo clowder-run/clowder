@@ -1,0 +1,20 @@
+services:
+    # Opens saved links to take screenshots and read pages that need JavaScript.
+    karakeep-browser:
+        image: ghcr.io/karakeep-app/karakeep-chrome:release
+        restart: unless-stopped
+        x-clowder:
+            variables: false
+        init: true
+        command:
+            - --disable-gpu
+            - --disable-dev-shm-usage
+            - --hide-scrollbars
+            - --disable-blink-features=AutomationControlled
+            - --window-size=1440,900
+        healthcheck:
+            test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9222/json/version"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 15s

@@ -1,0 +1,25 @@
+services:
+    # Runs the scripts. Raise its replicas to run more at once.
+    windmill-worker:
+        image: ghcr.io/windmill-labs/windmill:1.921.2
+        restart: unless-stopped
+        x-clowder:
+            variables: false
+        environment:
+            DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}?sslmode=disable
+            MODE: worker
+            WORKER_GROUP: default
+        volumes:
+            - windmill_cache:/tmp/windmill/cache
+            - windmill_logs:/tmp/windmill/logs
+        healthcheck:
+            test: ["CMD-SHELL", "pgrep -x windmill >/dev/null"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 60s
+
+volumes:
+    windmill_cache:
+    windmill_logs:
+        name: ${APP_PREFIX:+${APP_PREFIX}-}windmill_logs
