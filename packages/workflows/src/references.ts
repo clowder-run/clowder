@@ -391,9 +391,9 @@ function draftVariable(
 /**
  * Resolve every `{{ <resourceId>.<KEY> }}` in `envText` (owned by `resourceId`) against `targets`.
  * A target's own references resolve first, so a pooler can hand on its database's credentials;
- * `chain` holds the resources already being resolved. A target whose references can't resolve,
- * say one that loops back, still answers its plain keys; only a value that is itself an
- * unresolved reference fails, with the reason.
+ * `chain` holds the resources already being resolved. A target with a reference that can't resolve,
+ * say one that loops back, still answers its other keys; only a value built on that reference
+ * fails, with the reason.
  */
 export function resolveReferences(
     envText: string,
@@ -401,12 +401,19 @@ export function resolveReferences(
     domain?: string,
     resourceId?: string,
     chain: string[] = [],
+    /** Collects references that can't resolve, which then stay text, instead of throwing. */
+    broken?: Map<string, Error>,
 ): VariableReferences {
     const references: VariableReferences = {};
 
     const variables = new Map<
         string,
-        { values: Record<string, string>; nested?: VariableReferences; failure?: Error }
+        {
+            values: Record<string, string>;
+            nested?: VariableReferences;
+            broken?: Map<string, Error>;
+            failure?: Error;
+        }
     >();
 
     const through = resourceId ? [...chain, resourceId] : chain;
@@ -417,68 +424,88 @@ export function resolveReferences(
         )) {
             const id = referenceResourceId(rawId);
 
-            if (!id)
-                throw new ComposeVariableError(
-                    `Invalid variable reference ${reference}. Pick the resource after typing {{ so it is saved as {{ <resourceId>.KEY }}.`,
-                );
-
-            const target = targets.find((candidate) => candidate.id === id);
-
-            // Targets are queried by referenced id, so a self-reference finds its own resource here.
-            if (id === resourceId)
-                throw new ComposeVariableError(
-                    target?.type === "manifests"
-                        ? `${reference} points at this resource itself. Write the value directly, or use $(${key}) to read an env entry set earlier in the same container.`
-                        : `${reference} points at this resource itself. Use \${${key}} instead.`,
-                );
-
-            if (!target)
-                throw new ComposeVariableError(
-                    `Variable reference ${reference} points to a resource that does not exist on this cluster.`,
-                );
-
-            let read = variables.get(id);
-
-            if (!read) {
-                if (through.includes(id))
+            try {
+                if (!id)
                     throw new ComposeVariableError(
-                        `${reference} leads back to "${target.name}", which references it in turn. Break the cycle in one of them.`,
+                        `Invalid variable reference ${reference}. Pick the resource after typing {{ so it is saved as {{ <resourceId>.KEY }}.`,
                     );
 
-                try {
-                    const nested = resolveReferences(
-                        referenceEnv(target, target.spec),
-                        targets,
-                        domain,
-                        id,
-                        through,
+                const target = targets.find((candidate) => candidate.id === id);
+
+                // Targets are queried by referenced id, so a self-reference finds its own resource here.
+                if (id === resourceId)
+                    throw new ComposeVariableError(
+                        target?.type === "manifests"
+                            ? `${reference} points at this resource itself. Write the value directly, or use $(${key}) to read an env entry set earlier in the same container.`
+                            : `${reference} points at this resource itself. Use \${${key}} instead.`,
                     );
 
-                    read = { values: referenceVariables(target, domain, nested), nested };
-                } catch (error) {
-                    if (!(error instanceof ComposeVariableError)) throw error;
-                    read = { values: referenceVariables(target, domain), failure: error };
+                if (!target)
+                    throw new ComposeVariableError(
+                        `Variable reference ${reference} points to a resource that does not exist on this cluster.`,
+                    );
+
+                let read = variables.get(id);
+
+                if (!read) {
+                    if (through.includes(id))
+                        throw new ComposeVariableError(
+                            `${reference} leads back to "${target.name}", which references it in turn. Break the cycle in one of them.`,
+                        );
+
+                    try {
+                        const broken = new Map<string, Error>();
+
+                        const nested = resolveReferences(
+                            referenceEnv(target, target.spec),
+                            targets,
+                            domain,
+                            id,
+                            through,
+                            broken,
+                        );
+
+                        read = {
+                            values: referenceVariables(target, domain, nested),
+                            nested,
+                            broken,
+                        };
+                    } catch (error) {
+                        if (!(error instanceof ComposeVariableError)) throw error;
+                        read = { values: referenceVariables(target, domain), failure: error };
+                    }
+
+                    variables.set(id, read);
                 }
 
-                variables.set(id, read);
+                // A service moved into the target resolves before the target deploys it, so the
+                // resource it left can deploy first. Keys that exist when deployed never change.
+                const resolved =
+                    read.values[key] ?? draftVariable(target, key, domain, read.nested);
+
+                if (resolved === undefined)
+                    throw new ComposeVariableError(
+                        `Resource "${target.name}" has no variable ${key}.`,
+                    );
+
+                const [unresolved] = resolved.match(VARIABLE_REFERENCE) ?? [];
+
+                if (unresolved)
+                    throw (
+                        read.broken?.get(unresolved) ??
+                        read.failure ??
+                        new ComposeVariableError(
+                            `"${target.name}".${key} is itself a reference that cannot be resolved.`,
+                        )
+                    );
+
+                references[`${id}.${key}`] = resolved;
+            } catch (error) {
+                if (!broken || !(error instanceof ComposeVariableError)) throw error;
+
+                broken.set(reference, error);
+                references[`${id}.${key}`] = reference;
             }
-
-            // A service moved into the target resolves before the target deploys it, so the
-            // resource it left can deploy first. Keys that exist when deployed never change.
-            const resolved = read.values[key] ?? draftVariable(target, key, domain, read.nested);
-
-            if (resolved === undefined)
-                throw new ComposeVariableError(`Resource "${target.name}" has no variable ${key}.`);
-
-            if (resolved.search(VARIABLE_REFERENCE) !== -1)
-                throw (
-                    read.failure ??
-                    new ComposeVariableError(
-                        `"${target.name}".${key} is itself a reference that cannot be resolved.`,
-                    )
-                );
-
-            references[`${id}.${key}`] = resolved;
         }
 
     return references;

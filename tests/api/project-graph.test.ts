@@ -482,6 +482,38 @@ describe("buildProjectGraph staged edits", () => {
             expect(graphOf({ ...row, settings: { env: "A=2" } })?.changed).toBe(true);
         });
 
+        it("counts an edit of a variable it reads from another resource, however far away", () => {
+            const [database, app, viewer, other] = [1, 2, 3, 4].map(
+                (digit) => `${String(digit).repeat(8)}-1111-4111-8111-111111111111`,
+            );
+
+            const row = (id: string, env: string, saved = env) => ({
+                ...deployedRow(env),
+                id,
+                attempted: { spec, env, prefix: "api-k3f9x2", failed: false },
+                settings: { env: saved },
+            });
+
+            const changed = (password: string) =>
+                buildProjectGraph(
+                    [
+                        row(database!, "PASSWORD=old\nNAME=app", `PASSWORD=${password}\nNAME=app`),
+                        row(
+                            app!,
+                            `DB_PASSWORD={{ ${database}.PASSWORD }}\nURL=db://:\${DB_PASSWORD}@db`,
+                        ),
+                        row(viewer!, `DATABASE_URL={{ ${app}.URL }}`),
+                        row(other!, `DB_NAME={{ ${database}.NAME }}`),
+                    ],
+                    [],
+                )
+                    .resources.filter((resource) => resource.changed)
+                    .map((resource) => resource.id);
+
+            expect(changed("new")).toEqual([database, app, viewer]);
+            expect(changed("old")).toEqual([]);
+        });
+
         it("counts a never-deployed resource as a change", () => {
             expect(graphOf(deployedRow("", { spec: null, deployed: null }))?.changed).toBe(true);
         });

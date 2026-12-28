@@ -76,9 +76,9 @@ DATABASE_URL=postgres://{{ 7c0f…e1.POSTGRES_USER }}:{{ 7c0f…e1.POSTGRES_PASS
 
 A reference can read the other resource's Variables, the values its Compose `environment` sets, its built-ins and, for a [bucket](/docs/deploy/buckets), `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` and `S3_FORCE_PATH_STYLE`.
 
-- It resolves when **this** resource deploys, from the other resource's saved Variables and its deployed Compose file (or its staged one, if it was never deployed). Changing the other resource doesn't redeploy this one; redeploy it to pick up new values.
+- It resolves when **this** resource deploys, from the other resource's saved Variables and its deployed Compose file (or its staged one, if it was never deployed). When you change a variable it reads, the canvas stages this resource too, so **Deploy** ships both. Deploying only the other one doesn't redeploy this one.
 - It only works in Variables. To use one in Compose, add `NAME={{ … }}` to Variables and write `${NAME}`.
-- A reference to the resource itself or a cycle of references stops the deployment. Use `${KEY}` for the resource's own variables.
+- A reference to the resource itself, or a value that leads back to itself, stops the deployment. Use `${KEY}` for the resource's own variables.
 
 ## Config files
 

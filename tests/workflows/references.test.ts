@@ -289,6 +289,46 @@ describe("resolveReferences", () => {
         );
     });
 
+    it("resolves what a target hands on, even when another of its references leads back", () => {
+        const app = target(
+            POSTGRES_ID,
+            "app",
+            `DB=${ref(MISSING_ID, "HOST")}\nVIEWER=${ref(REDIS_ID, "HOST")}`,
+            "services:\n  a:\n    image: a\n",
+        );
+
+        const viewer = target(
+            REDIS_ID,
+            "viewer",
+            `HOST=viewer.example.com\nDB=${ref(POSTGRES_ID, "DB")}`,
+            "services:\n  b:\n    image: b\n",
+        );
+
+        const database = target(
+            MISSING_ID,
+            "db",
+            "HOST=db.internal",
+            "services:\n  c:\n    image: c\n",
+        );
+
+        expect(
+            resolveReferences(
+                `DB=${ref(POSTGRES_ID, "DB")}`,
+                [app, viewer, database],
+                undefined,
+                REDIS_ID,
+            ),
+        ).toEqual({ [`${POSTGRES_ID}.DB`]: "db.internal" });
+        expect(() =>
+            resolveReferences(
+                `V=${ref(POSTGRES_ID, "VIEWER")}`,
+                [app, viewer, database],
+                undefined,
+                REDIS_ID,
+            ),
+        ).toThrow("which references it in turn");
+    });
+
     it("rejects a broken reference even when a valid one comes first", () => {
         const env = "A=" + ref(POSTGRES_ID, "POSTGRES_USER") + "\nB=" + ref(POSTGRES_ID, "NOPE");
 

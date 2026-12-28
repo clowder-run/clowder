@@ -84,7 +84,7 @@ SECRET_KEY={{ app.SECRET_KEY }}
 DB_HOST={{ app.DB_HOST }}
 ```
 
-Take database settings from the app too, so pointing the app at another database moves its worker along. Only when the app also references the companion (Typebot and its viewer) does the companion read the database itself: the two would otherwise lead back to each other.
+Take database settings from the app too, so pointing the app at another database moves its worker along.
 
 A volume a companion shares with the app keeps the app's name for it. Add `APP_PREFIX={{ app.CLOWDER_PREFIX }}` to the companion's `.env` and pin the name in its Compose file, exactly like this: copies and forks recognize it, and it still matches when the app's name prefix is turned off.
 
