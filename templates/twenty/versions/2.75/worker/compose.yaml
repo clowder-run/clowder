@@ -26,4 +26,4 @@ services:
 
 volumes:
     twenty_storage:
-        name: ${APP_PREFIX}-twenty_storage
+        name: ${APP_PREFIX:+${APP_PREFIX}-}twenty_storage

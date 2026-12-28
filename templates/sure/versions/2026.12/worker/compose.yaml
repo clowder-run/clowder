@@ -27,4 +27,4 @@ services:
 
 volumes:
     sure_storage:
-        name: ${APP_PREFIX}-sure_storage
+        name: ${APP_PREFIX:+${APP_PREFIX}-}sure_storage

@@ -244,32 +244,22 @@ describe("deploying resources that reference other resources (PostgreSQL)", () =
         });
     });
 
-    it("waits for the earlier deploy of the app whose volume it shares", async () => {
-        const ownerDeployment = randomUUID();
+    it("waits for a deploy that uses the volume it shares, whichever came first", async () => {
+        const other = await db.$client.connect();
+        const lock = `stoat:resource-deploy:${clusterId}:volume:postgres-k3f9x2-data`;
 
-        await db.insert(deployments).values({
-            id: ownerDeployment,
-            jobId: ownerDeployment,
-            clusterId,
-            resourceId: postgresId,
-            name: "DeployResource",
-            status: "running",
-            spec: postgresSpec,
-            createdAt: new Date(Date.now() - 1000),
-        });
+        await other.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [lock]);
 
         const sharing = deploy(
             `APP_PREFIX=${ref(postgresId, "CLOWDER_PREFIX")}\n`,
-            "services:\n  api:\n    image: app\n    volumes: [data:/data]\nvolumes:\n  data:\n    name: ${APP_PREFIX}-data\n",
+            "services:\n  api:\n    image: app\n    volumes: [data:/data]\nvolumes:\n  data:\n    name: ${APP_PREFIX:+${APP_PREFIX}-}data\n",
         );
 
         await new Promise((done) => setTimeout(done, 1000));
         expect(composes).toEqual([]);
 
-        await db
-            .update(deployments)
-            .set({ status: "ready" })
-            .where(eq(deployments.id, ownerDeployment));
+        await other.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [lock]);
+        other.release();
 
         const { failure, compose } = await sharing;
 

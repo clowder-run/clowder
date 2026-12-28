@@ -254,18 +254,34 @@ export async function pullFromParent(
         .from(resourceGroups)
         .where(inArray(resourceGroups.environmentId, [parentId, environment.id]));
 
-    const groupIds = new Map<string, string>();
+    // Two installs of a template have groups of the same name, so the resources already forked say
+    // which is which. A name only decides for a group none of them is in.
+    const groupIds = new Map(
+        parentRows.flatMap((row) => {
+            const forked = forks.get(row.id)?.groupId;
+
+            return row.groupId && forked ? [[row.groupId, forked] as const] : [];
+        }),
+    );
+
+    const taken = new Set(groupIds.values());
 
     // Parent ids to the ids of the new copies, which start where their originals sit on the canvas.
     const layout: Record<string, string> = {};
 
     for (const group of groups.filter((entry) => entry.environmentId === parentId)) {
+        if (groupIds.has(group.id)) continue;
+
         const existing = groups.find(
-            (entry) => entry.environmentId === environment.id && entry.name === group.name,
+            (entry) =>
+                entry.environmentId === environment.id &&
+                entry.name === group.name &&
+                !taken.has(entry.id),
         );
 
         if (existing) {
             groupIds.set(group.id, existing.id);
+            taken.add(existing.id);
             continue;
         }
 

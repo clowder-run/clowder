@@ -34,4 +34,4 @@ services:
 
 volumes:
     chatwoot_storage:
-        name: ${APP_PREFIX}-chatwoot_storage
+        name: ${APP_PREFIX:+${APP_PREFIX}-}chatwoot_storage

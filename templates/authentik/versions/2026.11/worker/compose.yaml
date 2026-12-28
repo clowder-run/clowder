@@ -27,4 +27,4 @@ services:
 
 volumes:
     authentik_data:
-        name: ${APP_PREFIX}-authentik_data
+        name: ${APP_PREFIX:+${APP_PREFIX}-}authentik_data

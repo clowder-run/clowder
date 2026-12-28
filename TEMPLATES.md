@@ -81,18 +81,20 @@ A companion reads the app with `{{ app.NAME }}`, and other companions by their k
 
 ```
 SECRET_KEY={{ app.SECRET_KEY }}
-DB_HOST={{ db.POSTGRES_INTERNAL_HOST }}
+DB_HOST={{ app.DB_HOST }}
 ```
 
-A volume a companion shares with the app keeps the app's name for it. Add `APP_PREFIX={{ app.CLOWDER_PREFIX }}` to the companion's `.env` and pin the name in its Compose file, exactly like this: copies and forks recognize `${APP_PREFIX}-`.
+Take database settings from the app too, so pointing the app at another database moves its worker along. Only when the app also references the companion (Typebot and its viewer) does the companion read the database itself: the two would otherwise lead back to each other.
+
+A volume a companion shares with the app keeps the app's name for it. Add `APP_PREFIX={{ app.CLOWDER_PREFIX }}` to the companion's `.env` and pin the name in its Compose file, exactly like this: copies and forks recognize it, and it still matches when the app's name prefix is turned off.
 
 ```yaml
 volumes:
     twenty_storage:
-        name: ${APP_PREFIX}-twenty_storage
+        name: ${APP_PREFIX:+${APP_PREFIX}-}twenty_storage
 ```
 
-Its deploy waits for the app's when both start together, so the volume exists on one machine only.
+Deploys that share a volume run one after the other, so it exists on one machine only.
 
 Resources deploy independently, so `depends_on` cannot cross them: the app may start before its database is healthy and relies on `restart: unless-stopped` to retry.
 

@@ -22,4 +22,4 @@ services:
 volumes:
     windmill_cache:
     windmill_logs:
-        name: ${APP_PREFIX}-windmill_logs
+        name: ${APP_PREFIX:+${APP_PREFIX}-}windmill_logs

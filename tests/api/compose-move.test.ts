@@ -577,6 +577,24 @@ describe("services reading env_file: .env", () => {
     });
 });
 
+describe("moving a service whose volume name is a variable", () => {
+    it("brings the variable along", () => {
+        const result = moveComposeService({
+            service: "worker",
+            source: "services:\n  worker:\n    image: app\n    x-clowder: { variables: false }\n    volumes: [data:/data]\nvolumes:\n  data:\n    name: ${APP_PREFIX}-data\n",
+            target: "",
+            sourceId: SOURCE_ID,
+            targetId: TARGET_ID,
+            sourcePrefix: "worker-abc123",
+            sourceEnv: "APP_PREFIX=app-abc123\nUNUSED=1\n",
+            targetEnv: "",
+        });
+
+        expect(result.targetEnv).toContain("APP_PREFIX=app-abc123");
+        expect(result.targetEnv).not.toContain("UNUSED");
+    });
+});
+
 describe("unpinVolumeNames", () => {
     it("drops pinned volume names, keeping external ones", () => {
         const compose = `services:
@@ -598,7 +616,7 @@ volumes:
 
     it("keeps a volume shared through a reference to the app's prefix", () => {
         const compose =
-            "services:\n  worker:\n    image: app\nvolumes:\n  data:\n    name: ${APP_PREFIX}-data\n";
+            "services:\n  worker:\n    image: app\nvolumes:\n  data:\n    name: ${APP_PREFIX:+${APP_PREFIX}-}data\n";
 
         expect(unpinVolumeNames(compose)).toBe(compose);
     });

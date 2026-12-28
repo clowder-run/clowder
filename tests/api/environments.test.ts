@@ -8,10 +8,11 @@ import {
     member,
     projects,
     resourceDeploymentInputs,
+    resourceGroups,
     resources,
     user,
 } from "@clowder/db/schema/index";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import type { Context } from "../../packages/api/src/context";
@@ -198,6 +199,60 @@ describe("environments API (PostgreSQL)", () => {
                 { context },
             ),
         ).resolves.toMatchObject({ name: "staging" });
+    });
+
+    it("keeps two groups of the same name apart when it syncs", async () => {
+        const group = async (parentId: string) => {
+            const id = randomUUID();
+
+            await db.insert(resourceGroups).values({
+                id,
+                projectId,
+                environmentId: parentId,
+                name: "Chatwoot",
+            });
+
+            const [member] = await db
+                .insert(resources)
+                .values({
+                    id: randomUUID(),
+                    name: "chatwoot",
+                    slug: `chatwoot-${id.slice(0, 6)}`,
+                    type: "compose",
+                    projectId,
+                    environmentId: parentId,
+                    groupId: id,
+                    draftSpec: "services:\n  chatwoot:\n    image: chatwoot\n",
+                })
+                .returning();
+
+            return member!.id;
+        };
+
+        const first = await group(projectId);
+
+        const fork = await call(
+            environmentsRouter.createEnvironment,
+            { projectId, name: "groups", forkFromId: projectId },
+            { context },
+        );
+
+        const second = await group(projectId);
+
+        await call(
+            environmentsRouter.syncEnvironment,
+            { projectId, environmentId: fork.id },
+            { context },
+        );
+
+        const copies = await inEnvironment(fork.id);
+        const groupOf = (id: string) => copies.find((copy) => copy.forkedFromId === id)?.groupId;
+
+        expect(groupOf(first)).toBeTruthy();
+        expect(groupOf(second)).toBeTruthy();
+        expect(groupOf(second)).not.toBe(groupOf(first));
+
+        await db.delete(resources).where(inArray(resources.id, [first, second]));
     });
 
     it("refuses dropping the prefix in a forked environment when names collide", async () => {
