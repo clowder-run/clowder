@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { backupAgentImage } from "@clowder/config/env";
 import type { Database } from "@clowder/db";
+import { openAdvisoryLock } from "@clowder/db/advisory-lock";
 import {
     type BackupKind,
     backupBuckets,
@@ -180,21 +181,13 @@ export async function syncBackups(db: Database, signal: AbortSignal, clusterId?:
 
 /** Returns whether to come back: something still runs there, or was asked for meanwhile. */
 async function syncCluster(db: Database, clusterId: string, follow: boolean, signal: AbortSignal) {
-    const lock = await db.$client.connect();
-    let acquired = false;
+    const lock = await openAdvisoryLock(db, `clowder:backups:${clusterId}`);
     let working = false;
     let seen = new Set<string>();
 
     try {
-        const result = await lock.query<{ acquired: boolean }>(
-            "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired",
-            [`clowder:backups:${clusterId}`],
-        );
-
-        acquired = result.rows[0]?.acquired === true;
-
         // Whoever has it looks for what it missed once it's done.
-        if (!acquired) return false;
+        if (!(await lock.tryAcquire())) return false;
 
         const deadline = Date.now() + FOLLOW_MS;
 
@@ -212,14 +205,7 @@ async function syncCluster(db: Database, clusterId: string, follow: boolean, sig
             await sleep(FOLLOW_EVERY_MS, undefined, { signal });
         }
     } finally {
-        try {
-            if (acquired)
-                await lock.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [
-                    `clowder:backups:${clusterId}`,
-                ]);
-        } finally {
-            lock.release();
-        }
+        await lock.release();
     }
 
     // Only now: until the lock was free, the sync queued for a change gave up on it.

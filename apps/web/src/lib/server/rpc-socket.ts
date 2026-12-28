@@ -48,6 +48,10 @@ export async function finishCalls() {
     await Promise.allSettled(calls);
 }
 
+// What a client may leave unread, such as a terminal's output on a stalled network. Nothing slows
+// the calls down, so past this the rest would pile up in memory.
+const MAX_UNREAD_BYTES = 64 * 1024 * 1024;
+
 const sockets = crossws({
     // Replaces the response compression the HTTP RPC handler had. Small frames are not worth it.
     // maxPayload: ws defaults to 100 MB, even before login; 8 MiB matches the sidecar's body limit.
@@ -62,7 +66,16 @@ const sockets = crossws({
             const send = peer.send.bind(peer);
 
             // crossws passes `compress: undefined` to ws, which turns compression off.
-            peer.send = (data, options) => send(data, { compress: true, ...options });
+            peer.send = (data, options) => {
+                if ((peer.websocket.bufferedAmount ?? 0) > MAX_UNREAD_BYTES) {
+                    // Its streams end with it, and the browser reconnects.
+                    peer.terminate();
+
+                    return 0;
+                }
+
+                return send(data, { compress: true, ...options });
+            };
         },
         message(peer, message) {
             const call = handler

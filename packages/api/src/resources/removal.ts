@@ -120,22 +120,34 @@ async function lastDeploy(tx: Transaction, resource: Resource) {
     };
 }
 
-const declaredVolumes = v.object({
-    volumes: v.nullish(
-        v.record(
-            v.string(),
-            v.nullish(v.object({ external: v.optional(v.any()), name: v.optional(v.string()) })),
-        ),
+const declaredVolumes = v.nullish(
+    v.record(
+        v.string(),
+        v.nullish(v.object({ external: v.optional(v.any()), name: v.optional(v.string()) })),
     ),
-});
+);
 
-/** A Compose file's top-level volumes; none when it doesn't parse. */
+/**
+ * A Compose file's top-level volumes; none when they don't parse. Reads only them, so a draft that
+ * is broken elsewhere still says which it uses.
+ */
 function composeVolumes(spec: string | null) {
     if (!spec?.trim()) return [];
 
-    const parsed = v.safeParse(declaredVolumes, YAML.parseDocument(spec).toJS());
+    const document = YAML.parseDocument(spec);
+    const node = document.get("volumes", true);
 
-    return parsed.success ? Object.entries(parsed.output.volumes ?? {}) : [];
+    try {
+        const parsed = v.safeParse(
+            declaredVolumes,
+            YAML.isNode(node) ? node.toJS(document) : undefined,
+        );
+
+        return parsed.success ? Object.entries(parsed.output ?? {}) : [];
+    } catch {
+        // An alias without its anchor.
+        return [];
+    }
 }
 
 /**

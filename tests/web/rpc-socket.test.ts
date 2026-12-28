@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, it, vi } from "vite-plus/test";
 import "../../apps/web/src/lib/server/rpc-socket";
@@ -50,5 +50,48 @@ it("ends the call, not the server, when the session can't be read", async () => 
         socket.close();
         server.close();
         vi.restoreAllMocks();
+    }
+});
+
+it("disconnects a client that stops reading, before what it left unread fills the memory", async () => {
+    const server = createServer().on("upgrade", (request, socket, head) => {
+        void globalThis.$rpcSockets?.handleUpgrade(request, socket, head);
+    });
+
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+
+    // SAFETY: a TCP server that listens has an AddressInfo.
+    const { port } = server.address() as AddressInfo;
+
+    const upgrade = request({
+        host: "127.0.0.1",
+        port,
+        path: "/rpc",
+        headers: {
+            origin: `http://127.0.0.1:${port}`,
+            connection: "Upgrade",
+            upgrade: "websocket",
+            "sec-websocket-version": "13",
+            "sec-websocket-key": Buffer.alloc(16).toString("base64"),
+        },
+    });
+
+    upgrade.end();
+    const [, stalled] = await once(upgrade, "upgrade");
+
+    try {
+        stalled.pause();
+
+        const peer = [...globalThis.$rpcSockets!.peers].at(-1);
+        const output = "y".repeat(8 * 1024 * 1024);
+
+        for (let sent = 0; sent < 20; sent++) peer!.send(output);
+
+        expect(peer!.websocket.bufferedAmount).toBeLessThan(100 * 1024 * 1024);
+        await vi.waitFor(() => expect(globalThis.$rpcSockets!.peers.has(peer!)).toBe(false));
+    } finally {
+        stalled.destroy();
+        server.close();
     }
 });
