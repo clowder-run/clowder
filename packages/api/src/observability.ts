@@ -315,7 +315,7 @@ export type MysqlMetricName = (typeof mysqlMetricNames)[number];
 
 /**
  * Tables mysqld-exporter's default collectors create once Alloy scrapes the first sample.
- * Schema sizes need `--collect.info_schema.schema_size`, so they are left out.
+ * `mysqlSize` reads one more, which only `--collect.info_schema.schema_size` creates.
  */
 export const mysqlMetricTables = [
     "mysql_global_status_threads_connected",

@@ -224,7 +224,6 @@ describe("organization authentication (PostgreSQL)", () => {
                 expect(owner.status).toBe(200);
                 expect(await owner.text()).toContain(invitationId);
 
-                // Better Auth refuses members the list itself, but shows admins every invitation.
                 for (const role of ["member", "admin"]) {
                     await db.$client.query("UPDATE member SET role = $2 WHERE id = $1", [
                         memberId,
@@ -232,15 +231,87 @@ describe("organization authentication (PostgreSQL)", () => {
                     ]);
 
                     const other = await request(url, undefined, second.cookie);
-                    const refused = role === "member" && path === "list-invitations";
 
-                    expect(other.status).toBe(refused ? 403 : 200);
+                    expect(other.status).toBe(path === "list-invitations" ? 403 : 200);
                     expect(await other.text()).not.toContain(invitationId);
                 }
             }
         } finally {
             await db.$client.query("DELETE FROM member WHERE id = $1", [memberId]);
             await db.$client.query("DELETE FROM invitation WHERE id = $1", [invitationId]);
+        }
+    });
+
+    it("lets only owners invite and remove members", async () => {
+        const memberId = randomUUID();
+        const { organizationId } = first;
+
+        const invitation = {
+            organizationId,
+            email: "by-admin@example.test",
+            role: "admin",
+        };
+
+        await db.$client.query(
+            `INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES ($1, $2, $3, 'admin', now())`,
+            [memberId, organizationId, second.userId],
+        );
+
+        try {
+            // Better Auth answers a refused removal with 401.
+            for (const [path, status, body] of [
+                ["invite-member", 403, invitation],
+                ["remove-member", 401, { organizationId, memberIdOrEmail: memberId }],
+                ["update-member-role", 403, { organizationId, memberId, role: "member" }],
+            ] as const) {
+                const refused = await request(`/organization/${path}`, body, second.cookie);
+
+                expect(refused.status, path).toBe(status);
+            }
+
+            const invited = await request("/organization/invite-member", invitation, first.cookie);
+
+            expect(invited.status).toBe(200);
+
+            const removed = await request(
+                "/organization/remove-member",
+                { organizationId, memberIdOrEmail: memberId },
+                first.cookie,
+            );
+
+            expect(removed.status).toBe(200);
+        } finally {
+            await db.$client.query("DELETE FROM member WHERE id = $1", [memberId]);
+            await db.$client.query("DELETE FROM invitation WHERE email = $1", [invitation.email]);
+        }
+    });
+
+    it("lists every member of an organization with more than 100", async () => {
+        const { organizationId } = first;
+
+        await db.$client.query(
+            `INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at) SELECT 'crowd-' || n, 'Crowd', 'crowd-' || n || '@example.test', false, now(), now() FROM generate_series(1, 120) n`,
+        );
+        await db.$client.query(
+            `INSERT INTO member (id, organization_id, user_id, role, created_at) SELECT id, $1, id, 'member', now() FROM "user" WHERE id LIKE 'crowd-%'`,
+            [organizationId],
+        );
+
+        try {
+            const response = await request(
+                `/organization/list-members?organizationId=${organizationId}`,
+                undefined,
+                first.cookie,
+            );
+
+            const { members } = v.parse(
+                v.object({ members: v.array(v.object({ id: v.string() })) }),
+                await response.json(),
+            );
+
+            expect(members).toHaveLength(121);
+        } finally {
+            await db.$client.query(`DELETE FROM "user" WHERE id LIKE 'crowd-%'`);
         }
     });
 

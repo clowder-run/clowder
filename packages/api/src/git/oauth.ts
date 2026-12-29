@@ -1,13 +1,6 @@
+import { openSalted, sealSalted } from "@clowder/config/aes-gcm";
 import { appSecret, appUrl } from "@clowder/config/env";
-import {
-    createCipheriv,
-    createDecipheriv,
-    createHash,
-    hkdfSync,
-    randomBytes,
-    randomUUID,
-    timingSafeEqual,
-} from "node:crypto";
+import { createHash, hkdfSync, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Database } from "@clowder/db";
 import { startAudit } from "@clowder/db/audit";
 import { loadMemberGrants } from "@clowder/db/member-grants";
@@ -439,7 +432,7 @@ function stateKey(salt: Buffer, identity: GitOAuthIdentity) {
         ]),
     );
 
-    return { key: hkdfSync("sha256", secret, salt, domain, 32), context };
+    return { key: Buffer.from(hkdfSync("sha256", secret, salt, domain, 32)), context };
 }
 
 export function createGitOAuthFlow(
@@ -470,16 +463,7 @@ export function createGitOAuthFlow(
 
     if (!result.success) throw new GitOAuthError("invalid_request");
     const flow = result.output;
-    const salt = randomBytes(32);
-    const nonce = randomBytes(12);
-    const { key, context } = stateKey(salt, flow);
-    const cipher = createCipheriv("aes-256-gcm", key, nonce);
-    cipher.setAAD(context);
-    const encrypted = Buffer.concat([cipher.update(JSON.stringify(flow)), cipher.final()]);
-
-    const cookie = `v1.${[salt, nonce, cipher.getAuthTag(), encrypted]
-        .map((part) => part.toString("base64url"))
-        .join(".")}`;
+    const cookie = sealSalted(JSON.stringify(flow), (salt) => stateKey(salt, flow));
 
     if (cookie.length > 3800) throw new GitOAuthError("invalid_request");
     const url = new URL(`${provider.serverUrl.replace(/\/+$/, "")}/login/oauth/authorize`);
@@ -507,32 +491,10 @@ export function readGitOAuthFlow(
     try {
         if (!cookie || cookie.length > 3800 || !state || !/^[a-zA-Z0-9_-]{43}$/.test(state))
             throw new Error();
-        const parts = cookie.split(".");
-
-        if (parts.length !== 5 || parts[0] !== "v1") throw new Error();
-
-        const decoded = parts.slice(1).map((part) => {
-            const bytes = Buffer.from(part, "base64url");
-
-            if (!part || bytes.toString("base64url") !== part) throw new Error();
-
-            return bytes;
-        });
-
-        const [salt, nonce, tag, ciphertext] = decoded;
-
-        if (salt?.length !== 32 || nonce?.length !== 12 || tag?.length !== 16 || !ciphertext)
-            throw new Error();
-        const { key, context } = stateKey(salt, identity);
-        const decipher = createDecipheriv("aes-256-gcm", key, nonce);
-        decipher.setAAD(context);
-        decipher.setAuthTag(tag);
 
         const flow = v.parse(
             flowSchema,
-            JSON.parse(
-                Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8"),
-            ),
+            JSON.parse(openSalted(cookie, [domain], (salt) => stateKey(salt, identity))),
         );
 
         const now = Date.now();

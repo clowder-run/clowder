@@ -36,7 +36,6 @@ import {
     valueAt,
     stackPoints,
     usageLevel,
-    usageText,
     usedOfTotal,
     percent,
     containerHealth,
@@ -695,11 +694,9 @@ it("reports machine usage in cores and bytes, and as a share of capacity", () =>
     const usage = machinesUsage(machineList([cluster]));
 
     expect(usage.cpu).toEqual({ used: 1.5, total: 4, percent: 37.5 });
-    expect(usageText(usage.cpu, String, "percent")).toBe("37.5%");
-    expect(usageText(usage.memory, (value) => `${value} B`, "absolute")).toBe("512 B / 1024 B");
+    expect(usage.memory).toEqual({ used: 512, total: 1024, percent: 50 });
     // No samples stay unknown rather than reading as 0%.
     expect(usage.disk).toEqual({ used: null, total: null, percent: null });
-    expect(usageText(usage.disk, String, "percent")).toBe("—");
 });
 
 it("names a unit once when what is used and the whole share it", () => {

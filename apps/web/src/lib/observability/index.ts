@@ -825,16 +825,6 @@ export function machinesUsage(machines: MachineData[]) {
 
 export type UsageDisplay = "percent" | "absolute";
 
-export function usageText(
-    usage: UsageAmount,
-    format: (value: number | null) => string,
-    display: UsageDisplay,
-) {
-    return display === "percent"
-        ? percent(usage.percent)
-        : `${format(usage.used)} / ${format(usage.total)}`;
-}
-
 /** What is used of the whole, with the unit once when both share it: `6.6 / 8 GiB`. */
 export function usedOfTotal(
     used: number | null,

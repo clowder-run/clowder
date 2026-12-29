@@ -51,6 +51,23 @@ func TestVolumeSizesForgetsTheLastVolume(t *testing.T) {
 	assert.Empty(t, sizes.sizes)
 }
 
+func TestVolumeSizesKeepsTheLastSizeOfAFailedVolume(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "ok"), 0o755))
+	sizes := &volumeSizes{hostRoot: root, sizes: map[string]int64{"slow": 7}}
+
+	sizes.measure(t.Context(), func(context.Context) ([]api.MachineVolume, error) {
+		return []api.MachineVolume{
+			{Volume: volume.Volume{Name: "ok", Driver: "local", Mountpoint: "/ok"}},
+			{Volume: volume.Volume{Name: "slow", Driver: "local", Mountpoint: "/missing"}},
+			{Volume: volume.Volume{Name: "new", Driver: "local", Mountpoint: "/missing"}},
+		}, nil
+	})
+	assert.Contains(t, sizes.sizes, "ok")
+	assert.Equal(t, int64(7), sizes.sizes["slow"])
+	assert.NotContains(t, sizes.sizes, "new")
+}
+
 func TestVolumeSizesCancelsOnShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	started := make(chan struct{})

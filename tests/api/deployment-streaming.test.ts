@@ -7,6 +7,7 @@ import {
     appendDeploymentLog,
     cancelDeployment,
     createDeployment,
+    createDeploymentLogBatcher,
     getDeploymentWithLogs,
     setDeploymentStatus,
     watchDeployment,
@@ -88,6 +89,25 @@ describe("deployment streaming (PostgreSQL LISTEN/NOTIFY)", () => {
             await admin.$client.query(`DROP DATABASE IF EXISTS "${databaseName}"`);
             await admin.$client.end();
         }
+    });
+
+    it("keeps a batch of log lines when one holds a zero byte", async () => {
+        const deployment = await createDeployment(db, {
+            clusterId,
+            name: "Zero byte",
+            jobId: randomUUID(),
+        });
+
+        const logs = createDeploymentLogBatcher(db, deployment.id);
+
+        for (const text of ["before", "od\0d", "\0", "after"]) logs.push(text);
+
+        await logs.flush();
+        await appendDeploymentLog(db, deployment.id, "sing\0le");
+
+        const saved = await getDeploymentWithLogs(db, deployment.id);
+
+        expect(saved?.logs.map(({ text }) => text)).toEqual(["before", "odd", "after", "single"]);
     });
 
     it("streams external SQL writes without polling, buffers paused updates, and releases on abort", async () => {

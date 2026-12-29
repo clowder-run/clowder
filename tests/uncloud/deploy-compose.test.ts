@@ -1,6 +1,10 @@
 import { ucClient } from "@clowder/uncloud";
 import { expect, it } from "vite-plus/test";
-import { deployCompose, environmentCredentials } from "../../packages/uncloud/src/deploy-compose";
+import {
+    deployCompose,
+    environmentCredentials,
+    redactor,
+} from "../../packages/uncloud/src/deploy-compose";
 
 it("keeps diagnostics while masking merged, list, multiline, URL and overlapping credentials", async () => {
     const secrets = [
@@ -152,6 +156,12 @@ it("masks given credentials but not plain environment values", async () => {
         ),
     ).rejects.toThrow();
     expect(logs).toEqual(["clowder-monitoring-alloy failed to reach monitoring with [REDACTED]"]);
+});
+
+it("masks a credential split by zero bytes or colors", () => {
+    expect(redactor(["hunter2"])("key hun\0ter2, hun\u001B[31mter2, \u001B\0[31mhunter2")).toBe(
+        "key [REDACTED], [REDACTED], [REDACTED]",
+    );
 });
 
 it("masks whole values only under credential-like keys", () => {
