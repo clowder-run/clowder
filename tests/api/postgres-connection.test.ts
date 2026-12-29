@@ -56,6 +56,18 @@ describe("PostgreSQL external connections", () => {
         ).toEqual([15432, 15433, 15434, 15435, 15436]);
     });
 
+    it("reserves nothing for ingress hostnames and container ports, however they are written", () => {
+        expect(
+            composePublishedPorts(`services:
+  web:
+    x-ports: [8080, '3000', 'app.example.com:8080', '2048.example.com:80/https', '\${HOST}:80', '15432:80@host']
+`),
+        ).toEqual([15432]);
+        expect(() =>
+            composePublishedPorts("services:\n  db:\n    x-ports: ['${PORT}:5432@host']\n"),
+        ).toThrow();
+    });
+
     it("fails closed for unresolved published ports and exhausted port space", () => {
         expect(() => publishedPortNumbers("${PORT}:5432")).toThrow();
         expect(() =>
