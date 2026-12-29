@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { receivedComposes, resetSidecar, resourcePath, rpc, sql } from "./fixtures";
+import { receivedComposes, resetSidecar, resourcePath, rpc, sql, hold } from "./fixtures";
 
 // The inline editor under Networking, labelled by its submit action.
-const editor = (page: Page) => page.getByRole("form", { name: "Add Domain" });
+const editor = (page: Page) => page.getByRole("form", { name: "Add domain" });
 
 let created = 0;
 
@@ -59,10 +59,10 @@ test("an HTTP route is added inline, deployed, and removed again", async ({ page
     const target = await resource(page);
     await page.goto(target.settings);
 
-    await page.getByRole("button", { name: "Custom Domain" }).click();
+    await page.getByRole("button", { name: "Custom domain" }).click();
     await editor(page).getByLabel("Domain").fill("shop.example.test");
     await editor(page).getByLabel("Port").fill("8080");
-    await editor(page).getByRole("button", { name: "Add Domain" }).click();
+    await editor(page).getByRole("button", { name: "Add domain" }).click();
     await expect(editor(page)).toHaveCount(0);
 
     const route = "shop.example.test:8080/https";
@@ -85,7 +85,7 @@ test("an HTTP route is added inline, deployed, and removed again", async ({ page
     await page.getByRole("button", { name: "Remove shop.example.test" }).click();
     const confirm = page.getByRole("alertdialog");
     await expect(confirm).toContainText("Remove shop.example.test?");
-    await confirm.getByRole("button", { name: "Remove" }).click();
+    await confirm.getByRole("button", { name: "Remove" }).click(hold);
 
     await expect(page.getByText("shop.example.test")).toHaveCount(0);
     await expect.poll(() => draftSpec(target.id)).not.toContain(route);

@@ -155,22 +155,22 @@
             title: "Ban user?",
             description:
                 "will be signed out and can't sign in until you unban them.",
-            confirmLabel: "Ban",
+            confirmLabel: "Ban user",
             run: (userId: string) =>
                 authClient.admin.banUser({ userId }),
         },
         unban: {
             title: "Unban user?",
             description: "will be able to sign in again.",
-            confirmLabel: "Unban",
+            confirmLabel: "Unban user",
             run: (userId: string) =>
                 authClient.admin.unbanUser({ userId }),
         },
         remove: {
             title: "Delete user?",
             description:
-                "will be permanently deleted, along with any empty organization only they belong to. This action cannot be undone.",
-            confirmLabel: "Delete",
+                "will be permanently deleted, along with any empty organization only they belong to. This can't be undone.",
+            confirmLabel: "Delete user",
             run: (userId: string) =>
                 authClient.admin.removeUser({ userId }),
         },
@@ -414,7 +414,7 @@
             colSpan={5}
             isEmpty={items.length === 0}
             emptyTitle="No matching users"
-            emptyDescription="No users match your search."
+            emptyDescription="Try another search or filter."
             emptyAction={list.page.current > 1
                 ? firstPage
                 : undefined}

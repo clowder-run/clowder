@@ -9,6 +9,7 @@
     import {
         Dialog,
         DialogContent,
+        DialogDescription,
         DialogFooter,
         DialogHeader,
         DialogPanel,
@@ -128,6 +129,11 @@
     <DialogContent class="sm:max-w-md">
         <DialogHeader>
             <DialogTitle class="truncate">Restore {name}</DialogTitle>
+            <DialogDescription>
+                Restores into a new {backup.kind === "volume"
+                    ? "volume"
+                    : "database"}. The current one isn't changed.
+            </DialogDescription>
         </DialogHeader>
         <DialogPanel>
             <form

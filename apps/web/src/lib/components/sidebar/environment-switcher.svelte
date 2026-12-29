@@ -293,7 +293,7 @@
     <ConfirmDialog
         bind:open={deleteOpen}
         title={`Delete ${current.name}?`}
-        description="Every resource's services in this environment are removed from the cluster and the environment is deleted. Volumes are kept. Delete its S3 buckets and sandboxes first. This cannot be undone."
+        description="Every resource's services in this environment are removed from the cluster and the environment is deleted. Volumes are kept. Delete its buckets, sandboxes and volume cards first. This can't be undone."
         confirmLabel="Delete environment"
         pending={remove.isPending}
         error={remove.error?.message ?? ""}

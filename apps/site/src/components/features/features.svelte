@@ -373,11 +373,11 @@
         >
             <Button size="sm" variant="ghost">
                 <Braces class="size-4" />
-                Raw Editor
+                Raw editor
             </Button>
             <Button size="sm" variant="outline">
                 <Plus class="size-4" />
-                New Variable
+                New variable
             </Button>
         </VariableHeader>
         <div class="border-t"></div>
@@ -457,7 +457,7 @@
     <div class="space-y-8 px-8 py-8">
         <div>
             <SettingsTitle
-                text="Public Networking"
+                text="Public networking"
                 description="Access your application over HTTP with the following domains."
             />
             <div class="mt-3 space-y-2">
@@ -506,7 +506,7 @@
         </div>
         <div>
             <SettingsTitle
-                text="Private Networking"
+                text="Private networking"
                 description="Communicate with this service from anywhere in the cluster."
             />
             <div

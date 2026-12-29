@@ -119,20 +119,18 @@
                         <Alert variant="warning">
                             <Info aria-hidden="true" />
                             <AlertDescription>
-                                The stored credential couldn't be
-                                decrypted — the app secret likely
-                                rotated since issuance. Re-run
-                                initialization to issue a fresh
-                                password.
+                                The stored password can't be
+                                decrypted, likely because APP_SECRET
+                                changed. Reinitialize monitoring to
+                                get a new one.
                             </AlertDescription>
                         </Alert>
                     {/if}
                     <p class="text-xs text-muted-foreground">
-                        These endpoints use Uncloud internal DNS and
-                        are reachable from inside the cluster network.
-                        If your dashboard runs elsewhere, use a
-                        published port or machine address with the
-                        same ports.
+                        These addresses only work inside the cluster's
+                        network. If your dashboard runs elsewhere, use
+                        a published port or a machine's address with
+                        the same ports.
                     </p>
                 </div>
             {/if}

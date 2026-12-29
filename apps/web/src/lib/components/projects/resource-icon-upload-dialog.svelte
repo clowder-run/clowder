@@ -125,7 +125,7 @@
         const svg = isSvgFile(file);
 
         if (!svg && !file.type.startsWith("image/")) {
-            uploadError = "Please choose an image file.";
+            uploadError = "Choose an image file.";
             input.value = "";
 
             return;

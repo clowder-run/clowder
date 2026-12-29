@@ -42,7 +42,8 @@ test("a channel is added, changed, paused and removed", async ({ page }) => {
 
     await act("Remove");
     const confirm = page.getByRole("alertdialog");
-    await confirm.getByRole("button", { name: "Remove" }).click();
+    // What a screen reader sends, which can't hold a button.
+    await confirm.getByRole("button", { name: "Remove" }).dispatchEvent("click");
     await expect(confirm).toHaveCount(0);
     await expect(row).toHaveCount(0);
     expect(

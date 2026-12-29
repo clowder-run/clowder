@@ -876,7 +876,7 @@ export const clusterRouter = {
                 if (["queued", "running", "retrying"].includes(cluster.initializationStatus)) {
                     throw new ORPCError("CONFLICT", {
                         message:
-                            "Wait for cluster initialization to finish before deleting this connection.",
+                            "Wait for the monitoring setup to finish before deleting the cluster.",
                     });
                 }
 

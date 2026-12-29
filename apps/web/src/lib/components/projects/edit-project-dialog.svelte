@@ -96,7 +96,7 @@
 <Dialog bind:open>
     <DialogContent>
         <DialogHeader>
-            <DialogTitle>Edit Project</DialogTitle>
+            <DialogTitle>Edit project</DialogTitle>
             <DialogDescription>
                 Update the project's name and description.
             </DialogDescription>
@@ -176,7 +176,7 @@
 <ConfirmDialog
     bind:open={deleteOpen}
     title={`Delete ${project.name}?`}
-    description="Every resource's services are removed from the cluster and the project is deleted. Volumes are kept. Delete its S3 buckets first. This cannot be undone."
+    description="Every resource's services are removed from the cluster and the project is deleted. Volumes are kept. Delete its buckets, sandboxes and volume cards first. This can't be undone."
     confirmLabel="Delete project"
     pending={deleteMutation.isPending}
     error={deleteMutation.error?.message ?? ""}

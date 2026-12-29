@@ -1,5 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { anonymousContext, clientHeaders, ids, member, newAccount, sql, user } from "./fixtures";
+import {
+    anonymousContext,
+    clientHeaders,
+    ids,
+    member,
+    newAccount,
+    sql,
+    user,
+    hold,
+} from "./fixtures";
 
 test("the overview shows trouble and whether the worker runs", async ({ page }) => {
     await sql(
@@ -75,7 +84,7 @@ test("an admin sets a password, bans and deletes a user", async ({ page, browser
     expect(await signIn("another-password-123")).toBe(200);
 
     await act("Ban");
-    await page.getByRole("alertdialog").getByRole("button", { name: "Ban" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Ban" }).click(hold);
     await expect(row.getByText("Banned")).toBeVisible();
     expect(await signIn("another-password-123")).toBe(403);
     await page.getByRole("searchbox", { name: "Search users" }).fill("");
@@ -84,7 +93,7 @@ test("an admin sets a password, bans and deletes a user", async ({ page, browser
     await expect(page.getByText("1 total")).toBeVisible();
 
     await act("Delete");
-    await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click(hold);
     await expect(page.getByText("No matching users")).toBeVisible();
 
     await page.goto("/admin/audit");
@@ -119,7 +128,7 @@ test("deleting the only user of the last page goes back a page", async ({ page }
     await page.goto("/admin/users?q=pager-&page=2");
     await page.getByRole("button", { name: "Actions for Pager 26" }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click(hold);
 
     await expect(page.getByText("pager-1@example.test")).toBeVisible();
     await expect(page).not.toHaveURL(/page=2/u);

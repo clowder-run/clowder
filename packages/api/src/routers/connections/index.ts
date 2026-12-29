@@ -660,8 +660,7 @@ export const connectionsRouter = {
 
                 if (used)
                     throw new ORPCError("CONFLICT", {
-                        message:
-                            "Detach this connection from its Compose resources before deleting it.",
+                        message: "Disconnect its resources from Git before deleting it.",
                     });
                 await tx.delete(gitConnections).where(eq(gitConnections.id, connection.id));
 

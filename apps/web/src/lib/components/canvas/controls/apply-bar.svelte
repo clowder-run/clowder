@@ -50,7 +50,11 @@
     const confirmDescription = $derived(
         [
             deletions.length &&
-                `Deleting ${deletedNames} removes ${deletions.length === 1 ? "its services from the cluster and its" : "their services from the cluster and their"} deployment history. Buckets have their keys revoked and are deleted if empty. This cannot be undone.`,
+                `Deleting ${deletedNames} removes ${deletions.length === 1 ? "its services from the cluster and its" : "their services from the cluster and their"} deployment history. This can't be undone.`,
+            deletions.some(
+                ({ resource }) => resource.type === "bucket",
+            ) &&
+                "Buckets have their keys revoked and are deleted if empty.",
             removals.length &&
                 `Deploying stops and removes ${removals.join(", ")}, which the Compose file no longer has.`,
             "Volumes are kept.",
@@ -373,7 +377,7 @@
 <ConfirmDialog
     bind:open={conflicted}
     title="Git branch changed"
-    description="New commits changed a Compose file or its directory since these changes were saved. Deploying anyway commits them on top of the new head when Commit to Git is on; otherwise it ships them as overrides."
+    description="New commits changed a resource's files since you saved these changes. With Commit to Git on, deploying anyway commits yours on top of them. Otherwise yours ship as overrides, without a commit."
     confirmLabel="Deploy anyway"
     pending={deploying}
     onconfirm={() => void deploy(true)}

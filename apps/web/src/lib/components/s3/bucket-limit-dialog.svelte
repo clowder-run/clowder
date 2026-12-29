@@ -95,7 +95,7 @@
             <DialogDescription>
                 {bucket?.enforcedQuota
                     ? "Uploads that would push the bucket past this size are rejected. Usage updates hourly."
-                    : "Shown on the bucket overview. This provider cannot enforce it."}
+                    : "Shown on the bucket overview. This provider can't enforce it."}
             </DialogDescription>
         </DialogHeader>
         <DialogPanel>

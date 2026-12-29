@@ -79,7 +79,7 @@
 {#if source}
     {#if shows("source", "repo", "git")}
         <div>
-            <SettingsTitle text={"Source Repo"} />
+            <SettingsTitle text={"Source repo"} />
             <div
                 class="mt-3 flex items-center gap-4 rounded-md bg-muted/60 px-4 py-3"
             >
@@ -177,8 +177,8 @@
                 text={manifests
                     ? "Manifests"
                     : app
-                      ? "Build From"
-                      : "Compose File"}
+                      ? "Build from"
+                      : "Compose file"}
                 description={manifests
                     ? "The YAML file, or the directory of them, deployed from the repository."
                     : app
@@ -228,7 +228,7 @@
             }}
         >
             <SettingsTitle
-                text={"Watch Directory"}
+                text={"Watch directory"}
                 description={"Only pushes that change files in this directory start a new deployment."}
             />
             <div class="mt-3 flex gap-2">
@@ -252,7 +252,7 @@
 
         <div>
             <SettingsTitle
-                text={"Auto Deploy"}
+                text={"Auto deploy"}
                 description={`Pull and deploy when ${source.branch} changes. Right away with the Git connection's push webhook, otherwise within a minute.${app ? "" : " Pushes that change the watched files replace uncommitted draft edits."}`}
             />
             <SettingsToggle
@@ -324,7 +324,7 @@
 {:else}
     <div>
         <SettingsTitle
-            text={"Source Repo"}
+            text={"Source repo"}
             description={manifests
                 ? "Manifests are edited in Clowder. Connect a repository to deploy them from Git instead."
                 : "Compose is edited in Clowder. Connect a repository to deploy its Compose file, or to build it, instead."}
@@ -336,7 +336,7 @@
                 onclick={() => (sourceDialogOpen = true)}
             >
                 <FolderGit2 class="size-4" aria-hidden="true" />
-                Connect Repo
+                Connect repo
             </Button>
             <Button
                 variant="ghost"

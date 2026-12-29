@@ -154,8 +154,7 @@
             <p class="text-xs text-muted-foreground sm:col-span-2">
                 Use an unencrypted key and verified known_hosts
                 entries, with <code>[hostname]:port</code>
-                for custom SSH ports. Existing SSH credentials can also
-                be kept unchanged.
+                for custom SSH ports.
             </p>
         {:else}
             <Field>
@@ -176,9 +175,9 @@
         {/if}
     </div>
     <p class="text-xs text-muted-foreground">
-        Stored secrets are never displayed.{provider === "generic"
+        Never shown again after saving.{provider === "generic"
             ? " Leave the token empty only for public repositories."
-            : " The token must permit account and repository discovery."}{initial?.authType ===
+            : " The token needs to read your account and list its repositories."}{initial?.authType ===
         "oauth"
             ? " Saving a token replaces the existing OAuth authorization."
             : ""}

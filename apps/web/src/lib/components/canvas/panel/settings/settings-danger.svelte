@@ -37,14 +37,14 @@
 <div>
     <h4 class="text-sm font-medium text-destructive-foreground">
         {resource.imported
-            ? "Remove from Canvas"
+            ? "Remove from canvas"
             : importedBucket
-              ? "Disconnect Bucket"
+              ? "Disconnect bucket"
               : isBucket
-                ? "Delete Bucket"
+                ? "Delete bucket"
                 : isSandbox
-                  ? "Destroy Sandbox"
-                  : "Delete Resource"}
+                  ? "Destroy sandbox"
+                  : "Delete resource"}
     </h4>
     <p class="mt-1 text-sm text-destructive-foreground">
         {#if resource.imported}
@@ -55,19 +55,19 @@
             it.
         {:else if isSandbox}
             Stops its container and removes it from the project once
-            you apply the change. Its volume is kept, so a new sandbox
-            can reuse it.
+            you deploy the change. Its volume is kept, so a new
+            sandbox can reuse it.
         {:else if importedBucket}
             Disconnects this imported bucket from the project once you
-            apply the change. Any key Clowder created for it is
+            deploy the change. Any key Clowder created for it is
             revoked; the bucket and its objects are not deleted.
         {:else if isBucket}
             Revokes this bucket's keys and removes it from the project
-            once you apply the change. A bucket that still holds
-            objects is kept at the provider.
+            once you deploy the change. An empty bucket is deleted at
+            the provider; one that still holds objects is kept.
         {:else}
-            Stops its services on the cluster and removes it from the
-            project once you apply the change.
+            Removes its services from the cluster and its deployment
+            history once you deploy the change. Volumes are kept.
         {/if}
     </p>
     {#if pendingDelete}

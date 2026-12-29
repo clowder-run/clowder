@@ -90,7 +90,7 @@
         <p
             class="flex items-center gap-2 px-2 text-xs font-medium text-destructive-foreground group-data-[collapsible=icon]:hidden"
         >
-            <Shield class="size-4" aria-hidden="true" />Admin Mode
+            <Shield class="size-4" aria-hidden="true" />Admin mode
         </p>
         <SidebarMenu>
             <SidebarMenuItem><UserMenu {user} /></SidebarMenuItem>

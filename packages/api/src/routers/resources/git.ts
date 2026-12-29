@@ -160,7 +160,7 @@ export function assertPushable(type: string | null, path: string, app = false) {
     if (type === "manifests" && !/\.ya?ml$/iu.test(path))
         throw new ORPCError("BAD_REQUEST", {
             message:
-                "These manifests come from a Git directory, so Clowder can't commit edits to them. Commit them in Git and pull, or detach the Git source.",
+                "These manifests come from a Git directory, so Clowder can't commit edits to them. Commit them in Git and pull, or disconnect the resource from Git.",
         });
 }
 
@@ -197,7 +197,7 @@ export function assertConnected(connectionId: string | null) {
     if (!connectionId)
         throw new ORPCError("BAD_REQUEST", {
             message:
-                "This is a public repository, so Clowder can't commit edits to it. Commit them in Git and pull, or detach the Git source.",
+                "This is a public repository, so Clowder can't commit edits to it. Commit them in Git and pull, or disconnect the resource from Git.",
         });
 }
 

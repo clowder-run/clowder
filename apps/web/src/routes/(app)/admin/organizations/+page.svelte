@@ -175,7 +175,7 @@
             colSpan={5}
             isEmpty={items.length === 0}
             emptyTitle="No matching organizations"
-            emptyDescription="No organizations match your search."
+            emptyDescription="Try another search."
             emptyAction={list.page.current > 1
                 ? firstPage
                 : undefined}

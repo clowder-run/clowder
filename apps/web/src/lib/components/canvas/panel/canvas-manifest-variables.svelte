@@ -219,7 +219,7 @@
     >
         <Button size="sm" variant="ghost" onclick={onraw}>
             <FileCode class="size-4" aria-hidden="true" />
-            Edit Manifests
+            Edit manifests
         </Button>
         {#if !readOnly && containers.length}
             <Button
@@ -231,7 +231,7 @@
                 }}
             >
                 <Plus class="size-4" aria-hidden="true" />
-                New Variable
+                New variable
             </Button>
         {/if}
     </VariableHeader>

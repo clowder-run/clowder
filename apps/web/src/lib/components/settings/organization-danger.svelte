@@ -48,7 +48,7 @@
         <div class="min-w-0">
             <h2 class="font-medium">Delete organization</h2>
             <p class="text-muted-foreground">
-                Its projects and clusters are deleted with it.
+                Delete its clusters and S3 connections first.
             </p>
         </div>
         <Button
@@ -66,9 +66,9 @@
 
 <ConfirmDialog
     bind:open
-    title="Delete organization?"
-    description="{organization.name} and its projects and clusters will be permanently deleted. This action cannot be undone."
-    confirmLabel="Delete"
+    title="Delete {organization.name}?"
+    description="Every member loses access, and its Git connections, API keys and settings are deleted. This can't be undone."
+    confirmLabel="Delete organization"
     {pending}
     {error}
     onconfirm={remove}

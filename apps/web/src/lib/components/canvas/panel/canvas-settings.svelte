@@ -407,7 +407,7 @@
                     void filter.set(
                         event.currentTarget.value || null,
                     )}
-                placeholder="Filter settings..."
+                placeholder="Filter settings…"
                 aria-label="Filter settings"
                 class="[&_input]:pr-9"
             />

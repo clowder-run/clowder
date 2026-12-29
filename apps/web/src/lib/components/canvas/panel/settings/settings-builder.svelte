@@ -87,7 +87,7 @@
 
 <div>
     <div class="flex items-center justify-between gap-4">
-        <SettingsTitle text="Build Server" />
+        <SettingsTitle text="Build server" />
         {#if buildersQuery.isSuccess && builders.length === 0}
             <a
                 class="text-sm underline underline-offset-2"

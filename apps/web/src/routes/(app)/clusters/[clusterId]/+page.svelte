@@ -645,7 +645,9 @@
                                     Delete cluster
                                 </h2>
                                 <p class="text-muted-foreground">
-                                    Its projects are deleted with it.
+                                    Clowder forgets it and its
+                                    projects. Its services keep
+                                    running.
                                 </p>
                             </div>
                             <Button
@@ -675,7 +677,7 @@
                 {@render unreachable(
                     "Diagnostics unavailable",
                     cluster.diagnosticsError ??
-                        "The cluster record is available, but its sidecar did not return diagnostics.",
+                        "The sidecar didn't report the cluster's state. Check its URL and token, then try again.",
                     canEditSidecar,
                 )}
                 <ClusterProjectsTable
@@ -813,9 +815,9 @@
                 }
             }
         }
-        title="Delete cluster?"
-        description={`"${cluster.name}" will be permanently deleted, along with its projects. This action cannot be undone.`}
-        confirmLabel="Delete"
+        title={`Delete ${cluster.name}?`}
+        description={"Clowder forgets this cluster and its projects. Services keep running on its machines, but you can't manage them from here anymore. This can't be undone."}
+        confirmLabel="Delete cluster"
         pending={deleteMutationState.isPending}
         error={deleteErrorMessage}
         onconfirm={() =>

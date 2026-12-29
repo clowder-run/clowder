@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { commitOnServer, committedFile, gitServer, initialCompose } from "./git-server";
-import { openCreatedResource, resourcePath, rpc, sql } from "./fixtures";
+import { openCreatedResource, resourcePath, rpc, sql, hold } from "./fixtures";
 
 const dialog = (page: Page) => page.getByRole("dialog");
 
@@ -201,10 +201,10 @@ test("pulling replaces the draft with what was pushed elsewhere", async ({ page 
     await page.goto(target.settings);
 
     await panel(page).getByRole("button", { name: "Pull from Git" }).click();
-    await expect(confirmDialog(page)).toContainText("Replace the Compose draft?");
-    await confirmDialog(page).getByRole("button", { name: "Replace" }).click();
+    await expect(confirmDialog(page)).toContainText("Replace the saved draft?");
+    await confirmDialog(page).getByRole("button", { name: "Replace" }).click(hold);
 
-    await expect(page.getByText("Compose imported from Git.")).toBeVisible();
+    await expect(page.getByText("Imported from Git.")).toBeVisible();
     await page.goto(target.compose);
     await expect(editor(page)).toContainText("image: caddy:2");
 });
@@ -248,9 +248,9 @@ test("detaching keeps the draft but forgets the repository", async ({ page }) =>
     await page.goto(target.settings);
 
     await panel(page).getByRole("button", { name: "Disconnect" }).click();
-    await confirmDialog(page).getByRole("button", { name: "Detach" }).click();
+    await confirmDialog(page).getByRole("button", { name: "Disconnect" }).click(hold);
 
-    await expect(panel(page).getByRole("button", { name: "Connect Repo" })).toBeVisible();
+    await expect(panel(page).getByRole("button", { name: "Connect repo" })).toBeVisible();
     await page.goto(target.compose);
     await expect(editor(page)).toContainText("image: nginx:alpine");
     expect(await sql("SELECT git_connection_id FROM resources WHERE id = $1", [target.id])).toEqual(

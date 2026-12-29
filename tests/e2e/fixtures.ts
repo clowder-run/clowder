@@ -57,6 +57,9 @@ export const postgresEnv = [
     "DATABASE_URL=postgres://${POSTGRES_USER}@${DB_INTERNAL_HOST}:5432/shop",
 ].join("\n");
 
+/** For `click` and `press`: longer than a confirmation's button has to be held. */
+export const hold = { delay: 1200 };
+
 /** A resource's card on its project canvas, with its panel open on `tab`. */
 export const resourcePath = (projectId: string, resourceId: string, tab?: string) =>
     `/projects/${projectId}/canvas?node=${resourceId}${tab ? `&tab=${tab}` : ""}`;

@@ -62,9 +62,9 @@
     const modKey = useModKey();
 
     const sortOptions = [
-        { value: "recent", label: "Recent Activity" },
+        { value: "recent", label: "Recent activity" },
         { value: "name", label: "Name" },
-        { value: "created", label: "Date Created" },
+        { value: "created", label: "Date created" },
     ] as const;
 
     const viewOptions = [
@@ -270,7 +270,7 @@
                         class: "-ms-2 font-normal text-muted-foreground data-popup-open:bg-accent",
                     })}
                 >
-                    <span class="max-sm:sr-only">Sort By:</span>
+                    <span class="max-sm:sr-only">Sort by:</span>
                     {sortOptions.find(
                         (option) =>
                             option.value === params.sort.current,

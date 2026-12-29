@@ -212,7 +212,7 @@
             {#if !loading && !logs.length}<span
                     class="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-muted-foreground"
                 >
-                    {pending ? "Searching..." : "No activity loaded"}
+                    {pending ? "Searching…" : "No activity loaded"}
                 </span>{/if}
         </div>
     </TooltipProvider>
@@ -228,9 +228,9 @@
         </span>
         <span
             class="hidden min-w-0 truncate sm:inline"
-            title="Classification uses explicit log levels and HTTP status codes. Informational and unclassified lines are shown as INFO."
+            title="Levels come from the line itself or its HTTP status code. Lines without either count as info."
         >
-            Explicit levels / HTTP status
+            By log level or HTTP status
         </span>
         <span class="shrink-0">
             {loading

@@ -192,7 +192,7 @@
 <Dialog bind:open>
     <DialogContent>
         <DialogHeader>
-            <DialogTitle>Create Project</DialogTitle>
+            <DialogTitle>Create project</DialogTitle>
             <DialogDescription>
                 Projects group your environments and resources.
             </DialogDescription>
@@ -348,7 +348,7 @@
                 loading={createMutationState.isPending}
                 disabled={!canSubmit}
             >
-                Create Project
+                Create project
             </Button>
         </DialogFooter>
     </DialogContent>

@@ -328,7 +328,7 @@
 </script>
 
 <svelte:head>
-    <title>Logs · Observability · Clowder</title>
+    <title>Logs / Observability / Clowder</title>
 </svelte:head>
 
 {#snippet clusterIcon(id: string)}

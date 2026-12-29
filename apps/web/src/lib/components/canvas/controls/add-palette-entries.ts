@@ -82,10 +82,10 @@ export type Entry = {
 
 export const pageTitles: Record<AddPage, string> = {
     root: "",
-    git: "Git Repository",
+    git: "Git repository",
     database: "Database",
     template: "Template",
-    docker: "Docker Image",
+    docker: "Docker image",
     bucket: "Bucket",
     volume: "Volume",
     config: "Config",
@@ -93,11 +93,11 @@ export const pageTitles: Record<AddPage, string> = {
 
 export const pagePlaceholders: Record<AddPage, string> = {
     root: "What would you like to create?",
-    git: "Search repositories or paste a public URL...",
-    database: "Choose a database...",
-    template: "Search templates...",
+    git: "Search repositories or paste a public URL…",
+    database: "Choose a database…",
+    template: "Search templates…",
     docker: "traefik/whoami",
-    bucket: "Choose an S3 connection...",
+    bucket: "Choose an S3 connection…",
     volume: "Service to attach volume to",
     config: "Service to attach config to",
 };
@@ -121,10 +121,10 @@ function pageEntry(id: AddPage, label: string, icon: Component): Entry {
 /** The first page. Volumes and configs need a service to attach to. */
 export function rootEntries(hasVolumeTargets: boolean): Entry[] {
     return [
-        pageEntry("git", "Git Repository", GitBranch),
+        pageEntry("git", "Git repository", GitBranch),
         pageEntry("database", "Database", Database),
         pageEntry("template", "Template", Layers),
-        pageEntry("docker", "Docker Image", Container),
+        pageEntry("docker", "Docker image", Container),
         ...(hasVolumeTargets
             ? [pageEntry("volume", "Volume", HardDrive), pageEntry("config", "Config", FileCog)]
             : []),
@@ -140,12 +140,12 @@ export function rootEntries(hasVolumeTargets: boolean): Entry[] {
         },
         {
             id: "empty",
-            label: "Empty Service",
+            label: "Empty service",
             description: undefined,
             logo: null,
             icon: FileCode,
             provider: undefined,
-            target: { create: { name: "Empty Service" } },
+            target: { create: { name: "Empty service" } },
         },
     ];
 }
@@ -156,13 +156,13 @@ export function rootEntries(hasVolumeTargets: boolean): Entry[] {
  */
 export function kubernetesRootEntries(): Entry[] {
     return [
-        pageEntry("git", "Git Repository", GitBranch),
+        pageEntry("git", "Git repository", GitBranch),
         pageEntry("database", "Database", Database),
-        pageEntry("docker", "Docker Image", Container),
+        pageEntry("docker", "Docker image", Container),
         pageEntry("bucket", "Bucket", BucketIcon),
         {
             id: "empty",
-            label: "Empty Manifests",
+            label: "Empty manifests",
             description: undefined,
             logo: null,
             icon: FileCode,
@@ -209,7 +209,7 @@ export function gitEntries(
         ...publicRepositoryEntries(query.trim()),
         {
             id: "configure",
-            label: "Configure Git Connections",
+            label: "Configure Git connections",
             description: undefined,
             logo: null,
             icon: Settings,
@@ -322,7 +322,7 @@ export function bucketEntries(connections: S3Connection[]): Entry[] {
         })),
         {
             id: "configure",
-            label: "Configure S3 Connections",
+            label: "Configure S3 connections",
             description: undefined,
             logo: null,
             icon: Settings,

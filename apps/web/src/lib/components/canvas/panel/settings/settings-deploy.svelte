@@ -296,7 +296,7 @@
     <div class="flex items-center justify-between gap-4">
         <div>
             <SettingsTitle
-                text={"Prefix Names"}
+                text={"Prefix names"}
                 description={"Changing it replaces services and starts volumes empty."}
             />
         </div>
@@ -321,7 +321,7 @@
         >
             <div>
                 <SettingsTitle
-                    text={"Update Order"}
+                    text={"Update order"}
                     description={"Use stop-first for databases."}
                 />
             </div>
@@ -334,7 +334,7 @@
         </div>
     {:else}
         <SettingsTitle
-            text={"Update Order"}
+            text={"Update order"}
             description={"Use stop-first for databases."}
         />
         {#each updateOrders as entry (entry.service)}

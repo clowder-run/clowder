@@ -339,7 +339,7 @@
 </script>
 
 <div>
-    <SettingsTitle text="Public Networking" />
+    <SettingsTitle text="Public networking" />
     {#if parsed.invalid}
         <Alert variant="error" class="mt-3">
             <AlertDescription>
@@ -469,7 +469,7 @@
                     onclick={startAdding}
                 >
                     <Plus class="size-4" aria-hidden="true" />
-                    Custom Domain
+                    Custom domain
                 </Button>
             </div>
         {/if}
@@ -525,7 +525,7 @@
 >
     <DialogContent class="sm:max-w-md">
         <DialogHeader>
-            <DialogTitle>Custom Domain</DialogTitle>
+            <DialogTitle>Custom domain</DialogTitle>
         </DialogHeader>
         <DialogPanel>
             <form
@@ -745,7 +745,7 @@
                 loading={savingDraft}
                 disabled={!ready}
             >
-                Add Domain
+                Add domain
             </Button>
         </DialogFooter>
     </DialogContent>

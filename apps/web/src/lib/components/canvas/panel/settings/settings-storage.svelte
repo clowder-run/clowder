@@ -49,7 +49,7 @@
                 <p class="truncate text-sm text-muted-foreground">
                     {bucket.enforcedQuota
                         ? `${bucket.connection.providerName} rejects uploads past the limit.`
-                        : `Display only: ${bucket.connection.providerName} cannot enforce a limit.`}
+                        : `Display only: ${bucket.connection.providerName} can't enforce a limit.`}
                 </p>
             {/if}
         </div>

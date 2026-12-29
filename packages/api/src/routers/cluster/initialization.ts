@@ -360,7 +360,7 @@ export const initializationRouter = {
             if (!password)
                 throw new ORPCError("CONFLICT", {
                     message:
-                        "Stored monitoring credentials are unreadable. Re-run initialization to issue fresh ones.",
+                        "The stored monitoring password can't be decrypted. Reinitialize monitoring to get a new one.",
                 });
 
             const uc = uncloudClient(cluster);

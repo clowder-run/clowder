@@ -237,9 +237,9 @@
 
 <ConfirmDialog
     bind:open={removeOpen}
-    title="Remove this image?"
-    description="Existing sandboxes keep running it; it just stops being offered for new ones."
-    confirmLabel="Remove"
+    title={`Remove ${imagesQuery.data?.find(({ id }) => id === removeId)?.image ?? "this image"}?`}
+    description="New sandboxes can't use it anymore. Existing ones keep running it."
+    confirmLabel="Remove image"
     pending={removeState.isPending}
     error={removeState.error?.message ?? ""}
     onconfirm={() => removeState.mutate({ imageId: removeId })}

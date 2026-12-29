@@ -214,7 +214,7 @@
                 </CommandInput>
                 <CommandEmpty>
                     {#if loading}
-                        Loading resources...
+                        Loading resources…
                     {:else if error}
                         Unable to load resources: {error}
                     {:else if query}

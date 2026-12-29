@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { clusters as clustersTable } from "@clowder/db/schema/index";
 import { eq } from "drizzle-orm";
 import { MACHINE, SIDECAR_DOMAIN } from "./fake-sidecar";
-import { e2eDb, ids, receivedComposes, resetSidecar, rpc, sql } from "./fixtures";
+import { e2eDb, ids, receivedComposes, resetSidecar, rpc, sql, hold } from "./fixtures";
 
 const dialog = (page: Page) => page.getByRole("dialog").or(page.getByRole("alertdialog"));
 
@@ -111,8 +111,15 @@ test("an admin creates a cluster in a dialog, sees it healthy, and deletes it", 
 
     await page.goto("/clusters");
     await askDelete(page, name);
-    await expect(dialog(page)).toContainText(`"${name}" will be permanently deleted`);
-    await dialog(page).getByRole("button", { name: "Delete" }).click();
+    await expect(dialog(page)).toContainText(`Delete ${name}?`);
+    const confirm = dialog(page).getByRole("button", { name: "Hold to delete cluster" });
+    // Neither a click nor a tap on a key is enough.
+    await confirm.click();
+    await confirm.press("Enter");
+    await confirm.press("Space");
+    await page.waitForTimeout(hold.delay);
+    await expect(dialog(page)).toBeVisible();
+    await confirm.press("Enter", hold);
     // The modal hides the table from the accessibility tree, so wait for it to close first.
     await expect(dialog(page)).toHaveCount(0);
     await expect(row(page, name)).toHaveCount(0);
@@ -191,14 +198,17 @@ test("an admin sets up a server over SSH, follows it on its deployment page, ret
     await page.goto("/clusters");
     await row(page, name).getByRole("button", { name, exact: true }).click();
     await setup.getByRole("button", { name: "Start setup" }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Reset and retry" }).click();
+    await page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Reset and retry" })
+        .click(hold);
     await expect(page).toHaveURL(/\/deployments\//u);
     await expect(status).toHaveText("Failed", { timeout: 45_000 });
 
     await page.goto("/clusters");
     await expect(row(page, name)).toContainText("Failed");
     await askDelete(page, name);
-    await dialog(page).getByRole("button", { name: "Delete" }).click();
+    await dialog(page).getByRole("button", { name: "Delete" }).click(hold);
     await expect(dialog(page)).toHaveCount(0);
     await expect(row(page, name)).toHaveCount(0);
     expect(await sql("SELECT id FROM clusters WHERE name = $1", [name])).toEqual([]);
@@ -259,7 +269,7 @@ test("an admin adds a machine in a dialog, follows it on its deployment page, re
     await page.goto(`/clusters/${id}?dialog=add-machine`);
     await expect(add).toContainText("The last attempt failed.");
     await add.getByRole("button", { name: "Discard" }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click(hold);
     await expect(add.getByLabel("Server address")).toBeVisible();
     expect(
         await sql(
@@ -289,7 +299,7 @@ test("an admin removes a machine, but not the one Clowder connects through", asy
 
     const confirm = page.getByRole("alertdialog");
     await expect(confirm).toContainText(`${WORKER.name} is down`);
-    await confirm.getByRole("button", { name: "Remove machine" }).click();
+    await confirm.getByRole("button", { name: "Remove machine" }).click(hold);
 
     await expect(confirm).toBeHidden();
     await expect(page.getByText(`Removed ${WORKER.name}`)).toBeVisible();
@@ -317,13 +327,13 @@ test("an admin replaces the cluster's domain with their own, then removes it", a
     // Giving up the reserved domain is permanent, so it needs its own confirmation.
     const release = page.getByRole("alertdialog");
     await expect(release).toContainText(`Release ${SIDECAR_DOMAIN}?`);
-    await release.getByRole("button", { name: "Release and save" }).click();
+    await release.getByRole("button", { name: "Release and save" }).click(hold);
     await expect(dialog(page)).toHaveCount(0);
     await expect(domainCard(page)).toContainText("Your DNS");
     await expect(domainCard(page)).toContainText("*.apps.example.com");
 
     await domainCard(page).getByRole("button", { name: "Remove domain" }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Remove domain" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove domain" }).click(hold);
     await expect(dialog(page)).toHaveCount(0);
     await expect(domainCard(page)).toContainText("Not set");
     await resetSidecar();
@@ -348,8 +358,8 @@ test("deleting a cluster removes its projects", async ({ page }) => {
 
     await expect(row(page, cluster.name)).toContainText("1");
     await askDelete(page, cluster.name);
-    await expect(dialog(page)).toContainText("Its 1 project will also be removed.");
-    await dialog(page).getByRole("button", { name: "Delete" }).click();
+    await expect(dialog(page)).toContainText("and its project");
+    await dialog(page).getByRole("button", { name: "Delete" }).click(hold);
 
     await expect(dialog(page)).toHaveCount(0);
     await expect(row(page, cluster.name)).toHaveCount(0);
@@ -359,7 +369,7 @@ test("deleting a cluster removes its projects", async ({ page }) => {
 test("a cluster whose projects hold buckets is kept", async ({ page }) => {
     await page.goto("/clusters");
     await askDelete(page, "Main");
-    await dialog(page).getByRole("button", { name: "Delete" }).click();
+    await dialog(page).getByRole("button", { name: "Delete" }).click(hold);
 
     await expect(dialog(page)).toContainText("Delete the S3 buckets");
     expect(await sql("SELECT id FROM clusters WHERE id = $1", [ids.mainCluster])).toHaveLength(1);

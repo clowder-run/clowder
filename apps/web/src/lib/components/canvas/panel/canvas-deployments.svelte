@@ -347,7 +347,7 @@
                         disabled={pending !== undefined}
                         onclick={() => cancel(deployment)}
                     >
-                        Cancel
+                        Cancel deployment
                     </MenuItem>
                 {/if}
                 {#if !main}
@@ -355,7 +355,7 @@
                         variant="destructive"
                         onclick={() => (removing = deployment)}
                     >
-                        Remove
+                        Delete deployment
                     </MenuItem>
                 {/if}
             </MenuPopup>
@@ -714,9 +714,9 @@
                 if (!open) removing = undefined;
             }
         }
-        title="Remove deployment"
-        description="This deletes the deployment and its logs from Clowder. Running containers are not affected."
-        confirmLabel="Remove"
+        title="Delete deployment?"
+        description="The deployment and its logs are deleted for good. Running services aren't affected."
+        confirmLabel="Delete deployment"
         pending={pending === "remove"}
         error={actionError}
         onconfirm={() =>

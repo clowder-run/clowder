@@ -1,5 +1,7 @@
 export { default as Button } from "./button.svelte";
 
+export { default as HoldButton } from "./hold-button.svelte";
+
 export {
     type ButtonSize,
     type ButtonVariant,

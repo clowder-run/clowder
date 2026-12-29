@@ -16,6 +16,7 @@ import {
     sql,
     resourcePath,
     waitForRpc,
+    hold,
 } from "./fixtures";
 
 const popup = (page: Page) => page.locator('[data-slot="popover-popup"]');
@@ -39,7 +40,7 @@ async function openVariables(
     const targets = wait ? waitForRpc(page, "resources/listVariableReferences") : undefined;
 
     await page.goto(resourcePath(projectId, resourceId, "variables"));
-    await page.getByRole("button", { name: "Raw Editor" }).click();
+    await page.getByRole("button", { name: "Raw editor" }).click();
     await expect(editor(page)).toBeVisible();
     await targets;
 }
@@ -64,7 +65,7 @@ async function savedEnv(resourceId: string = ids.api) {
 }
 
 async function save(page: Page) {
-    await page.getByRole("button", { name: "Update Variables" }).click();
+    await page.getByRole("button", { name: "Update variables" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
 }
 
@@ -244,7 +245,7 @@ test.describe("picking a reference", () => {
         });
         await openVariables(page, ids.shop, ids.api, false);
         await typeOnNewLine(page, "URL={{");
-        await expect(popup(page)).toContainText("Loading resources...");
+        await expect(popup(page)).toContainText("Loading resources…");
 
         release();
         await expect(items(page)).toHaveText([
@@ -276,7 +277,7 @@ test.describe("canvas Variables panel", () => {
         const targets = waitForRpc(page, "resources/listVariableReferences");
 
         await page.goto(`/projects/${ids.shop}/canvas?node=${ids.api}&tab=variables`);
-        await page.getByRole("button", { name: "New Variable" }).click();
+        await page.getByRole("button", { name: "New variable" }).click();
         await targets;
     }
 
@@ -347,7 +348,7 @@ test.describe("canvas Variables panel", () => {
 
         await valueField(page).click();
         await page.keyboard.press("Enter");
-        await dialog.getByRole("button", { name: "Replace" }).click();
+        await dialog.getByRole("button", { name: "Replace" }).click(hold);
         await expect(dialog).toHaveCount(0);
         await expect.poll(stored).not.toBe(damaged);
         expect(await savedEnv()).toBe("PORT=1");
@@ -359,8 +360,8 @@ test.describe("canvas Variables panel", () => {
             [ids.api, damaged],
         );
         await openVariables(page);
-        await page.getByRole("button", { name: "Update Variables" }).click();
-        await dialog.getByRole("button", { name: "Replace" }).click();
+        await page.getByRole("button", { name: "Update variables" }).click();
+        await dialog.getByRole("button", { name: "Replace" }).click(hold);
         await expect.poll(stored).not.toBe(damaged);
         expect(await savedEnv()).toBe("");
     });
@@ -394,7 +395,7 @@ test.describe("references in the editor", () => {
         await expect(chips(page)).toHaveText(["postgres.POSTGRES_USER", "worker.QUEUE"]);
         await expect(editor(page)).not.toContainText(ids.postgres);
         await page.reload();
-        await page.getByRole("button", { name: "Raw Editor" }).click();
+        await page.getByRole("button", { name: "Raw editor" }).click();
         await expect(chips(page)).toHaveText(["postgres.POSTGRES_USER", "worker.QUEUE"]);
     });
 
@@ -448,7 +449,7 @@ test.describe("references in the editor", () => {
             );
             await expect(page.getByText("System-managed", { exact: true })).toBeVisible();
             await expect(page.getByRole("tab", { name: "Variables" })).toHaveCount(0);
-            await expect(page.getByRole("button", { name: "Raw Editor" })).toHaveCount(0);
+            await expect(page.getByRole("button", { name: "Raw editor" })).toHaveCount(0);
         } finally {
             await sql("DELETE FROM cluster_monitoring WHERE cluster_id = $1", [ids.mainCluster]);
         }

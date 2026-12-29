@@ -133,8 +133,7 @@
         <DialogHeader>
             <DialogTitle>Sidecar connection</DialogTitle>
             <DialogDescription>
-                Update how Clowder reaches this cluster's sidecar. The
-                connection is checked before saving.
+                Clowder checks the connection before saving.
             </DialogDescription>
         </DialogHeader>
 
@@ -182,9 +181,6 @@
                         id="edit-sidecar-token"
                         type="password"
                         bind:value={sidecarToken}
-                        placeholder={tokenRequired
-                            ? "Enter the sidecar token"
-                            : "Leave blank to keep current token"}
                         required={tokenRequired}
                         maxlength={500}
                         autocomplete="new-password"
@@ -193,9 +189,8 @@
                     />
                     <FieldDescription id="edit-sidecar-token-hint">
                         {tokenRequired
-                            ? "Re-enter the token when changing the sidecar URL."
+                            ? "A new URL needs the token again."
                             : "Leave blank to keep the saved token."}
-                        Never shown again after saving.
                     </FieldDescription>
                 </Field>
             </form>

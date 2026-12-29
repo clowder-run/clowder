@@ -163,7 +163,7 @@
 <Dialog bind:open>
     <DialogContent>
         <DialogHeader>
-            <DialogTitle>Edit Namespaces</DialogTitle>
+            <DialogTitle>Edit namespaces</DialogTitle>
         </DialogHeader>
         <DialogPanel>
             <form

@@ -6,7 +6,7 @@ description: Deploy a stack from a Compose file, and what Clowder and Uncloud ac
 
 A Compose resource runs a Compose file on an [Uncloud](https://uncloud.run) cluster. [Images](/docs/deploy/images), [templates](/docs/deploy/templates), [databases](/docs/deploy/databases) and [Git repositories](/docs/deploy/git) are all Compose resources underneath.
 
-To write one by hand, open a project, click **Add → Empty Service** and edit the file in the resource's **Compose** tab. Changes are staged until you click **Deploy**.
+To write one by hand, open a project, click **Add → Empty service** and edit the file in the resource's **Compose** tab. Changes are staged until you click **Deploy**.
 
 ```yaml title="compose.yaml"
 services:
@@ -62,7 +62,7 @@ Clowder prefixes every service and named volume with the resource's prefix, so t
 
 - The prefix never changes, even when you rename the resource.
 - References to services and volumes inside the file, like `depends_on`, are renamed with them. Bind mounts and volumes with an explicit `name:` keep their names.
-- Turn it off under **Settings → Deploy → Prefix Names**. Unprefixed names must be unique on the cluster. Changing it on a deployed resource replaces its services, and their volumes start empty.
+- Turn it off under **Settings → Deploy → Prefix names**. Unprefixed names must be unique on the cluster. Changing it on a deployed resource replaces its services, and their volumes start empty.
 
 Use the built-ins `${WEB_SERVICE_NAME}` and `${WEB_INTERNAL_HOST}` instead of writing prefixed names by hand; see [built-in variables](/docs/deploy/configs#built-in-variables).
 

@@ -8,6 +8,7 @@ import {
     runningServices,
     rustfsRoot,
     sql,
+    hold,
 } from "./fixtures";
 
 // The canvas bar's Deploy, not the Deploy section of a resource's settings.
@@ -139,7 +140,10 @@ test("a failing deploy shows the cluster's error and stays failed", async ({ pag
     await expect(rows).toContainText(`Unable to pull image ${FAILING_IMAGE}`);
     await rows.getByRole("button", { name: `Actions for ${target.name}` }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Delete deployment" }).click();
+    await page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Delete deployment" })
+        .click(hold);
     await expect(page.getByText("No deployments here")).toBeVisible();
 });
 
@@ -208,7 +212,7 @@ test.describe("deleting", () => {
         await expect(page.getByText("Will be deleted")).toBeVisible();
         await deployButton(page).click();
         await expect(confirmDialog(page)).toContainText("Volumes are kept.");
-        await confirmDialog(page).getByRole("button", { name: "Deploy" }).click();
+        await confirmDialog(page).getByRole("button", { name: "Deploy" }).click(hold);
     }
 
     test("a deployed resource's services stop and the resource is gone", async ({ page }) => {
@@ -297,8 +301,8 @@ test.describe("deleting", () => {
         await page.goto(`/projects/${target.projectId}/canvas`, { waitUntil: "networkidle" });
         await page.getByRole("button", { name: "Project settings" }).click();
         await page.getByRole("dialog").getByRole("button", { name: "Delete project" }).click();
-        await expect(confirmDialog(page)).toContainText("This cannot be undone.");
-        await confirmDialog(page).getByRole("button", { name: "Delete project" }).click();
+        await expect(confirmDialog(page)).toContainText("This can't be undone.");
+        await confirmDialog(page).getByRole("button", { name: "Delete project" }).click(hold);
 
         await expect(page).toHaveURL(/\/projects$/u);
         expect(await runsServiceOf(target.slug)).toBe(false);

@@ -19,7 +19,7 @@
 <Dialog bind:open>
     <DialogContent>
         <DialogHeader>
-            <DialogTitle>Create Organization</DialogTitle>
+            <DialogTitle>Create organization</DialogTitle>
             <DialogDescription>
                 Add a new organization to manage projects and team
                 members.
@@ -47,7 +47,7 @@
                 form="create-organization-form"
                 loading={pending}
             >
-                Create Organization
+                Create organization
             </Button>
         </DialogFooter>
     </DialogContent>
