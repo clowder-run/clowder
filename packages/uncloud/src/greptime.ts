@@ -1,5 +1,5 @@
 import { unwrap, type UcClient } from "./index";
-import { GREPTIME_SERVICE } from "./monitoring-compose";
+import { GREPTIME_SERVICE, MONITORING_DATABASE } from "./monitoring-compose";
 import * as v from "valibot";
 
 export class GreptimeResponseTooLargeError extends Error {
@@ -75,6 +75,39 @@ export async function sql(
             signal,
         ),
     );
+}
+
+/**
+ * Keeps metrics and logs for `days`; the next compactions delete what is older. Alloy used to
+ * create its tables with a retention of their own, which wins over the database's, so that goes.
+ */
+export async function setRetention(
+    greptime: GreptimeTransport,
+    password: string,
+    days: number,
+    signal: AbortSignal,
+) {
+    await sql(
+        greptime,
+        password,
+        `ALTER DATABASE ${MONITORING_DATABASE} SET 'ttl'='${days}d'`,
+        signal,
+    );
+
+    const tables = await sql(
+        greptime,
+        password,
+        `SELECT table_name FROM information_schema.tables WHERE table_schema = '${MONITORING_DATABASE}' AND create_options LIKE '%ttl=%'`,
+        signal,
+    );
+
+    for (const [table] of tables)
+        await sql(
+            greptime,
+            password,
+            `ALTER TABLE ${MONITORING_DATABASE}."${String(table)}" UNSET 'ttl'`,
+            signal,
+        );
 }
 
 /** Query the private monitoring HTTP API. */

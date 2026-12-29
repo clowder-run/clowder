@@ -103,8 +103,8 @@
         <DialogHeader>
             <DialogTitle>Change retention period</DialogTitle>
             <DialogDescription>
-                Metrics and logs the cluster already collects keep the
-                period they were first stored with.
+                Applies without a redeploy. Metrics and logs older
+                than this are deleted and can't be recovered.
             </DialogDescription>
         </DialogHeader>
 

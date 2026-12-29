@@ -35,6 +35,7 @@ it("pins the monitoring template to its MONITORING_VERSION", () => {
         9: "c13a07cbb14751eafd73daf4b691f4a958de10756d8130935cf5181617e6e79f",
         10: "a170bf27a198de0900b08e94daf9d7c68abbca391ec50bd6afc02dd3410250b5",
         11: "a57428d5b9e0a95499908359a7a99df27deb047b9b96c7c70b1fa67715a87836",
+        12: "ec5621664758f7d6d633baadfbbc1183717ee43106ba07f3ede970a603bd97b4",
     };
 
     expect(createHash("sha256").update(template).digest("hex")).toBe(versions[MONITORING_VERSION]);
@@ -412,13 +413,7 @@ it("sets cluster ownership, pins only Greptime, and leaves Alloy machine identit
     });
 
     const compose = parse(
-        renderMonitoringCompose(
-            stringify(input),
-            { ...config, retentionDays: 30 },
-            "password",
-            "cluster-1",
-            "sidecar-token",
-        ),
+        renderMonitoringCompose(stringify(input), config, "password", "cluster-1", "sidecar-token"),
     );
 
     const greptime = compose.services[GREPTIME_SERVICE];
@@ -441,7 +436,8 @@ it("sets cluster ownership, pins only Greptime, and leaves Alloy machine identit
         SIDECAR_TOKEN: "sidecar-token",
         EXTRA_SETTING: "preserved",
     });
-    expect(String(alloy.environment.RETENTION_DAYS)).toBe("30");
+    // The database holds the retention; a table created with its own would never follow a change.
+    expect(compose.configs.alloy_config.content).not.toContain("ttl=");
     expect(alloy.environment).not.toHaveProperty("UNCLOUD_MACHINE_ID");
     expect(alloy.environment).not.toHaveProperty("MACHINE_ID");
     expect(compose.configs.alloy_config.content).toContain('sys.env("UNCLOUD_MACHINE_ID")');

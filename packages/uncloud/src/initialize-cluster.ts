@@ -20,7 +20,7 @@ import {
 } from "./monitoring-compose";
 import { decryptMonitoringPassword, encryptMonitoringPassword } from "./secrets";
 import template from "../../../internal/monitoring/compose.yaml?raw";
-import { sidecarTransport, sql } from "./greptime";
+import { setRetention, sidecarTransport, sql } from "./greptime";
 
 export { readSqlRows } from "./greptime";
 
@@ -361,15 +361,6 @@ export function createInitializeClusterHandler(
                 }
             }
 
-            // CREATE IF NOT EXISTS leaves an existing database untouched, so
-            // enforce the configured retention on every run. This is what makes
-            // retention changes apply when initialization is re-run.
-            await sql(
-                sidecarTransport(uc),
-                password,
-                `ALTER DATABASE ${MONITORING_DATABASE} SET 'ttl'='${config.retentionDays}d'`,
-                bounded(signal, 60_000),
-            );
             await log("Deploying Alloy collectors…");
             await deployMonitoring(
                 uc,
@@ -388,6 +379,14 @@ export function createInitializeClusterHandler(
                 expectedMachines,
                 bounded(signal, 90_000),
                 false,
+            );
+            // CREATE IF NOT EXISTS leaves an existing database untouched, so enforce the configured
+            // retention on every run, once no older collector creates tables with their own.
+            await setRetention(
+                sidecarTransport(uc),
+                password,
+                config.retentionDays,
+                bounded(signal, 60_000),
             );
             // Readiness includes end-to-end authenticated ingestion, not just processes.
             await log("Verifying metrics and log ingestion…");
