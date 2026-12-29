@@ -1554,6 +1554,7 @@ describe("member grants", () => {
         ["InitializeCluster", null, "clusters"],
         ["ProvisionCluster", null, "clusters"],
         ["AddMachine", null, "clusters"],
+        ["UpdateUncloud", null, "clusters"],
         ["ProvisionSandbox", shopProduction, "sandboxes"],
         ["DestroySandbox", shopProduction, "sandboxes"],
     ] as const)(

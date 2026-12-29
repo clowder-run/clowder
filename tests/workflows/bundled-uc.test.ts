@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import { builderCompose } from "../../packages/uncloud/src/builder";
+import { UNCLOUD_VERSION } from "../../packages/uncloud/src/uncloud-version";
 
 /** The uc release a Dockerfile downloads, and the hashes it checks it against. */
 function pinnedUc(dockerfile: string) {
@@ -20,6 +21,7 @@ describe("bundled uc", () => {
         const web = pinnedUc("apps/web/Dockerfile");
 
         expect(web.version).toBe(goMod.match(/github\.com\/psviderski\/uncloud v(\S+)/u)?.[1]);
+        expect(web.version).toBe(UNCLOUD_VERSION);
         expect(web.amd64).toMatch(/^[0-9a-f]{64}$/u);
         expect(pinnedUc("apps/worker/Dockerfile")).toEqual(web);
     });

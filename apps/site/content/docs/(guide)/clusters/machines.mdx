@@ -1,7 +1,7 @@
 ---
 title: Machines
 icon: Server
-description: View a cluster's machines, add machines to it and remove them
+description: View a cluster's machines, add, update and remove them
 ---
 
 A cluster's machines are listed on its page, under **Clusters** in the sidebar, with their operating system and their Uncloud and Docker versions, or their CPU, memory and disk use once monitoring is set up. A machine's state shows next to its name when it isn't up. **⋯ → Details** shows its address, versions and WireGuard peers.
@@ -22,6 +22,21 @@ Clowder installs Docker and Uncloud on the server, joins it to the cluster at th
 - The machines talk to each other over WireGuard on UDP port `51820`. Open it between them.
 - A server with a private address (such as `10.x`, `192.168.x`) joins without a public IP. The cluster's domain only points at public machines.
 - Your services don't move to the new machine on their own, not even global ones. Redeploy a service, or list the machine in its [`x-machines`](/docs/deploy/compose#whats-supported), to run it there.
+
+## Update Uncloud
+
+When a machine runs an older Uncloud than the one your Clowder version comes with, the cluster's page shows **Uncloud … is available**. Click **Update** and confirm.
+
+Clowder updates one machine at a time with Uncloud's own installer, and waits for each to come back before the next. The machine it connects through is last. If one fails, the update stops there; run it again to continue with the machines that are left.
+
+- Your services keep running. Deployments and terminals on a machine can fail while its Uncloud restarts, which takes a few seconds.
+- Every machine has to be up, run Uncloud `0.20.0` or newer, and run the Clowder sidecar. The machines need to reach GitHub.
+- Uncloud 0.21 moved its API socket to `/run/uncloud/api/uncloud.sock`. If a service of your own mounts the old one, change its path after updating from 0.20.
+- If you use the `uc` CLI on your own computer, update it to the same version. One from 0.20 can't connect to the updated machines.
+- Cancelling stops the update after the current machine: its installer still finishes.
+- Clowder can't go back to an older Uncloud version.
+
+Docker, Caddy and the sidecar aren't updated by this.
 
 ## Remove a machine
 

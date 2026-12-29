@@ -60,6 +60,7 @@ export const auditActions = {
     "cluster.set_default_gateway": "Set default Gateway",
     "cluster.set_namespaces": "Changed allowed namespaces",
     "cluster.reveal_monitoring": "Revealed monitoring connection",
+    "cluster.update_uncloud": "Updated Uncloud",
     "cluster.delete": "Deleted cluster",
     "deployment.cancel": "Cancelled deployment",
     "deployment.delete": "Deleted deployment",

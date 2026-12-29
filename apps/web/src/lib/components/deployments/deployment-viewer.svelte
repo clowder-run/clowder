@@ -43,6 +43,7 @@
     import { DeploymentStream } from "$lib/deployments/deployment-stream.svelte";
     import { formatDurationMs } from "$lib/format";
     import { resourceHref as canvasAwareResourceHref } from "$lib/api/hrefs";
+    import { isTerminalDeploymentStatus } from "$lib/deployments/status";
     import { orpc, queryClient } from "$lib/api/orpc";
     import { logsAsText } from "$lib/deployments/log-text";
     import Check from "$lib/lunicons/CheckIcon.svelte";
@@ -294,6 +295,10 @@
             {deploymentId}
             status={stream.status}
         />
+    {:else if deployment?.name === "UpdateUncloud" && isTerminalDeploymentStatus(stream.status)}
+        <Button size="sm" href={`/clusters/${deployment.clusterId}`}>
+            Open cluster
+        </Button>
     {/if}
     {#if stream.status === "failed" && resourceHref}
         <!-- The resource page is where a failed deployment gets fixed and redeployed. -->

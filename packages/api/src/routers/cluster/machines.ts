@@ -5,7 +5,7 @@ import { clusters, deployments } from "@clowder/db/schema/index";
 import { UcApiError, unwrap } from "@clowder/uncloud";
 import { addMachineLock } from "@clowder/uncloud/add-machine";
 import { sshKeyPair } from "@clowder/uncloud/ssh-key";
-import { queueAddMachine } from "@clowder/workflows/runtime";
+import { queueAddMachine, queueUpdateUncloud } from "@clowder/workflows/runtime";
 import { and, eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
@@ -75,9 +75,10 @@ async function lockCluster(tx: Transaction, organizationId: string, clusterId: s
     return cluster;
 }
 
-/** Refuses while an attempt runs, a cancelled one is still stopping, or a machine is being removed. */
-function assertIdle(tx: Pick<Database, "select" | "execute">, clusterId: string) {
-    return assertNoAttempt(tx, clusterId, "AddMachine", addMachineLock(clusterId));
+/** Refuses while a machine is being added, removed or updated, or a cancelled attempt is still stopping. */
+async function assertIdle(tx: Pick<Database, "select" | "execute">, clusterId: string) {
+    await assertNoAttempt(tx, clusterId, "UpdateUncloud", addMachineLock(clusterId));
+    await assertNoAttempt(tx, clusterId, "AddMachine", addMachineLock(clusterId));
 }
 
 /** Explains why the sidecar didn't remove a machine. */
@@ -270,6 +271,35 @@ export const machinesRouter = {
                 return { id: cluster.id };
             }),
         ),
+
+    // Updates Uncloud on every machine to the version Clowder ships. The queued deployment is the outbox.
+    updateUncloud: organizationProcedure
+        .meta(scope("clusters", "write"))
+        .meta(audit("cluster.update_uncloud", "cluster"))
+        .input(clusterInput)
+        .handler(async ({ context: { db, organizationId }, input }) => {
+            const result = await db.transaction(async (tx) => {
+                const cluster = await lockCluster(tx, organizationId, input.clusterId);
+
+                await assertIdle(tx, cluster.id);
+
+                const deploymentId = randomUUID();
+
+                await tx.insert(deployments).values({
+                    id: deploymentId,
+                    jobId: deploymentId,
+                    clusterId: cluster.id,
+                    name: "UpdateUncloud",
+                    status: "queued",
+                });
+
+                return { deploymentId };
+            });
+
+            await queueUpdateUncloud(result.deploymentId).catch(() => {});
+
+            return result;
+        }),
 
     // Like `uc machine rm`: removes its containers and resets it when it answers, then drops it from the cluster.
     removeMachine: organizationProcedure

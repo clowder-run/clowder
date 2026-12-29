@@ -1,6 +1,7 @@
 import { clusterServiceHref } from "$lib/api/hrefs";
 import type { AttentionItem } from "$lib/components/shared/attention-list.svelte";
 import { ago } from "$lib/format";
+import { isOlderUncloud, UNCLOUD_VERSION } from "@clowder/uncloud/uncloud-version";
 import { bytes, usageLevel, usedOfTotal, type UsageAmount } from "$lib/observability";
 
 export type MachineUsage = Record<"cpu" | "memory" | "disk", UsageAmount>;
@@ -198,6 +199,18 @@ export function clusterProblems({
         });
 
     return worstFirst(items);
+}
+
+/** That Clowder can update Uncloud, for those who may; null when no machine is behind. */
+export function updateNotice(machines: Machine[], canManage: boolean): AttentionItem | null {
+    if (!canManage || !machines.some(({ daemonVersion }) => isOlderUncloud(daemonVersion)))
+        return null;
+
+    return {
+        level: "info",
+        title: `Uncloud ${UNCLOUD_VERSION} is available`,
+        action: { label: "Update", href: "?dialog=update-uncloud" },
+    };
 }
 
 /** What's missing while a cluster's monitoring doesn't run, and how to get it. */

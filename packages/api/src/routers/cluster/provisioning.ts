@@ -27,7 +27,11 @@ const busy = {
     },
     AddMachine: {
         running: "A machine is being added. Wait for it to finish, or cancel it.",
-        stopping: "A machine is still being added or removed. Try again in a few seconds.",
+        stopping: "A machine is still being added, removed or updated. Try again in a few seconds.",
+    },
+    UpdateUncloud: {
+        running: "Uncloud is being updated. Wait for it to finish, or cancel it.",
+        stopping: "A machine is still being added, removed or updated. Try again in a few seconds.",
     },
 };
 

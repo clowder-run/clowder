@@ -139,7 +139,7 @@ function matches(health: ClusterHealth | null, diagnostics: ClusterDiagnostics |
     );
 }
 
-/** A cluster to check, or undefined when it's gone, being set up or getting a machine. */
+/** A cluster to check, or undefined when it's gone, being set up, getting a machine or being updated. */
 async function watchedCluster(db: Database, id: string) {
     const [cluster] = await db
         .select({
@@ -155,7 +155,7 @@ async function watchedCluster(db: Database, id: string) {
             and(
                 eq(clusters.id, id),
                 isNull(clusters.provisioning),
-                // A machine being added counts as down until it has joined.
+                // A machine counts as down until it has joined, and while its daemon restarts for an update.
                 notExists(
                     db
                         .select({ id: deployments.id })
@@ -163,7 +163,7 @@ async function watchedCluster(db: Database, id: string) {
                         .where(
                             and(
                                 eq(deployments.clusterId, clusters.id),
-                                eq(deployments.name, "AddMachine"),
+                                inArray(deployments.name, ["AddMachine", "UpdateUncloud"]),
                                 inArray(deployments.status, ["queued", "running"]),
                             ),
                         ),

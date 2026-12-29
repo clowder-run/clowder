@@ -12,6 +12,7 @@ import { s3FailureMessage } from "@clowder/s3";
 import { JobSchedules, JobStore, Worker } from "effect-mq";
 import { Cause, Effect, Layer } from "effect";
 import { addMachine } from "@clowder/uncloud/add-machine";
+import { updateUncloud } from "@clowder/uncloud/update-uncloud";
 import { createInitializeClusterHandler } from "@clowder/uncloud/initialize-cluster";
 import { MONITORING_VERSION } from "@clowder/uncloud/monitoring-compose";
 import type { CheckoutSource } from "@clowder/uncloud/build";
@@ -35,6 +36,7 @@ import {
     SyncBackups,
     WatchClusters,
     WatchGitSources,
+    UpdateUncloud,
 } from "./jobs";
 import {
     deliverBackupNotification,
@@ -213,6 +215,18 @@ function jobHandlersLive(db: Database, { watchGitSources, checkout, syncBackups 
                 ),
             { concurrency: 2 },
         ),
+        UpdateUncloud.toLayer(
+            ({ deploymentId }) =>
+                attempt(
+                    (signal) =>
+                        updateUncloud(db, deploymentId, signal).then(() =>
+                            notifyDeploymentSettled(db, deploymentId),
+                        ),
+                    // updateUncloud records its own failure; the installer prints no secrets.
+                    (error) => error,
+                ),
+            { concurrency: 2 },
+        ),
         ReconcileBucket.toLayer(
             ({ resourceId, requestId }) =>
                 attempt(
@@ -378,6 +392,8 @@ function deploymentFailureMessage(name: string) {
 
     if (name === "AddMachine") return "Adding the machine failed.";
 
+    if (name === "UpdateUncloud") return "Updating Uncloud failed.";
+
     if (name === "ProvisionSandbox") return "Creating the sandbox failed.";
 
     if (name === "DestroySandbox") return "Destroying the sandbox failed.";
@@ -429,6 +445,7 @@ async function recordFailureAsync(db: Database, failure: Worker.JobFailure) {
         failure.name === "DeployResource" ||
         failure.name === "ProvisionCluster" ||
         failure.name === "AddMachine" ||
+        failure.name === "UpdateUncloud" ||
         failure.name === "ProvisionSandbox" ||
         failure.name === "DestroySandbox"
     ) {
@@ -490,6 +507,7 @@ function workerLive(db: Database) {
             git: { concurrency: 2 },
             provision: { concurrency: 2 },
             machines: { concurrency: 2 },
+            "uncloud-updates": { concurrency: 2 },
             notifications: { concurrency: 4 },
             backups: { concurrency: 3 },
         },
@@ -510,6 +528,7 @@ function workerLive(db: Database) {
                 failure.name !== "DeployResource" &&
                 failure.name !== "ProvisionCluster" &&
                 failure.name !== "AddMachine" &&
+                failure.name !== "UpdateUncloud" &&
                 failure.name !== "ProvisionSandbox" &&
                 failure.name !== "DestroySandbox" &&
                 failure.name !== "InitializeCluster"
@@ -553,6 +572,10 @@ export async function queueProvisionCluster(deploymentId: string): Promise<void>
 
 export async function queueAddMachine(deploymentId: string): Promise<void> {
     await runWithJobStore(AddMachine.enqueue({ deploymentId }));
+}
+
+export async function queueUpdateUncloud(deploymentId: string): Promise<void> {
+    await runWithJobStore(UpdateUncloud.enqueue({ deploymentId }));
 }
 
 export async function enqueueSandboxJob(
@@ -611,6 +634,7 @@ export async function cancelDeploymentJob(
         | "DeployResource"
         | "ProvisionCluster"
         | "AddMachine"
+        | "UpdateUncloud"
         | "ProvisionSandbox"
         | "DestroySandbox" = "InitializeCluster",
 ): Promise<void> {
@@ -620,6 +644,7 @@ export async function cancelDeploymentJob(
             DeployResource,
             ProvisionCluster,
             AddMachine,
+            UpdateUncloud,
             ProvisionSandbox,
             DestroySandbox,
         }[name];
@@ -639,7 +664,7 @@ async function pollOutboxAsync(db: Database) {
 
     const queued = await db.$client.query<{ deploymentId: string; name: string }>(
         `SELECT id AS "deploymentId", name FROM deployments
-         WHERE status = 'queued' AND name IN ('DeployResource', 'ProvisionCluster', 'AddMachine', 'ProvisionSandbox', 'DestroySandbox')`,
+         WHERE status = 'queued' AND name IN ('DeployResource', 'ProvisionCluster', 'AddMachine', 'UpdateUncloud', 'ProvisionSandbox', 'DestroySandbox')`,
     );
 
     const buckets = await pendingBucketRequests(db);
@@ -654,6 +679,7 @@ async function pollOutboxAsync(db: Database) {
         monitoring,
         provisions: queued.rows.filter((row) => row.name === "ProvisionCluster"),
         machines: queued.rows.filter((row) => row.name === "AddMachine"),
+        updates: queued.rows.filter((row) => row.name === "UpdateUncloud"),
         sandboxes: queued.rows.filter(
             (row) => row.name === "ProvisionSandbox" || row.name === "DestroySandbox",
         ),
@@ -664,7 +690,16 @@ async function pollOutboxAsync(db: Database) {
 export function pollInitializationOutbox(db: Database) {
     return Effect.promise(() => pollOutboxAsync(db)).pipe(
         Effect.flatMap(
-            ({ initialization, resources, buckets, monitoring, provisions, machines, sandboxes }) =>
+            ({
+                initialization,
+                resources,
+                buckets,
+                monitoring,
+                provisions,
+                machines,
+                updates,
+                sandboxes,
+            }) =>
                 Effect.forEach(
                     [
                         ...initialization.map((row) =>
@@ -686,6 +721,9 @@ export function pollInitializationOutbox(db: Database) {
                             ProvisionCluster.enqueue({ deploymentId }),
                         ),
                         ...machines.map(({ deploymentId }) => AddMachine.enqueue({ deploymentId })),
+                        ...updates.map(({ deploymentId }) =>
+                            UpdateUncloud.enqueue({ deploymentId }),
+                        ),
                         ...sandboxes.map(({ deploymentId, name }) =>
                             (name === "DestroySandbox" ? DestroySandbox : ProvisionSandbox).enqueue(
                                 {

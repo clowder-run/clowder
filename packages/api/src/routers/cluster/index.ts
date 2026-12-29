@@ -855,7 +855,11 @@ export const clusterRouter = {
                     .where(
                         and(
                             eq(deployments.clusterId, cluster.id),
-                            inArray(deployments.name, ["ProvisionCluster", "AddMachine"]),
+                            inArray(deployments.name, [
+                                "ProvisionCluster",
+                                "AddMachine",
+                                "UpdateUncloud",
+                            ]),
                             inArray(deployments.status, ["queued", "running"]),
                         ),
                     )
@@ -864,9 +868,9 @@ export const clusterRouter = {
                 if (job)
                     throw new ORPCError("CONFLICT", {
                         message:
-                            job.name === "AddMachine"
-                                ? "Wait for the machine being added to join or fail before deleting the cluster."
-                                : "Wait for the cluster's setup to finish or fail before deleting it.",
+                            job.name === "ProvisionCluster"
+                                ? "Wait for the cluster's setup to finish or fail before deleting it."
+                                : "Wait for the machine being added or updated to finish or fail before deleting the cluster.",
                     });
 
                 if (["queued", "running", "retrying"].includes(cluster.initializationStatus)) {

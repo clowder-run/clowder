@@ -278,6 +278,30 @@ export const ProvisionCluster: Job.Job<
     },
 });
 
+// Its own queue, so workers from before Clowder updated Uncloud never claim one.
+export const UpdateUncloud: Job.Job<
+    "UpdateUncloud",
+    typeof resourcePayload,
+    Schema.Void,
+    Schema.Never
+> = Job.make("UpdateUncloud", {
+    // Each attempt is its own `UpdateUncloud` deployment of the cluster.
+    payload: resourcePayload,
+    success: Schema.Void,
+    idempotencyKey: ({ deploymentId }) => deploymentId,
+    queue: "uncloud-updates",
+    defaults: {
+        // No retries: a machine that didn't come back needs the user.
+        attempts: 1,
+        // Machines are updated one at a time, about a minute each.
+        timeout: "2 hours",
+        keep: {
+            completed: { age: "1 day" },
+            failed: { age: "30 days" },
+        },
+    },
+});
+
 // Its own queue, so workers from before machines could be added never claim one.
 export const AddMachine: Job.Job<"AddMachine", typeof resourcePayload, Schema.Void, Schema.Never> =
     Job.make("AddMachine", {
