@@ -178,15 +178,6 @@ export function retargetNamespace(spec: string, from: string, to: string) {
     return documents.map((document) => document.toString()).join("");
 }
 
-/**
- * The manifests with every object named `<prefix>-<name>`, and the names they give each other
- * (claims, Services, ConfigMaps, ...) renamed along when the object is one of these. Label pairs a
- * Service or workload selector uses to pick these pods get the prefix too, so the original's
- * selectors don't pick the copy's pods. Throws a ManifestError on manifests Clowder can't deploy.
- *
- * shortcut: a NetworkPolicy's `podSelector` keeps its labels, so it also picks the original's pods;
- * add its path once someone copies one.
- */
 /** Pod spec path for every Kubernetes kind that runs pods, including immutable Job and Pod. */
 function copyPodSpecPath(kind: string): string[] {
     if (kind === "Job") return ["spec", "template", "spec"];
@@ -279,6 +270,15 @@ function expandDocumentAliases(document: Document) {
     });
 }
 
+/**
+ * The manifests with every object named `<prefix>-<name>`, and the names they give each other
+ * (claims, Services, ConfigMaps, ...) renamed along when the object is one of these. Label pairs a
+ * Service or workload selector uses to pick these pods get the prefix too, so the original's
+ * selectors don't pick the copy's pods. Throws a ManifestError on manifests Clowder can't deploy.
+ *
+ * shortcut: a NetworkPolicy's `podSelector` keeps its labels, so it also picks the original's pods;
+ * add its path once someone copies one.
+ */
 export function renameObjects(spec: string, prefix: string, namespace: string) {
     const documents = manifestDocuments(spec);
 

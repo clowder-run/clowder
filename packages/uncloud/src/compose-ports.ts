@@ -34,13 +34,23 @@ const portSchema = v.union([
     ),
 ]);
 
+// Without a protocol, Uncloud ingress is HTTPS here, as in `parseIngressCompose`.
+const uncloudPortSchema = v.pipe(
+    v.union([v.string(), v.number()]),
+    v.transform((port) => {
+        const spec = String(port).trim();
+
+        return /(?:@host|\/(?:tcp|udp|https?))$/u.test(spec) ? spec : `${spec}/https`;
+    }),
+);
+
 const composeSchema = v.object({
     services: v.record(
         v.string(),
         v.nullish(
             v.object({
                 ports: v.optional(v.array(portSchema), []),
-                "x-ports": v.optional(v.array(v.string()), []),
+                "x-ports": v.optional(v.array(uncloudPortSchema), []),
             }),
         ),
     ),
@@ -95,12 +105,15 @@ export function publishedPortNumbers(spec: string): number[] {
 
     if (!published) return [];
 
-    // Ingress hostnames (without a load-balancer port) do not reserve a numeric host port.
-    if (/\/https?$/u.test(spec) && !/^\d/u.test(published)) return [];
     const match = /^(\d+)(?:-(\d+))?$/u.exec(published);
 
-    if (!match)
+    if (!match) {
+        // An ingress hostname (without a load-balancer port) does not reserve a numeric host port.
+        if (/\/https?$/u.test(spec)) return [];
+
         throw new Error("Resolve published port variables before enabling external access.");
+    }
+
     const first = Number(match[1]);
     const last = Number(match[2] ?? first);
 

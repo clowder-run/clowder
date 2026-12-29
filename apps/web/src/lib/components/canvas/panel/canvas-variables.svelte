@@ -299,15 +299,28 @@
 
         const { env: nextEnv, sections } = split;
 
-        const spec = applyComposeSections(rawCompose ?? "", sections);
+        let spec: string;
 
-        // Check both before writing either, so a conflict saves nothing.
-        const current = await queryClient.fetchQuery(
-            orpc.resources.getResource.queryOptions({
-                input,
-                staleTime: 0,
-            }),
-        );
+        let current;
+
+        try {
+            spec = applyComposeSections(rawCompose ?? "", sections);
+
+            // Check both before writing either, so a conflict saves nothing.
+            current = await queryClient.fetchQuery(
+                orpc.resources.getResource.queryOptions({
+                    input,
+                    staleTime: 0,
+                }),
+            );
+        } catch (cause) {
+            error =
+                cause instanceof Error
+                    ? cause.message
+                    : "Could not save.";
+
+            return;
+        }
 
         if (
             v.parse(envSchema, current.settings).env !== rawEnv ||
