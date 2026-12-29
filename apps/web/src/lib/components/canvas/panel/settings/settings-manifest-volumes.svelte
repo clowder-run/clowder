@@ -504,7 +504,7 @@
 >
     <DialogContent class="sm:max-w-md">
         <DialogHeader>
-            <DialogTitle>New Volume</DialogTitle>
+            <DialogTitle>New volume</DialogTitle>
         </DialogHeader>
         <DialogPanel>
             <form
@@ -617,7 +617,7 @@
                 loading={savingDraft}
                 disabled={!ready}
             >
-                Add Volume
+                Add volume
             </Button>
         </DialogFooter>
     </DialogContent>

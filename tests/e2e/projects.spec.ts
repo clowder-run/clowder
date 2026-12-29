@@ -75,7 +75,7 @@ test.describe("projects", () => {
         await dialog(page).getByLabel("Description").fill("Marketing site");
         await dialog(page).getByRole("combobox", { name: "Select a cluster" }).click();
         await page.getByRole("option", { name: clusterName }).click();
-        await dialog(page).getByRole("button", { name: "Create Project" }).click();
+        await dialog(page).getByRole("button", { name: "Create project" }).click();
         await expect(dialog(page)).toHaveCount(0);
 
         // Creating a project opens its canvas.
@@ -388,9 +388,10 @@ test.describe("resources", () => {
         await expect(page.getByLabel("Group name")).toHaveCount(0);
         await expect(page.getByText(renamed)).toBeVisible();
         await expect(page.getByRole("dialog")).toHaveCount(0);
-        expect(await sql("SELECT name FROM resource_groups WHERE id = $1", [groupId])).toEqual([
-            { name: renamed },
-        ]);
+        // The canvas shows the new name before it is saved.
+        await expect
+            .poll(() => sql("SELECT name FROM resource_groups WHERE id = $1", [groupId]))
+            .toEqual([{ name: renamed }]);
     });
 
     test("Back and Forward walk through the canvas panels that were opened", async ({ page }) => {

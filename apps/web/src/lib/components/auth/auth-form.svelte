@@ -40,8 +40,8 @@
         {
             login: {
                 title: "Welcome back",
-                description: "Log into your Clowder workspace.",
-                submit: "Log in",
+                description: "Sign in to your Clowder workspace.",
+                submit: "Sign in",
             },
             signup: {
                 title: "Create your account",
@@ -147,7 +147,7 @@
         if (result.error) {
             error =
                 result.error.message ??
-                "Unable to continue. Please try again.";
+                "Unable to continue. Try again.";
 
             return;
         }
@@ -195,7 +195,7 @@
             if (result.error) {
                 error =
                     result.error.message ??
-                    "Unable to continue. Please try again.";
+                    "Unable to continue. Try again.";
 
                 return;
             }
@@ -366,7 +366,7 @@
                         ? ''
                         : `?next=${encodeURIComponent(next)}`}"
                 >
-                    {signup ? "Log in" : "Create an account"}
+                    {signup ? "Sign in" : "Create an account"}
                 </a>
             </p>
         {/if}

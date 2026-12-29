@@ -549,10 +549,9 @@
 
 <ConfirmDialog
     bind:open={removeOpen}
-    title="Remove member?"
-    description="{removeTarget?.name ??
-        'This member'} will lose access to this organization."
-    confirmLabel="Remove"
+    title="Remove {removeTarget?.name ?? 'this member'}?"
+    description="They lose access to this organization. Its API keys keep working, including any they created."
+    confirmLabel="Remove member"
     pending={removing}
     error={removeError}
     onconfirm={remove}

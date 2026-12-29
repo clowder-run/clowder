@@ -10,7 +10,7 @@ A service builds from a Dockerfile, or with [Railpack](https://railpack.com), wh
 
 ## Add a builder
 
-Open the cluster's **Settings** tab and click **Add builder**. Pick the machine it runs on; the first builder is the cluster's default. Add more to spread the work, and choose one for a resource under **Settings → Build → Build Server**.
+Open the cluster's **Settings** tab and click **Add builder**. Pick the machine it runs on; the first builder is the cluster's default. Add more to spread the work, and choose one for a resource under **Settings → Build → Build server**.
 
 - **Runtime** is the Docker runtime the builder runs with, such as `runsc` for [gVisor](https://gvisor.dev). Install it on the machine and register it with Docker as described in [alternative runtimes](https://docs.docker.com/engine/daemon/alternative-runtimes/). The cluster must run an Uncloud release newer than 0.22.
 - **Cache limit** is how much build cache the builder keeps. It deletes the oldest first.
@@ -133,10 +133,10 @@ services:
 **Settings → Build** sets each service's build without editing the Compose file:
 
 - **Builder** is **Auto**, **Railpack** or **Dockerfile**, as in the table above.
-- **Root Directory** is the context, the directory to build, relative to the Compose file.
-- **Dockerfile Path**, with Dockerfile, is relative to the root directory; empty means `Dockerfile`.
-- **Custom Install Command**, **Custom Build Command** and **Custom Start Command**, with Railpack, are `x-railpack`'s commands; empty ones are detected.
-- **Build Server** is the builder the resource builds on.
+- **Root directory** is the context, the directory to build, relative to the Compose file.
+- **Dockerfile path**, with Dockerfile, is relative to the root directory; empty means `Dockerfile`.
+- **Custom install command**, **Custom build command** and **Custom start command**, with Railpack, are `x-railpack`'s commands; empty ones are detected.
+- **Build server** is the builder the resource builds on.
 
 A field saves with its check button or Enter. Changes are staged like any Compose edit and apply on the next deploy.
 
@@ -150,7 +150,7 @@ With `Deploy on push`, Clowder watches the Compose file's directory. If the code
 
 ## Troubleshooting
 
-- **Railpack could not determine how to build the app.** The context has nothing Railpack knows, often because it's the wrong directory. Check **Root Directory**, or set the commands.
+- **Railpack could not determine how to build the app.** The context has nothing Railpack knows, often because it's the wrong directory. Check **Root directory**, or set the commands.
 - **The install step fails in a monorepo**, as with `prepare: svelte-kit sync exited with exit status 1`: another package's install script ran without what it needs. Set `install` with `--ignore-scripts`, or filter to the app; see [Monorepos](#monorepos).
 - **A static site runs its dev server**, like `astro dev`. Railpack serves Vite, Astro and other static builds with Caddy unless there's a start command, and a `start` script in `package.json` counts as one. Remove the script, or set `RAILPACK_SPA_OUTPUT_DIR` in `args` to the build's output directory. Caddy listens on `PORT`, else 80.
 - **The app deploys but answers nothing.** It doesn't listen on the port in `x-ports`. Set `PORT` to that port, or point `x-ports` at the port it uses.

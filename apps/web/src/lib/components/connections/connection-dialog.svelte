@@ -532,7 +532,7 @@
             )
                 return;
             setupStatus =
-                "OAuth application saved and selected. Credentials are not verified yet; continue with OAuth to verify them during authorization and connect your account.";
+                "OAuth application saved and selected. Continue with OAuth to check its credentials and connect your account.";
         } catch (cause) {
             if (active && version === configVersion)
                 setupError =
@@ -801,8 +801,9 @@
                     {initial ? `Edit ${initial.name}` : providerLabel}
                 </DialogTitle>
                 <DialogDescription>
-                    Connect an account on a Git server. Choose
-                    repositories later when configuring resources.
+                    {initial
+                        ? "Its provider and server can't be changed."
+                        : "Connect an account on a Git server."}
                 </DialogDescription>
             </DialogHeader>
             <DialogPanel>
@@ -856,10 +857,8 @@
                         </Field>
                     </div>
                     <p class="text-xs text-muted-foreground">
-                        Enter the server address, not a repository
-                        URL. Never put tokens or passwords in URLs.{initial
-                            ? " Provider and server cannot be changed on an existing connection."
-                            : ""}
+                        The server's address, not a repository URL.
+                        Never put tokens or passwords in URLs.
                     </p>
                     <Field>
                         <Label for="{id}-auth">Authorization</Label>
@@ -953,30 +952,28 @@
                             />
                         </Field>
                         <p class="text-xs text-muted-foreground">
-                            Generic Git servers cannot auto-discover
-                            repositories or account identities. Enter
-                            one repository URL per line; at least one
-                            is required to verify read access. New
+                            One URL per line. Clowder can't list this
+                            server's repositories, so it needs at
+                            least one to check read access. New
                             entries use the <code>main</code>
-                            branch; choose the resource branch when importing.
+                            branch; you pick the branch when you add a resource.
                         </p>
                     {/if}
                     <p class="text-xs text-muted-foreground">
                         {authMode === "token"
-                            ? "Test connection verifies access without saving. Adding or saving always revalidates; a separate test is optional. "
-                            : ""}Push permissions and branch
-                        protections are not verified until a push is
-                        attempted.
+                            ? "Clowder checks read access before saving. "
+                            : ""}Push access and branch protections
+                        aren't checked until the first push.
                     </p>
                     <div role="status" class="space-y-2 text-sm">
                         {#if busy}<p class="text-muted-foreground">
                                 {pending === "oauth"
-                                    ? "Redirecting to authorization..."
+                                    ? "Redirecting to authorization…"
                                     : pending === "app"
-                                      ? "Saving OAuth application..."
+                                      ? "Saving OAuth application…"
                                       : pending === "test"
-                                        ? "Testing connection..."
-                                        : "Testing and saving..."}
+                                        ? "Testing connection…"
+                                        : "Testing and saving…"}
                             </p>{/if}
                         {#if testResult}
                             <Alert>
@@ -984,7 +981,7 @@
                                     <span class="block font-medium">
                                         {testResult.account
                                             ? `Account verified: ${testResult.account.login}.`
-                                            : "Known repository read access checked."}
+                                            : "The repositories can be read."}
                                         Nothing saved.
                                     </span>
                                     <span class="block">
@@ -993,7 +990,7 @@
                                         1
                                             ? "repository"
                                             : "repositories"}.{testResult.truncated
-                                            ? " The provider returned a partial repository list."
+                                            ? " The server returned only some of its repositories."
                                             : ""}
                                     </span>
                                 </AlertDescription>

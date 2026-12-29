@@ -218,7 +218,7 @@
         <AlertTitle>Could not load cluster options</AlertTitle>
         <AlertDescription>
             {optionsQuery.error.message ||
-                "The cluster sidecar did not return its available machines."}
+                "The sidecar didn't list the cluster's machines."}
         </AlertDescription>
     </Alert>
 {:else if machines.length === 0}
@@ -315,7 +315,8 @@
                 </InputGroupAddon>
             </InputGroup>
             <FieldDescription>
-                Choose between 1 and 365 days of monitoring data.
+                How long metrics and logs are kept, from 1 to 365
+                days.
             </FieldDescription>
         </Field>
 

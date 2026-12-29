@@ -99,7 +99,7 @@
 <Dialog bind:open>
     <DialogContent>
         <DialogHeader>
-            <DialogTitle>Pull Request Previews</DialogTitle>
+            <DialogTitle>Pull request previews</DialogTitle>
         </DialogHeader>
         <DialogPanel>
             {#if save.error}

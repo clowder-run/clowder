@@ -289,7 +289,7 @@
 {#if shows("networking", "public", "domain", "port")}
     <div>
         <SettingsTitle
-            text={"Public Networking"}
+            text={"Public networking"}
             description={"Access your application over HTTP with the following domains."}
         />
         <div class="mt-3 space-y-2">
@@ -374,7 +374,7 @@
                         })}
                 >
                     <Plus class="size-4" aria-hidden="true" />
-                    Custom Domain
+                    Custom domain
                 </Button>
                 <Button
                     variant="outline"
@@ -386,7 +386,7 @@
                         })}
                 >
                     <Plus class="size-4" aria-hidden="true" />
-                    TCP Proxy
+                    TCP proxy
                 </Button>
             </div>
         {/if}
@@ -396,7 +396,7 @@
 {#if shows("networking", "private", "internal", "dns")}
     <div>
         <SettingsTitle
-            text={"Private Networking"}
+            text={"Private networking"}
             description={"Communicate with this service from anywhere in the cluster."}
         />
         <div class="mt-3 space-y-2">

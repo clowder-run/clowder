@@ -573,7 +573,7 @@
         }
     }
     title="Delete deployment?"
-    description="This permanently removes the deployment and its logs. Running services are not affected."
+    description="The deployment and its logs are deleted for good. Running services aren't affected."
     confirmLabel="Delete deployment"
     pending={deleteMutation.isPending}
     error={deleteMutation.error?.message ?? ""}

@@ -122,7 +122,7 @@
             disabled={pending}
         />
         <FieldDescription id="org-slug-help">
-            This will be used in your organization URL.
+            Shown under the organization's name in the sidebar.
         </FieldDescription>
     </Field>
     <Field>

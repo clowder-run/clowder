@@ -7,6 +7,7 @@
     import CreateClusterDialog from "$lib/components/clusters/create-cluster-dialog.svelte";
     import ProvisionClusterDialog from "$lib/components/clusters/provision-cluster-dialog.svelte";
     import ProvisionStatusBadge from "$lib/components/clusters/provision-status-badge.svelte";
+    import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
     import { useHeaderActions } from "$lib/components/sidebar/header-actions";
     import { safeNextPath } from "$lib/params/safe-next";
     import {
@@ -14,14 +15,6 @@
         AlertAction,
         AlertDescription,
     } from "$lib/components/ui/alert";
-    import {
-        AlertDialog,
-        AlertDialogContent,
-        AlertDialogDescription,
-        AlertDialogFooter,
-        AlertDialogHeader,
-        AlertDialogTitle,
-    } from "$lib/components/ui/alert-dialog";
     import { Button } from "$lib/components/ui/button";
     import { DataTable } from "$lib/components/ui/data-table";
     import {
@@ -185,9 +178,11 @@
     );
 
     const deleteProjectCopy = $derived(
-        deleteProjectCount === 1
-            ? "Its 1 project will also be removed."
-            : `Its ${deleteProjectCount} projects will also be removed.`,
+        deleteProjectCount === 0
+            ? ""
+            : deleteProjectCount === 1
+              ? " and its project"
+              : ` and its ${deleteProjectCount} projects`,
     );
 
     function askDelete(cluster: ClusterItem) {
@@ -284,8 +279,8 @@
                 ? "No matching clusters"
                 : "No clusters yet"}
             emptyDescription={debounced.current
-                ? "No clusters match your search."
-                : "Create your first cluster to get started."}
+                ? "Try another search."
+                : "Add your first cluster to get started."}
             bind:page={
                 () => list.page.current,
                 (page) => {
@@ -509,7 +504,7 @@
 
 <ProvisionClusterDialog />
 
-<AlertDialog
+<ConfirmDialog
     bind:open={
         () => deleteOpen,
         (open) => {
@@ -517,43 +512,11 @@
                 void list.set({ dialog: null, clusterId: null });
         }
     }
->
-    <AlertDialogContent>
-        <AlertDialogHeader>
-            <AlertDialogTitle>Delete cluster?</AlertDialogTitle>
-            <AlertDialogDescription class="break-words">
-                "{deleteName}" will be permanently deleted. {deleteProjectCopy}
-                This action cannot be undone.
-            </AlertDialogDescription>
-        </AlertDialogHeader>
-        {#if deleteErrorMessage}
-            <div class="px-6">
-                <Alert variant="error">
-                    <AlertDescription>
-                        {deleteErrorMessage}
-                    </AlertDescription>
-                </Alert>
-            </div>
-        {/if}
-        <AlertDialogFooter>
-            <Button
-                variant="outline"
-                disabled={deleteMutationState.isPending}
-                onclick={() => {
-                    void list.set({ dialog: null, clusterId: null });
-                }}
-            >
-                Cancel
-            </Button>
-            <Button
-                variant="destructive"
-                loading={deleteMutationState.isPending}
-                disabled={deleteMutationState.isPending ||
-                    !clusterToDelete}
-                onclick={confirmDelete}
-            >
-                Delete
-            </Button>
-        </AlertDialogFooter>
-    </AlertDialogContent>
-</AlertDialog>
+    title={`Delete ${deleteName}?`}
+    description={`Clowder forgets this cluster${deleteProjectCopy}. Services keep running on its machines, but you can't manage them from here anymore. This can't be undone.`}
+    confirmLabel="Delete cluster"
+    pending={deleteMutationState.isPending}
+    disabled={!clusterToDelete}
+    error={deleteErrorMessage}
+    onconfirm={confirmDelete}
+/>

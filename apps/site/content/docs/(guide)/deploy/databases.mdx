@@ -50,7 +50,7 @@ The port opens on the machine that runs the database, which is the machine holdi
 PostgreSQL gets two extra tabs, **Tables** and **Config**:
 
 - **Tables** browses tables and runs SQL in the container. A query stops after 30 seconds, and a result over 1 MiB is refused; add a `LIMIT`.
-- **Config** shows the internal connection URL and can open an **External URL** on a free port of the machines (deploy to apply it), adds **Connection Pooling** with PgDog, and manages extensions.
+- **Config** shows the internal connection URL and can open an **External URL** on a free port of the machines (deploy to apply it), adds **Connection pooling** with PgDog, and manages extensions.
 - **Regenerate password**, in **Config**, changes the password in the database and its Variables. Resources that reference it keep the old one until you redeploy them.
 - Its metrics show connections, cache hit rate and, with `pg_stat_statements`, query statistics.
 

@@ -694,7 +694,6 @@ export const resourcesRouter = {
                 ],
                 ["GREPTIME_MACHINE", machine],
                 ["CLUSTER_ID", monitoring.clusterId],
-                ["RETENTION_DAYS", String(monitoring.configuration?.retentionDays ?? "")],
                 ["SCRAPE_INTERVAL", `${scrapeIntervalOf(monitoring.configuration)}s`],
                 ["STORED_METRICS", storedMetricsPattern[storedMetricsOf(monitoring.configuration)]],
             ]

@@ -135,7 +135,7 @@ export function streamErrorToast() {
     function open(error: Error, reconnecting: boolean) {
         const toast = {
             type: "warning",
-            title: reconnecting ? "Live updates lost. Reconnecting..." : "Live updates stopped",
+            title: reconnecting ? "Live updates lost. Reconnecting…" : "Live updates stopped",
             description: reconnecting
                 ? error.message
                 : `${error.message} Reload the page to reconnect.`,

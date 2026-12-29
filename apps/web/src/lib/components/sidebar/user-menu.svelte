@@ -76,7 +76,7 @@
             const result = await authClient.signOut();
 
             if (result.error) {
-                error = result.error.message ?? "Unable to log out.";
+                error = result.error.message ?? "Unable to sign out.";
 
                 return;
             }
@@ -119,7 +119,7 @@
         })}
         disabled={!ready || pending}
         aria-label={pending
-            ? "Logging out"
+            ? "Signing out"
             : `Account menu for ${user.name}`}
         title={`${user.name}`}
     >
@@ -162,7 +162,7 @@
             disabled={pending}
             onclick={signOut}
         >
-            <LogOut aria-hidden="true" />Log out
+            <LogOut aria-hidden="true" />Sign out
         </MenuItem>
     </MenuPopup>
 </Menu>

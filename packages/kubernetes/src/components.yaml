@@ -107,7 +107,8 @@ spec:
                       - name: http
                         containerPort: 4000
                   # Alloy writes into the `monitoring` database, which has to exist first. Setting
-                  # its TTL on every start applies a changed RETENTION_DAYS.
+                  # its TTL on every start applies a changed RETENTION_DAYS. Tables from older versions of
+                  # this file have a TTL of their own, which would win over the database's.
                   lifecycle:
                       postStart:
                           exec:
@@ -119,8 +120,13 @@ spec:
                                         curl -sf -u "clowder:$GREPTIME_PASSWORD" http://127.0.0.1:4000/v1/sql \
                                           --data-urlencode "sql=CREATE DATABASE IF NOT EXISTS monitoring WITH (ttl = '${RETENTION_DAYS}d')" &&
                                         curl -sf -u "clowder:$GREPTIME_PASSWORD" http://127.0.0.1:4000/v1/sql \
-                                          --data-urlencode "sql=ALTER DATABASE monitoring SET 'ttl'='${RETENTION_DAYS}d'" &&
-                                        exit 0
+                                          --data-urlencode "sql=ALTER DATABASE monitoring SET 'ttl'='${RETENTION_DAYS}d'" && {
+                                          for table in greptime_physical_table docker_logs; do
+                                            curl -s -u "clowder:$GREPTIME_PASSWORD" http://127.0.0.1:4000/v1/sql \
+                                              --data-urlencode "sql=ALTER TABLE monitoring.$table UNSET 'ttl'" || true
+                                          done
+                                          exit 0
+                                        }
                                         sleep 1
                                       done
                                       exit 1
@@ -358,10 +364,6 @@ data:
           endpoint {
             url = "http://greptime.clowder-system.svc:4000/v1/prometheus/write?db=monitoring"
 
-            headers = {
-              "x-greptime-hints" = "ttl=" + sys.env("RETENTION_DAYS") + "d",
-            }
-
             basic_auth {
               username = "clowder"
               password = sys.env("GREPTIME_PASSWORD")
@@ -453,7 +455,6 @@ data:
             headers = {
               "X-Greptime-DB-Name"        = "monitoring",
               "X-Greptime-Log-Table-Name" = "docker_logs",
-              "x-greptime-hints"          = "ttl=" + sys.env("RETENTION_DAYS") + "d",
             }
 
             basic_auth {
@@ -514,8 +515,6 @@ spec:
                       - name: GREPTIME_PASSWORD
                         valueFrom:
                             secretKeyRef: { name: greptime, key: password }
-                      - name: RETENTION_DAYS
-                        value: "14"
                       - name: SCRAPE_INTERVAL
                         value: "30s"
                   volumeMounts:

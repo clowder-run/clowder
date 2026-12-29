@@ -140,7 +140,7 @@
 </script>
 
 <svelte:head>
-    <title>Notification Channels / Clowder</title>
+    <title>Notification channels / Clowder</title>
 </svelte:head>
 
 {#snippet channelActions()}
@@ -474,7 +474,7 @@
         }
     }
     title="Remove {selected?.name ?? 'this channel'}?"
-    description="It stops getting notifications. Adding it back means entering its details again."
+    description="It stops getting notifications. To add it back, you enter its details again."
     confirmLabel="Remove"
     pending={removeState.isPending}
     error={removeState.error?.message ?? ""}

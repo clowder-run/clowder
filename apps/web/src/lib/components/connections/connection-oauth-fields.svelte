@@ -134,7 +134,7 @@
         </Button>
     {:else if oauthSetupQuery.isPending}
         <p class="text-sm text-muted-foreground" role="status">
-            Loading OAuth callback URL...
+            Loading OAuth callback URL…
         </p>
     {:else}
         <Field>
@@ -193,11 +193,10 @@
     <div id="{id}-oauth-setup" hidden={!setupOpen} class="space-y-3">
         {#if setupOpen}
             <p class="text-sm text-muted-foreground">
-                Register an OAuth application with your Git provider
-                once, using the callback URL above. Then save its
-                client credentials here for reuse in this
-                organization. No environment editing or restart is
-                needed.
+                Register an OAuth application with your Git provider,
+                using the callback URL above, then save its client ID
+                and secret here. Other connections in this
+                organization can reuse it.
             </p>
             {#if provider === "forgejo" || provider === "gitea"}
                 <ol
@@ -304,11 +303,10 @@
 {#if keepOAuth}<p class="text-sm text-muted-foreground">
         Currently authorized{initial?.account
             ? ` as ${initial.account.login}`
-            : ""}. Save keeps this authorization; reconnect to
+            : ""}. Saving keeps this authorization; reconnect to
         authorize again.
     </p>{/if}
 <p class="text-xs text-muted-foreground">
-    Continue to the provider to authorize your account. The callback
-    verifies your identity and repository access before saving. No
-    separate test is needed before authorization.
+    You authorize your account at the provider. Clowder then checks
+    its repository access before saving.
 </p>

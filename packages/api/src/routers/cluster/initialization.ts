@@ -11,7 +11,7 @@ import {
 } from "@clowder/uncloud/monitoring-compose";
 import { scrapeIntervals } from "@clowder/uncloud/scrape-interval";
 import { DEFAULT_STORED_METRICS, storedMetrics } from "@clowder/uncloud/stored-metrics";
-import { sidecarTransport, sql } from "@clowder/uncloud/greptime";
+import { setRetention, sidecarTransport } from "@clowder/uncloud/greptime";
 import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { queueClusterInitialization } from "@clowder/workflows/runtime";
 import { and, eq, inArray, sql as drizzleSql } from "drizzle-orm";
@@ -360,16 +360,16 @@ export const initializationRouter = {
             if (!password)
                 throw new ORPCError("CONFLICT", {
                     message:
-                        "Stored monitoring credentials are unreadable. Re-run initialization to issue fresh ones.",
+                        "The stored monitoring password can't be decrypted. Reinitialize monitoring to get a new one.",
                 });
 
             const uc = uncloudClient(cluster);
 
             try {
-                await sql(
+                await setRetention(
                     sidecarTransport(uc),
                     password,
-                    `ALTER DATABASE ${MONITORING_DATABASE} SET 'ttl'='${input.retentionDays}d'`,
+                    input.retentionDays,
                     AbortSignal.timeout(60_000),
                 );
             } catch {

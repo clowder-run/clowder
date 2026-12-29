@@ -151,7 +151,7 @@
                 {:else}
                     <SelectValue
                         placeholder={connectionsQuery.isPending
-                            ? "Loading..."
+                            ? "Loading…"
                             : "Select connection"}
                     />
                 {/if}
@@ -218,7 +218,7 @@
                     <SelectValue
                         placeholder={connectionId &&
                         repositoriesQuery.isPending
-                            ? "Loading repositories..."
+                            ? "Loading repositories…"
                             : "Select repository"}
                     />
                 </SelectTrigger>
@@ -293,9 +293,9 @@
     {#if !repositoriesQuery.isError && repositoryData?.truncated}<p
             class="text-xs text-muted-foreground"
         >
-            The provider returned a partial repository list. A missing
-            repository may be outside the returned results or this
-            account's access.
+            The server returned only some of its repositories. A
+            missing one may be left out, or this account may not have
+            access to it.
         </p>{/if}
 {/if}
 <p class="text-xs text-muted-foreground">

@@ -302,7 +302,7 @@
             );
 
         // Nothing is listed until the connections load, so the highlight starts on the first one
-        // instead of sticking to "Configure S3 Connections", which would otherwise be alone at first.
+        // instead of sticking to "Configure S3 connections", which would otherwise be alone at first.
         if (current === "bucket")
             return s3ConnectionsQuery.isSuccess
                 ? bucketEntries(s3Connections)
@@ -380,8 +380,8 @@
 
         if (composeTarget)
             return kubernetes
-                ? "Choose manifests..."
-                : "Choose a Compose file...";
+                ? "Choose manifests…"
+                : "Choose a Compose file…";
 
         if (step === "volume") return "Mount path of the volume";
 
@@ -933,7 +933,7 @@
             {/if}
             {#if step && creating}
                 <p class="px-4 pb-3 text-muted-foreground text-xs">
-                    Adding...
+                    Adding…
                 </p>
             {/if}
             <!-- A step has no list to be empty, and the volumes alert says why there are no databases. -->
@@ -956,16 +956,16 @@
                             </ul>
                         </div>
                     {:else if current === "bucket" && s3ConnectionsQuery.isPending}
-                        Loading connections...
+                        Loading connections…
                     {:else if composeTarget && filesQuery.isPending}
-                        Loading files...
+                        Loading files…
                     {:else if composeTarget && !query}
                         No {kubernetes ? "manifests" : "Compose file"} in
                         {composeTarget.branch}.
                     {:else if current === "git" && repositoriesPending}
-                        Loading repositories...
+                        Loading repositories…
                     {:else if (current === "template" || current === "database") && templatesQuery.isPending}
-                        Loading templates...
+                        Loading templates…
                     {:else}
                         Nothing matches "{query}".
                     {/if}

@@ -96,7 +96,7 @@
 >
     <DialogContent class="sm:max-w-md">
         <DialogHeader>
-            <DialogTitle>New Variable</DialogTitle>
+            <DialogTitle>New variable</DialogTitle>
         </DialogHeader>
         <DialogPanel>
             <form

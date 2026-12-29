@@ -44,7 +44,7 @@
         <EmptyHeader>
             <EmptyTitle>
                 {pending
-                    ? "Searching logs..."
+                    ? "Searching logs…"
                     : mode === "live"
                       ? "Waiting for logs"
                       : "No matching logs"}

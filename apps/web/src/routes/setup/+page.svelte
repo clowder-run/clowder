@@ -230,7 +230,7 @@
                         class="ml-1 underline underline-offset-4 hover:text-primary"
                         onclick={signOut}
                     >
-                        Log out
+                        Sign out
                     </button>
                 </p>
             {/if}

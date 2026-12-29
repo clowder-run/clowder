@@ -94,7 +94,7 @@
 
     const columns = [
         { key: "calls", label: "Calls" },
-        { key: "rows", label: "Rows Returned" },
+        { key: "rows", label: "Rows returned" },
         { key: "total", label: "Total" },
         { key: "mean", label: "Mean" },
         { key: "max", label: "Max" },
@@ -174,9 +174,9 @@
         },
         { label: "Active", value: active },
         { label: "Idle", value: idle },
-        { label: "Idle in Txn", value: idleInTransaction },
+        { label: "Idle in txn", value: idleInTransaction },
         {
-            label: "Cache Hit",
+            label: "Cache hit",
             value: cacheHit ? `${cacheHit}%` : "–",
         },
     ]);
@@ -224,7 +224,7 @@
                     id="query-statistics"
                     class="text-base font-semibold"
                 >
-                    Query Statistics
+                    Query statistics
                 </h3>
                 {#if !enabled}
                     <p class="mt-1 text-sm text-muted-foreground">

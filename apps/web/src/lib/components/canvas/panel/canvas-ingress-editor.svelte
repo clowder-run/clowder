@@ -105,8 +105,8 @@
         editing
             ? "Update"
             : mode === "domain"
-              ? "Add Domain"
-              : "Add Proxy",
+              ? "Add domain"
+              : "Add proxy",
     );
 
     // Railway's hint line: what to enter next, or why it can't be added yet.

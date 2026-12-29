@@ -340,7 +340,7 @@
         >
             <div>
                 <h4 class="text-sm font-semibold">
-                    External Connection
+                    External connection
                 </h4>
                 <p class="mt-1 text-sm text-muted-foreground">
                     {externalStatus}
@@ -376,7 +376,7 @@
         >
             <div>
                 <h4 class="text-sm font-semibold">
-                    Regenerate Password
+                    Regenerate password
                 </h4>
                 <p class="mt-1 text-sm text-muted-foreground">
                     Breaks existing connections until they use the new
@@ -492,7 +492,7 @@
             <h4 class="mb-3 text-sm font-semibold">Available</h4>
             <Input
                 bind:value={search}
-                placeholder="Filter extensions..."
+                placeholder="Filter extensions…"
                 aria-label="Filter available extensions"
             />
             {#if available.length > 0}
@@ -536,7 +536,7 @@
         {@render section("Connection", Plug, connectionBody)}
         {#if !kubernetes}
             {@render section(
-                "Connection Pooling",
+                "Connection pooling",
                 Layers,
                 poolingBody,
             )}

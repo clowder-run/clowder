@@ -86,7 +86,6 @@ services:
             GREPTIME_USERNAME: "${GREPTIME_USERNAME:?rendered by InitializeCluster}"
             GREPTIME_PASSWORD: "${GREPTIME_PASSWORD:?rendered by InitializeCluster}"
             SIDECAR_TOKEN: "${SIDECAR_TOKEN:?rendered by InitializeCluster}"
-            RETENTION_DAYS: "${RETENTION_DAYS:-14}"
             SCRAPE_INTERVAL: "${SCRAPE_INTERVAL:-30s}"
             STORED_METRICS: "${STORED_METRICS:-.*}"
             # Collect garbage at 1.25x the live heap instead of 2x: less memory for a little CPU.
@@ -488,12 +487,6 @@ configs:
                       "/v1/prometheus/write?db=" +
                       sys.env("GREPTIME_DB")
 
-                // Applies the selected retention to tables created by remote_write. The
-                // InitializeCluster SQL bootstrap also sets the monitoring database TTL.
-                headers = {
-                  "x-greptime-hints" = "ttl=" + sys.env("RETENTION_DAYS") + "d",
-                }
-
                 basic_auth {
                   username = sys.env("GREPTIME_USERNAME")
                   password = sys.env("GREPTIME_PASSWORD")
@@ -750,7 +743,6 @@ configs:
                 headers = {
                   "X-Greptime-DB-Name"        = sys.env("GREPTIME_DB"),
                   "X-Greptime-Log-Table-Name" = "journal_logs",
-                  "x-greptime-hints"          = "ttl=" + sys.env("RETENTION_DAYS") + "d",
                 }
 
                 basic_auth {
@@ -778,7 +770,6 @@ configs:
                 headers = {
                   "X-Greptime-DB-Name"        = sys.env("GREPTIME_DB"),
                   "X-Greptime-Log-Table-Name" = "docker_logs",
-                  "x-greptime-hints"          = "ttl=" + sys.env("RETENTION_DAYS") + "d",
                 }
 
                 basic_auth {

@@ -476,7 +476,7 @@
                     size="sm"
                     type="search"
                     aria-label="Filter logs"
-                    placeholder="Filter logs..."
+                    placeholder="Filter logs…"
                     bind:value={
                         () => view.deploymentQuery.current,
                         (value) =>
@@ -613,7 +613,7 @@
         }
     }
     title="Delete deployment?"
-    description="This permanently removes the deployment and its logs. Running services are not affected."
+    description="The deployment and its logs are deleted for good. Running services aren't affected."
     confirmLabel="Delete deployment"
     pending={deleteMutationState.isPending}
     error={deleteMutationState.error?.message ?? ""}

@@ -7,6 +7,7 @@ import {
     newAccount,
     organizationId,
     sql,
+    hold,
 } from "./fixtures";
 
 // Wait until the app has hydrated; a click on the server-rendered page has no handler yet.
@@ -141,10 +142,10 @@ test.describe("account", () => {
         await loginPage.goto("/login");
         await loginPage.getByLabel("Email").fill(account.email);
         await loginPage.getByLabel("Password").fill(account.password);
-        await loginPage.getByRole("button", { name: "Log in" }).click();
+        await loginPage.getByRole("button", { name: "Sign in" }).click();
         await expect(loginPage.getByRole("alert")).toBeVisible();
         await loginPage.getByLabel("Password").fill("a-brand-new-password");
-        await loginPage.getByRole("button", { name: "Log in" }).click();
+        await loginPage.getByRole("button", { name: "Sign in" }).click();
         await expect(loginPage).toHaveURL(/\/$/u);
 
         await Promise.all([context.close(), other.close(), visitor.close()]);
@@ -219,8 +220,8 @@ test.describe("organization", () => {
         await expect(owner.page.getByText("Invited", { exact: true })).toHaveCount(0);
         await owner.page.getByRole("button", { name: `Actions for ${invitee.name}` }).click();
         await owner.page.getByRole("menuitem", { name: "Remove member" }).click();
-        await expect(dialog(owner.page)).toContainText("Remove member?");
-        await dialog(owner.page).getByRole("button", { name: "Remove" }).click();
+        await expect(dialog(owner.page)).toContainText(`Remove ${invitee.name}?`);
+        await dialog(owner.page).getByRole("button", { name: "Remove" }).click(hold);
         await expect(owner.page.getByText(invitee.email)).toHaveCount(0);
 
         expect(
@@ -384,8 +385,8 @@ test.describe("API keys", () => {
 
         await page.getByRole("button", { name: "Actions for CI deploys" }).click();
         await page.getByRole("menuitem", { name: "Delete" }).click();
-        await expect(dialog(page)).toContainText("Delete API key?");
-        await dialog(page).getByRole("button", { name: "Delete" }).click();
+        await expect(dialog(page)).toContainText("Delete CI deploys?");
+        await dialog(page).getByRole("button", { name: "Delete" }).click(hold);
         await expect(page.getByText("No API keys yet")).toBeVisible();
 
         expect((await rpc(caller, "projects/listProjects", { "x-api-key": key })).status()).toBe(
@@ -442,8 +443,8 @@ test.describe("danger zone", () => {
         await openTab(page, "organization");
 
         await page.getByRole("button", { name: "Delete organization" }).click();
-        await expect(dialog(page)).toContainText("cannot be undone");
-        await dialog(page).getByRole("button", { name: "Delete" }).click();
+        await expect(dialog(page)).toContainText("can't be undone");
+        await dialog(page).getByRole("button", { name: "Delete" }).click(hold);
 
         // It was their only organization, so they are asked to create another.
         await expect(page).toHaveURL(/\/setup$/u);
@@ -469,7 +470,7 @@ test.describe("danger zone", () => {
         await openTab(page, "organization");
 
         await page.getByRole("button", { name: "Delete organization" }).click();
-        await dialog(page).getByRole("button", { name: "Delete" }).click();
+        await dialog(page).getByRole("button", { name: "Delete" }).click(hold);
 
         await expect(dialog(page)).toContainText("clusters and S3 connections first");
         expect(await sql("SELECT id FROM organization WHERE id = $1", [organizationId])).toEqual([

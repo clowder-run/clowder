@@ -800,7 +800,7 @@
                     the database's password or user changed since it was
                     deployed, redeploy it so the exporter can log in again;
                     clusters initialized before database metrics were added
-                    need monitoring re-initialized.
+                    need monitoring reinitialized.
                 </AlertDescription>
             </Alert>
         {/if}
@@ -810,7 +810,7 @@
                     No HTTP traffic recorded yet. Request metrics
                     appear after the first proxied request; clusters
                     initialized before Caddy metrics were added need
-                    monitoring re-initialized.
+                    monitoring reinitialized.
                 </AlertDescription>
             </Alert>
         {/if}

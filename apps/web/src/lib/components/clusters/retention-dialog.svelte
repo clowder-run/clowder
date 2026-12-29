@@ -103,8 +103,8 @@
         <DialogHeader>
             <DialogTitle>Change retention period</DialogTitle>
             <DialogDescription>
-                Applies to existing monitoring data immediately. No
-                redeploy needed.
+                Applies without a redeploy. Metrics and logs older
+                than this are deleted and can't be recovered.
             </DialogDescription>
         </DialogHeader>
 
@@ -145,8 +145,7 @@
                         </InputGroupAddon>
                     </InputGroup>
                     <FieldDescription>
-                        Choose between 1 and 365 days of monitoring
-                        data.
+                        From 1 to 365 days.
                     </FieldDescription>
                 </Field>
             </form>

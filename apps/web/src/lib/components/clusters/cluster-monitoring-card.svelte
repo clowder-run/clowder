@@ -257,7 +257,7 @@
                         <AlertTitle>Initialization failed</AlertTitle>
                         <AlertDescription class="break-words">
                             {cluster.initializationError ??
-                                "The initialization worker did not provide an error message."}
+                                "No reason was recorded."}
                         </AlertDescription>
                     </Alert>
                     {#if retryError}

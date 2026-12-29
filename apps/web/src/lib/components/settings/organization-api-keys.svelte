@@ -354,9 +354,9 @@
 
 <ConfirmDialog
     bind:open={deleteOpen}
-    title="Delete API key?"
-    description="Anything using this key will stop working."
-    confirmLabel="Delete"
+    title={`Delete ${keysQuery.data?.find(({ id }) => id === deleteId)?.name ?? "this API key"}?`}
+    description="Anything using this key stops working at once. This can't be undone."
+    confirmLabel="Delete key"
     pending={deleteState.isPending}
     error={deleteState.error?.message ?? ""}
     onconfirm={() => deleteState.mutate({ keyId: deleteId })}

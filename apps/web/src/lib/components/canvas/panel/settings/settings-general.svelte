@@ -120,13 +120,13 @@
                 variant="outline"
                 onclick={() => actions.edit("move", resource.id)}
             >
-                Move to Project
+                Move to project
             </Button>
             <Button
                 variant="outline"
                 onclick={() => actions.edit("copy", resource.id)}
             >
-                Copy to Project
+                Copy to project
             </Button>
         </div>
     </div>

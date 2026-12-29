@@ -210,7 +210,7 @@
 
 {@render field(
     "context",
-    "Root Directory",
+    "Root directory",
     "The directory to build, relative to the Compose file.",
     ".",
 )}
@@ -218,26 +218,26 @@
 {#if settings.buildWith === "dockerfile"}
     {@render field(
         "dockerfile",
-        "Dockerfile Path",
+        "Dockerfile path",
         "Relative to the root directory.",
         "Dockerfile",
     )}
 {:else if settings.buildWith === "railpack"}
     {@render field(
         "install",
-        "Custom Install Command",
+        "Custom install command",
         "Overrides the install command Railpack detects.",
         "npm ci",
     )}
     {@render field(
         "build",
-        "Custom Build Command",
+        "Custom build command",
         "Overrides the build command Railpack detects.",
         "npm run build",
     )}
     {@render field(
         "start",
-        "Custom Start Command",
+        "Custom start command",
         "Overrides the command the app starts with.",
         "npm start",
     )}

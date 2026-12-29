@@ -37,7 +37,7 @@ async function createOrganization(page: Page, name: string) {
 async function logIn(page: Page, email: string, password: string) {
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Password").fill(password);
-    await page.getByRole("button", { name: "Log in" }).click();
+    await page.getByRole("button", { name: "Sign in" }).click();
 }
 
 const accountMenu = (page: Page, name: string) =>
@@ -153,7 +153,7 @@ test.describe("signed out", () => {
         await signUp(page, account);
         await createOrganization(page, workspaceFor(account));
         await accountMenu(page, account.name).click();
-        await page.getByRole("menuitem", { name: "Log out" }).click();
+        await page.getByRole("menuitem", { name: "Sign out" }).click();
 
         await expect(page).toHaveURL(/\/login$/u);
         await page.goto("/projects");

@@ -20,7 +20,7 @@ export const configSections = [
     { title: "Clusters", url: "/clusters", icon: Server },
     { title: "Git connections", url: "/git", icon: GitBranch },
     { title: "S3 connections", url: "/s3", icon: HardDrive },
-    { title: "Notification Channels", url: "/notifications", icon: BellRinging },
+    { title: "Notification channels", url: "/notifications", icon: BellRinging },
     { title: "Settings", url: "/settings", icon: Settings },
 ];
 

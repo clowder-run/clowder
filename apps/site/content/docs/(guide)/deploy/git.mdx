@@ -12,7 +12,7 @@ A repository without a Compose file is the app itself: Clowder builds it with it
 
 ## Add one
 
-1. Click **Add → Git Repository**.
+1. Click **Add → Git repository**.
 2. Pick a repository from a [Git connection](/docs/connections/git), or paste the URL of a public repository.
 3. Pick the branch, and what to deploy:
     - a Compose file, such as `compose.yaml` or `deploy/compose.yaml`, or a directory holding one;
@@ -55,7 +55,7 @@ services:
 
 ## Deploy on push
 
-Turn on **Deploy on push** under **Settings → Source → Auto Deploy**, and every push to the branch that changes the Compose file or the **Watch Directory** deploys it.
+Turn on **Deploy on push** under **Settings → Source → Auto deploy**, and every push to the branch that changes the Compose file or the **Watch directory** deploys it.
 
 - With a GitHub, Forgejo or other connection that has a token or OAuth, Clowder registers a push webhook on the repository and deploys right away. `APP_URL` must be Clowder's public domain, reachable from the Git host.
 - Otherwise, as for generic Git servers, Clowder checks the branch every minute. To deploy right away, add the push webhook to the repository yourself; see [Git connections](/docs/connections/git#push-webhook).

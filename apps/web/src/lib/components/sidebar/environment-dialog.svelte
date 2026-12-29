@@ -144,7 +144,7 @@
     <DialogContent>
         <DialogHeader>
             <DialogTitle>
-                {renaming ? "Rename Environment" : "New Environment"}
+                {renaming ? "Rename environment" : "New environment"}
             </DialogTitle>
         </DialogHeader>
         <DialogPanel>

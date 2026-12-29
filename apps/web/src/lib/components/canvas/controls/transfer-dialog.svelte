@@ -269,7 +269,7 @@
                     ? "It leaves this canvas and lands on the other project's, as it is."
                     : group
                       ? `Each resource's ${kubernetes ? "manifests" : "Compose"}, variables, icon and Git source become a new draft in a new group, reading each other's variables instead of the originals'.`
-                      : `Its ${kubernetes ? "manifests" : "Compose"}, variables, icon and Git source become a new draft that deploys with the next apply.`}
+                      : `Its ${kubernetes ? "manifests" : "Compose"}, variables, icon and Git source become a new draft, shipped with the next deploy.`}
             </DialogDescription>
         </DialogHeader>
         <DialogPanel>

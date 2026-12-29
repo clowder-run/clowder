@@ -72,7 +72,7 @@
             />
             <CommandEmpty>
                 {#if projectsQuery.isPending}
-                    Loading projects...
+                    Loading projects…
                 {:else if projectsQuery.isError}
                     Unable to load projects: {projectsQuery.error
                         .message}

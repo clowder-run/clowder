@@ -680,7 +680,7 @@
         >
             <Button size="sm" variant="ghost" onclick={openRaw}>
                 <Braces class="size-4" aria-hidden="true" />
-                Raw Editor
+                Raw editor
             </Button>
             {#if !readOnly}
                 <Button
@@ -689,7 +689,7 @@
                     onclick={startAdding}
                 >
                     <Plus class="size-4" aria-hidden="true" />
-                    New Variable
+                    New variable
                 </Button>
             {/if}
         </VariableHeader>
@@ -723,7 +723,7 @@
                         class="underline underline-offset-2 hover:text-foreground"
                         onclick={() => void addReference()}
                     >
-                        Add Variable
+                        Add variable
                     </button>
                 </p>
             </AlertDescription>
@@ -1011,7 +1011,7 @@
 <Dialog bind:open={rawOpen}>
     <DialogContent class="max-w-3xl">
         <DialogHeader>
-            <DialogTitle>Raw Editor</DialogTitle>
+            <DialogTitle>Raw editor</DialogTitle>
             <DialogDescription>
                 Edit the .env file directly; Compose variables sit
                 under their
@@ -1058,7 +1058,7 @@
                         (rawText === rawInitial && !unreadable)}
                     onclick={saveRaw}
                 >
-                    Update Variables
+                    Update variables
                 </Button>
             {/if}
         </DialogFooter>
@@ -1074,7 +1074,7 @@
     }
     title="Replace all Variables?"
     description="The saved ones can't be decrypted and are lost for good, even if you restore the APP_SECRET they were saved with."
-    confirmLabel="Replace"
+    confirmLabel="Replace variables"
     onconfirm={() => answerReplace?.(true)}
 />
 

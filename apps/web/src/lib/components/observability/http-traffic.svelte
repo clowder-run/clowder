@@ -700,7 +700,7 @@
 </script>
 
 <svelte:head>
-    <title>HTTP traffic · Observability · Clowder</title>
+    <title>HTTP traffic / Observability / Clowder</title>
 </svelte:head>
 
 {#snippet toolbar()}
@@ -829,7 +829,7 @@
         </Skeleton>
     {:else if !recordingVisitors}
         <p class="text-sm text-muted-foreground">
-            Re-initialize monitoring on this cluster to record where
+            Reinitialize monitoring on this cluster to record where
             requests come from.
         </p>
     {:else if rows.length}
@@ -955,7 +955,7 @@
                         ? "Choose a cluster to inspect ingress traffic."
                         : kubernetesOnly
                           ? "Ingress traffic is recorded through Caddy on Uncloud clusters. A Kubernetes cluster's traffic goes through its own Gateway or Ingress controller."
-                          : "Create a cluster and initialize monitoring to record ingress traffic."}
+                          : "Add a cluster and initialize monitoring to record ingress traffic."}
                 </EmptyDescription>
             </EmptyHeader>
         </Empty>

@@ -15,6 +15,7 @@ import {
     rustfsCaFile,
     rustfsRoot,
     sql,
+    hold,
 } from "./fixtures";
 
 const dialog = (page: Page) => page.getByRole("dialog");
@@ -140,7 +141,7 @@ async function deleteBucket(page: Page, path: string) {
     await expect(page.getByText("Will be deleted")).toBeVisible();
     await page.locator("header").getByRole("button", { name: "Deploy", exact: true }).click();
     await expect(confirmDialog(page)).toContainText("Buckets have their keys revoked");
-    await confirmDialog(page).getByRole("button", { name: "Deploy" }).click();
+    await confirmDialog(page).getByRole("button", { name: "Deploy" }).click(hold);
 }
 
 test.describe("connections", () => {
@@ -224,7 +225,7 @@ test.describe("connections", () => {
         await openDelete();
         await confirmDialog(page)
             .getByRole("button", { name: /delete/iu })
-            .click();
+            .click(hold);
         await expect(page).toHaveURL(/\/s3$/u);
         expect(await sql("SELECT id FROM s3_connections WHERE id = $1", [connectionId])).toEqual(
             [],

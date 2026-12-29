@@ -328,7 +328,7 @@
                         {#each volume.mounts as mount (`${mount.service}:${mount.target}`)}
                             <div class="space-y-2">
                                 <p class="text-sm font-semibold">
-                                    Mount Path
+                                    Mount path
                                     {#if services.length > 1}
                                         <span
                                             class="font-normal text-muted-foreground"
@@ -403,7 +403,7 @@
                         <h3
                             class="text-xl text-destructive-foreground"
                         >
-                            Delete Volume
+                            Delete volume
                         </h3>
                         <Button
                             variant="destructive"
@@ -414,7 +414,7 @@
                                 class="size-4"
                                 aria-hidden="true"
                             />
-                            Delete Volume
+                            Delete volume
                         </Button>
                     </section>
                 {/if}

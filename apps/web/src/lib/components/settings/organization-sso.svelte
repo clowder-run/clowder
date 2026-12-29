@@ -318,7 +318,7 @@
                         disabled={saveState.isPending}
                     />
                     <FieldDescription>
-                        Shown on the login button.
+                        Shown on the sign-in button.
                     </FieldDescription>
                 </Field>
                 <Field>
@@ -448,9 +448,9 @@
 
 <ConfirmDialog
     bind:open={removeOpen}
-    title="Remove this provider?"
+    title={`Remove ${providers.find(({ id }) => id === removeId)?.name ?? "this provider"}?`}
     description="Members keep their accounts, but anyone on its domains without a password can no longer sign in."
-    confirmLabel="Remove"
+    confirmLabel="Remove provider"
     pending={removeState.isPending}
     error={removeState.error?.message ?? ""}
     onconfirm={() => removeState.mutate({ id: removeId })}

@@ -447,7 +447,7 @@ export const deploymentsRouter = {
             const cancelled = await cancelDeploymentRow(db, deployment.id);
 
             if (!cancelled) {
-                throw new ORPCError("CONFLICT", { message: "This deployment already settled." });
+                throw new ORPCError("CONFLICT", { message: "This deployment already finished." });
             }
 
             const job =
@@ -531,7 +531,7 @@ export const deploymentsRouter = {
                 if (live?.id === input.deploymentId)
                     throw new ORPCError("CONFLICT", {
                         message:
-                            "This is the deployment the resource runs. Deploy again before removing it.",
+                            "The resource is running this deployment. Deploy again before deleting it.",
                     });
             }
 

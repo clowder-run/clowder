@@ -17,7 +17,7 @@ async function checkMetricsLogSearch() {
 
         if (
             summary?.title.includes(" to ") &&
-            !document.body.textContent.includes("Searching logs...")
+            !document.body.textContent.includes("Searching logs…")
         ) {
             completed = true;
             break;

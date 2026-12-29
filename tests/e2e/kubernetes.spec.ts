@@ -78,9 +78,9 @@ test("a Kubernetes cluster is connected in a dialog, runs an image and streams i
 
     // The empty project's palette offers what makes manifests, not Compose services.
     await page.goto(`/projects/${project.id}/canvas`);
-    await expect(page.getByRole("option", { name: "Docker Image" })).toBeVisible();
-    await expect(page.getByRole("option", { name: "Empty Service" })).toHaveCount(0);
-    await page.getByRole("option", { name: "Docker Image" }).click();
+    await expect(page.getByRole("option", { name: "Docker image" })).toBeVisible();
+    await expect(page.getByRole("option", { name: "Empty service" })).toHaveCount(0);
+    await page.getByRole("option", { name: "Docker image" }).click();
     await page.getByRole("combobox").fill("traefik/whoami:v1.10");
     await page.getByRole("option", { name: "traefik/whoami:v1.10" }).first().click();
 
@@ -102,7 +102,7 @@ test("a Kubernetes cluster is connected in a dialog, runs an image and streams i
 
     // Variables edit the container's env in the manifests.
     await page.getByRole("tab", { name: "Variables" }).click();
-    await page.getByRole("button", { name: "New Variable" }).click();
+    await page.getByRole("button", { name: "New variable" }).click();
 
     const variable = dialog(page);
     await variable.getByLabel("Name").fill("WHOAMI_NAME");
@@ -125,7 +125,7 @@ test("a Kubernetes cluster is connected in a dialog, runs an image and streams i
     const volume = dialog(page);
     await volume.getByLabel("Name").fill("data");
     await volume.getByLabel("Mount path").fill("/data");
-    await volume.getByRole("button", { name: "Add Volume" }).click();
+    await volume.getByRole("button", { name: "Add volume" }).click();
     await expect(volume).toHaveCount(0);
     await expect(page.getByText("/data", { exact: true })).toBeVisible();
 

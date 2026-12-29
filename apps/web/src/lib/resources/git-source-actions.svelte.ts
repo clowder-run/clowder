@@ -14,10 +14,10 @@ export type GitSourceInput = {
 };
 
 const statusMessages: Record<GitAction, string> = {
-    source: "Compose imported from Git.",
-    pull: "Compose imported from Git.",
+    source: "Imported from Git.",
+    pull: "Imported from Git.",
     push: "Commit pushed and draft saved.",
-    detach: "Git source detached. Compose retained.",
+    detach: "Disconnected from Git.",
     watch: "Auto-deploy settings saved.",
 };
 
@@ -93,11 +93,11 @@ export class GitSourceActions {
             (action === "source" || (action === "pull" && !this.savedSource?.app)) &&
             this.savedSpec !== null &&
             !(await this.#confirm(
-                "Replace the Compose draft?",
+                "Replace the saved draft?",
                 action === "source"
-                    ? "The new source replaces the saved draft, and its edits."
-                    : "The Git version replaces the saved draft.",
-                "Replace",
+                    ? "The new source's file replaces it. Edits you haven't committed are lost."
+                    : "The version in Git replaces it. Edits you haven't committed are lost.",
+                "Replace draft",
             ))
         )
             return false;
@@ -105,9 +105,9 @@ export class GitSourceActions {
         if (
             action === "detach" &&
             !(await this.#confirm(
-                "Detach the Git source?",
-                "The current Compose draft is kept.",
-                "Detach",
+                "Disconnect from Git?",
+                "The saved draft is kept, but undeployed edits to the repository's other files are lost. New commits no longer deploy.",
+                "Disconnect",
             ))
         )
             return false;

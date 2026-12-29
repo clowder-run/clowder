@@ -150,16 +150,16 @@
         icon: typeof Rocket;
     }[] = [
         { tab: "deployments", label: "Latest deploy", icon: Rocket },
-        { tab: "variables", label: "View Variables", icon: Braces },
-        { tab: "metrics", label: "View Metrics", icon: ChartColumn },
-        { tab: "logs", label: "View Logs", icon: ScrollText },
-        { tab: "settings", label: "View Settings", icon: Settings },
+        { tab: "variables", label: "View variables", icon: Braces },
+        { tab: "metrics", label: "View metrics", icon: ChartColumn },
+        { tab: "logs", label: "View logs", icon: ScrollText },
+        { tab: "settings", label: "View settings", icon: Settings },
     ];
 
     // An imported workload's panel: it never deploys, and has no variables, metrics or logs here.
     const importedViews: typeof views = [
-        { tab: "overview", label: "View Overview", icon: Cube },
-        { tab: "settings", label: "View Settings", icon: Settings },
+        { tab: "overview", label: "View overview", icon: Cube },
+        { tab: "settings", label: "View settings", icon: Settings },
     ];
 </script>
 
@@ -183,7 +183,7 @@
                 onclick={() => onopen(nodeId, "settings")}
             >
                 <Settings aria-hidden="true" />
-                View Settings
+                View settings
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem
@@ -216,14 +216,14 @@
                     onclick={() => onopen(nodeId, "metrics")}
                 >
                     <ChartColumn aria-hidden="true" />
-                    View Metrics
+                    View metrics
                 </ContextMenuItem>
             {/if}
             <ContextMenuItem
                 onclick={() => onopen(nodeId, "settings")}
             >
                 <Settings aria-hidden="true" />
-                View Settings
+                View settings
             </ContextMenuItem>
             {#if owner !== "sandbox" && owner !== "manifests"}
                 <ContextMenuSeparator />
@@ -269,11 +269,11 @@
             </ContextMenuItem>
             <ContextMenuItem onclick={() => actions.edit("move", id)}>
                 <FolderInput aria-hidden="true" />
-                Move to Project…
+                Move to project…
             </ContextMenuItem>
             <ContextMenuItem onclick={() => actions.edit("copy", id)}>
                 <Copy aria-hidden="true" />
-                Copy to Project…
+                Copy to project…
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem
@@ -298,14 +298,14 @@
                         onclick={() => actions.edit("new-group", id)}
                     >
                         <Plus aria-hidden="true" />
-                        New Group…
+                        New group…
                     </ContextMenuItem>
                     {#if card.groupId}
                         <ContextMenuItem
                             onclick={() => actions.setGroup(id, null)}
                         >
                             <Ungroup aria-hidden="true" />
-                            Remove from Group
+                            Remove from group
                         </ContextMenuItem>
                     {/if}
                     {#if groups.length}
@@ -420,13 +420,13 @@
                     onclick={() => actions.edit("move", id)}
                 >
                     <FolderInput aria-hidden="true" />
-                    Move to Project…
+                    Move to project…
                 </ContextMenuItem>
                 <ContextMenuItem
                     onclick={() => actions.edit("copy", id)}
                 >
                     <Copy aria-hidden="true" />
-                    Copy to Project…
+                    Copy to project…
                 </ContextMenuItem>
             {/if}
             <ContextMenuSeparator />
@@ -463,11 +463,11 @@
             <!-- Railway's canvas menu: the same choices as + Add. -->
             <ContextMenuGroup>
                 <ContextMenuGroupLabel>
-                    Add New Service
+                    Add new service
                 </ContextMenuGroupLabel>
                 <ContextMenuItem onclick={() => onaddpage("git")}>
                     <GitBranch aria-hidden="true" />
-                    Git Repository
+                    Git repository
                 </ContextMenuItem>
                 <ContextMenuItem
                     onclick={() => onaddpage("template")}
@@ -483,7 +483,7 @@
                 </ContextMenuItem>
                 <ContextMenuItem onclick={() => onaddpage("docker")}>
                     <Container aria-hidden="true" />
-                    Docker Image
+                    Docker image
                 </ContextMenuItem>
                 {#if canAddVolume}
                     <ContextMenuItem
