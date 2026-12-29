@@ -11,6 +11,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { z } from "zod";
 import { admin } from "better-auth/plugins/admin";
 import { organization } from "better-auth/plugins/organization";
+import { memberAc, ownerAc } from "better-auth/plugins/organization/access";
 import { joinOidcOrganization } from "@clowder/db/oidc";
 import {
     getOrganizationMembership,
@@ -165,6 +166,11 @@ export function createAuth(env: AuthConfig, database: Database, cookiePlugin?: B
         plugins: [
             // SAFETY: OrganizationPlugin extends organization's return type without adding members.
             organization({
+                // Only owners manage members, so an admin gets no more than a member here.
+                roles: { owner: ownerAc, admin: memberAc, member: memberAc },
+                // Also caps the member list. SSO adds people without checking it, so Better Auth's
+                // default of 100 would hide some of them.
+                membershipLimit: 10_000,
                 organizationHooks: {
                     beforeDeleteOrganization: async ({ organization }) => {
                         if (await organizationHasInfrastructure(database, organization.id))

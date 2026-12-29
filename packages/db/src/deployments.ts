@@ -193,13 +193,18 @@ export type DeploymentLogEntry = {
     metadata?: DeploymentLog["metadata"];
 };
 
+/** Postgres refuses text with a zero byte, which would lose the whole batch. */
+function logLine(text: string) {
+    return text.replaceAll("\0", "").trim();
+}
+
 export async function appendDeploymentLog(
     db: Database,
     deploymentId: string,
     text: string,
     metadata: DeploymentLog["metadata"] = {},
 ) {
-    const line = text.trim();
+    const line = logLine(text);
 
     if (!line) return;
     await db.insert(deploymentLogs).values({ deploymentId, text: line, metadata });
@@ -211,7 +216,7 @@ export async function appendDeploymentLogs(
     entries: readonly DeploymentLogEntry[],
 ) {
     const rows = entries.flatMap(({ text, metadata = {} }) => {
-        const line = text.trim();
+        const line = logLine(text);
 
         return line ? [{ deploymentId, text: line, metadata }] : [];
     });
@@ -248,7 +253,12 @@ export function createLogBatcher<T>(
         const batch = buffer;
 
         buffer = [];
-        pending = pending.then(() => write(batch).catch(() => {}));
+        pending = pending.then(() =>
+            write(batch).catch((error) =>
+                // Drizzle's own message repeats the log lines; its cause is Postgres's.
+                console.error("Saving deployment logs failed:", error.cause ?? error),
+            ),
+        );
 
         return pending;
     };

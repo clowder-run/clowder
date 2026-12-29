@@ -19,7 +19,7 @@ env:
 
 jobs:
     lint:
-        name: Lint and Format
+        name: Lint, Format and Types
         runs-on: blacksmith-4vcpu-ubuntu-2404
         steps:
             - name: Checkout Repo
@@ -42,6 +42,9 @@ jobs:
 
             - name: Check Formatting
               run: pnpm exec vp fmt --check
+
+            - name: Check Types
+              run: pnpm run check-types
 
     e2e:
         name: E2E Tests

@@ -69,7 +69,6 @@ func (v *volumeSizes) measure(parent context.Context, list func(context.Context)
 
 	sizes := map[string]int64{}
 	volumes, err := list(ctx)
-	failed := err != nil
 	if err == nil {
 		for _, machineVolume := range volumes {
 			volume := machineVolume.Volume
@@ -77,10 +76,12 @@ func (v *volumeSizes) measure(parent context.Context, list func(context.Context)
 				continue
 			}
 			size, ok := directorySize(ctx, filepath.Join(v.hostRoot, volume.Mountpoint))
+			if !ok {
+				// Keep the last good size rather than leaving a gap in the chart.
+				size, ok = v.sizes[volume.Name]
+			}
 			if ok {
 				sizes[volume.Name] = size
-			} else {
-				failed = true
 			}
 		}
 	}
@@ -89,8 +90,7 @@ func (v *volumeSizes) measure(parent context.Context, list func(context.Context)
 	defer v.mu.Unlock()
 	v.running = false
 	v.measuredAt = time.Now()
-	// A failed pass keeps the last good sizes rather than blanking the chart.
-	if len(sizes) > 0 || !failed {
+	if err == nil {
 		v.sizes = sizes
 	}
 }
