@@ -34,6 +34,9 @@ let bare: string | null;
 // How many reads of the log fail first, like while the daemon restarts.
 let drops: number;
 
+// How many times a machine still shows as down first.
+let restarting: number;
+
 function ok<T>(data: T) {
     return { data, error: undefined, response: new Response(null, { status: 200 }) };
 }
@@ -43,8 +46,14 @@ const exec = (stdout: string, exitCode = 0) =>
 
 // The sidecar as the job sees it: an installer that ran leaves its log and the new version behind.
 const fakeClient = {
-    GET: async (path: string) =>
-        ok(path === "/api/v1/cluster/diagnostics" ? { machines } : { items: machines }),
+    GET: async (path: string) => {
+        if (path !== "/api/v1/cluster/diagnostics") return ok({ items: machines });
+
+        if (restarting-- > 0)
+            return ok({ machines: machines.map((machine) => ({ ...machine, state: "Down" })) });
+
+        return ok({ machines });
+    },
     POST: async (
         _path: string,
         { params, body }: { params: { path: { id: string } }; body: { command: string[] } },
@@ -120,6 +129,7 @@ describe("updating Uncloud (PostgreSQL)", () => {
         broken = null;
         bare = null;
         drops = 0;
+        restarting = 0;
     });
 
     afterAll(async () => {
@@ -172,6 +182,25 @@ describe("updating Uncloud (PostgreSQL)", () => {
         // Nothing is left to do, and a newer version is never replaced.
         expect((await update()).deployment.status).toBe("ready");
         expect(started).toHaveLength(2);
+    });
+
+    it("picks up after an interrupted attempt left a machine restarting", async () => {
+        const { deploymentId } = await start();
+
+        await db
+            .update(deployments)
+            .set({ status: "running" })
+            .where(eq(deployments.id, deploymentId));
+        restarting = 2;
+        await updateUncloud(db, deploymentId, new AbortController().signal, 1);
+
+        const [deployment] = await db
+            .select({ status: deployments.status })
+            .from(deployments)
+            .where(eq(deployments.id, deploymentId));
+
+        expect(deployment!.status).toBe("ready");
+        expect(started).toEqual(["worker", "edge"]);
     });
 
     it("stops at the first machine that fails, and says why", async () => {

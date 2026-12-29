@@ -26,16 +26,19 @@ const UNIT = "clowder-uncloud-update";
 const LOG_FILE = `/run/${UNIT}.log`;
 
 // Uncloud's own installer replaces the daemon and its systemd units, then restarts it.
-// Uncloud 0.21 moved the API socket, and a running sidecar keeps dialing the old path.
+// Uncloud 0.21 moved the API socket, and a running sidecar keeps dialing the old path. It's restarted
+// even if the installer failed, since the daemon may have moved the socket by then.
 const INSTALL = `(
     set -eo pipefail
     legacy=
     if [ -S /run/uncloud/uncloud.sock ]; then legacy=1; fi
     installer=$(curl -fsSL --retry 3 "https://raw.githubusercontent.com/psviderski/uncloud/v$1/scripts/install.sh")
-    UNCLOUD_VERSION=$1 bash -c "$installer"
-    if [ -n "$legacy" ]; then
+    code=0
+    UNCLOUD_VERSION=$1 bash -c "$installer" || code=$?
+    if [ -n "$legacy" ] && [ -S /run/uncloud/api/uncloud.sock ]; then
         docker ps -q --filter label=uncloud.service.name=sidecar | xargs -r docker restart > /dev/null
     fi
+    exit $code
 ) > ${LOG_FILE} 2>&1
 echo "exit $?" >> ${LOG_FILE}`;
 
@@ -87,6 +90,21 @@ async function outdatedMachines(uc: UcClient, signal: AbortSignal) {
     return machines
         .filter(({ daemonVersion }) => isOlderUncloud(daemonVersion))
         .toSorted((a, b) => Number(a.connected ?? false) - Number(b.connected ?? false));
+}
+
+/** Asks for the outdated machines until every machine is up again, or throws why one isn't in the end. */
+async function retryUntilUp(uc: UcClient, signal: AbortSignal, pollMs: number) {
+    const deadline = Date.now() + READY_TIMEOUT;
+
+    for (;;) {
+        await delay(pollMs, undefined, { signal });
+
+        try {
+            return await outdatedMachines(uc, signal);
+        } catch (error) {
+            if (signal.aborted || Date.now() >= deadline) throw error;
+        }
+    }
 }
 
 /** Runs the installer on the machine and copies what it prints to the log. */
@@ -181,17 +199,21 @@ export async function updateUncloud(
     signal: AbortSignal,
     pollMs = POLL_MS,
 ) {
-    const claimed = await db.$client.query<{ clusterId: string }>(
+    const claimed = await db.$client.query<{ clusterId: string; resumed: boolean }>(
         `UPDATE deployments SET status = 'running', error = NULL, finished_at = NULL, updated_at = now()
-         WHERE id = $1 AND name = 'UpdateUncloud' AND status IN ('queued', 'running')
-         RETURNING cluster_id AS "clusterId"`,
+         FROM (SELECT id, status FROM deployments WHERE id = $1 FOR UPDATE) AS before
+         WHERE deployments.id = before.id AND name = 'UpdateUncloud'
+           AND before.status IN ('queued', 'running')
+         RETURNING cluster_id AS "clusterId", before.status = 'running' AS resumed`,
         [deploymentId],
     );
 
-    // Cancelled, settled or deleted since it was queued.
-    const clusterId = claimed.rows[0]?.clusterId;
+    const attempt = claimed.rows[0];
 
-    if (!clusterId) return;
+    // Cancelled, settled or deleted since it was queued.
+    if (!attempt) return;
+
+    const { clusterId, resumed } = attempt;
 
     const logs = createDeploymentLogBatcher(db, deploymentId);
 
@@ -216,7 +238,12 @@ export async function updateUncloud(
             certificate: cluster.sidecarCertificate,
         });
 
-        const machines = await outdatedMachines(uc, signal);
+        const machines = await outdatedMachines(uc, signal).catch((error: Error) => {
+            if (signal.aborted || !resumed) throw error;
+
+            // The interrupted attempt's installer may be restarting a machine right now.
+            return retryUntilUp(uc, signal, pollMs);
+        });
 
         // Asked of every machine first, so a missing sidecar or tool doesn't stop the update halfway.
         for (const machine of machines)

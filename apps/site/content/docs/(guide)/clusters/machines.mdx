@@ -33,6 +33,7 @@ Clowder updates one machine at a time with Uncloud's own installer, and waits fo
 - Every machine has to be up, run Uncloud `0.20.0` or newer, and run the Clowder sidecar. The machines need to reach GitHub.
 - Uncloud 0.21 moved its API socket to `/run/uncloud/api/uncloud.sock`. If a service of your own mounts the old one, change its path after updating from 0.20.
 - If you use the `uc` CLI on your own computer, update it to the same version. One from 0.20 can't connect to the updated machines.
+- Cancelling stops the update after the current machine: its installer still finishes.
 - Clowder can't go back to an older Uncloud version.
 
 Docker, Caddy and the sidecar aren't updated by this.
