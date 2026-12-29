@@ -222,12 +222,10 @@ it("still checks the others when one cluster's token can't be decrypted", async 
     await db.delete(clusters).where(eq(clusters.id, broken));
 });
 
-it("leaves a cluster alone while a machine is added to it", async () => {
+it.each(["AddMachine", "UpdateUncloud"])("leaves a cluster alone during %s", async (name) => {
     const id = randomUUID();
 
-    await db
-        .insert(deployments)
-        .values({ id, clusterId, name: "AddMachine", status: "running", jobId: id });
+    await db.insert(deployments).values({ id, clusterId, name, status: "running", jobId: id });
     await expect(check([["prod-3 is down"]])).resolves.toEqual([]);
 
     await db.update(deployments).set({ status: "failed" }).where(eq(deployments.id, id));

@@ -10,7 +10,11 @@
     import { createQuery } from "@tanstack/svelte-query";
     import { parseAsString, useQueryStates } from "nuqs-svelte";
     import type { AppRouterClient } from "@clowder/api/routers/index";
-    import { clusterProblems, monitoringNotice } from "./attention";
+    import {
+        clusterProblems,
+        monitoringNotice,
+        updateNotice,
+    } from "./attention";
     import ClusterLatency from "./cluster-latency.svelte";
     import ClusterMachinesTable from "./cluster-machines-table.svelte";
     import { monitoringStatus } from "./cluster-monitoring-card.svelte";
@@ -94,6 +98,8 @@
             cluster.canInitialize,
         );
 
+        const update = updateNotice(machines, cluster.canInitialize);
+
         return clusterProblems({
             clusterId: cluster.id,
             machines,
@@ -103,6 +109,7 @@
             caddy: caddyQuery.data,
             notices: [
                 ...(notice ? [notice] : []),
+                ...(update ? [update] : []),
                 ...(usage.unreachable && cluster.monitoringResourceId
                     ? [
                           {

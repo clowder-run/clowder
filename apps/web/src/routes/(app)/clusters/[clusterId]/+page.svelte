@@ -20,6 +20,7 @@
     import KubernetesCapabilitiesAlert from "$lib/components/clusters/kubernetes-capabilities-alert.svelte";
     import KubernetesOverview from "$lib/components/clusters/kubernetes-overview.svelte";
     import RemoveMachineDialog from "$lib/components/clusters/remove-machine-dialog.svelte";
+    import UpdateUncloudDialog from "$lib/components/clusters/update-uncloud-dialog.svelte";
     import RetentionDialog from "$lib/components/clusters/retention-dialog.svelte";
     import ScrapeIntervalDialog from "$lib/components/clusters/scrape-interval-dialog.svelte";
     import StoredMetricsDialog from "$lib/components/clusters/stored-metrics-dialog.svelte";
@@ -744,6 +745,7 @@
     <ClusterDomainDialog {clusterId} />
     <AddMachineDialog {clusterId} />
     <RemoveMachineDialog {clusterId} {machines} />
+    <UpdateUncloudDialog {clusterId} />
 {/if}
 {#if cluster && canEditSidecar}
     <EditSidecarDialog {clusterId} currentUrl={cluster.sidecarUrl} />

@@ -67,6 +67,8 @@ function titles(name: string): [success: string, failure: string] {
             return ["Cluster {cluster} is ready", "Setting up cluster {cluster} failed"];
         case "AddMachine":
             return ["Machine added to {cluster}", "Adding a machine to {cluster} failed"];
+        case "UpdateUncloud":
+            return ["Uncloud updated on {cluster}", "Updating Uncloud on {cluster} failed"];
         case "InitializeCluster":
             return [
                 "Monitoring is ready on {cluster}",

@@ -3,6 +3,7 @@ import {
     clusterProblems,
     monitoringNotice,
     outdatedVersions,
+    updateNotice,
     type MachineUsage,
 } from "../../apps/web/src/lib/components/clusters/attention";
 import { axisLabels } from "../../apps/web/src/lib/components/clusters/latency";
@@ -227,4 +228,22 @@ describe("the latency heatmap's labels", () => {
     it("are the names themselves while those are short", () => {
         expect(axisLabels(["fsn-1", "fsn-2"])).toEqual(["fsn-1", "fsn-2"]);
     });
+});
+
+it("offers an Uncloud update when a machine is behind Clowder's own version", () => {
+    const update = {
+        level: "info",
+        title: "Uncloud 0.22.0 is available",
+        action: { label: "Update", href: "?dialog=update-uncloud" },
+    };
+
+    const behind = [machine("fsn-1"), machine("hel-1", "0.21.0")];
+
+    expect(updateNotice(behind, true)).toEqual(update);
+    expect(updateNotice(behind, false)).toBeNull();
+    // A nightly before the release is older than it; a later one or a development build isn't.
+    expect(updateNotice([machine("fsn-1", "v0.22.0-nightly-abc1234")], true)).toEqual(update);
+
+    for (const version of ["0.22.0", "0.23.0-nightly-abc1234", "999.0.0-dev", "unknown"])
+        expect(updateNotice([machine("fsn-1", version)], true)).toBeNull();
 });

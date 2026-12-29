@@ -854,7 +854,7 @@ describe("adding machines (PostgreSQL)", () => {
                 `stoat:add-machine:${clusterId}`,
             ]);
             await addMachine(db, deploymentId, new AbortController().signal).catch(() => {});
-            await expect(start(clusterId)).rejects.toThrow("still being added or removed");
+            await expect(start(clusterId)).rejects.toThrow("still being added, removed or updated");
         } finally {
             other.release(true);
         }
@@ -1030,7 +1030,7 @@ describe("adding machines (PostgreSQL)", () => {
         }
 
         expect(refused).toBe(
-            "A machine is still being added or removed. Try again in a few seconds.",
+            "A machine is still being added, removed or updated. Try again in a few seconds.",
         );
         // Once it's gone, the server can be added.
         expect(await start(clusterId)).toEqual(expect.any(String));

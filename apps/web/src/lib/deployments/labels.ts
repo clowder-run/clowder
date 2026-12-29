@@ -6,6 +6,7 @@ export const jobLabels = new Map([
     ["DeployCaddy", "Caddy deployment"],
     ["ProvisionCluster", "Cluster creation"],
     ["AddMachine", "New machine"],
+    ["UpdateUncloud", "Uncloud update"],
     ["ProvisionSandbox", "New sandbox"],
     ["DestroySandbox", "Sandbox removal"],
 ]);

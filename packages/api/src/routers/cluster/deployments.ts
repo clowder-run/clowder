@@ -134,6 +134,7 @@ const jobScopes = new Map([
     ["InitializeCluster", clusterJob],
     ["ProvisionCluster", clusterJob],
     ["AddMachine", clusterJob],
+    ["UpdateUncloud", clusterJob],
     ["ProvisionSandbox", sandboxJob],
     ["DestroySandbox", sandboxJob],
 ]);
@@ -452,6 +453,7 @@ export const deploymentsRouter = {
             const job =
                 deployment.name === "ProvisionCluster" ||
                 deployment.name === "AddMachine" ||
+                deployment.name === "UpdateUncloud" ||
                 deployment.name === "ProvisionSandbox" ||
                 deployment.name === "DestroySandbox"
                     ? deployment.name
