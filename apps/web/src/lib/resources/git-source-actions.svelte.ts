@@ -17,7 +17,7 @@ const statusMessages: Record<GitAction, string> = {
     source: "Imported from Git.",
     pull: "Imported from Git.",
     push: "Commit pushed and draft saved.",
-    detach: "Disconnected from Git. The draft is kept.",
+    detach: "Disconnected from Git.",
     watch: "Auto-deploy settings saved.",
 };
 
@@ -106,7 +106,7 @@ export class GitSourceActions {
             action === "detach" &&
             !(await this.#confirm(
                 "Disconnect from Git?",
-                "The saved draft is kept, and new commits no longer deploy.",
+                "The saved draft is kept, but undeployed edits to the repository's other files are lost. New commits no longer deploy.",
                 "Disconnect",
             ))
         )

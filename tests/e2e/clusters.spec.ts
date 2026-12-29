@@ -119,6 +119,18 @@ test("an admin creates a cluster in a dialog, sees it healthy, and deletes it", 
     await confirm.press("Space");
     await page.waitForTimeout(hold.delay);
     await expect(dialog(page)).toBeVisible();
+    // Nor is a finger that slides off.
+    const box = (await confirm.boundingBox())!;
+    const touch = await page.context().newCDPSession(page);
+    const finger = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [finger] });
+    await touch.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ ...finger, y: finger.y - 100 }],
+    });
+    await page.waitForTimeout(hold.delay);
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect(dialog(page)).toBeVisible();
     await confirm.press("Enter", hold);
     // The modal hides the table from the accessibility tree, so wait for it to close first.
     await expect(dialog(page)).toHaveCount(0);

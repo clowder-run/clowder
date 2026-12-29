@@ -22,6 +22,9 @@
 
     let holding = $state(false);
 
+    // Whether the last press came from a screen reader, which can't hold.
+    let virtual = false;
+
     // Also stops when it's disabled or its dialog closes halfway.
     $effect(() => {
         if (!holding || loading || disabled) return;
@@ -36,6 +39,16 @@
 
     const release = () => (holding = false);
 
+    // Presses that TalkBack and VoiceOver simulate have no contact area, or a mouse without pressure.
+    const isVirtual = ({
+        width,
+        height,
+        pressure,
+        pointerType,
+    }: PointerEvent) =>
+        (width === 0 && height === 0) ||
+        (pointerType === "mouse" && pressure === 0);
+
     const isPress = ({ key }: KeyboardEvent) =>
         key === "Enter" || key === " ";
 </script>
@@ -46,7 +59,16 @@
     {disabled}
     class="touch-none select-none"
     onpointerdown={(event: PointerEvent) => {
-        if (event.button === 0) holding = true;
+        virtual = isVirtual(event);
+        if (event.button !== 0 || virtual) return;
+
+        // Touch captures the pointer, so sliding off wouldn't count as leaving.
+        if (
+            event.target instanceof Element &&
+            event.target.hasPointerCapture(event.pointerId)
+        )
+            event.target.releasePointerCapture(event.pointerId);
+        holding = true;
     }}
     onpointerup={release}
     onpointerleave={release}
@@ -65,8 +87,9 @@
         release();
     }}
     onclick={(event: MouseEvent) => {
-        // Screen readers and voice control can't hold: they send a click without a pointer.
-        if (event.detail === 0) onhold();
+        // Other screen readers and voice control send a click without a press.
+        if (event.detail === 0 || virtual) onhold();
+        virtual = false;
     }}
 >
     <span

@@ -63,7 +63,10 @@
                 variant="destructive"
                 loading={pending}
                 {disabled}
-                onhold={onconfirm}
+                onhold={() => {
+                    // The button outlives a dismissal by the exit transition.
+                    if (open) onconfirm();
+                }}
             >
                 Hold to {confirmLabel.charAt(0).toLowerCase() +
                     confirmLabel.slice(1)}

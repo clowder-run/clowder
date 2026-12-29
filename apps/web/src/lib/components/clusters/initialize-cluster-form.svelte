@@ -315,8 +315,8 @@
                 </InputGroupAddon>
             </InputGroup>
             <FieldDescription>
-                From 1 to 365 days. Older metrics and logs are
-                deleted.
+                How long metrics and logs are kept, from 1 to 365
+                days.
             </FieldDescription>
         </Field>
 
