@@ -45,7 +45,8 @@ export function redactor(values: Iterable<string>) {
     );
 
     return (text: string) => {
-        const plain = stripVTControlCharacters(text);
+        // Saving a log line drops its zero bytes, so a secret split by one has to match here.
+        const plain = stripVTControlCharacters(text.replaceAll("\0", ""));
 
         // The sidecar also masks values resolved from secret:// and its own token.
         return masked.length ? plain.replace(secrets, "[REDACTED]") : plain;

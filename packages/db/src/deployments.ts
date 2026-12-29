@@ -256,7 +256,7 @@ export function createLogBatcher<T>(
         pending = pending.then(() =>
             write(batch).catch((error) =>
                 // Drizzle's own message repeats the log lines; its cause is Postgres's.
-                console.error("Saving deployment logs failed:", error.cause ?? error),
+                console.error("Saving deployment logs failed:", error?.cause ?? error),
             ),
         );
 
