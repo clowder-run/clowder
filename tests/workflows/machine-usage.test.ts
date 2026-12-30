@@ -82,21 +82,33 @@ describe("reading usage from GreptimeDB", () => {
             ["tmpfs", "tmpfs", "/run", 0],
         ];
 
-        for (const [device, fstype, mount, avail, size = 100] of mounts)
-            for (const [metric, value] of [
-                ["size", size],
-                ["avail", avail],
-            ])
-                await sql(
-                    `INSERT INTO monitoring.node_filesystem_${metric}_bytes VALUES ('${clusterId}', 'm1', '${device}', '${fstype}', '${mount}', ${value}, now() - INTERVAL '60 seconds')`,
-                );
+        const disk = (
+            machine: string,
+            [device, fstype, mount, avail, size = 100]: (typeof mounts)[number],
+            ago: number,
+        ) =>
+            Promise.all(
+                Object.entries({ avail, size }).map(([metric, value]) =>
+                    sql(
+                        `INSERT INTO monitoring.node_filesystem_${metric}_bytes VALUES ('${clusterId}', '${machine}', '${device}', '${fstype}', '${mount}', ${value}, now() - INTERVAL '${ago} seconds')`,
+                    ),
+                ),
+            );
+
+        for (const mount of mounts) await disk("m1", mount, 60);
+
+        // It filled up since, and m2 last reported half an hour ago.
+        await disk("m1", ["/dev/sda1", "ext4", "/", 90], 240);
+        await disk("m2", ["/dev/sda1", "ext4", "/", 1000, 2000], 1800);
+        // Unmounted for longer than an hour.
+        await disk("m2", ["/dev/sdc1", "ext4", "/old", 0], 4000);
     }, 60_000);
 
     afterAll(async () => {
         await container?.stop();
     });
 
-    it("averages memory and tells filesystems apart by device", async () => {
+    it("averages memory, and takes the last measurement of each filesystem", async () => {
         const usage = await machineUsage(
             greptime,
             "password",
@@ -111,11 +123,22 @@ describe("reading usage from GreptimeDB", () => {
                 { machine: "m2", used: expect.closeTo(0.5) },
             ]),
         );
-        expect(usage.disk).toHaveLength(2);
+        expect(usage.disk).toHaveLength(3);
         expect(usage.disk).toEqual(
             expect.arrayContaining([
-                { machine: "m1", mounts: ["/", "/var/lib/docker"], used: expect.closeTo(0.95) },
-                { machine: "m1", mounts: ["/data"], used: expect.closeTo(0.2) },
+                {
+                    machine: "m1",
+                    device: "/dev/sda1",
+                    mounts: ["/", "/var/lib/docker"],
+                    used: expect.closeTo(0.95),
+                },
+                { machine: "m2", device: "/dev/sda1", mounts: ["/"], used: expect.closeTo(0.5) },
+                {
+                    machine: "m1",
+                    device: "/dev/sdb1",
+                    mounts: ["/data"],
+                    used: expect.closeTo(0.2),
+                },
             ]),
         );
     });

@@ -32,7 +32,7 @@ type Resource = keyof typeof limits;
 type Cluster = SidecarColumns & { id: string; kind: ClusterKind };
 
 /** The share of `resource` in use on a machine, or on one of its filesystems. */
-type Sample = { machine: string; mounts?: string[]; used: number };
+type Sample = { machine: string; device?: string; mounts?: string[]; used: number };
 
 // What comes before the first colon tells issues apart, so it names the filesystem.
 const issueText = (resource: Resource, machine: string, mount?: string) =>
@@ -91,7 +91,10 @@ const memoryRows = v.array(v.tuple([v.string(), v.number()]));
 
 const diskRows = v.array(v.tuple([v.string(), v.number(), v.string(), v.string(), v.string()]));
 
-/** The average share in use over the last five minutes: per machine, and per filesystem for disks. */
+/**
+ * The share of each machine's memory in use, averaged over five minutes, and of each filesystem as
+ * last measured. One that stopped reporting counts as it was for an hour, then as gone.
+ */
 export async function machineUsage(
     greptime: GreptimeTransport,
     password: string,
@@ -100,12 +103,15 @@ export async function machineUsage(
 ): Promise<Record<Resource, Sample[]>> {
     // The cluster's ID comes from our own database and is a UUID. A failed scrape stores NaN, which
     // would make the whole average NaN.
-    const average = (metric: string, columns: string, filter = "") =>
-        `SELECT ${columns}, avg(greptime_value) AS amount
+    const measured = (metric: string, value: string, columns: string, since: string, filter = "") =>
+        `SELECT ${columns}, ${value} AS amount
          FROM ${MONITORING_DATABASE}."${metric}"
-         WHERE customer_id = '${clusterId}' AND greptime_timestamp >= now() - INTERVAL '5 minutes'
+         WHERE customer_id = '${clusterId}' AND greptime_timestamp >= now() - INTERVAL '${since}'
              AND NOT isnan(greptime_value) ${filter}
          GROUP BY ${columns}`;
+
+    const average = (metric: string) =>
+        measured(metric, "avg(greptime_value)", "machine_id", "5 minutes");
 
     const filesystem = "machine_id, device, fstype, mountpoint";
 
@@ -114,13 +120,22 @@ export async function machineUsage(
          AND NOT regexp_like(fstype, '^(erofs|udf|fuse[.].*)$')
          AND NOT regexp_like(mountpoint, '${excludedFilesystemMounts}')`;
 
+    const latest = (metric: string) =>
+        measured(
+            metric,
+            "last_value(greptime_value ORDER BY greptime_timestamp)",
+            filesystem,
+            "1 hour",
+            filesystems,
+        );
+
     const [memory, filesystemRows] = await Promise.all([
         sql(
             greptime,
             password,
             `SELECT a.machine_id, 1 - a.amount / t.amount
-             FROM (${average("node_memory_MemAvailable_bytes", "machine_id")}) a
-             JOIN (${average("node_memory_MemTotal_bytes", "machine_id")}) t ON a.machine_id = t.machine_id
+             FROM (${average("node_memory_MemAvailable_bytes")}) a
+             JOIN (${average("node_memory_MemTotal_bytes")}) t ON a.machine_id = t.machine_id
              WHERE t.amount > 0`,
             signal,
         ),
@@ -128,8 +143,8 @@ export async function machineUsage(
             greptime,
             password,
             `SELECT a.machine_id, 1 - a.amount / s.amount, a.device, a.fstype, a.mountpoint
-             FROM (${average("node_filesystem_avail_bytes", filesystem, filesystems)}) a
-             JOIN (${average("node_filesystem_size_bytes", filesystem, filesystems)}) s
+             FROM (${latest("node_filesystem_avail_bytes")}) a
+             JOIN (${latest("node_filesystem_size_bytes")}) s
                  ON a.machine_id = s.machine_id AND a.device = s.device
                  AND a.fstype = s.fstype AND a.mountpoint = s.mountpoint
              WHERE s.amount > 0`,
@@ -146,6 +161,7 @@ export async function machineUsage(
         memory: v.parse(memoryRows, memory).map(([machine, used]) => ({ machine, used })),
         disk: Array.from(devices.values(), (rows) => ({
             machine: rows[0]![0],
+            device: rows[0]![2],
             mounts: rows.map(([, , , , mount]) => mount).toSorted(),
             used: Math.max(...rows.map(([, used]) => used)),
         })),
@@ -212,15 +228,15 @@ export async function usageIssues(
         );
 
         // Kubernetes metrics carry the node's name, and its exporter measures from inside a container,
-        // where the mounts' paths mean something else.
+        // where the mounts' paths mean something else, so its disks go by their device.
         const names =
             cluster.kind === "kubernetes"
                 ? null
                 : new Map(machines.map(({ id, name }) => [id, name]));
 
         const named = (samples: Sample[]) =>
-            samples.flatMap(({ machine, mounts, used }) => {
-                if (!names) return [{ machine, used }];
+            samples.flatMap(({ machine, device, mounts, used }) => {
+                if (!names) return [{ machine, mounts: device ? [device] : undefined, used }];
 
                 const name = names.get(machine);
 

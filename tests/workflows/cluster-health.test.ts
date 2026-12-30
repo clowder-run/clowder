@@ -362,7 +362,7 @@ describe("a machine running out of disk", () => {
     });
 });
 
-it("reads a Kubernetes cluster's nodes by name, without their mounts", async () => {
+it("reads a Kubernetes cluster's nodes by name, and their disks by device", async () => {
     const id = randomUUID();
     const [existing] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
 
@@ -398,7 +398,7 @@ it("reads a Kubernetes cluster's nodes by name, without their mounts", async () 
         sidecarCertificate: null,
     };
 
-    const low = "node-1 is running low on disk: 90% or more is used";
+    const low = "node-1 is running low on disk on /dev/sda1: 90% or more is used";
 
     const issues = (stored: string[]) =>
         usageIssues(db, cluster, [], stored, new AbortController().signal);

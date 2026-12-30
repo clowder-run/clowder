@@ -13,7 +13,7 @@ With [monitoring](/docs/clusters/monitoring) set up, a cluster also counts as de
 - **Disk**: a filesystem is 90% full or more. It's over once it drops below 85%. Each filesystem counts on its own, while the cluster's page shows a machine's total.
 - **Memory**: 95% or more is in use, averaged over 5 minutes. It's over below 90%.
 
-You're told once per problem, and that the cluster recovered once none is left. On Kubernetes, only the disks that hold a node's containers, pod logs and `/var/lib` are measured.
+You're told once per problem, and that the cluster recovered once none is left. On Kubernetes, only the disks that hold a node's containers, pod logs and `/var/lib` are measured, and named by their device.
 
 ## Notification channels
 
