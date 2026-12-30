@@ -12,7 +12,7 @@ import {
 } from "@clowder/db/schema/index";
 import { organizationLogins, readableLogins } from "@clowder/db/registry-logins";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 
@@ -20,8 +20,9 @@ import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import { assertEnvironmentAccess, scope } from "../../scopes";
 import { assertPublishable, hideFileError } from "../../secrets";
-import { composeBuilds } from "@clowder/uncloud/build-spec";
+import { mayBuild } from "@clowder/uncloud/build-spec";
 import { composeConfigFiles, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
+import { changingVariables } from "../../project-graph";
 import { deploysAsIs, imagePulls, projectCluster, pullCandidate } from "../../image-pulls";
 import { editableResource } from "./access";
 import { assertPushable, committedSpec, unpushedGitSource } from "./git";
@@ -56,14 +57,11 @@ export function deployTarget(
         );
 }
 
-/** Whether a deploy would ship the Variables, prefix, config files and sources that already run. */
-async function shipsWhatRuns(
-    tx: Pick<Database, "select">,
-    resource: typeof resources.$inferSelect,
-    configFiles: Record<string, string>,
-) {
-    const [live] = await tx
+/** What a resource's latest successful deployment shipped. */
+async function liveDeployment(db: Pick<Database, "select">, resourceId: string) {
+    const [live] = await db
         .select({
+            id: deployments.id,
             env: resourceDeploymentInputs.env,
             prefix: resourceDeploymentInputs.prefix,
             configFiles: resourceDeploymentInputs.configFiles,
@@ -76,7 +74,7 @@ async function shipsWhatRuns(
         )
         .where(
             and(
-                eq(deployments.resourceId, resource.id),
+                eq(deployments.resourceId, resourceId),
                 eq(deployments.name, "DeployResource"),
                 eq(deployments.status, "ready"),
             ),
@@ -84,14 +82,61 @@ async function shipsWhatRuns(
         .orderBy(...liveDeploymentFirst)
         .limit(1);
 
+    return live;
+}
+
+/** Each resource's Variables the next deploy changes, through other resources too, like on the canvas. */
+async function changedVariables(tx: Pick<Database, "selectDistinctOn">, environmentId: string) {
+    const rows = await tx
+        .selectDistinctOn([resources.id], {
+            id: resources.id,
+            slug: resources.slug,
+            type: resources.type,
+            spec: resources.spec,
+            draftSpec: resources.draftSpec,
+            settings: resources.settings,
+            deploymentId: resourceDeploymentInputs.deploymentId,
+            env: resourceDeploymentInputs.env,
+        })
+        .from(resources)
+        .leftJoin(
+            deployments,
+            and(
+                eq(deployments.resourceId, resources.id),
+                eq(deployments.name, "DeployResource"),
+                ne(deployments.status, "cancelled"),
+            ),
+        )
+        .leftJoin(
+            resourceDeploymentInputs,
+            eq(resourceDeploymentInputs.deploymentId, deployments.id),
+        )
+        .where(eq(resources.environmentId, environmentId))
+        .orderBy(resources.id, desc(deployments.createdAt));
+
+    return changingVariables(
+        rows.map(({ deploymentId, env, ...row }) => ({
+            ...row,
+            attempted: deploymentId ? { env } : null,
+        })),
+    );
+}
+
+/** Whether a deploy would ship the Variables, prefix, config files and sources of `live`. */
+async function shipsWhatRuns(
+    tx: Pick<Database, "select" | "selectDistinctOn">,
+    resource: typeof resources.$inferSelect,
+    configFiles: Record<string, string>,
+    live: NonNullable<Awaited<ReturnType<typeof liveDeployment>>>,
+) {
     return (
-        live !== undefined &&
         live.env === resourceEnv(resource) &&
         live.prefix === (resourceComposePrefix(resource) ?? "") &&
         isDeepStrictEqual(live.configFiles, configFiles) &&
         // Pushes that change nothing of a resource move its commit too, which only builds read.
-        (composeBuilds(resource.spec ?? "").length === 0 ||
-            live.metadata?.git?.revision === resource.gitSource?.revision)
+        (!mayBuild(resource.spec ?? "") ||
+            live.metadata?.git?.revision === resource.gitSource?.revision) &&
+        !(await changedVariables(tx, resource.environmentId)).get(resource.id)?.size
     );
 }
 
@@ -191,12 +236,15 @@ export const resourceDeployRouter = {
                     message: "Deploy or discard the resource's changes before pulling its image.",
                 });
 
+            // Read before the registry is asked: a deploy that finishes meanwhile may have pulled already.
+            const live = preview && pulling && (await liveDeployment(db, preview.resource.id));
+
             if (preview && pulling) {
                 if (!deploysAsIs(preview.resource)) throw stagedChanges();
 
                 const [offered = []] = await imagePulls(
                     await projectCluster(db, preview.resource.projectId),
-                    [pullCandidate(preview.resource)],
+                    [{ ...pullCandidate(preview.resource), services: input.pull }],
                     readableLogins(await organizationLogins(db, organizationId)),
                     { fresh: true },
                 ).catch((error) => {
@@ -228,13 +276,20 @@ export const resourceDeployRouter = {
                         message: "This resource is staged for deletion. Undo the delete first.",
                     });
 
-                if (
-                    pulling &&
-                    (!deploysAsIs(resource) ||
+                if (pulling) {
+                    if (!live || (await liveDeployment(tx, resource.id))?.id !== live.id)
+                        throw new ORPCError("CONFLICT", {
+                            message:
+                                "This resource was just deployed. Check for a newer image again.",
+                        });
+
+                    if (
+                        !deploysAsIs(resource) ||
                         resource.spec !== preview?.resource.spec ||
-                        !(await shipsWhatRuns(tx, resource, configFiles)))
-                )
-                    throw stagedChanges();
+                        !(await shipsWhatRuns(tx, resource, configFiles, live))
+                    )
+                        throw stagedChanges();
+                }
 
                 // The config files were read before locking, at the commit and draft seen then.
                 if (

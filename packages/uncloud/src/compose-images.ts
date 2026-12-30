@@ -35,6 +35,9 @@ export function literalImages(compose: string) {
     return writtenImages(compose).map(({ service, image }) => ({ service, image }));
 }
 
+/** Policies that let a deploy pull. A variable may stand for `never`, so it isn't one. */
+const PULLING = new Set(["undefined", "null", "always", "missing", "if_not_present"]);
+
 /** The images `literalImages` finds that a deploy may pull, so without ones only the machine has. */
 export function pullableImages(compose: string) {
     const config: unknown = parse(compose, { merge: true, maxAliasCount: 100 });
@@ -43,9 +46,7 @@ export function pullableImages(compose: string) {
     return literalImages(compose).filter(({ service }) => {
         const definition = services[service];
 
-        return (
-            !isObject(definition) || !["never", "build"].includes(String(definition.pull_policy))
-        );
+        return !isObject(definition) || PULLING.has(String(definition.pull_policy));
     });
 }
 

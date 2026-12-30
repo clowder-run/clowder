@@ -21,7 +21,13 @@ import { imageDigest } from "./registry";
 export type ImagePull = { service: string; from: string };
 
 /** Compose files whose services may run an older image than their tag names now. */
-export type PullCandidate = { compose: string; prefix: string | undefined; database: boolean };
+export type PullCandidate = {
+    compose: string;
+    prefix: string | undefined;
+    database: boolean;
+    /** Only these services, instead of all of them. */
+    services?: string[];
+};
 
 type Resource = typeof resources.$inferSelect;
 
@@ -141,7 +147,7 @@ function currentDigest(
     );
 }
 
-function candidates({ compose, database }: PullCandidate) {
+function candidates({ compose, database, services }: PullCandidate) {
     let images: ReturnType<typeof pullableImages>;
 
     try {
@@ -155,6 +161,7 @@ function candidates({ compose, database }: PullCandidate) {
         const reference = parseImageReference(image);
 
         return reference &&
+            (!services || services.includes(service)) &&
             !reference.name.startsWith(`${IMAGE_REGISTRY}/`) &&
             followsTag(reference, database)
             ? [{ service, image, reference }]
