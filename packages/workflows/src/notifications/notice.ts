@@ -13,6 +13,7 @@ import {
 } from "@clowder/db/schema/index";
 import { desc, eq } from "drizzle-orm";
 import { explainFailure, isBuild, LAST_LINES } from "../explain-failure";
+import { describeIssues } from "../issue-text";
 
 /** One message, rendered by each channel in its own format. */
 export type Notice = {
@@ -214,23 +215,36 @@ export function clusterEvent(problem: ClusterHealthProblem | null): Notification
     return problem ? "cluster.unhealthy" : "cluster.recovered";
 }
 
+/** Names the cluster in every title: some clients show nothing else of a message. */
+function describeProblems(cluster: string, issues: readonly string[]) {
+    const { title, detail } = describeIssues(`Cluster ${cluster}`, issues);
+
+    return { title: issues.length === 1 ? `${cluster}: ${title}` : title, detail };
+}
+
 export function clusterNotice(
     cluster: NonNullable<Notice["cluster"]>,
     issues: readonly string[],
     at: Date,
 ): Notice {
     const base = appUrl();
+    const name = `Cluster ${cluster.name}`;
+
+    const { title, detail } =
+        cluster.problem === "degraded"
+            ? describeProblems(cluster.name, issues)
+            : cluster.problem === "unreachable"
+              ? {
+                    title: `${name} is unreachable`,
+                    detail: "It didn't answer Clowder's health check.",
+                }
+              : { title: `${name} recovered`, detail: "" };
 
     return {
         event: clusterEvent(cluster.problem),
         tone: cluster.problem ? "failure" : "success",
-        title: cluster.problem
-            ? `Cluster ${cluster.name} is ${cluster.problem}`
-            : `Cluster ${cluster.name} recovered`,
-        detail:
-            cluster.problem === "unreachable"
-                ? "It didn't answer Clowder's health check."
-                : issues.join("\n") || null,
+        title,
+        detail: detail || null,
         url: base ? new URL(`/clusters/${cluster.id}`, base).toString() : null,
         facts: [],
         at,

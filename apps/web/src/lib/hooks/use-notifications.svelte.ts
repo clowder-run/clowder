@@ -2,6 +2,7 @@ import { resourceHref } from "$lib/api/hrefs";
 import { isForbidden } from "$lib/api/errors";
 import { orpc } from "$lib/api/orpc";
 import { createQuery } from "@tanstack/svelte-query";
+import { describeIssues } from "@clowder/workflows/issue-text";
 
 export type AppNotification = {
     id: string;
@@ -46,12 +47,18 @@ export function useNotifications() {
     const clusters = $derived(
         visible(clustersQuery).map(({ id, name, problem, issues, at }): AppNotification => {
             const unreachable = problem === "unreachable";
+            const { title, detail } = describeIssues(name, issues);
 
             return {
                 id,
                 severity: unreachable ? "error" : "warning",
-                title: `${name} is ${problem}`,
-                detail: unreachable ? "It didn't answer the health check" : issues.join(", "),
+                title: unreachable ? `${name} is unreachable` : title,
+                detail: unreachable
+                    ? "It didn't answer the health check"
+                    : // The only issue took the title, so this says where it is.
+                      issues.length === 1
+                      ? [name, detail].filter(Boolean).join(" · ")
+                      : detail,
                 href: `/clusters/${id}`,
                 at: new Date(at),
             };

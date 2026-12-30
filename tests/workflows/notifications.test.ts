@@ -98,8 +98,8 @@ describe("cluster notices", () => {
             at,
         );
 
-        expect(notice.title).toBe("Cluster prod is degraded");
-        expect(notice.detail).toBe("prod-2 is down");
+        expect(notice.title).toBe("prod: prod-2 is down");
+        expect(notice.detail).toBeNull();
         expect(telegram(notice, "-100").text).toContain(
             '<a href="https://clowder.example.com/clusters/c1">Open cluster</a>',
         );
@@ -110,6 +110,38 @@ describe("cluster notices", () => {
             event: "cluster.unhealthy",
             deployment: null,
             cluster: { id: "c1", name: "prod", problem: "degraded" },
+        });
+    });
+
+    it("names the only issue, and counts several", () => {
+        const degraded = (...issues: string[]) => {
+            const { title, detail } = clusterNotice(
+                { id: "c1", name: "prod", problem: "degraded" },
+                issues,
+                at,
+            );
+
+            return { title, detail };
+        };
+
+        const disk = "web-1 is running low on disk on /: 90% or more is used";
+
+        expect(degraded(disk)).toEqual({
+            title: "prod: web-1 is running low on disk on /",
+            detail: "90% or more is used",
+        });
+        // A path can hold what usually ends the title.
+        expect(degraded(disk.replace("on /", "on /srv/a: b"))).toEqual({
+            title: "prod: web-1 is running low on disk on /srv/a: b",
+            detail: "90% or more is used",
+        });
+        expect(degraded("web-2 did not respond: dial tcp: refused")).toEqual({
+            title: "prod: web-2 did not respond",
+            detail: "dial tcp: refused",
+        });
+        expect(degraded(disk, "web-2 is down")).toEqual({
+            title: "Cluster prod has 2 problems",
+            detail: `${disk}\nweb-2 is down`,
         });
     });
 
