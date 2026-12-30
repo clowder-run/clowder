@@ -365,6 +365,36 @@ describe("builders API", () => {
             deployment: { id: deploymentId },
         });
 
+        const [saved] = await db.select().from(resources).where(eq(resources.id, builder!.id));
+        expect(parse(saved!.draftSpec!).services.buildkit).not.toHaveProperty("runtime");
+
+        // A runtime someone wrote as an expression stays when only the cache limit changes.
+        const expression = "${RUNTIME:-runsc}";
+
+        await finish(deploymentId);
+        await db
+            .update(resources)
+            .set({
+                draftSpec: updateBuilderCompose(
+                    saved!.draftSpec!,
+                    { runtime: null, cacheGb: 50 },
+                    { runtime: expression, cacheGb: 50 },
+                ),
+            })
+            .where(eq(resources.id, builder!.id));
+        expect((await list())[0]).toMatchObject({ runtime: expression, cacheGb: 50 });
+
+        const updateTo = (runtime: string) =>
+            call(
+                clusterRouter.updateBuilder,
+                { clusterId, builderId: builder!.id, runtime, cacheGb: 60 },
+                { context: owner },
+            );
+
+        await expect(updateTo("${OTHER}")).rejects.toThrow("Enter a runtime name");
+        const { deploymentId: latest } = await updateTo(expression);
+        expect((await list())[0]).toMatchObject({ runtime: expression, cacheGb: 60 });
+
         const remove = () =>
             call(
                 clusterRouter.removeBuilder,
@@ -372,11 +402,8 @@ describe("builders API", () => {
                 { context: owner },
             );
 
-        const [saved] = await db.select().from(resources).where(eq(resources.id, builder!.id));
-        expect(parse(saved!.draftSpec!).services.buildkit).not.toHaveProperty("runtime");
-
         await expect(remove()).rejects.toThrow("is deploying");
-        await finish(deploymentId);
+        await finish(latest);
 
         // Another resource's build holds the builder's deploy lock shared.
         const build = await db.$client.connect();

@@ -184,13 +184,26 @@ export const buildersRouter = {
     updateBuilder: organizationProcedure
         .meta(scope("clusters", "write"))
         .meta(audit("builder.update", "builder", ["cacheGb"]))
-        .input(v.object({ ...builderInput, ...settings }))
+        .input(
+            v.object({
+                ...builderInput,
+                ...settings,
+                // Checked below when it changes: an edited Compose file may hold an expression.
+                runtime: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(1024)), ""),
+            }),
+        )
         .use(uncloudMiddleware)
         .handler(async ({ context: { db }, input }) => {
             const deploymentId = await db.transaction(async (tx) => {
                 const { builder: saved, resource } = await lockBuilder(tx, input);
                 const before = builderSettings(resource.draftSpec, saved);
                 const after = { runtime: input.runtime || null, cacheGb: input.cacheGb };
+
+                if (after.runtime !== before.runtime && !v.is(runtimeName, input.runtime))
+                    throw new ORPCError("BAD_REQUEST", {
+                        message: "Enter a runtime name like kata or runsc.",
+                    });
+
                 let draftSpec: string;
 
                 try {
