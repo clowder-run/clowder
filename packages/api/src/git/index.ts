@@ -899,6 +899,30 @@ export async function readGitFiles(
     });
 }
 
+const ENV_EXAMPLES = [".env.example", ".env.sample", ".env.template", ".env.dist"];
+
+/**
+ * The example `.env` file beside `path`, a file or a directory, else at the repository's root; null
+ * when there is none.
+ */
+export async function readEnvExample(repo: GitRepository, path: string, commit: string) {
+    if (path !== ".") validateGitPath(path);
+
+    if (!oidPattern.test(commit)) invalid("Invalid Git commit");
+
+    return withRepository({ ...repo, commit }, async (run, revision) => {
+        const tree = await entries(run, revision);
+        const isDirectory = tree.some((entry) => entry.path === path && entry.mode === "040000");
+        const directory = isDirectory ? path : posix.dirname(path);
+
+        const found = [directory, "."]
+            .flatMap((folder) => ENV_EXAMPLES.map((name) => posix.join(folder, name)))
+            .flatMap((file) => tree.filter((entry) => entry.path === file))[0];
+
+        return found ? { file: found.path, content: await readText(run, found) } : null;
+    });
+}
+
 /** Like `readGitFiles`, but a file that cannot be read is an Error, so the others still come. */
 export async function readGitFileResults(
     repo: GitRepository,

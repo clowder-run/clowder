@@ -8,6 +8,10 @@ Every resource has **Variables**, a `.env` file Clowder keeps for it. Open the r
 
 A change is saved as a draft. Deploy the resource to apply it.
 
+## Import .env.example
+
+For a [Git resource](/docs/deploy/git), **Import .env.example** in the **Variables** tab reads the repository's example file, `.env.example`, `.env.sample`, `.env.template` or `.env.dist`, from the directory of the resource's source or else the root. It opens the raw editor with the variables you haven't set yet, comments included. Fill in the placeholders, then **Update variables**: nothing is saved before that.
+
 ## How they reach the containers
 
 Variables become a service's environment when:

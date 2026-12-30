@@ -58,6 +58,29 @@ export function parseEnvLines(text: string) {
     return [...variables.values()].toSorted((left, right) => left.start - right.start);
 }
 
+/** What the raw editor starts a Compose service's variables with; see `splitRawEnvironment`. */
+const SECTION_HEADER = /^# \[[^\]]+\]$/u;
+
+/**
+ * The lines of `example`, a repository's `.env.example`, that set a variable missing from `known`,
+ * each with the comments right above it. Empty when none is missing.
+ */
+export function missingEnvLines(example: string, known: ReadonlySet<string>) {
+    const lines = example.replaceAll("\r", "").split("\n");
+
+    return parseEnvLines(lines.join("\n"))
+        .flatMap(({ key, start, end }) => {
+            if (known.has(key)) return [];
+
+            let first = start;
+
+            while (first > 0 && lines[first - 1]!.trimStart().startsWith("#")) first -= 1;
+
+            return lines.slice(first, end + 1).filter((line) => !SECTION_HEADER.test(line));
+        })
+        .join("\n");
+}
+
 /** A `.env` file's variables by name, in file order. */
 export function parseEnv(text: string): Record<string, string> {
     return Object.fromEntries(parseEnvLines(text).map(({ key, value }) => [key, value]));

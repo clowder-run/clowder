@@ -84,6 +84,14 @@ export function composeEnvironment(compose: string) {
     });
 }
 
+/** Whether a Compose value reads the variable `key` without a default for it. */
+export function needsVariable(value: string, key: string) {
+    // `$$` is a literal `$`.
+    const references = value.matchAll(/\$(?:\$|(?<plain>\w+)|\{(?<braced>\w+)(?::?\?[^}]*)?\})/gu);
+
+    return [...references].some(({ groups }) => (groups?.plain ?? groups?.braced) === key);
+}
+
 /** Sets one service's `environment` value in place, or removes the entry when `value` is undefined. */
 export function setComposeEnvironment(
     compose: string,
