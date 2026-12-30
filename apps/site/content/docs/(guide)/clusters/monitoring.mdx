@@ -15,6 +15,8 @@ Clowder turns off the anonymous usage reports GreptimeDB and Alloy send to their
 
 Clowder updates the stack by itself when a new version needs it. Services whose name ends in `-metrics` are scraped as Prometheus exporters, which is how the database templates report their metrics.
 
+Clowder [tells you](/docs/organization/notifications#low-disk-and-memory) when a machine runs low on disk or memory.
+
 ## Stored metrics
 
 By default, a new cluster stores only the host and container metrics Clowder charts, about a tenth of them all. To query the rest from your own Grafana, pick **All metrics** in the setup wizard or in the **Monitoring** card on the cluster's page. Clusters set up before this became the default keep storing every metric.

@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { excludedFilesystemMounts, excludedFilesystemTypes } from "@clowder/uncloud/stored-metrics";
 
 export const rangePresets = ["1h", "6h", "12h", "24h", "3d", "7d", "14d", "30d"] as const;
 
@@ -488,13 +489,6 @@ export type ClusterObservability = {
 
 /** Uncloud service IDs are hex; the pattern also keeps them safe inside a PromQL regex matcher. */
 export const serviceIdPattern = /^[\w-]+$/;
-
-/** Memory-backed and virtual mounts aren't disk capacity. Keep other filesystem types discoverable. */
-export const excludedFilesystemTypes =
-    "^(autofs|aufs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|ramfs|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tmpfs|tracefs)$";
-
-/** Boot partitions aren't application storage. Keep root and data mounts regardless of device name. */
-export const excludedFilesystemMounts = "^/boot($|/.*)";
 
 /**
  * What a cluster kind's container series are labelled with. On Uncloud, cAdvisor carries the

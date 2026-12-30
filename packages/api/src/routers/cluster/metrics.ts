@@ -4,11 +4,11 @@ import { clusterMonitoring, clusters } from "@clowder/db/schema/index";
 import { sidecarTransport, sql as greptimeSql } from "@clowder/uncloud/greptime";
 import { MONITORING_DATABASE } from "@clowder/uncloud/monitoring-compose";
 import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
+import { excludedFilesystemMounts, excludedFilesystemTypes } from "@clowder/uncloud/stored-metrics";
 import { and, eq } from "drizzle-orm";
 import * as v from "valibot";
 import { organizationProcedure, uncloudClient } from "../..";
 import { scope } from "../../scopes";
-import { excludedFilesystemMounts, excludedFilesystemTypes } from "../../observability";
 
 export type Usage = { used: number; total: number } | null;
 
