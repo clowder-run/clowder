@@ -14,8 +14,6 @@ jobs:
     tests:
         name: Unit Tests
         uses: ./.github/workflows/unit-tests.yml
-        with:
-            runner: blacksmith-4vcpu-ubuntu-2404
 
     prepare:
         name: Prepare Release
