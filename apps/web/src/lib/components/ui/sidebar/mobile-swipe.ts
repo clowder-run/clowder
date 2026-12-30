@@ -45,8 +45,10 @@ const VELOCITY_STALE_MS = 80;
 
 const MIN_VELOCITY_SPAN_MS = 16;
 
+const REVERSAL_SLOP_PX = 4;
+
 const INTERACTIVE_SELECTOR =
-    'button, a, input, select, textarea, label, summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"], [tabindex]:not([tabindex="-1"])';
+    'button, a, input, select, textarea, label, summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"]';
 
 const ALWAYS_EXCLUDED_SELECTOR =
     'input[type="range"], [role="slider"], [data-slot="cropper"], [data-no-sidebar-swipe]';
@@ -321,6 +323,8 @@ export function shouldCommitSwipe(
     directionalVelocity: number,
     commitRatio: number,
 ): boolean {
+    if (displacement <= 0) return false;
+
     if (directionalVelocity <= REVERSE_FLICK_VELOCITY_PX_MS) return false;
 
     if (directionalVelocity >= FLICK_VELOCITY_PX_MS) return true;
@@ -356,12 +360,42 @@ type TouchSample = {
 export class VelocityTracker {
     #samples: TouchSample[] = [];
 
+    #direction: -1 | 0 | 1 = 0;
+
+    #peak: TouchSample;
+
     constructor(x: number, time: number) {
-        this.#samples.push({ x, time });
+        const start = { x, time };
+
+        this.#samples.push(start);
+        this.#peak = start;
     }
 
     push(x: number, time: number): void {
-        this.#samples.push({ x, time });
+        const sample = { x, time };
+
+        if (this.#direction === 0) {
+            const delta = x - this.#peak.x;
+
+            if (delta !== 0) this.#direction = delta > 0 ? 1 : -1;
+
+            this.#peak = sample;
+            this.#samples.push(sample);
+        } else {
+            const progress = (x - this.#peak.x) * this.#direction;
+
+            if (progress >= 0) {
+                this.#peak = sample;
+                this.#samples.push(sample);
+            } else if (-progress >= REVERSAL_SLOP_PX) {
+                // Reset the window at the turning point so reversed drags never inherit prior momentum.
+                this.#samples = [this.#peak, sample];
+                this.#direction = this.#direction === 1 ? -1 : 1;
+                this.#peak = sample;
+            } else {
+                this.#samples.push(sample);
+            }
+        }
 
         const cutoff = time - VELOCITY_WINDOW_MS;
 
@@ -374,6 +408,12 @@ export class VelocityTracker {
         const latest = this.#samples[this.#samples.length - 1];
 
         if (!latest || endTime - latest.time > VELOCITY_STALE_MS) return 0;
+
+        if (this.#direction !== 0 && (this.#peak.x - endX) * this.#direction >= REVERSAL_SLOP_PX) {
+            const span = Math.max(endTime - this.#peak.time, MIN_VELOCITY_SPAN_MS);
+
+            return (endX - this.#peak.x) / span;
+        }
 
         const oldest = this.#samples[0];
         const span = Math.max(endTime - oldest.time, MIN_VELOCITY_SPAN_MS);

@@ -96,6 +96,7 @@ describe("mobile sidebar swipe math", () => {
         expect(shouldCommitSwipe(110, 288, 0, OPEN_COMMIT_RATIO)).toBe(true);
         expect(shouldCommitSwipe(80, 288, 0, OPEN_COMMIT_RATIO)).toBe(false);
         expect(shouldCommitSwipe(40, 288, 0.5, OPEN_COMMIT_RATIO)).toBe(true);
+        expect(shouldCommitSwipe(0, 288, 0.5, OPEN_COMMIT_RATIO)).toBe(false);
         expect(shouldCommitSwipe(200, 288, -0.4, OPEN_COMMIT_RATIO)).toBe(false);
         expect(shouldCommitSwipe(110, 288, 0, CLOSE_COMMIT_RATIO)).toBe(true);
     });
@@ -119,6 +120,31 @@ describe("mobile sidebar swipe math", () => {
 
         // Pausing for > 80ms before releasing resets flick velocity to zero.
         expect(tracker.velocityX(100, 300)).toBe(0);
+    });
+
+    it("cancels reversed swipes instead of keeping pre-reversal velocity", () => {
+        // Drag forward from 100 -> 140, then reverse back toward origin (115) before lifting.
+        const tracker = new VelocityTracker(100, 0);
+        tracker.push(140, 20);
+        tracker.push(115, 28);
+
+        const velocity = tracker.velocityX(115, 30);
+        expect(velocity).toBeLessThan(0);
+
+        const origin = computeSwipeOriginX(100, 140, 1, false);
+        const { displacement } = computeOpenDrag(115 - origin, 288, "left");
+        expect(shouldCommitSwipe(displacement, 288, velocity, OPEN_COMMIT_RATIO)).toBe(false);
+
+        // Also handles reversal occurring directly on touchend.
+        const endReverse = new VelocityTracker(100, 0);
+        endReverse.push(140, 20);
+        expect(endReverse.velocityX(115, 28)).toBeLessThan(0);
+
+        // Tiny 1px lift jitter does not erase a brisk forward flick.
+        const jitter = new VelocityTracker(100, 0);
+        jitter.push(150, 20);
+        jitter.push(149, 24);
+        expect(jitter.velocityX(149, 26)).toBeGreaterThan(1);
     });
 
     it("preserves distance and velocity on a single-move quick flick", () => {
