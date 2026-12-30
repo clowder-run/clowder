@@ -21,7 +21,11 @@ import type { Context } from "../../packages/api/src/context";
 import { insertResourceDeployment } from "../../packages/api/src/resources/deployment";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
-import { builderCompose, updateBuilderCompose } from "../../packages/uncloud/src/builder";
+import {
+    builderCompose,
+    builderSettings,
+    updateBuilderCompose,
+} from "../../packages/uncloud/src/builder";
 import { isString } from "../../packages/uncloud/src/guards";
 import { dropTestDatabase } from "../database";
 import { insertUserWithOrganization } from "../users";
@@ -318,6 +322,21 @@ describe("builders API", () => {
             command: ["--oci-worker-gc", "--debug", "--oci-worker-gc-keepstorage=25000,0,25000"],
         });
         expect(parse(updateBuilderCompose(changed, after, before))).toEqual(parse(edited));
+
+        // Someone's own entrypoint outlives the runtime.
+        const own = edited.replace(
+            "privileged: true",
+            "entrypoint: [/setup.sh]\n    privileged: true",
+        );
+
+        const isolated = updateBuilderCompose(own, before, after);
+        expect(parse(isolated).services.buildkit.entrypoint).toEqual(["/setup.sh"]);
+        expect(parse(updateBuilderCompose(isolated, after, before))).toEqual(parse(own));
+
+        // What was edited in the file wins over the saved settings.
+        expect(builderSettings(changed, before)).toEqual(after);
+        expect(builderSettings(edited, after)).toEqual(before);
+        expect(builderSettings("services: [", after)).toEqual(after);
 
         expect(() => updateBuilderCompose("services: {}", before, after)).toThrow(
             "no valid buildkit service",

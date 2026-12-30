@@ -5,7 +5,7 @@ import { ensureInternalProject } from "@clowder/db/initialization";
 import { builders, clusters, deployments, resources } from "@clowder/db/schema/index";
 import { resourceSlug } from "@clowder/db/slug";
 import { unwrap } from "@clowder/uncloud";
-import { builderCompose, updateBuilderCompose } from "@clowder/uncloud/builder";
+import { builderCompose, builderSettings, updateBuilderCompose } from "@clowder/uncloud/builder";
 import { prefixName, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
 import { and, desc, eq, inArray } from "drizzle-orm";
@@ -93,7 +93,7 @@ export const buildersRouter = {
                 )
                 .orderBy(deployments.resourceId, desc(deployments.createdAt));
 
-            return rows.map(({ id, name, projectId, machine, runtime, cacheGb }, index) => {
+            return rows.map(({ id, name, projectId, machine, draftSpec, ...saved }, index) => {
                 const deployment = latest.find((item) => item.resourceId === id);
 
                 return {
@@ -101,8 +101,10 @@ export const buildersRouter = {
                     name,
                     projectId,
                     machine,
-                    runtime,
-                    cacheGb,
+                    ...builderSettings(draftSpec, {
+                        runtime: saved.runtime,
+                        cacheGb: saved.cacheGb,
+                    }),
                     isDefault: index === 0,
                     deployment: deployment
                         ? { id: deployment.id, status: deployment.status }
@@ -186,7 +188,8 @@ export const buildersRouter = {
         .use(uncloudMiddleware)
         .handler(async ({ context: { db }, input }) => {
             const deploymentId = await db.transaction(async (tx) => {
-                const { builder: before, resource } = await lockBuilder(tx, input);
+                const { builder: saved, resource } = await lockBuilder(tx, input);
+                const before = builderSettings(resource.draftSpec, saved);
                 const after = { runtime: input.runtime || null, cacheGb: input.cacheGb };
                 let draftSpec: string;
 

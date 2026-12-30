@@ -594,7 +594,7 @@
                             {resource}
                             {clusterId}
                             monitoring={isMonitoring &&
-                            cluster.canInitialize
+                            cluster.canEditMonitoring
                                 ? {
                                       edited: cluster.monitoringEdited,
                                   }

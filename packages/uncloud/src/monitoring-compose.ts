@@ -86,7 +86,7 @@ export function renderMonitoringCompose(
     );
 
     // SAFETY: this is the repository-owned template, or an edit checkMonitoringTemplate accepted.
-    const compose = parse(substituted) as Compose;
+    const compose = parse(substituted, { merge: true }) as Compose;
     const greptime = compose.services[GREPTIME_SERVICE] ?? compose.services.greptimedb;
     const alloy = compose.services[ALLOY_SERVICE] ?? compose.services.alloy;
 
@@ -172,7 +172,7 @@ export function checkMonitoringTemplate(
     template: string,
     config: ClusterInitializationConfiguration,
 ) {
-    if (!v.is(editedTemplate, parse(template)))
+    if (!v.is(editedTemplate, parse(template, { merge: true })))
         throw new Error(
             `The file needs the services ${GREPTIME_SERVICE} and ${ALLOY_SERVICE}, and no others.`,
         );

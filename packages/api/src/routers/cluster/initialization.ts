@@ -26,7 +26,7 @@ import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import * as v from "valibot";
 import { audit } from "../../audit";
 import { organizationProcedure, uncloudClient, uncloudMiddleware } from "../..";
-import { scope, type Access } from "../../scopes";
+import { assertScope, scope, type Access } from "../../scopes";
 import { assertSpecVisible } from "../../secrets";
 import { gitText } from "../connections";
 
@@ -75,6 +75,9 @@ export const initializationConfigurationInput = v.pipe(
         "Greptime and Alloy must use separate storage locations.",
     ),
 );
+
+/** What editing monitoring's Compose file takes on `resources`, besides `clusters:write`. */
+export const monitoringEditActions = ["write", "deploy", "secrets"] as const;
 
 export const initializationRouter = {
     getInitializationOptions: organizationProcedure
@@ -253,11 +256,16 @@ export const initializationRouter = {
                 expectedSpec: v.nullable(v.string()),
             }),
         )
-        .handler(({ context: { access, db, organizationId }, input }) =>
-            requeueInitialization(db, organizationId, input.clusterId, {
+        .handler(({ context: { access, db, organizationId }, input }) => {
+            // The file runs on every machine with host access and gets the sidecar's token, so it
+            // takes what deploying any other Compose file on the cluster does.
+            for (const action of monitoringEditActions)
+                assertScope(access.grants, { domain: "resources", action, orgWideOnly: true });
+
+            return requeueInitialization(db, organizationId, input.clusterId, {
                 edit: { access, spec: input.spec, expectedSpec: input.expectedSpec },
-            }),
-        ),
+            });
+        }),
     updateRetention: organizationProcedure
         .meta(scope("clusters", "write"))
         .meta(audit("cluster.update_retention", "cluster", ["retentionDays"]))
@@ -650,15 +658,15 @@ async function saveMonitoringSpec(
             message: "Initialize monitoring before editing its Compose file.",
         });
 
+    // Hidden values would be saved as the placeholders shown for them.
+    assertSpecVisible(access, resource);
+
+    if (resource.draftSpec !== expectedSpec)
+        throw new ORPCError("CONFLICT", {
+            message: "The Compose file changed. Reload it before saving or resetting it.",
+        });
+
     if (spec !== null) {
-        // Hidden values would be saved as the placeholders shown for them.
-        assertSpecVisible(access, resource);
-
-        if (resource.draftSpec !== expectedSpec)
-            throw new ORPCError("CONFLICT", {
-                message: "The Compose file changed. Reload it before saving.",
-            });
-
         try {
             checkMonitoringTemplate(spec, configuration);
         } catch (error) {

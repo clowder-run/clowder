@@ -1,4 +1,6 @@
-import { isScalar, isSeq, parseDocument, stringify } from "yaml";
+import { isDeepStrictEqual } from "node:util";
+import * as v from "valibot";
+import { isNode, isScalar, isSeq, parse, parseDocument, stringify } from "yaml";
 
 /** Keep in sync with the `buildctl` the web and worker images bundle. */
 const BUILDKIT_IMAGE = "moby/buildkit:v0.35.2";
@@ -47,6 +49,37 @@ export function builderCompose(builder: BuilderSettings & { machine: string }) {
     });
 }
 
+const builderService = v.object({
+    services: v.object({
+        [BUILDER_SERVICE]: v.object({
+            runtime: v.nullish(v.string()),
+            command: v.fallback(v.array(v.string()), []),
+        }),
+    }),
+});
+
+/** The settings in a builder's Compose file, which may be edited; `saved` where it has none to read. */
+export function builderSettings(compose: string | null, saved: BuilderSettings): BuilderSettings {
+    let config;
+
+    try {
+        config = v.safeParse(builderService, parse(compose ?? "", { merge: true }));
+    } catch {
+        return saved;
+    }
+
+    if (!config.success) return saved;
+
+    const { runtime, command } = config.output.services[BUILDER_SERVICE];
+    const flag = command.find((item) => item.startsWith(KEEP_STORAGE));
+    const cacheGb = Number.parseInt(flag?.slice(KEEP_STORAGE.length) ?? "", 10) / 1000;
+
+    return {
+        runtime: runtime || null,
+        cacheGb: Number.isInteger(cacheGb) && cacheGb > 0 ? cacheGb : saved.cacheGb,
+    };
+}
+
 /** The builder's Compose file with only its changed settings set, so edits made to it stay. */
 export function updateBuilderCompose(
     compose: string,
@@ -62,12 +95,21 @@ export function updateBuilderCompose(
         );
 
     if (after.runtime !== before.runtime) {
+        const entrypoint = document.getIn([...service, "entrypoint"]);
+
+        // Someone's own entrypoint stays, whatever the runtime.
+        const generated =
+            isNode(entrypoint) && isDeepStrictEqual(entrypoint.toJS(document), runtimeEntrypoint());
+
         if (after.runtime) {
             document.setIn([...service, "runtime"], after.runtime);
-            document.setIn([...service, "entrypoint"], runtimeEntrypoint());
+
+            if (entrypoint === undefined)
+                document.setIn([...service, "entrypoint"], runtimeEntrypoint());
         } else {
             document.deleteIn([...service, "runtime"]);
-            document.deleteIn([...service, "entrypoint"]);
+
+            if (generated) document.deleteIn([...service, "entrypoint"]);
         }
     }
 

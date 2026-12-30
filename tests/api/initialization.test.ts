@@ -1015,6 +1015,26 @@ describe("cluster initialization API (PostgreSQL)", () => {
         const edited = MONITORING_TEMPLATE.replace('GOGC: "25"', 'GOGC: "50"');
         expect(edited).not.toBe(MONITORING_TEMPLATE);
 
+        // The file has root access to every machine, which clusters:write alone doesn't give.
+        await expect(
+            call(
+                clusterRouter.updateMonitoringSpec,
+                { clusterId, spec: edited, expectedSpec: MONITORING_TEMPLATE },
+                {
+                    context: {
+                        db,
+                        session: null,
+                        apiKey: {
+                            id: "key",
+                            name: "Clusters",
+                            organizationId,
+                            permissions: { clusters: ["read", "write"] },
+                        },
+                    },
+                },
+            ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
         // A refused edit leaves the running stack alone.
         await expect(save("services: {}", MONITORING_TEMPLATE)).rejects.toThrow(
             "needs the services",
@@ -1022,7 +1042,14 @@ describe("cluster initialization API (PostgreSQL)", () => {
         await expect(
             save(edited.replace("services:\n", "services:\n    extra: {}\n"), MONITORING_TEMPLATE),
         ).rejects.toThrow("no others");
+        await expect(
+            save(
+                `x-ports: &ports\n    ports: ["4000:4000"]\n${edited.replace("clowder-monitoring-alloy:\n", "clowder-monitoring-alloy:\n        <<: *ports\n")}`,
+                MONITORING_TEMPLATE,
+            ),
+        ).rejects.toThrow("must not publish");
         await expect(save(edited, "stale")).rejects.toMatchObject({ code: "CONFLICT" });
+        await expect(save(null, "stale")).rejects.toMatchObject({ code: "CONFLICT" });
         expect(await state()).toEqual({
             custom: null,
             draft: MONITORING_TEMPLATE,
