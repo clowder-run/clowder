@@ -9,6 +9,7 @@ import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import { composeResourceTypes } from "../../databases";
 import { environmentIdInput } from "../../environments";
+import { deploysAsIs, imagePulls, projectCluster, pullCandidate } from "../../image-pulls";
 import { imageUpdates } from "../../image-updates";
 import { assertEnvironmentAccess, hasScopeIn, scope } from "../../scopes";
 import { editableProject, editableResource } from "./access";
@@ -24,7 +25,10 @@ const nextSpec = ({ draftSpec, spec }: Pick<Resource, "draftSpec" | "spec">) =>
 const keepsDraft = ({ gitSource }: Pick<Resource, "gitSource">) => !gitSource || gitSource.app;
 
 export const resourceImagesRouter = {
-    /** The services of an environment whose image has a newer release. Only for who may change them. */
+    /**
+     * The services of an environment whose image has a newer release: another tag, for who may change
+     * the Compose file, or a newer image under the same tag, for who may deploy.
+     */
     listImageUpdates: organizationProcedure
         .meta(scope("resources", "read"))
         .input(
@@ -40,11 +44,18 @@ export const resourceImagesRouter = {
 
             const place = { projectId, environmentId };
 
-            if (!hasScopeIn(access, { domain: "resources", action: "write" }, place)) return [];
+            const [writes, deploys] = (["write", "deploy"] as const).map((action) =>
+                hasScopeIn(access, { domain: "resources", action }, place),
+            );
+
+            if (!writes && !deploys) return [];
 
             const rows = await db
                 .select({
                     id: resources.id,
+                    slug: resources.slug,
+                    settings: resources.settings,
+                    draftConfigFiles: resources.draftConfigFiles,
                     type: resources.type,
                     spec: resources.spec,
                     draftSpec: resources.draftSpec,
@@ -63,17 +74,35 @@ export const resourceImagesRouter = {
 
             const logins = readableLogins(await organizationLogins(db, organizationId));
 
-            const updates = await Promise.all(
+            const pullable = deploys ? rows.filter(deploysAsIs) : [];
+
+            const updates = Promise.all(
                 rows
-                    .filter(keepsDraft)
+                    .filter((row) => writes && keepsDraft(row))
                     .map(async (row) =>
                         (await imageUpdates(nextSpec(row), row.type === "database", logins)).map(
-                            (update) => ({ resourceId: row.id, ...update }),
+                            (update) => ({ kind: "tag" as const, resourceId: row.id, ...update }),
                         ),
                     ),
             );
 
-            return updates.flat();
+            // A cluster that doesn't answer still leaves the new tags.
+            const pulls =
+                pullable.length > 0
+                    ? projectCluster(db, projectId)
+                          .then((uc) => imagePulls(uc, pullable.map(pullCandidate), logins))
+                          .catch(() => [])
+                    : [];
+
+            const pulled = (await pulls).flatMap((found, index) =>
+                found.map((pull) => ({
+                    kind: "pull" as const,
+                    resourceId: pullable[index]!.id,
+                    ...pull,
+                })),
+            );
+
+            return [...(await updates).flat(), ...pulled];
         }),
 
     /** Changes one service's image in the draft to the newer release `listImageUpdates` offered. */

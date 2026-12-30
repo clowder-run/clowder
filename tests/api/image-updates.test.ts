@@ -2,20 +2,31 @@ import { clearCache } from "../../packages/cache/src";
 import * as guarded from "@clowder/s3/guarded-request";
 import { createDb } from "@clowder/db";
 import {
+    deployments,
     clusters,
     member as members,
     memberGrants,
     projects,
+    resourceDeploymentInputs,
     resources,
 } from "@clowder/db/schema/index";
-import { literalImages, replaceImage } from "@clowder/uncloud/compose-images";
+import { mayBuild } from "@clowder/uncloud/build-spec";
+import {
+    literalImages,
+    pullableImages,
+    replaceImage,
+    withPulledImages,
+} from "@clowder/uncloud/compose-images";
 import { call } from "@orpc/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Context } from "../../packages/api/src/context";
+import { followsTag } from "../../packages/api/src/image-pulls";
 import { newerTag } from "../../packages/api/src/image-updates";
 import { parseImageReference } from "../../packages/config/src/image-reference";
 import { listImageTags } from "../../packages/api/src/registry";
@@ -115,6 +126,44 @@ services:
     });
 });
 
+describe("tags that move to newer images", () => {
+    it.each([
+        ["nginx", true],
+        ["nginx:1.27-alpine", true],
+        ["ghcr.io/acme/app:main", true],
+        ["nginx:1.27.2", false],
+        ["postgres:18-alpine", true],
+        ["postgres:9.5", true],
+        ["postgres:9", false],
+        ["postgres:latest", false],
+        ["mysql:8.0", true],
+        ["mysql:8", false],
+        ["redis:alpine", false],
+        [`nginx:latest@sha256:${"a".repeat(64)}`, false],
+    ])("%s: %s", (image, follows) => {
+        expect(followsTag(parseImageReference(image)!)).toBe(follows);
+    });
+
+    it("leaves a policy that a variable decides alone", () => {
+        expect(
+            pullableImages("services:\n  a:\n    image: a\n    pull_policy: ${POLICY:-never}\n"),
+        ).toEqual([]);
+        expect(
+            mayBuild("services:\n  a:\n    image: a\n    build: .\n    pull_policy: ${P:-build}\n"),
+        ).toBe(true);
+        expect(mayBuild("services:\n  a:\n    image: a\n")).toBe(false);
+    });
+
+    it("pulls in the shipped file only what a registry can have", () => {
+        const file = "services:\n  a:\n    image: a\n  b:\n    image: b\n    pull_policy: never\n";
+
+        expect(pullableImages(file)).toEqual([{ service: "a", image: "a" }]);
+        expect(withPulledImages(file, ["a", "gone"])).toBe(
+            "services:\n  a:\n    image: a\n    pull_policy: always\n  b:\n    image: b\n    pull_policy: never\n",
+        );
+    });
+});
+
 /** Answers like a registry with `pages` of tags, after asking for a token. */
 function registry(...pages: string[][]) {
     request.mockImplementation(async (url, _method, headers) => {
@@ -180,6 +229,8 @@ describe("listing tags", () => {
         expect(new Set(request.mock.calls.map(([url]) => url.host))).toEqual(new Set(["ghcr.io"]));
     });
 });
+
+type ImageStore = { containerdStore: boolean; images: { Id: string; RepoDigests: string[] }[] };
 
 describe("image updates of a project", () => {
     const databaseName = `clowder_images_${randomUUID().replaceAll("-", "")}`;
@@ -279,7 +330,7 @@ describe("image updates of a project", () => {
             to: "ghcr.io/acme/app:1.2.0",
         };
 
-        await expect(list()).resolves.toEqual([{ resourceId: id, ...update }]);
+        await expect(list()).resolves.toEqual([{ kind: "tag", resourceId: id, ...update }]);
         await call(
             resourcesRouter.updateImage,
             { projectId, resourceId: id, ...update },
@@ -358,5 +409,268 @@ describe("image updates of a project", () => {
 
         request.mockRejectedValue(new Error("down"));
         await expect(list()).resolves.toEqual([]);
+    });
+
+    describe("newer images under the same tag", () => {
+        const digest = (letter: string) => `sha256:${letter.repeat(64)}`;
+        const latest = "services:\n  web:\n    image: ghcr.io/acme/app\n";
+
+        const container = (letter: string) => ({
+            Image: digest(letter),
+            Config: { Image: "ghcr.io/acme/app:latest" },
+            State: { Running: true },
+        });
+
+        let running = container("a");
+        let store: ImageStore;
+        let slug: string;
+
+        let others: {
+            name: string;
+            containers: { machineId: string; container: typeof running }[];
+        }[] = [];
+
+        const sidecar = createServer((request, response) => {
+            const items =
+                request.url === "/api/v1/services"
+                    ? [
+                          {
+                              name: `${slug}-web`,
+                              containers: [{ machineId: "m", container: running }],
+                          },
+                          ...others,
+                      ]
+                    : [{ metadata: { machineId: "m" }, ...store }];
+
+            response.writeHead(200, { "Content-Type": "application/json" });
+            response.end(JSON.stringify({ items }));
+        });
+
+        async function deployed(values: Partial<typeof resources.$inferInsert> = {}) {
+            const id = await resource({ spec: latest, draftSpec: latest, ...values });
+            const [row] = await db.select().from(resources).where(eq(resources.id, id));
+            slug = row!.slug;
+
+            const deploymentId = randomUUID();
+
+            await db.insert(deployments).values({
+                id: deploymentId,
+                jobId: deploymentId,
+                clusterId,
+                resourceId: id,
+                name: "DeployResource",
+                status: "ready",
+                spec: latest,
+            });
+            await db.insert(resourceDeploymentInputs).values({ deploymentId, prefix: slug });
+
+            return id;
+        }
+
+        const pull = (resourceId: string, context = owner) =>
+            call(resourcesRouter.deploy, { projectId, resourceId, pull: ["web"] }, { context });
+
+        beforeAll(async () => {
+            await new Promise<void>((done) => sidecar.listen(0, "127.0.0.1", done));
+            // SAFETY: a server listening on a port has an address with one.
+            const { port } = sidecar.address() as AddressInfo;
+
+            await db.update(clusters).set({ sidecarUrl: `http://127.0.0.1:${port}` });
+        });
+
+        afterAll(() => {
+            sidecar.close();
+        });
+
+        beforeEach(() => {
+            running = container("a");
+            others = [];
+            store = { containerdStore: true, images: [] };
+            request.mockImplementation(async () => ({
+                status: 200,
+                headers: { "docker-content-digest": digest("b") },
+                text: "",
+            }));
+        });
+
+        it("offers and deploys it, without touching the Compose file", async () => {
+            const id = await deployed();
+
+            await expect(list()).resolves.toEqual([
+                { kind: "pull", resourceId: id, service: "web", from: "ghcr.io/acme/app" },
+            ]);
+            await pull(id);
+
+            const [deployment] = await db
+                .select()
+                .from(deployments)
+                .where(and(eq(deployments.resourceId, id), eq(deployments.status, "queued")));
+
+            expect(deployment).toMatchObject({ spec: latest, metadata: { pull: ["web"] } });
+        });
+
+        it("offers nothing when it runs the newest, or that can't be told", async () => {
+            const id = await deployed();
+
+            running.Image = digest("b");
+            await expect(list()).resolves.toEqual([]);
+
+            // Docker's older store names images itself.
+            running.Image = digest("c");
+            store = { containerdStore: false, images: [{ Id: digest("c"), RepoDigests: [] }] };
+            await expect(list()).resolves.toEqual([]);
+
+            store.images[0]!.RepoDigests = [`ghcr.io/acme/app@${digest("b")}`];
+            await expect(list()).resolves.toEqual([]);
+            await expect(pull(id)).rejects.toMatchObject({ code: "CONFLICT" });
+
+            store.images[0]!.RepoDigests = [`ghcr.io/acme/app@${digest("a")}`];
+            await expect(list()).resolves.toHaveLength(1);
+
+            // Started before the image was changed to this one.
+            running.Config.Image = "ghcr.io/acme/old";
+            await expect(list()).resolves.toEqual([]);
+        });
+
+        it("asks the registry again before it pulls", async () => {
+            const id = await deployed();
+            await expect(list()).resolves.toHaveLength(1);
+
+            running.Image = digest("d");
+            request.mockImplementation(async () => ({
+                status: 200,
+                headers: { "docker-content-digest": digest("d") },
+                text: "",
+            }));
+            await expect(pull(id)).rejects.toMatchObject({
+                message: "It already runs the newest image of its tag.",
+            });
+        });
+
+        it("believes new containers over what the registry said before", async () => {
+            await deployed();
+            await expect(list()).resolves.toHaveLength(1);
+
+            // A deploy pulled an image that's newer still.
+            running.Image = digest("d");
+            request.mockImplementation(async () => ({
+                status: 200,
+                headers: { "docker-content-digest": digest("d") },
+                text: "",
+            }));
+            await expect(list()).resolves.toEqual([]);
+        });
+
+        it("says when the registry can't be asked", async () => {
+            const id = await deployed();
+
+            request.mockRejectedValue(new Error("down"));
+            await expect(pull(id)).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+        });
+
+        it("never ships staged Variables or a changed prefix along", async () => {
+            const id = await deployed();
+
+            for (const settings of [{ env: "DATABASE_URL=new" }, { prefixNames: false }]) {
+                await db.update(resources).set({ settings }).where(eq(resources.id, id));
+                await expect(pull(id)).rejects.toMatchObject({ code: "CONFLICT" });
+            }
+        });
+
+        it("never ships what another resource's Variables changed", async () => {
+            const other = await resource({ settings: { env: "URL=old" } });
+            const env = `API_URL={{ ${other}.URL }}`;
+            const id = await deployed({ settings: { env } });
+
+            const ship = async (resourceId: string, shipped: string) => {
+                const deploymentId = randomUUID();
+
+                await db.insert(deployments).values({
+                    id: deploymentId,
+                    jobId: deploymentId,
+                    clusterId,
+                    resourceId,
+                    name: "DeployResource",
+                    status: "ready",
+                    finishedAt: new Date(),
+                    spec: latest,
+                });
+                await db
+                    .insert(resourceDeploymentInputs)
+                    .values({ deploymentId, prefix: slug, env: shipped });
+            };
+
+            await ship(id, env);
+            await ship(other, "URL=older");
+            await expect(pull(id)).rejects.toMatchObject({ code: "CONFLICT" });
+
+            await ship(other, "URL=old");
+            await expect(pull(id)).resolves.toMatchObject({ status: "queued" });
+        });
+
+        it("only asks the registry of the service it pulls", async () => {
+            const compose = `${latest}  worker:\n    image: down.test/worker\n`;
+            const id = await deployed({ spec: compose, draftSpec: compose });
+
+            others = [
+                {
+                    name: `${slug}-worker`,
+                    containers: [
+                        {
+                            machineId: "m",
+                            container: { ...running, Config: { Image: "down.test/worker" } },
+                        },
+                    ],
+                },
+            ];
+            request.mockImplementation(async (url) => {
+                if (url.host === "down.test") throw new Error("down");
+
+                return { status: 200, headers: { "docker-content-digest": digest("b") }, text: "" };
+            });
+            await expect(pull(id)).resolves.toMatchObject({ status: "queued" });
+        });
+
+        it("doesn't pull again what a deploy just pulled", async () => {
+            const id = await deployed();
+
+            request.mockImplementation(async () => {
+                // Finishes while the registry is asked.
+                const deploymentId = randomUUID();
+                await db.insert(deployments).values({
+                    id: deploymentId,
+                    jobId: deploymentId,
+                    clusterId,
+                    resourceId: id,
+                    name: "DeployResource",
+                    status: "ready",
+                    finishedAt: new Date(),
+                    spec: latest,
+                });
+                await db.insert(resourceDeploymentInputs).values({ deploymentId, prefix: slug });
+
+                return { status: 200, headers: { "docker-content-digest": digest("b") }, text: "" };
+            });
+            await expect(pull(id)).rejects.toMatchObject({
+                message: expect.stringContaining("just deployed"),
+            });
+        });
+
+        it("never ships staged changes along", async () => {
+            const id = await deployed({ draftSpec: `${latest}    restart: always\n` });
+
+            await expect(list()).resolves.toEqual([]);
+            await expect(pull(id)).rejects.toMatchObject({ code: "CONFLICT" });
+        });
+
+        it("offers it to who may deploy", async () => {
+            const id = await deployed();
+
+            await expect(list(reader)).resolves.toEqual([]);
+            await expect(pull(id, reader)).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+            await db.update(memberGrants).set({ permissions: { resources: ["read", "deploy"] } });
+            await expect(list(reader)).resolves.toHaveLength(1);
+        });
     });
 });

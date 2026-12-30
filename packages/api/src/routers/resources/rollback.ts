@@ -384,6 +384,7 @@ export const resourceRollbackRouter = {
                         ...metadata,
                         trigger: "manual",
                         replacedCommit,
+                        pull: undefined,
                         images: undefined,
                         urls: undefined,
                     },

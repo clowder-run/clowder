@@ -441,7 +441,11 @@ const noMask: ReturnType<typeof manifestMask> = { text: (text) => text, volume: 
  * shortcut: edited container env in manifests isn't followed to its readers, when Kubernetes
  * templates get companions.
  */
-function changingVariables(rows: GraphResourceInput[]) {
+export function changingVariables(
+    rows: (Pick<GraphResourceInput, "id" | "slug" | "type" | "spec" | "draftSpec" | "settings"> & {
+        attempted: { env: string | null } | null;
+    })[],
+) {
     const saved = new Map(
         rows.map((row) => {
             try {
