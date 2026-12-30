@@ -64,6 +64,7 @@
         applyComposeSections,
         composeEnvironment,
         composeEnvironmentSections,
+        needsVariable,
         setComposeEnvironment,
         splitRawEnvironment,
         composeServiceNames,
@@ -305,7 +306,16 @@
 
             const added = missingEnvLines(
                 example?.content ?? "",
-                new Set(rows.map(({ key }) => key)),
+                new Set(
+                    rows
+                        // A Compose value that reads its own variable still needs one.
+                        .filter(
+                            ({ key, value, service }) =>
+                                !service ||
+                                !needsVariable(value, key),
+                        )
+                        .map(({ key }) => key),
+                ),
             );
 
             if (added) openRaw(added);
@@ -735,6 +745,7 @@
             <Button
                 size="sm"
                 variant="ghost"
+                disabled={importing}
                 onclick={() => openRaw()}
             >
                 <Braces class="size-4" aria-hidden="true" />
