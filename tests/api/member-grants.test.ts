@@ -907,6 +907,25 @@ describe("member grants", () => {
             .where(eq(deployments.id, failed[0]!.id));
         await expect(list(context)).resolves.toMatchObject([{ job: "ProvisionSandbox" }]);
 
+        const at = "2026-01-01T00:00:00.000Z";
+        const loop = (resourceId: string) => ({ resourceId, since: at, lastAt: at });
+
+        await db.update(clusters).set({
+            crashLoops: {
+                restarts: {},
+                looping: { a: loop(shopStaging), b: loop(shopProduction) },
+            },
+        });
+
+        const crashing = (by: Context) =>
+            call(appRouter.projects.listCrashingResources, undefined, { context: by });
+
+        await expect(crashing(context)).resolves.toEqual([
+            expect.objectContaining({ id: shopStaging, since: new Date(at) }),
+        ]);
+        await expect(crashing(owner)).resolves.toHaveLength(2);
+        await db.update(clusters).set({ crashLoops: null });
+
         // Only the latest deployment counts.
         const retried = randomUUID();
 

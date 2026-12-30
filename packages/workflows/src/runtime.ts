@@ -18,6 +18,7 @@ import { MONITORING_VERSION } from "@clowder/uncloud/monitoring-compose";
 import type { CheckoutSource } from "@clowder/uncloud/build";
 import { deployResource, RESOURCE_FAILURE_MESSAGE } from "./deploy-resource";
 import { watchClusterHealth } from "./cluster-health";
+import { watchCrashLoops } from "./crash-loops";
 import { runHealthCheck, testS3Connections } from "./health-check";
 import {
     AddMachine,
@@ -32,6 +33,7 @@ import {
     RollOutMonitoring,
     SendBackupNotification,
     SendClusterNotification,
+    SendCrashNotification,
     SendNotification,
     SyncBackups,
     WatchClusters,
@@ -41,6 +43,7 @@ import {
 import {
     deliverBackupNotification,
     deliverClusterNotification,
+    deliverCrashNotification,
     deliverNotification,
     notifyDeploymentSettled,
 } from "./notifications/send";
@@ -298,7 +301,11 @@ function jobHandlersLive(db: Database, { watchGitSources, checkout, syncBackups 
         WatchClusters.toLayer(
             () =>
                 attempt(
-                    (signal) => watchClusterHealth(db, signal),
+                    (signal) =>
+                        Promise.all([
+                            watchClusterHealth(db, signal),
+                            watchCrashLoops(db, signal),
+                        ]).then(() => {}),
                     (error) => error,
                 ),
             { concurrency: 1 },
@@ -334,6 +341,14 @@ function jobHandlersLive(db: Database, { watchGitSources, checkout, syncBackups 
             (notification) =>
                 attempt(
                     (signal) => deliverClusterNotification(db, notification, signal),
+                    (error) => error,
+                ),
+            { concurrency: 4 },
+        ),
+        SendCrashNotification.toLayer(
+            (notification) =>
+                attempt(
+                    (signal) => deliverCrashNotification(db, notification, signal),
                     (error) => error,
                 ),
             { concurrency: 4 },

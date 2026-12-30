@@ -111,6 +111,15 @@ export async function clusterReservedServices(db: Database, clusterId: string, r
     return reserved;
 }
 
+/** The services of a resource's latest successful deployment. */
+function deployedServices(row: Snapshot & Builder) {
+    return snapshotServices({
+        spec: row.spec,
+        // Legacy deployments without an inputs row used the resource's prefix setting.
+        prefix: row.prefix ?? resourceComposePrefix(row) ?? "",
+    });
+}
+
 /** The latest successful deployment's snapshot for each resource on a cluster. */
 async function latestSnapshots(db: Database, clusterId: string) {
     const { rows } = await db.$client.query<
@@ -129,6 +138,15 @@ async function latestSnapshots(db: Database, clusterId: string) {
     return rows;
 }
 
+/** The resource that runs each service on a cluster, by its deployed name. */
+export async function deployedServiceOwners(db: Database, clusterId: string) {
+    const snapshots = await latestSnapshots(db, clusterId);
+
+    return new Map(
+        snapshots.flatMap((row) => deployedServices(row).map((name) => [name, row.resource_id])),
+    );
+}
+
 /**
  * Before a resource deploys: what it ran last time, and what every other resource on the cluster
  * runs, so a rename removes only this resource's old services.
@@ -141,15 +159,7 @@ export async function deployedServiceNames(db: Database, clusterId: string, reso
     return {
         // Without its recorded prefix the old names are a guess, and a guess must not delete anything.
         own: own?.prefix === null ? [] : snapshotServices(own),
-        others: snapshots
-            .filter((row) => row.resource_id !== resourceId)
-            .flatMap((row) =>
-                snapshotServices({
-                    spec: row.spec,
-                    // Legacy deployments without an inputs row used the resource's prefix setting.
-                    prefix: row.prefix === null ? (resourceComposePrefix(row) ?? "") : row.prefix,
-                }),
-            ),
+        others: snapshots.filter((row) => row.resource_id !== resourceId).flatMap(deployedServices),
     };
 }
 

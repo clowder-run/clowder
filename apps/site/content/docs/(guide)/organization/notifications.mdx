@@ -4,7 +4,11 @@ icon: BellRing
 description: See what needs attention, and get told outside the dashboard
 ---
 
-The bell at the top of the sidebar lists what needs attention: clusters that are degraded or unreachable, and resources whose latest deployment failed. A notification goes away once its problem is fixed.
+The bell at the top of the sidebar lists what needs attention: clusters that are degraded or unreachable, resources that keep restarting, and resources whose latest deployment failed. A notification goes away once its problem is fixed.
+
+## Crash loops
+
+A resource counts as crash looping when one of its containers is seen restarting in 3 of Clowder's checks, one a minute, within 15 minutes. A few quick restarts while a machine boots don't count. It's over once the service runs for 15 minutes without another one. Stopping or deleting the resource ends it without a message.
 
 ## Low disk and memory
 
@@ -17,7 +21,7 @@ You're told once per problem, and that the cluster recovered once none is left. 
 
 ## Notification channels
 
-Clowder can also send notifications elsewhere: when a deployment fails or succeeds, when a cluster becomes degraded or unreachable or recovers, and when a [backup](/docs/deploy/backups) fails or works again. Deployments include cluster setups, added machines, monitoring setups and sandboxes. Clusters are checked every minute, and a change is sent once a second check 20 seconds later confirms it. Set it up under **Notification channels → Add channel** in the sidebar, starting with the service.
+Clowder can also send notifications elsewhere: when a deployment fails or succeeds, when a cluster becomes degraded or unreachable or recovers, when a resource keeps restarting, and when a [backup](/docs/deploy/backups) fails or works again. Deployments include cluster setups, added machines, monitoring setups and sandboxes. Clusters are checked every minute, and a change is sent once a second check 20 seconds later confirms it. Set it up under **Notification channels → Add channel** in the sidebar, starting with the service.
 
 Members need the **Notifications** permission to add one. Services: **Discord** and **Google Chat** (a webhook URL from the channel's settings), **Slack** (the URL of an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/)), **Telegram** (a bot token and chat ID), **ntfy** (server URL, topic and an optional access token) and a generic **Webhook**. Each one picks its events, and Clowder sends a test message right after you add it.
 
@@ -54,7 +58,7 @@ A webhook channel `POST`s JSON to your URL:
 }
 ```
 
-`event` is `deployment.failed`, `deployment.succeeded`, `cluster.unhealthy`, `cluster.recovered`, `backup.failed` or `backup.recovered` (or `test` for **Send test**), and is also sent in the `X-Clowder-Event` header. Only deployment events have a `deployment`; it is `null` otherwise. Cluster events have a `cluster` instead, with its `id`, `name` and `problem`: `degraded`, `unreachable`, or `null` once it recovered. Backup events have neither; their `title` and `detail` say what happened. `deployment.kind` says what finished: `DeployResource`, `ProvisionCluster`, `AddMachine`, `InitializeCluster` (monitoring), `ProvisionSandbox` or `DestroySandbox`. `trigger` is `manual`, `webhook`, `poll` or `null`, and `project`, `environment`, `resource` and `commit` are `null` when they don't apply.
+`event` is `deployment.failed`, `deployment.succeeded`, `cluster.unhealthy`, `cluster.recovered`, `backup.failed`, `backup.recovered`, `resource.crashing` or `resource.recovered` (or `test` for **Send test**), and is also sent in the `X-Clowder-Event` header. Only deployment events have a `deployment`; it is `null` otherwise. Cluster events have a `cluster` instead, with its `id`, `name` and `problem`: `degraded`, `unreachable`, or `null` once it recovered. Backup and resource events have neither; their `title` and `detail` say what happened. `deployment.kind` says what finished: `DeployResource`, `ProvisionCluster`, `AddMachine`, `InitializeCluster` (monitoring), `ProvisionSandbox` or `DestroySandbox`. `trigger` is `manual`, `webhook`, `poll` or `null`, and `project`, `environment`, `resource` and `commit` are `null` when they don't apply.
 
 Every request carries `X-Clowder-Timestamp` (Unix seconds). With a **Signing secret**, it also carries `X-Clowder-Signature: sha256=<hex>`, an HMAC-SHA256 of `<timestamp>.<body>` with the secret. Recompute it to check a request came from Clowder, and reject old timestamps to stop replays:
 

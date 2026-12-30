@@ -56,6 +56,7 @@ const unaudited = [
     "projects.getProject",
     "projects.listActivity",
     "cluster.listUnhealthyClusters",
+    "projects.listCrashingResources",
     "projects.listFailedResources",
     "projects.listProjectOverviews",
     "projects.listProjects",

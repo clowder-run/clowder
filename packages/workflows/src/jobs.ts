@@ -378,6 +378,31 @@ export const SendClusterNotification: Job.Job<
     defaults: deliveryDefaults,
 });
 
+const crashNotificationPayload = Schema.Struct({
+    clusterId: Schema.String,
+    resourceId: Schema.String,
+    channelId: Schema.String,
+    /** False once it runs again. */
+    crashing: Schema.Boolean,
+    at: Schema.String,
+});
+
+export type CrashNotification = typeof crashNotificationPayload.Type;
+
+export const SendCrashNotification: Job.Job<
+    "SendCrashNotification",
+    typeof crashNotificationPayload,
+    Schema.Void,
+    Schema.Never
+> = Job.make("SendCrashNotification", {
+    payload: crashNotificationPayload,
+    success: Schema.Void,
+    idempotencyKey: ({ resourceId, channelId, crashing, at }) =>
+        `${resourceId}:${crashing}:${at}:${channelId}`,
+    queue: "notifications",
+    defaults: deliveryDefaults,
+});
+
 const syncBackupsPayload = Schema.Struct({ clusterId: Schema.optional(Schema.String) });
 
 // Hands every cluster's backup agents their plan and stores what they did. Runs every minute from

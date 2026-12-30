@@ -97,6 +97,14 @@ export type ClusterHealth = {
     at: string;
 };
 
+/** What the worker's checks saw of the cluster's containers restarting. */
+export type CrashLoops = {
+    /** By container: its restart count, and the recent checks that saw it rise. */
+    restarts: Record<string, { count: number; seen: string[] }>;
+    /** By service: the ones that keep restarting, since when, and when it last was seen. */
+    looping: Record<string, { resourceId: string; since: string; lastAt: string }>;
+};
+
 export const clusters = t.pgTable(
     "clusters",
     {
@@ -119,6 +127,8 @@ export const clusters = t.pgTable(
         greptimeUrl: t.text("greptime_url"),
         // What the worker's checks last confirmed; null until they find a problem.
         health: t.jsonb("health").$type<ClusterHealth>(),
+        // Null until a container restarts. It names services of any project, so no API returns it as is.
+        crashLoops: t.jsonb("crash_loops").$type<CrashLoops>(),
         // The `caddy` service as a resource in the cluster's internal project; adopted on first view.
         caddyResourceId: t
             .uuid("caddy_resource_id")
@@ -1137,7 +1147,9 @@ export type NotificationEvent =
     | "cluster.unhealthy"
     | "cluster.recovered"
     | "backup.failed"
-    | "backup.recovered";
+    | "backup.recovered"
+    | "resource.crashing"
+    | "resource.recovered";
 
 /** Where a channel delivers. Webhook URLs and bot tokens are credentials. */
 export type NotificationChannelConfig =

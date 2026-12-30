@@ -39,6 +39,10 @@ export function useNotifications() {
 
     const failedQuery = createQuery(() => orpc.projects.listFailedResources.queryOptions(polling));
 
+    const crashingQuery = createQuery(() =>
+        orpc.projects.listCrashingResources.queryOptions(polling),
+    );
+
     const clusters = $derived(
         visible(clustersQuery).map(({ id, name, problem, issues, at }): AppNotification => {
             const unreachable = problem === "unreachable";
@@ -92,13 +96,28 @@ export function useNotifications() {
         ),
     );
 
-    // Clusters lead because they often explain the rest.
-    const all = $derived([...clusters, ...deployments, ...buckets]);
+    const crashing = $derived(
+        visible(crashingQuery).map((resource): AppNotification => ({
+            id: `${resource.id}:crashing`,
+            severity: "error",
+            title: `${resource.name} keeps restarting`,
+            detail: resource.projectName,
+            href: `${resourceHref(resource.projectId, resource.id, resource.environmentId)}&tab=logs`,
+            at: resource.since,
+        })),
+    );
 
-    const pending = $derived(clustersQuery.isPending || failedQuery.isPending);
+    // Clusters lead because they often explain the rest.
+    const all = $derived([...clusters, ...crashing, ...deployments, ...buckets]);
+
+    const pending = $derived(
+        clustersQuery.isPending || failedQuery.isPending || crashingQuery.isPending,
+    );
 
     const incomplete = $derived(
-        [clustersQuery, failedQuery].some((query) => query.isError && !isForbidden(query.error)),
+        [clustersQuery, failedQuery, crashingQuery].some(
+            (query) => query.isError && !isForbidden(query.error),
+        ),
     );
 
     return {
