@@ -113,7 +113,7 @@
 {#if update}
     <Tooltip>
         <TooltipTrigger
-            class="nodrag nopan absolute top-2 right-2 flex size-7 items-center justify-center rounded-md text-info-foreground transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            class="nodrag nopan ml-auto flex size-6 shrink-0 items-center justify-center rounded-md text-info-foreground transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={update.kind === "tag"
                 ? `Update ${service} to ${update.to}`
                 : `Pull the newest ${update.from} for ${service}`}
@@ -139,9 +139,9 @@
             }}
         >
             {#if mutation.isPending}
-                <Spinner class="size-4" aria-hidden="true" />
+                <Spinner class="size-5" aria-hidden="true" />
             {:else}
-                <ArrowUpCircle class="size-4" aria-hidden="true" />
+                <ArrowUpCircle class="size-5" aria-hidden="true" />
             {/if}
         </TooltipTrigger>
         <TooltipPopup>Update available</TooltipPopup>
