@@ -158,6 +158,18 @@ describe("registry logins", () => {
         },
     );
 
+    it("keeps a password as it was entered", async () => {
+        request.mockImplementation(async (url, _method, headers) => ({
+            status: headers.Authorization ? 200 : 401,
+            headers: { "www-authenticate": `bearer Realm="https://${url.host}/token"` },
+            text: JSON.stringify({ token: "t" }),
+        }));
+        await call(registriesRouter.save, { ...login, password: " s3cret " }, { context: member });
+        expect(await organizationLogins(db, organizationId)).toMatchObject([
+            { password: " s3cret " },
+        ]);
+    });
+
     it("reads the tags of a private repository with its login", async () => {
         await expect(listImageTags("ghcr.io/acme/app")).rejects.toThrow("anonymous token");
         expect(await listImageTags("ghcr.io/acme/app", login)).toEqual(["1.0"]);

@@ -3,8 +3,9 @@ import type { RegistryLogin } from "@clowder/db/registry-logins";
 
 export type DockerLogin = Pick<RegistryLogin, "registry" | "username" | "password">;
 
-// The name Docker and BuildKit keep a Docker Hub login under.
-const DOCKER_HUB_KEY = "https://index.docker.io/v1/";
+// What Docker and BuildKit look a Docker Hub login up by: the first for `docker.io` and images
+// without a registry, the second for ones that write it out.
+const DOCKER_HUB_KEYS = ["https://index.docker.io/v1/", DOCKER_HUB];
 
 const auth = ({ username, password }: DockerLogin) =>
     Buffer.from(`${username}:${password}`).toString("base64");
@@ -13,10 +14,12 @@ const auth = ({ username, password }: DockerLogin) =>
 export function dockerConfig(logins: DockerLogin[]) {
     return JSON.stringify({
         auths: Object.fromEntries(
-            logins.map((login) => [
-                login.registry === DOCKER_HUB ? DOCKER_HUB_KEY : login.registry,
-                { auth: auth(login) },
-            ]),
+            logins.flatMap((login) =>
+                (login.registry === DOCKER_HUB ? DOCKER_HUB_KEYS : [login.registry]).map((key) => [
+                    key,
+                    { auth: auth(login) },
+                ]),
+            ),
         ),
     });
 }

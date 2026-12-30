@@ -43,10 +43,16 @@
         orpc.registries.list.queryOptions(),
     );
 
-    const refresh = () =>
-        queryClient.invalidateQueries({
+    function refresh() {
+        // Which private images have an update depends on the logins.
+        void queryClient.invalidateQueries({
+            queryKey: orpc.resources.listImageUpdates.key(),
+        });
+
+        return queryClient.invalidateQueries({
             queryKey: orpc.registries.list.key(),
         });
+    }
 
     // `new`, or the id of the login to replace.
     const editing = useQueryState("registryLogin", parseAsString);
@@ -64,9 +70,7 @@
     let password = $state("");
 
     const valid = $derived(
-        Boolean(
-            registry.trim() && username.trim() && password.trim(),
-        ),
+        Boolean(registry.trim() && username.trim() && password),
     );
 
     const saveState = createMutation(() =>

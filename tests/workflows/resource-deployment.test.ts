@@ -697,11 +697,12 @@ describe("resource deployment worker", () => {
         try {
             registryLogins = true;
             expect((await deploy()).status).toBe("ready");
+            const auth = Buffer.from("robot:registry-1.docker.io-password").toString("base64");
+
             expect(JSON.parse(Buffer.from(String(registryConfig), "base64").toString())).toEqual({
                 auths: {
-                    "https://index.docker.io/v1/": {
-                        auth: Buffer.from("robot:registry-1.docker.io-password").toString("base64"),
-                    },
+                    "https://index.docker.io/v1/": { auth },
+                    "registry-1.docker.io": { auth },
                 },
             });
 
@@ -714,7 +715,9 @@ describe("resource deployment worker", () => {
             );
 
             await db.$client.query("UPDATE registry_logins SET password = 'enc:v1:a.b.c.d'");
-            expect((await deploy()).error).toContain("login for Docker Hub can't be decrypted");
+            expect((await deploy()).logs.map(({ text }) => text)).toContainEqual(
+                expect.stringContaining("login for Docker Hub can't be decrypted"),
+            );
         } finally {
             await db.delete(registryLoginsTable);
         }

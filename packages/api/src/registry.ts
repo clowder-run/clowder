@@ -40,12 +40,15 @@ function header(response: GuardedResponse, name: string) {
 /** Where to fetch an anonymous token for a registry's `Bearer realm=...` challenge. */
 export function tokenUrl(challenge: string) {
     const params = new Map(
-        Array.from(challenge.matchAll(/(\w+)="([^"]*)"/gu), ([, key, value]) => [key, value]),
+        Array.from(challenge.matchAll(/(\w+)="([^"]*)"/gu), ([, key = "", value]) => [
+            key.toLowerCase(),
+            value,
+        ]),
     );
 
     const realm = params.get("realm");
 
-    if (!challenge.startsWith("Bearer ") || !realm?.startsWith("https://"))
+    if (!/^bearer /iu.test(challenge) || !realm?.startsWith("https://"))
         throw new Error("The registry asked for credentials. Only public images are supported.");
 
     const url = new URL(realm);
@@ -66,7 +69,7 @@ const basic = ({ username, password }: DockerLogin) =>
 async function authorization(challenge: string, login?: DockerLogin) {
     if (login && /^basic\b/iu.test(challenge)) return basic(login);
 
-    if (login && !/realm="https:/u.test(challenge))
+    if (login && !/realm="https:/iu.test(challenge))
         throw new Error("The registry doesn't take logins over HTTPS.");
 
     const response = await send(
@@ -85,12 +88,15 @@ async function authorization(challenge: string, login?: DockerLogin) {
     return `Bearer ${"token" in body ? body.token : body.access_token}`;
 }
 
-/** Signs in to a registry the way `docker login` does. Throws when it refuses. */
+/**
+ * Signs in to a registry the way `docker login` does. Throws when it refuses. Like there, one that
+ * only asks for a login at a repository accepts any.
+ */
 export async function checkRegistryLogin(login: DockerLogin) {
     const url = new URL(`https://${login.registry}/v2/`);
     const first = await send(url, "GET", {});
     // GHCR names an example repository, which this login may not reach.
-    const challenge = header(first, "www-authenticate")?.replace(/,?scope="[^"]*"/u, "");
+    const challenge = header(first, "www-authenticate")?.replace(/,?scope="[^"]*"/iu, "");
     const name = registryLabel(login.registry);
 
     if (first.status !== 200 && !(first.status === 401 && challenge))

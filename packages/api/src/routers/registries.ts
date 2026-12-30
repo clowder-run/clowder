@@ -28,7 +28,7 @@ const registry = v.pipe(
 export const registriesRouter = {
     /** The registries an organization has a login for. Never returns the passwords. */
     list: organizationProcedure
-        .meta(scope("clusters", "read"))
+        .meta(scope("clusters", "read", { orgWideOnly: true }))
         .handler(async ({ context: { db, organizationId } }) =>
             (await organizationLogins(db, organizationId)).map(({ password, ...login }) => ({
                 ...login,
@@ -38,7 +38,7 @@ export const registriesRouter = {
         ),
     /** Adds a registry's login or replaces the one it has, once the registry accepted it. */
     save: organizationProcedure
-        .meta(scope("clusters", "write"))
+        .meta(scope("clusters", "write", { orgWideOnly: true }))
         .meta(audit("registry_login.save", "registry_login"))
         .input(
             v.object({
@@ -51,7 +51,7 @@ export const registriesRouter = {
                     v.maxLength(255),
                     v.regex(/^[^:\p{Cc}]+$/u, "A username can't hold a colon."),
                 ),
-                password: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(4096)),
+                password: v.pipe(v.string(), v.minLength(1), v.maxLength(4096)),
             }),
         )
         .handler(async ({ context: { db, organizationId }, input }) => {
@@ -76,7 +76,7 @@ export const registriesRouter = {
             return saved!;
         }),
     remove: organizationProcedure
-        .meta(scope("clusters", "write"))
+        .meta(scope("clusters", "write", { orgWideOnly: true }))
         .meta(audit("registry_login.delete", "registry_login"))
         .input(v.object({ loginId: v.pipe(v.string(), v.uuid()) }))
         .handler(async ({ context: { db, organizationId }, input }) => {

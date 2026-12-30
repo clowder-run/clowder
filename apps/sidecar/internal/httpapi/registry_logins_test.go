@@ -49,6 +49,18 @@ func TestRegistryLoginsLastAsLongAsTheirDeployments(t *testing.T) {
 	assert.False(t, set)
 }
 
+func TestRegistryLoginsKeepTheSidecarsOwn(t *testing.T) {
+	own := `{"auths":{"quay.io":{"auth":"` + login("own", "own").Auth + `"},"ghcr.io":{"auth":"` + login("own", "own").Auth + `"}}}`
+	t.Setenv(dockerAuthVariable, own)
+	var logins registryLogins
+	release := logins.use(registryConfig{Auths: map[string]registryAuth{"ghcr.io": login("robot", "saved")}})
+	assert.Equal(t, "own", dockerPassword(t, "quay.io"))
+	assert.Equal(t, "saved", dockerPassword(t, "ghcr.io"))
+
+	release()
+	assert.Equal(t, own, os.Getenv(dockerAuthVariable))
+}
+
 func TestDeployComposeForgetsLoginsWhenItFails(t *testing.T) {
 	backend := &clientBackend{}
 	_, err := backend.DeployCompose(context.Background(), ComposeDeployment{

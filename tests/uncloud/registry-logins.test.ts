@@ -9,7 +9,11 @@ const login = { registry: "registry-1.docker.io", username: "robot", password: "
 
 it("names Docker Hub the way Docker does", () => {
     expect(JSON.parse(dockerConfig([login, { ...login, registry: "ghcr.io" }]))).toEqual({
-        auths: { "https://index.docker.io/v1/": { auth: encoded }, "ghcr.io": { auth: encoded } },
+        auths: {
+            "https://index.docker.io/v1/": { auth: encoded },
+            "registry-1.docker.io": { auth: encoded },
+            "ghcr.io": { auth: encoded },
+        },
     });
     expect(imageRegistries(["nginx", "ghcr.io/acme/app:1", "not an image"])).toEqual(
         new Set(["registry-1.docker.io", "ghcr.io", undefined]),

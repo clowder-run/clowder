@@ -25,7 +25,7 @@ import { composeDatabaseService } from "./database-engines";
 import { deployCompose, environmentCredentials } from "./deploy-compose";
 import { hasSidecar, ucClient, unwrap } from "./index";
 import { parseIngressCompose } from "./ingress";
-import { imageRegistries, loginCredentials } from "./registry-logins";
+import { dockerConfig, imageRegistries, loginCredentials } from "./registry-logins";
 import { bounded } from "./initialize-cluster";
 import {
     attemptedServices,
@@ -40,6 +40,9 @@ export type UncloudReferences = {
     sources: string[];
     resolve: (domain: string | undefined) => VariableReferences;
 };
+
+// The sidecar takes 64 KiB of headers, and these are sent as base64.
+const MAX_LOGINS_LENGTH = 45_000;
 
 // How long Uncloud gets to deploy; the job's own limit leaves room for building images first.
 const DEPLOY_TIMEOUT = 15 * 60_000;
@@ -200,15 +203,28 @@ export async function deployToUncloud(
     const images = composeImages(spec);
     const registries = imageRegistries(Object.values(images));
 
-    const broken = savedLogins.find(
-        ({ registry, password }) => password === null && registries.has(registry),
-    );
+    // Only what this deploy needs: the sidecar has no use for the others.
+    let usedLogins = logins.filter(({ registry }) => registries.has(registry));
 
-    if (broken) {
-        const reason = `The saved login for ${registryLabel(broken.registry)} can't be decrypted. Save it again in the organization's settings.`;
+    if (dockerConfig(usedLogins).length > MAX_LOGINS_LENGTH) {
+        const reason = "The registry logins this deployment needs are too long together.";
 
         await log(reason, "error", "attempt-failed");
         throw new DeploymentError(reason);
+    }
+
+    if (usedLogins.length > 0) {
+        const { data } = await uc
+            .GET("/healthz", { signal: bounded(signal, 15_000) })
+            .catch(() => ({ data: undefined }));
+
+        if (!data?.registryLogins) {
+            usedLogins = [];
+            await log(
+                `${data ? "This cluster's sidecar is too old to use registry logins" : "The sidecar didn't say whether it can use registry logins"}, so private images only pull on machines that ran docker login. ${data ? "Update the sidecar." : "Check that /healthz answers."}`,
+                "error",
+            );
+        }
     }
 
     const urls = parseIngressCompose(spec).entries.flatMap((entry) => {
@@ -314,23 +330,6 @@ export async function deployToUncloud(
     attempt.setStep("Deploying Compose to the cluster.");
     await log("Deploying Compose to the cluster.");
     await attempt.setProgress(5);
-
-    // Only what this deploy needs: the sidecar has no use for the others.
-    let usedLogins = logins.filter(({ registry }) => registries.has(registry));
-
-    if (usedLogins.length > 0) {
-        const { data } = await uc
-            .GET("/healthz", { signal: bounded(signal, 15_000) })
-            .catch(() => ({ data: undefined }));
-
-        if (data && !data.registryLogins) {
-            usedLogins = [];
-            await log(
-                "This cluster's sidecar is too old to use registry logins, so private images only pull on machines that ran docker login. Update the sidecar.",
-                "error",
-            );
-        }
-    }
 
     const deployLogs = createDeploymentLogBatcher(db, attempt.deploymentId);
 
