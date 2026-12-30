@@ -769,7 +769,7 @@ func (s *Server) registerOperations(humaAPI huma.API) {
 }
 
 func (s *Server) health(context.Context, *struct{}) (*bodyOutput[HealthResponse], error) {
-	return reply(HealthResponse{Status: "ok", Version: s.version}), nil
+	return reply(HealthResponse{Status: "ok", Version: s.version, RegistryLogins: true}), nil
 }
 
 func (s *Server) ready(ctx context.Context, _ *struct{}) (*readinessOutput, error) {

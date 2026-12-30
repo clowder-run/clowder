@@ -32,7 +32,7 @@ Add the registry under **Settings → Organization → Registry logins** with a 
 - The machines keep no login. An image they already have keeps running after you remove it.
 - The registry has to speak HTTPS with a certificate from a public authority.
 
-Clusters set up with an earlier release need their [sidecar updated](/docs/self-hosting/upgrading) first. A `docker login` you ran on the machines keeps working for registries without a saved login. Kubernetes clusters use `imagePullSecrets` in the manifests instead, and [sandboxes](/docs/deploy/sandboxes) only run public images.
+Logins need a sidecar from the same release; the deployment log says when the cluster's is older, see [Upgrading](/docs/self-hosting/upgrading#the-sidecar). A `docker login` you ran on the machines keeps working for registries without a saved login. Kubernetes clusters use `imagePullSecrets` in the manifests instead, and [sandboxes](/docs/deploy/sandboxes) only run public images.
 
 To build images from your own code instead, see [Image builds](/docs/deploy/builds).
 

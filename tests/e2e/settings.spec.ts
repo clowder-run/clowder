@@ -464,7 +464,9 @@ test("registry logins can be replaced and removed", async ({ browser }) => {
     await dialog(page).getByLabel("Password or access token").fill("s3cret");
     await dialog(page).getByRole("button", { name: "Save login" }).click();
     await expect(dialog(page).getByRole("alert")).toContainText("Couldn't reach 127.0.0.1:5000");
-    await page.screenshot({ path: process.env.SHOT ?? "/dev/null", type: "png" });
+    await page.keyboard.press("Escape");
+    await logins.getByRole("button", { name: "Add registry login" }).click();
+    await expect(dialog(page).getByLabel("Registry")).toHaveValue("");
     await page.keyboard.press("Escape");
 
     await logins.getByRole("button", { name: "Actions for Docker Hub" }).click();

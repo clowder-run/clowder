@@ -10,6 +10,7 @@ import {
     environments,
     projects,
     resourceDeploymentInputs,
+    registryLogins as registryLoginsTable,
     resources,
 } from "@clowder/db/schema/index";
 import { eq } from "drizzle-orm";
@@ -82,6 +83,9 @@ describe("resource deployment worker", () => {
     let closed = Promise.withResolvers<void>();
     let finish = Promise.withResolvers<void>();
 
+    let registryLogins: boolean | undefined;
+    let registryConfig: string | string[] | undefined;
+
     const server = createServer(async (request, response) => {
         const chunks: Buffer[] = [];
 
@@ -99,6 +103,13 @@ describe("resource deployment worker", () => {
                     })),
                 }),
             );
+
+            return;
+        }
+
+        if (request.url === "/healthz") {
+            response.writeHead(200, { "Content-Type": "application/json" });
+            response.end(JSON.stringify({ status: "ok", version: "1.0.0", registryLogins }));
 
             return;
         }
@@ -134,6 +145,7 @@ describe("resource deployment worker", () => {
 
         requestBody = Buffer.concat(chunks).toString();
         authorization = request.headers.authorization;
+        registryConfig = request.headers["x-registry-config"];
         requestCount++;
         response.on("close", () => closed.resolve());
 
@@ -654,6 +666,59 @@ describe("resource deployment worker", () => {
             expect(cluster[0]?.initializationStatus).toBe("ready");
         },
     );
+
+    it("sends the logins its images need to a sidecar that takes them", async () => {
+        mode = "success";
+
+        const organizationId = (await db.query.clusters.findFirst({ where: { id: clusterId } }))!
+            .organizationId;
+
+        await db.insert(registryLoginsTable).values(
+            ["registry-1.docker.io", "ghcr.io"].map((registry) => ({
+                id: randomUUID(),
+                organizationId,
+                registry,
+                username: "robot",
+                password: `${registry}-password`,
+            })),
+        );
+
+        const deploy = async () => {
+            const id = await snapshot();
+            await Effect.runPromise(
+                DeployResource.enqueue({ deploymentId: id }, { attempts: 1 }).pipe(
+                    Effect.provide(JobStoreLive),
+                ),
+            );
+
+            return terminal(id);
+        };
+
+        try {
+            registryLogins = true;
+            expect((await deploy()).status).toBe("ready");
+            expect(JSON.parse(Buffer.from(String(registryConfig), "base64").toString())).toEqual({
+                auths: {
+                    "https://index.docker.io/v1/": {
+                        auth: Buffer.from("robot:registry-1.docker.io-password").toString("base64"),
+                    },
+                },
+            });
+
+            registryLogins = undefined;
+            const outcome = await deploy();
+            expect(outcome.status).toBe("ready");
+            expect(registryConfig).toBeUndefined();
+            expect(outcome.logs.map(({ text }) => text)).toContainEqual(
+                expect.stringContaining("sidecar is too old to use registry logins"),
+            );
+
+            await db.$client.query("UPDATE registry_logins SET password = 'enc:v1:a.b.c.d'");
+            expect((await deploy()).error).toContain("login for Docker Hub can't be decrypted");
+        } finally {
+            await db.delete(registryLoginsTable);
+        }
+    });
 
     it("fails on the first error without retrying", async () => {
         mode = "error";

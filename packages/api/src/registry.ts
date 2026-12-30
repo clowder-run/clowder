@@ -66,6 +66,9 @@ const basic = ({ username, password }: DockerLogin) =>
 async function authorization(challenge: string, login?: DockerLogin) {
     if (login && /^basic\b/iu.test(challenge)) return basic(login);
 
+    if (login && !/realm="https:/u.test(challenge))
+        throw new Error("The registry doesn't take logins over HTTPS.");
+
     const response = await send(
         tokenUrl(challenge),
         "GET",

@@ -75,7 +75,7 @@ func TestDeployComposeReadsRegistryLogins(t *testing.T) {
 		return response
 	}
 
-	// Several long tokens, more than the 4 KiB of headers Fiber accepts by default.
+	// Several long tokens, more than the 8 KiB of headers Fiber accepts by default.
 	password := strings.Repeat("p", 12_000)
 	header := base64.StdEncoding.EncodeToString([]byte(`{"auths":{"ghcr.io":{"auth":"` + login("robot", password).Auth + `"}}}`))
 	assert.Equal(t, http.StatusOK, deploy(header).StatusCode)

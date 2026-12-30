@@ -296,7 +296,7 @@ export function ucClient(sidecarUrl: string, options: UcClientOptions = {}) {
              *
              * `compose` must be the base64-encoded file contents; use
              * `encodeComposeFile()` rather than encoding by hand. Images are pulled with
-             * `registryConfig`, a Docker `config.json` with logins; older sidecars ignore it.
+             * `registryConfig`, a Docker `config.json` with logins, if `/healthz` says that it takes them.
              */
             deployCompose(
                 compose: string,

@@ -790,6 +790,8 @@ export interface components {
             truncated: boolean;
         };
         HealthResponse: {
+            /** @description Whether Compose deployments take registry logins in X-Registry-Config. */
+            registryLogins: boolean;
             status: string;
             version: string;
         };

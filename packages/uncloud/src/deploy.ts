@@ -181,6 +181,13 @@ export async function deployToUncloud(
         ...loginCredentials(logins),
     ];
 
+    for (const { registry, password } of savedLogins)
+        if (password === null)
+            await log(
+                `The saved login for ${registryLabel(registry)} can't be decrypted. Save it again in the organization's settings.`,
+                "error",
+            );
+
     try {
         spec = await buildImages(db, attempt, cluster, uc, spec, credentials, checkout, logins);
     } catch (error) {
@@ -308,6 +315,23 @@ export async function deployToUncloud(
     await log("Deploying Compose to the cluster.");
     await attempt.setProgress(5);
 
+    // Only what this deploy needs: the sidecar has no use for the others.
+    let usedLogins = logins.filter(({ registry }) => registries.has(registry));
+
+    if (usedLogins.length > 0) {
+        const { data } = await uc
+            .GET("/healthz", { signal: bounded(signal, 15_000) })
+            .catch(() => ({ data: undefined }));
+
+        if (data && !data.registryLogins) {
+            usedLogins = [];
+            await log(
+                "This cluster's sidecar is too old to use registry logins, so private images only pull on machines that ran docker login. Update the sidecar.",
+                "error",
+            );
+        }
+    }
+
     const deployLogs = createDeploymentLogBatcher(db, attempt.deploymentId);
 
     try {
@@ -322,8 +346,7 @@ export async function deployToUncloud(
             credentials,
             attempt.setProgress,
             input.recreate,
-            // Only what this deploy needs: the sidecar has no use for the others.
-            logins.filter(({ registry }) => registries.has(registry)),
+            usedLogins,
         );
     } finally {
         await deployLogs.flush();

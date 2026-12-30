@@ -504,6 +504,10 @@
             "HealthResponse": {
                 "additionalProperties": false,
                 "properties": {
+                    "registryLogins": {
+                        "description": "Whether Compose deployments take registry logins in X-Registry-Config.",
+                        "type": "boolean"
+                    },
                     "status": {
                         "type": "string"
                     },
@@ -511,7 +515,7 @@
                         "type": "string"
                     }
                 },
-                "required": ["status", "version"],
+                "required": ["status", "version", "registryLogins"],
                 "type": "object"
             },
             "ImageGroupResponse": {

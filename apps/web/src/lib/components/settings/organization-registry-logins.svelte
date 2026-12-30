@@ -79,6 +79,9 @@
     );
 
     function open(id: string) {
+        // What was typed for the last new one; replacing one fills in its own.
+        registry = "";
+        username = "";
         password = "";
         saveState.reset();
         void editing.set(id);
