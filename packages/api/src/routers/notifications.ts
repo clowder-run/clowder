@@ -83,10 +83,12 @@ const events = v.pipe(
             "cluster.recovered",
             "backup.failed",
             "backup.recovered",
+            "resource.crashing",
+            "resource.recovered",
         ]),
     ),
     v.minLength(1, "Pick at least one event."),
-    v.maxLength(6),
+    v.maxLength(8),
 );
 
 const channelColumns = {

@@ -128,6 +128,13 @@ export const eventGroups: {
         ],
     },
     {
+        label: "Resources",
+        events: [
+            { value: "resource.crashing", label: "Crash looping" },
+            { value: "resource.recovered", label: "Recovered" },
+        ],
+    },
+    {
         label: "Clusters",
         events: [
             { value: "cluster.unhealthy", label: "Unhealthy" },

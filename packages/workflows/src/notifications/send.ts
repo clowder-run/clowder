@@ -3,9 +3,11 @@ import {
     backups,
     type ClusterHealth,
     clusters,
+    environments,
     type NotificationChannelConfig,
     notificationChannels,
     type NotificationEvent,
+    projects,
     resources,
 } from "@clowder/db/schema/index";
 import { and, eq, sql } from "drizzle-orm";
@@ -17,8 +19,10 @@ import { guardedLookup, isBlockedAddress } from "@clowder/config/blocked-address
 import {
     type BackupNotification,
     type ClusterNotification,
+    type CrashNotification,
     SendBackupNotification,
     SendClusterNotification,
+    SendCrashNotification,
     SendNotification,
 } from "../jobs";
 import { runWithJobStore } from "../store";
@@ -26,6 +30,7 @@ import {
     backupNotice,
     clusterEvent,
     clusterNotice,
+    crashNotice,
     deploymentEvent,
     deploymentNotice,
     loadSettledDeployment,
@@ -339,4 +344,86 @@ export async function deliverBackupNotification(
     if (!row?.channel.enabled) return;
 
     await deliverNotice(db, row.channel, backupNotice(row, problem, new Date(at)), signal);
+}
+
+/** Queues one `SendCrashNotification` per enabled channel that wants it. Throws, so the caller can try again. */
+export async function queueCrashNotification(
+    db: Pick<Database, "select">,
+    clusterId: string,
+    resourceId: string,
+    crashing: boolean,
+    /** When it changed, in ISO 8601: the same each time it's queued, so a repeat is dropped. */
+    at: string,
+) {
+    const [row] = await db
+        .select({ organizationId: clusters.organizationId })
+        .from(clusters)
+        .where(eq(clusters.id, clusterId));
+
+    if (!row) return;
+
+    const channels = await channelsFor(
+        db,
+        row.organizationId,
+        crashing ? "resource.crashing" : "resource.recovered",
+    );
+
+    if (!channels.length) return;
+
+    await runWithJobStore(
+        Effect.forEach(
+            channels,
+            ({ id }) =>
+                SendCrashNotification.enqueue({
+                    clusterId,
+                    resourceId,
+                    channelId: id,
+                    crashing,
+                    at,
+                }),
+            { discard: true },
+        ),
+    );
+}
+
+/** The `SendCrashNotification` job: tell one channel that a resource keeps restarting, or stopped doing so. */
+export async function deliverCrashNotification(
+    db: Database,
+    { clusterId, resourceId, channelId, crashing, at }: CrashNotification,
+    signal: AbortSignal,
+) {
+    // Joined on the organization, so a notification never leaves the one the resource belongs to.
+    const [row] = await db
+        .select({
+            channel: notificationChannels,
+            id: resources.id,
+            name: resources.name,
+            project: { id: projects.id, name: projects.name },
+            environment: { id: environments.id, name: environments.name },
+            cluster: clusters.name,
+            crashLoops: clusters.crashLoops,
+        })
+        .from(notificationChannels)
+        .innerJoin(clusters, eq(clusters.organizationId, notificationChannels.organizationId))
+        .innerJoin(projects, eq(projects.clusterId, clusters.id))
+        .innerJoin(resources, eq(resources.projectId, projects.id))
+        .innerJoin(environments, eq(environments.id, resources.environmentId))
+        .where(
+            and(
+                eq(notificationChannels.id, channelId),
+                eq(clusters.id, clusterId),
+                eq(resources.id, resourceId),
+                // Clowder's own services have no project page to link to.
+                sql`${projects.isInternal} is not true`,
+            ),
+        )
+        .limit(1);
+
+    // Removed or paused since it was queued.
+    if (!row?.channel.enabled) return;
+
+    // It stopped, was stopped or started again since. The change itself may not be saved yet.
+    if ((row.crashLoops?.changed[resourceId] ?? "") > at) return;
+
+    await deliverNotice(db, row.channel, crashNotice(row, crashing, new Date(at)), signal);
 }

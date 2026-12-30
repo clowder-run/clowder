@@ -19,6 +19,7 @@ import {
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
+import { crashingResources } from "@clowder/workflows/crash-loops";
 import { referencedResourceIds } from "@clowder/workflows/references";
 import { activityRouter } from "./activity";
 import { audit } from "../../audit";
@@ -321,6 +322,49 @@ export const projectsRouter = {
 
             return rows.filter((row) =>
                 canAccessEnvironment(access, row.projectId, row.environmentId),
+            );
+        }),
+
+    /** Resources with a service that keeps restarting, for the sidebar's notifications. */
+    listCrashingResources: organizationProcedure
+        .meta(scope("resources", "read"))
+        .handler(async ({ context: { access, db, organizationId } }) => {
+            const found = await db
+                .select({ crashLoops: clusters.crashLoops })
+                .from(clusters)
+                .where(eq(clusters.organizationId, organizationId));
+
+            const since = new Map(
+                found.flatMap(({ crashLoops }) => [...crashingResources(crashLoops)]),
+            );
+
+            if (since.size === 0) return [];
+
+            const rows = await db
+                .select({
+                    id: resources.id,
+                    name: resources.name,
+                    projectId: projects.id,
+                    projectName: projects.name,
+                    environmentId: resources.environmentId,
+                })
+                .from(resources)
+                .innerJoin(projects, eq(projects.id, resources.projectId))
+                .innerJoin(clusters, eq(clusters.id, projects.clusterId))
+                .where(
+                    and(
+                        inArray(resources.id, [...since.keys()]),
+                        eq(clusters.organizationId, organizationId),
+                        sql`${projects.isInternal} is not true`,
+                        allowedProjectsCondition(access, projects.id),
+                    ),
+                )
+                .orderBy(asc(resources.name));
+
+            return rows.flatMap((row) =>
+                canAccessEnvironment(access, row.projectId, row.environmentId)
+                    ? [{ ...row, since: new Date(since.get(row.id)!) }]
+                    : [],
             );
         }),
 

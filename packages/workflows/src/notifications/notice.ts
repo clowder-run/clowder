@@ -263,6 +263,47 @@ export function backupNotice(
     };
 }
 
+export function crashNotice(
+    resource: {
+        id: string;
+        name: string;
+        project: { id: string; name: string };
+        environment: { id: string; name: string };
+        cluster: string;
+    },
+    crashing: boolean,
+    at: Date,
+): Notice {
+    const base = appUrl();
+    const { project, environment } = resource;
+
+    const query = new URLSearchParams({
+        node: resource.id,
+        ...(environment.id !== project.id && { env: environment.id }),
+        tab: "logs",
+    });
+
+    return {
+        event: crashing ? "resource.crashing" : "resource.recovered",
+        tone: crashing ? "failure" : "success",
+        title: crashing
+            ? `${resource.name} keeps restarting`
+            : `${resource.name} stopped restarting`,
+        detail: crashing
+            ? "It starts, stops and is started again. Check its last log lines."
+            : null,
+        url: base ? new URL(`/projects/${project.id}/canvas?${query}`, base).toString() : null,
+        facts: [
+            { label: "Project", value: project.name },
+            { label: "Environment", value: environment.name },
+            { label: "Cluster", value: resource.cluster },
+        ],
+        at,
+        deployment: null,
+        cluster: null,
+    };
+}
+
 export function testNotice(channelName: string): Notice {
     return {
         event: "test",
