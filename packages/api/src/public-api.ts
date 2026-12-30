@@ -1271,7 +1271,7 @@ export const publicRouter = {
                     path: "/resources/{resourceId}",
                     summary: "Update a resource",
                     tags: ["Resources"],
-                    description: `Saves changes for the next deployment. Fields left out keep their value. Set \`icon\` to an image URL or \`null\` to clear it. \`git: null\` detaches the Git source, and \`variables\` replaces every Variable. Each part saves on its own, so a failed part leaves the ones before it saved. ${specNote}`,
+                    description: `Saves changes for the next deployment. Fields left out keep their value. Set \`icon\` to an HTTPS image URL, a base64 data URL such as \`data:image/png;base64,...\`, or \`null\` to clear it. \`git: null\` detaches the Git source, and \`variables\` replaces every Variable. Each part saves on its own, so a failed part leaves the ones before it saved. ${specNote}`,
                 }),
             )
             .errors({ BAD_REQUEST, NOT_FOUND, CONFLICT, BAD_GATEWAY, TIMEOUT, PAYLOAD_TOO_LARGE })

@@ -3228,7 +3228,7 @@
             "patch": {
                 "operationId": "resources.update",
                 "summary": "Update a resource",
-                "description": "Saves changes for the next deployment. Fields left out keep their value. Set `icon` to an image URL or `null` to clear it. `git: null` detaches the Git source, and `variables` replaces every Variable. Each part saves on its own, so a failed part leaves the ones before it saved. A Compose `spec` without a Git source has its `environment` entries moved into `variables`, so the saved spec can differ from the one sent.",
+                "description": "Saves changes for the next deployment. Fields left out keep their value. Set `icon` to an HTTPS image URL, a base64 data URL such as `data:image/png;base64,...`, or `null` to clear it. `git: null` detaches the Git source, and `variables` replaces every Variable. Each part saves on its own, so a failed part leaves the ones before it saved. A Compose `spec` without a Git source has its `environment` entries moved into `variables`, so the saved spec can differ from the one sent.",
                 "tags": [
                     "Resources"
                 ],

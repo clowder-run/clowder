@@ -152,6 +152,14 @@ describe("MCP server at /mcp (PostgreSQL)", () => {
         const [listed] = await callTool("resources_list", { projectId });
 
         expect(listed).toMatchObject({ id: resourceId, icon });
+
+        // A one-pixel PNG sent inline, without an image host.
+        const embedded =
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPQKPoJAAJZAZR/r3rIAAAAAElFTkSuQmCC";
+
+        await callTool("resources_update", { resourceId, icon: embedded });
+        expect(await callTool("resources_get", { resourceId })).toMatchObject({ icon: embedded });
+
         await callTool("resources_update", { resourceId, icon: null });
         expect(await callTool("resources_get", { resourceId })).toMatchObject({
             icon: null,
