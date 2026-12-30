@@ -52,8 +52,8 @@
                     }),
                     usage,
                 ),
-            // Some may be gone even so.
-            onError: () => usageQuery.refetch(),
+            // Some may be gone even so. Not waited for: measuring takes long, and the error shows first.
+            onError: () => void usageQuery.refetch(),
         }),
     );
 
