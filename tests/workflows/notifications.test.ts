@@ -69,6 +69,15 @@ describe("deployment notices", () => {
             /^A machine ran out of disk space\. .*\n\nwrite \/var\/lib\/docker/u,
         );
         expect(deploymentNotice(failed)!.detail).toBe(failed.error);
+
+        // A build's error is only the command's exit code; its log says why.
+        expect(
+            deploymentNotice({
+                ...failed,
+                error: 'failed to solve: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1',
+                log: ['npm error Missing script: "build"', "npm error A complete log is in /root"],
+            })!.detail,
+        ).toMatch(/^The build runs a script that package\.json doesn't have\./u);
     });
 
     it("formats durations", () => {

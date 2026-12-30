@@ -23,7 +23,7 @@ const failures: [pattern: RegExp, explanation: FailureExplanation][] = [
         /toomanyrequests|pull rate limit/iu,
         {
             cause: "The registry refused the download because of its rate limit.",
-            fix: "Wait a while and deploy again, or run docker login on the machines for a higher limit.",
+            fix: "Wait a while, then deploy again. Signing in to the registry raises the limit.",
         },
     ],
     [
@@ -36,15 +36,15 @@ const failures: [pattern: RegExp, explanation: FailureExplanation][] = [
     [
         /pull access denied|requested access to the resource is denied/iu,
         {
-            cause: "The image doesn't exist, or it's private and the machine isn't signed in to its registry.",
-            fix: "Check the image's name. For a private one, run docker login on the machines.",
+            cause: "The image doesn't exist, or it's private.",
+            fix: "Check the image's name.",
         },
     ],
     [
         /manifest unknown|(?:failed to resolve (?:source metadata|reference)\b.*|manifest for \S+ )not found/iu,
         {
             cause: "The registry doesn't have this image or tag, or it's private.",
-            fix: "Check the image's name and tag. For a private one, run docker login on the machines.",
+            fix: "Check the image's name and tag.",
         },
     ],
     [
@@ -135,15 +135,38 @@ const failures: [pattern: RegExp, explanation: FailureExplanation][] = [
         /ErrImagePull|ImagePullBackOff/u,
         {
             cause: "A node couldn't pull the image.",
-            fix: "Check its name and tag. A private one needs an imagePullSecrets entry.",
+            fix: "Check its name and tag.",
         },
     ],
 ];
 
 // The reason is close to the end; anything earlier may have been retried.
-const LAST_LINES = 60;
+export const LAST_LINES = 60;
 
-const explain = (text: string) => failures.find(([pattern]) => pattern.test(text))?.[1] ?? null;
+const IMAGE_MISSING =
+    /doesn't exist, or it's private|doesn't have this image|couldn't pull the image/u;
+
+/** Who pulls the image, and so where it has to be signed in. */
+function privateImageFix(error: string) {
+    if (isBuild(error)) return "The builder can only use public base images.";
+
+    return /ErrImagePull|ImagePullBackOff/u.test(error)
+        ? "A private one needs an imagePullSecrets entry in the manifests."
+        : "For a private one, run docker login on the machines.";
+}
+
+/** BuildKit's error, which only says which command failed. */
+export const isBuild = (error: string) => error.startsWith("failed to solve");
+
+function explain(text: string, error = text) {
+    const found = failures.find(([pattern]) => pattern.test(text))?.[1];
+
+    if (!found) return null;
+
+    return IMAGE_MISSING.test(found.cause)
+        ? { ...found, fix: `${found.fix} ${privateImageFix(error)}` }
+        : found;
+}
 
 /**
  * What a failed deployment's error means and what to do, or null when it isn't a known one. A build
@@ -158,13 +181,12 @@ export function explainFailure(
     const found = explain(error);
 
     // What a command printed says more than its exit code.
-    if (!error.startsWith("failed to solve") || (found && !/exit code: 127\b/u.test(error)))
-        return found;
+    if (!isBuild(error) || (found && !/exit code: 127\b/u.test(error))) return found;
 
     for (const line of lines.slice(-LAST_LINES).toReversed()) {
-        const reason = explain(line);
+        const reason = explain(line, error);
 
-        if (reason && reason !== found) return reason;
+        if (reason && reason.cause !== found?.cause) return reason;
     }
 
     return found;

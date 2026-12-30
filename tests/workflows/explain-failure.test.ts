@@ -55,6 +55,20 @@ describe("explaining a failed deployment", () => {
     });
 
     it.each([
+        ["pull access denied for shop/app", "docker login on the machines"],
+        [
+            "failed to solve: shop/base:1: failed to resolve source metadata for docker.io/shop/base:1: pull access denied",
+            "only use public base images",
+        ],
+        [
+            "Deployment/web didn't roll out: web-1: ImagePullBackOff (manifest unknown)",
+            "imagePullSecrets",
+        ],
+    ])("says where a private image needs signing in: %s", (error, fix) => {
+        expect(explainFailure(error)?.fix).toContain(fix);
+    });
+
+    it.each([
         null,
         "Lost the connection to the builder. Deploy again to retry.",
         "Couldn't prepare namespace shop: Unauthorized",
