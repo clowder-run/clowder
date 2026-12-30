@@ -1,0 +1,46 @@
+import { isMap, isScalar } from "yaml";
+import { parseComposeDocument } from "./compose-document";
+
+/**
+ * The images written out in a Compose file, by service, with where. Left out: ones with a variable,
+ * ones a service builds, and ones an anchor or a merge may share with another service.
+ */
+function writtenImages(compose: string) {
+    const doc = parseComposeDocument(compose);
+    const services = doc.errors.length ? undefined : doc.get("services", true);
+
+    if (!isMap(services) || services.anchor) return [];
+
+    return services.items.flatMap(({ key, value }) => {
+        if (!isScalar(key) || !isMap(value) || value.anchor || value.has("build")) return [];
+
+        const image = value.items.find((pair) => isScalar(pair.key) && pair.key.value === "image");
+        const node = image?.value;
+
+        if (!isScalar(node) || node.anchor || !node.range) return [];
+
+        const text = String(node.value);
+        const [start, end] = node.range;
+
+        // Escapes or a folded line would make the text in the file differ from its value.
+        if (text.includes("$") || !compose.slice(start, end).includes(text)) return [];
+
+        return [{ service: String(key.value), image: text, start, end }];
+    });
+}
+
+/** Each service's image, where the file says it in so many words. */
+export function literalImages(compose: string) {
+    return writtenImages(compose).map(({ service, image }) => ({ service, image }));
+}
+
+/** `compose` with `service`'s image changed from `from` to `to` and not a character more; null when it isn't `from`. */
+export function replaceImage(compose: string, service: string, from: string, to: string) {
+    const found = writtenImages(compose).find((entry) => entry.service === service);
+
+    if (found?.image !== from) return null;
+
+    const { start, end } = found;
+
+    return `${compose.slice(0, start)}${compose.slice(start, end).replace(from, () => to)}${compose.slice(end)}`;
+}

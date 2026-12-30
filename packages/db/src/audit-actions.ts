@@ -112,6 +112,7 @@ export const auditActions = {
     "resource.update_spec": "Edited resource spec",
     "resource.update_variables": "Updated variables",
     "resource.update_settings": "Updated resource settings",
+    "resource.update_image": "Updated image",
     "resource.set_builder": "Changed resource builder",
     "resource.deploy": "Deployed resource",
     "resource.rollback": "Rolled back resource",

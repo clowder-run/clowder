@@ -73,6 +73,7 @@ const actionKinds: Partial<Record<AuditAction, Exclude<ActivityKind, "deployment
     "resource.set_running": "changed",
     "resource.update": "changed",
     "resource.update_config": "changed",
+    "resource.update_image": "changed",
     "resource.update_settings": "changed",
     "resource.update_spec": "changed",
     "resource.update_variables": "changed",

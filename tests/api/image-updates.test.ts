@@ -1,0 +1,343 @@
+import { clearCache } from "../../packages/cache/src";
+import * as guarded from "@clowder/s3/guarded-request";
+import { createDb } from "@clowder/db";
+import {
+    clusters,
+    member as members,
+    memberGrants,
+    projects,
+    resources,
+} from "@clowder/db/schema/index";
+import { literalImages, replaceImage } from "@clowder/uncloud/compose-images";
+import { call } from "@orpc/server";
+import { eq } from "drizzle-orm";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import type { Context } from "../../packages/api/src/context";
+import { newerTag } from "../../packages/api/src/image-updates";
+import { parseImageReference } from "../../packages/api/src/image-reference";
+import { listImageTags } from "../../packages/api/src/registry";
+import { resourcesRouter } from "../../packages/api/src/routers/resources";
+import { dropTestDatabase } from "../database";
+import { insertUserWithOrganization } from "../users";
+
+const request = vi.spyOn(guarded, "guardedHttpsRequest");
+
+describe("the newest release in a series", () => {
+    const newest = (image: string, tags: string[], database?: boolean) =>
+        newerTag(parseImageReference(image)!, tags, database);
+
+    it.each([
+        ["nginx:1.27.2", ["1.27.10", "1.29.0", "2.0.0", "1.30.0-rc1", "latest"], "1.29.0"],
+        ["nginx:1.27.2-alpine", ["1.29.0", "1.28.0-alpine", "1.29.0-alpine3.20"], "1.28.0-alpine"],
+        ["traefik:v3.1", ["v3.4", "3.5", "v3.4.1", "v4.0"], "v3.4"],
+        // Below 1.0 a minor version may break things.
+        ["ghcr.io/acme/app:0.4.1", ["0.4.9", "0.5.0"], "0.4.9"],
+        // A date in place of a version.
+        ["alpine:3.20.1", ["3.20.3", "3.20240329.0"], "3.20.3"],
+    ])("offers for %s from %j", (image, tags, expected) => {
+        expect(newest(image, tags)).toBe(expected);
+    });
+
+    it.each([
+        ["mysql:8.0.36", ["8.0.40", "8.4.13", "9.0.0"], "8.0.40"],
+        ["mariadb:11.4.2", ["11.4.5", "11.8.10"], "11.4.5"],
+        ["postgres:18.1-alpine", ["18.3-alpine", "19.0-alpine"], "18.3-alpine"],
+        ["postgres:9.5.3", ["9.5.25", "9.6.24"], "9.5.25"],
+        ["mongo:8.0", ["8.3"], null],
+    ])("stays in a database's series: %s", (image, tags, expected) => {
+        expect(newest(image, tags)).toBe(expected);
+    });
+
+    it("treats any image of a database resource like one", () => {
+        expect(newest("acme/store:1.2.3", ["1.2.4", "1.3.0"])).toBe("1.3.0");
+        expect(newest("acme/store:1.2.3", ["1.2.4", "1.3.0"], true)).toBe("1.2.4");
+    });
+
+    it.each([
+        ["nginx:latest", ["1.29.0"]],
+        ["postgres:18", ["19"]],
+        ["nginx:1.29.0", ["1.28.0", "1.29.0"]],
+        ["acme/app:1.0.0-rc.1", ["1.0.0-rc.2"]],
+        ["linuxserver/sonarr:4.0.10.2544-ls260", ["4.0.11.2680-ls260"]],
+        ["ubuntu:22.04", ["22.10"]],
+    ])("offers nothing for %s", (image, tags) => {
+        expect(newest(image, tags)).toBeNull();
+    });
+});
+
+describe("changing an image in a Compose file", () => {
+    const compose = `# Keep me
+services:
+    web:   # and me
+        image:    "nginx:1.27.2"   # pinned
+        command: a very long line that a formatter would fold because it goes on and on and on
+    worker: { image: nginx:1.27.2 }
+`;
+
+    it("touches nothing else", () => {
+        expect(replaceImage(compose, "web", "nginx:1.27.2", "nginx:1.29.0")).toBe(
+            compose.replace('"nginx:1.27.2"', '"nginx:1.29.0"'),
+        );
+        expect(replaceImage(compose, "worker", "nginx:1.27.2", "nginx:1.29.0")).toBe(
+            compose.replace("{ image: nginx:1.27.2 }", "{ image: nginx:1.29.0 }"),
+        );
+        expect(replaceImage(compose, "web", "nginx:1.26.0", "nginx:1.29.0")).toBeNull();
+    });
+
+    it("leaves out images that aren't the service's own text", () => {
+        expect(
+            literalImages(`x-base: &base
+  image: nginx:1.27.2
+services:
+  shared: &shared
+    image: nginx:1.27.2
+  anchored:
+    image: &image nginx:1.27.2
+  alias:
+    image: *image
+  merged:
+    <<: *base
+  variable:
+    image: nginx:\${TAG}
+  built:
+    build: .
+    image: acme/app:1.2.3
+  own:
+    image: nginx:1.27.2
+`),
+        ).toEqual([{ service: "own", image: "nginx:1.27.2" }]);
+        expect(literalImages("services: [")).toEqual([]);
+    });
+});
+
+/** Answers like a registry with `pages` of tags, after asking for a token. */
+function registry(...pages: string[][]) {
+    request.mockImplementation(async (url, _method, headers) => {
+        if (url.host === "auth.test")
+            return { status: 200, headers: {}, text: JSON.stringify({ token: "t" }) };
+
+        if (!headers.Authorization)
+            return {
+                status: 401,
+                headers: { "www-authenticate": 'Bearer realm="https://auth.test/token"' },
+                text: "",
+            };
+
+        const page = Number(url.searchParams.get("last") ?? 0);
+
+        return {
+            status: 200,
+            headers:
+                page + 1 < pages.length
+                    ? { link: `<${url.pathname}?last=${page + 1}&n=1000>; rel="next"` }
+                    : {},
+            text: JSON.stringify({ tags: pages[page] }),
+        };
+    });
+}
+
+describe("listing tags", () => {
+    it("follows the pages, and gives up rather than miss the newest", async () => {
+        registry(["1.0.0"], ["1.1.0"], ["1.2.0"]);
+        await expect(listImageTags("ghcr.io/acme/app:1.0.0")).resolves.toEqual([
+            "1.0.0",
+            "1.1.0",
+            "1.2.0",
+        ]);
+
+        registry(...Array.from({ length: 11 }, (_, index) => [`1.${index}.0`]));
+        await expect(listImageTags("ghcr.io/acme/app:1.0.0")).rejects.toThrow("too many tags");
+    });
+
+    it("never follows a page to another host", async () => {
+        request.mockClear();
+        request.mockImplementation(async () => ({
+            status: 200,
+            headers: { link: '<https://evil.test/v2/x/tags/list?last=1.0.0>; rel="next"' },
+            text: JSON.stringify({ tags: [] }),
+        }));
+        await expect(listImageTags("ghcr.io/acme/app:1.0.0")).rejects.toThrow();
+        expect(new Set(request.mock.calls.map(([url]) => url.host))).toEqual(new Set(["ghcr.io"]));
+    });
+});
+
+describe("image updates of a project", () => {
+    const databaseName = `clowder_images_${randomUUID().replaceAll("-", "")}`;
+    const clusterId = randomUUID();
+    const projectId = randomUUID();
+    const compose = "services:\n  web:\n    image: ghcr.io/acme/app:1.0.0 # keep\n";
+    let admin: ReturnType<typeof createDb>;
+    let db: ReturnType<typeof createDb>;
+    let owner: Context;
+    let reader: Context;
+
+    const signedIn = (userId: string, organizationId: string) =>
+        // SAFETY: authorization only reads identity and active organization.
+        ({
+            db,
+            session: {
+                user: { id: userId },
+                session: { activeOrganizationId: organizationId },
+            },
+        }) as Context;
+
+    async function resource(values: Partial<typeof resources.$inferInsert> = {}) {
+        const id = randomUUID();
+
+        await db.insert(resources).values({
+            id,
+            name: "web",
+            projectId,
+            environmentId: projectId,
+            spec: compose,
+            draftSpec: compose,
+            ...values,
+        });
+
+        return id;
+    }
+
+    const list = (context = owner) =>
+        call(resourcesRouter.listImageUpdates, { projectId }, { context });
+
+    beforeAll(async () => {
+        admin = createDb({ DATABASE_URL: process.env.DATABASE_URL! });
+        await admin.$client.query(`CREATE DATABASE "${databaseName}"`);
+        const url = new URL(process.env.DATABASE_URL!);
+        url.pathname = `/${databaseName}`;
+        db = createDb({ DATABASE_URL: url.toString() });
+        await migrate(db, { migrationsFolder: resolve("packages/db/src/migrations") });
+
+        const organizationId = await insertUserWithOrganization(db, "owner", "Owner", "o@x.test");
+        await insertUserWithOrganization(db, "ana", "Ana", "ana@x.test");
+        await db.insert(clusters).values({
+            id: clusterId,
+            name: "prod",
+            organizationId,
+            sidecarUrl: "http://sidecar.test",
+            sidecarToken: "token",
+        });
+        await db.insert(projects).values({ id: projectId, name: "Shop", clusterId });
+
+        const memberId = randomUUID();
+        await db.insert(members).values({
+            id: memberId,
+            organizationId,
+            userId: "ana",
+            role: "member",
+            createdAt: new Date(),
+        });
+        // Joining comes with a grant for everything.
+        await db.delete(memberGrants);
+        await db
+            .insert(memberGrants)
+            .values({ memberId, permissions: { resources: ["read"] }, projectId });
+
+        owner = signedIn("owner", organizationId);
+        reader = signedIn("ana", organizationId);
+    }, 60_000);
+
+    afterAll(async () => {
+        await db?.$client.end();
+        await dropTestDatabase(admin, databaseName);
+        await admin.$client.end();
+        request.mockRestore();
+    });
+
+    beforeEach(async () => {
+        await db.delete(resources);
+        await clearCache();
+        registry(["1.0.0", "1.2.0", "2.0.0"]);
+    });
+
+    it("lists them, and stages the one that's picked", async () => {
+        const id = await resource();
+
+        const update = {
+            service: "web",
+            from: "ghcr.io/acme/app:1.0.0",
+            to: "ghcr.io/acme/app:1.2.0",
+        };
+
+        await expect(list()).resolves.toEqual([{ resourceId: id, ...update }]);
+        await call(
+            resourcesRouter.updateImage,
+            { projectId, resourceId: id, ...update },
+            { context: owner },
+        );
+
+        const [saved] = await db.select().from(resources).where(eq(resources.id, id));
+
+        expect(saved).toMatchObject({
+            spec: compose,
+            draftSpec: compose.replace("1.0.0", "1.2.0"),
+        });
+        await expect(list()).resolves.toEqual([]);
+    });
+
+    it("only takes the image it offered, over the one it offered it for", async () => {
+        const id = await resource();
+
+        for (const change of [
+            { to: "evil/app:1.2.0" },
+            { to: "ghcr.io/acme/app:2.0.0" },
+            { from: "ghcr.io/acme/app:0.9.0" },
+        ])
+            await expect(
+                call(
+                    resourcesRouter.updateImage,
+                    {
+                        projectId,
+                        resourceId: id,
+                        service: "web",
+                        from: "ghcr.io/acme/app:1.0.0",
+                        to: "ghcr.io/acme/app:1.2.0",
+                        ...change,
+                    },
+                    { context: owner },
+                ),
+            ).rejects.toMatchObject({ code: "CONFLICT" });
+    });
+
+    it("skips what a push would replace, and what's about to go", async () => {
+        const git = {
+            repositoryUrl: "https://example.test/a.git",
+            branch: "main",
+            path: "compose.yaml",
+            revision: "a".repeat(40),
+            message: "",
+            blob: "",
+            tree: "",
+            autoDeploy: true,
+            watchPath: ".",
+        };
+
+        await resource({ gitSource: git });
+        await resource({ pendingDelete: true });
+        await resource({ type: "manifests" });
+        await expect(list()).resolves.toEqual([]);
+
+        // Clowder keeps this one's Compose file, so the change stays.
+        await resource({ gitSource: { ...git, app: true } });
+        await expect(list()).resolves.toHaveLength(1);
+    });
+
+    it("offers nothing to who can't change it, or while the registry is down", async () => {
+        const id = await resource();
+
+        await expect(list(reader)).resolves.toEqual([]);
+        await expect(
+            call(
+                resourcesRouter.updateImage,
+                { projectId, resourceId: id, service: "web", from: "a", to: "b" },
+                { context: reader },
+            ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        request.mockRejectedValue(new Error("down"));
+        await expect(list()).resolves.toEqual([]);
+    });
+});

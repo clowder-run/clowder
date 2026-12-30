@@ -18,6 +18,7 @@
         VOLUME_TRAY,
         type CardData,
     } from "../graph";
+    import ImageUpdate from "./image-update.svelte";
     import NodeHandles from "./node-handles.svelte";
     import ResourceStatus from "./resource-status.svelte";
 
@@ -161,6 +162,8 @@
                     >
                         New
                     </span>
+                {:else if service && !cluster.kubernetes && !actions.isPendingDelete(resource.id)}
+                    <ImageUpdate {resource} service={service.name} />
                 {/if}
                 <!-- Railway's header: 24px icon, then the name with the public domain beneath it. -->
                 <div class="flex min-w-0 items-start gap-3">

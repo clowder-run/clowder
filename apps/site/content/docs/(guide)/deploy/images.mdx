@@ -30,4 +30,10 @@ To build images from your own code instead, see [Image builds](/docs/deploy/buil
 
 ## Update an image
 
+When an image has a newer release, its card on the canvas shows an arrow, **Update available**. Click it to put the new tag in the Compose file. Like any change it's staged, so look at it and **Deploy**.
+
+- Only releases of the same major version are offered (`1.27.2` → `1.29.0`), or of the same minor one below 1.0. For databases, only bug fix releases (`8.0.36` → `8.0.40`), since a newer series may convert the data for good.
+- The tag needs at least two numbers, and keeps its ending, like `-alpine`. Tags such as `latest` and `18` already follow the newest image; see below.
+- Only public images, written out in the Compose file without variables. A [Git resource](/docs/deploy/git)'s Compose file is changed in Git instead.
+
 Change the tag in the **Compose** tab and deploy. To get newer images under the same tag, like `latest`, add `pull_policy: always` to the service and deploy. From then on, **Redeploy** pulls the newest image.
