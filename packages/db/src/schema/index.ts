@@ -510,6 +510,8 @@ export const clusterMonitoring = t.pgTable("cluster_monitoring", {
     encryptedPassword: t.text("encrypted_password").notNull(),
     // MONITORING_VERSION of the last successful deploy; null predates versioning.
     templateVersion: t.integer("template_version"),
+    // A Compose file someone edited, deployed instead of the bundled template until it's reset.
+    customTemplate: t.text("custom_template"),
 });
 
 // "pending" waits for the user to authorize the public key on the server.

@@ -20,7 +20,7 @@ env:
 jobs:
     lint:
         name: Lint, Format and Types
-        runs-on: tesser-4vcpu #blacksmith-4vcpu-ubuntu-2404
+        runs-on: blacksmith-4vcpu-ubuntu-2404
         steps:
             - name: Checkout Repo
               uses: actions/checkout@v4
@@ -48,7 +48,7 @@ jobs:
 
     e2e:
         name: E2E Tests
-        runs-on: tesser-4vcpu #blacksmith-4vcpu-ubuntu-2404
+        runs-on: blacksmith-4vcpu-ubuntu-2404
         steps:
             - name: Checkout Repo
               uses: actions/checkout@v4

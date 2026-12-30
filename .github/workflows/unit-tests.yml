@@ -3,9 +3,6 @@ name: Unit Tests
 # Pull requests don't run these; the canary and release workflows do, before they publish anything.
 on:
     workflow_call:
-        inputs:
-            runner:
-                type: string
     workflow_dispatch:
 
 permissions:
@@ -20,7 +17,7 @@ env:
 jobs:
     typescript:
         name: TypeScript
-        runs-on: ${{ inputs.runner || 'tesser-4vcpu' }}
+        runs-on: blacksmith-4vcpu-ubuntu-2404
         steps:
             - name: Checkout Repo
               uses: actions/checkout@v4
@@ -45,7 +42,7 @@ jobs:
 
     go:
         name: Go
-        runs-on: ${{ inputs.runner || 'tesser-4vcpu' }}
+        runs-on: blacksmith-4vcpu-ubuntu-2404
         steps:
             - name: Checkout Repo
               uses: actions/checkout@v4

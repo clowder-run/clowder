@@ -21,6 +21,11 @@ import type { Context } from "../../packages/api/src/context";
 import { insertResourceDeployment } from "../../packages/api/src/resources/deployment";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
+import {
+    builderCompose,
+    builderSettings,
+    updateBuilderCompose,
+} from "../../packages/uncloud/src/builder";
 import { isString } from "../../packages/uncloud/src/guards";
 import { dropTestDatabase } from "../database";
 import { insertUserWithOrganization } from "../users";
@@ -299,6 +304,45 @@ describe("builders API", () => {
         await finish(interpolated);
     });
 
+    it("keeps edits to a builder's Compose file when its settings change", () => {
+        const before = { runtime: null, cacheGb: 10 };
+
+        const edited = builderCompose({ ...before, machine: "hazel" })
+            .replace("privileged: true", "privileged: true # needed\n    mem_limit: 4g")
+            .replace("- --oci-worker-gc\n", "- --oci-worker-gc\n      - --debug\n");
+
+        expect(updateBuilderCompose(edited, before, before)).toBe(edited);
+
+        const after = { runtime: "runsc", cacheGb: 25 };
+        const changed = updateBuilderCompose(edited, before, after);
+        expect(changed).toContain("# needed");
+        expect(parse(changed).services.buildkit).toEqual({
+            ...parse(builderCompose({ ...after, machine: "hazel" })).services.buildkit,
+            mem_limit: "4g",
+            command: ["--oci-worker-gc", "--debug", "--oci-worker-gc-keepstorage=25000,0,25000"],
+        });
+        expect(parse(updateBuilderCompose(changed, after, before))).toEqual(parse(edited));
+
+        // Someone's own entrypoint outlives the runtime.
+        const own = edited.replace(
+            "privileged: true",
+            "entrypoint: [/setup.sh]\n    privileged: true",
+        );
+
+        const isolated = updateBuilderCompose(own, before, after);
+        expect(parse(isolated).services.buildkit.entrypoint).toEqual(["/setup.sh"]);
+        expect(parse(updateBuilderCompose(isolated, after, before))).toEqual(parse(own));
+
+        // What was edited in the file wins over the saved settings.
+        expect(builderSettings(changed, before)).toEqual(after);
+        expect(builderSettings(edited, after)).toEqual(before);
+        expect(builderSettings("services: [", after)).toEqual(after);
+
+        expect(() => updateBuilderCompose("services: {}", before, after)).toThrow(
+            "no valid buildkit service",
+        );
+    });
+
     it("redeploys a changed builder, and removes one with its services and cache", async () => {
         const [builder, other] = await list();
 
@@ -321,6 +365,36 @@ describe("builders API", () => {
             deployment: { id: deploymentId },
         });
 
+        const [saved] = await db.select().from(resources).where(eq(resources.id, builder!.id));
+        expect(parse(saved!.draftSpec!).services.buildkit).not.toHaveProperty("runtime");
+
+        // A runtime someone wrote as an expression stays when only the cache limit changes.
+        const expression = "${RUNTIME:-runsc}";
+
+        await finish(deploymentId);
+        await db
+            .update(resources)
+            .set({
+                draftSpec: updateBuilderCompose(
+                    saved!.draftSpec!,
+                    { runtime: null, cacheGb: 50 },
+                    { runtime: expression, cacheGb: 50 },
+                ),
+            })
+            .where(eq(resources.id, builder!.id));
+        expect((await list())[0]).toMatchObject({ runtime: expression, cacheGb: 50 });
+
+        const updateTo = (runtime: string) =>
+            call(
+                clusterRouter.updateBuilder,
+                { clusterId, builderId: builder!.id, runtime, cacheGb: 60 },
+                { context: owner },
+            );
+
+        await expect(updateTo("${OTHER}")).rejects.toThrow("Enter a runtime name");
+        const { deploymentId: latest } = await updateTo(expression);
+        expect((await list())[0]).toMatchObject({ runtime: expression, cacheGb: 60 });
+
         const remove = () =>
             call(
                 clusterRouter.removeBuilder,
@@ -329,7 +403,7 @@ describe("builders API", () => {
             );
 
         await expect(remove()).rejects.toThrow("is deploying");
-        await finish(deploymentId);
+        await finish(latest);
 
         // Another resource's build holds the builder's deploy lock shared.
         const build = await db.$client.connect();

@@ -1,0 +1,1 @@
+ALTER TABLE "cluster_monitoring" ADD COLUMN "custom_template" text;
