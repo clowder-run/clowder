@@ -1,4 +1,4 @@
-import { cache, swr } from "@clowder/cache";
+import { swr } from "@clowder/cache";
 import {
     imageKey,
     parseImageReference,
@@ -84,8 +84,11 @@ const containerSchema = v.object({
 
 const imageSchema = v.object({ Id: v.string(), RepoDigests: v.nullish(v.array(v.string())) });
 
-async function runningImages(uc: UcClient) {
-    const signal = AbortSignal.timeout(10_000);
+const loginOf = (registry: string, logins: RegistryLogin[]) =>
+    logins.find((login) => login.registry === registry);
+
+async function runningImages(uc: UcClient, timeout: number) {
+    const signal = AbortSignal.timeout(timeout);
 
     const [services, machines] = await Promise.all([
         unwrap(uc.GET("/api/v1/services", { signal })),
@@ -117,24 +120,26 @@ async function runningImages(uc: UcClient) {
                 // older one doesn't, and without a digest there's nothing to compare.
                 if (!store.containerdStore && digests.length === 0) return [];
 
-                return [{ image: Config.Image, digests: new Set([id, ...digests]) }];
+                return [{ id, image: Config.Image, digests: new Set([id, ...digests]) }];
             }),
         ]),
     );
 }
 
-/** What a tag points at now, or null when its registry doesn't say. */
-function currentDigest(image: string, reference: ImageReference, logins: RegistryLogin[]) {
-    return swr(digestKey(reference, logins), Math.floor(Date.now() / 600_000), () =>
-        imageDigest(
-            image,
-            logins.find(({ registry }) => registry === reference.registry),
-        ).catch(() => null),
+/** What a tag points at now, or null when its registry doesn't say. `running` are the images that run it. */
+function currentDigest(
+    image: string,
+    { registry, repository, tag }: ImageReference,
+    logins: RegistryLogin[],
+    running: string[],
+) {
+    // A deploy may just have pulled an image newer than the cached one, so new containers ask again.
+    const key = `image-digest:${registry}/${repository}:${tag}:${running.toSorted().join()}`;
+
+    return swr(`${key}${registryAccount(registry, logins)}`, Math.floor(Date.now() / 600_000), () =>
+        imageDigest(image, loginOf(registry, logins)).catch(() => null),
     );
 }
-
-const digestKey = ({ registry, repository, tag }: ImageReference, logins: RegistryLogin[]) =>
-    `image-digest:${registry}/${repository}:${tag}${registryAccount(registry, logins)}`;
 
 function candidates({ compose, database }: PullCandidate) {
     let images: ReturnType<typeof pullableImages>;
@@ -159,7 +164,8 @@ function candidates({ compose, database }: PullCandidate) {
 
 /**
  * The services of each Compose file that run an older image than their tag names now, in the order
- * of `files`. `fresh` asks the registries again instead of trusting what they said minutes ago.
+ * of `files`. `fresh` asks the registries again instead of trusting what they said minutes ago, and
+ * throws when one doesn't answer.
  */
 export async function imagePulls(
     uc: UcClient,
@@ -171,7 +177,7 @@ export async function imagePulls(
 
     if (wanted.every((images) => images.length === 0)) return wanted.map(() => []);
 
-    const running = await runningImages(uc);
+    const running = await runningImages(uc, fresh ? 10_000 : 5_000);
 
     return Promise.all(
         wanted.map(async (images, index) => {
@@ -184,9 +190,14 @@ export async function imagePulls(
 
                     if (containers.length === 0) return null;
 
-                    if (fresh) await cache.removeItem(digestKey(reference, logins));
-
-                    const digest = await currentDigest(image, reference, logins);
+                    const digest = await (fresh
+                        ? imageDigest(image, loginOf(reference.registry, logins))
+                        : currentDigest(
+                              image,
+                              reference,
+                              logins,
+                              containers.map(({ id }) => id),
+                          ));
 
                     return digest && containers.some(({ digests }) => !digests.has(digest))
                         ? { service, from: image }

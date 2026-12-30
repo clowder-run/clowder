@@ -46,7 +46,7 @@ When an image has a newer release, its card on the canvas shows an arrow, **Upda
 
 Tags like `latest` or `18` move to newer images by themselves. When a service runs an older one than its tag names now, its card shows the same arrow. Click it and hold **Pull and deploy** to restart the service on the newest image; the Compose file stays as it is.
 
-- It's offered while the resource has no staged changes, to members who may deploy. Clowder checks about every 10 minutes while the canvas is open.
+- It's offered while the resource has no staged changes, to members who may deploy. Clowder checks when you open the canvas, at most every 10 minutes.
 - [Rolling back](/docs/deploy/deployments) can't bring the previous image back, since the tag no longer names it.
 - For databases the tag has to name the release series, like `postgres:18` or `mysql:8.0`. `latest` could convert the data.
 

@@ -1,23 +1,27 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
+import { liveDeploymentFirst } from "@clowder/db/deployments";
 import {
     clusters,
     deployments,
     gitConnections,
     projects,
+    resourceDeploymentInputs,
     resources,
     type DeploymentMetadata,
 } from "@clowder/db/schema/index";
 import { organizationLogins, readableLogins } from "@clowder/db/registry-logins";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import { assertEnvironmentAccess, scope } from "../../scopes";
 import { assertPublishable, hideFileError } from "../../secrets";
-import { composeConfigFiles } from "@clowder/uncloud/compose";
+import { composeBuilds } from "@clowder/uncloud/build-spec";
+import { composeConfigFiles, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 import { deploysAsIs, imagePulls, projectCluster, pullCandidate } from "../../image-pulls";
 import { editableResource } from "./access";
 import { assertPushable, committedSpec, unpushedGitSource } from "./git";
@@ -50,6 +54,45 @@ export function deployTarget(
                 eq(clusters.organizationId, organizationId),
             ),
         );
+}
+
+/** Whether a deploy would ship the Variables, prefix, config files and sources that already run. */
+async function shipsWhatRuns(
+    tx: Pick<Database, "select">,
+    resource: typeof resources.$inferSelect,
+    configFiles: Record<string, string>,
+) {
+    const [live] = await tx
+        .select({
+            env: resourceDeploymentInputs.env,
+            prefix: resourceDeploymentInputs.prefix,
+            configFiles: resourceDeploymentInputs.configFiles,
+            metadata: deployments.metadata,
+        })
+        .from(deployments)
+        .innerJoin(
+            resourceDeploymentInputs,
+            eq(resourceDeploymentInputs.deploymentId, deployments.id),
+        )
+        .where(
+            and(
+                eq(deployments.resourceId, resource.id),
+                eq(deployments.name, "DeployResource"),
+                eq(deployments.status, "ready"),
+            ),
+        )
+        .orderBy(...liveDeploymentFirst)
+        .limit(1);
+
+    return (
+        live !== undefined &&
+        live.env === resourceEnv(resource) &&
+        live.prefix === (resourceComposePrefix(resource) ?? "") &&
+        isDeepStrictEqual(live.configFiles, configFiles) &&
+        // Pushes that change nothing of a resource move its commit too, which only builds read.
+        (composeBuilds(resource.spec ?? "").length === 0 ||
+            live.metadata?.git?.revision === resource.gitSource?.revision)
+    );
 }
 
 const pullInput = v.object({ pull: v.pipe(v.array(v.string()), v.minLength(1)) });
@@ -156,7 +199,14 @@ export const resourceDeployRouter = {
                     [pullCandidate(preview.resource)],
                     readableLogins(await organizationLogins(db, organizationId)),
                     { fresh: true },
-                );
+                ).catch((error) => {
+                    if (error instanceof ORPCError) throw error;
+
+                    throw new ORPCError("BAD_GATEWAY", {
+                        message: "Couldn't check for a newer image. Try again.",
+                        cause: error,
+                    });
+                });
 
                 if (!input.pull.every((name) => offered.some(({ service }) => service === name)))
                     throw new ORPCError("CONFLICT", {
@@ -178,7 +228,12 @@ export const resourceDeployRouter = {
                         message: "This resource is staged for deletion. Undo the delete first.",
                     });
 
-                if (pulling && (!deploysAsIs(resource) || resource.spec !== preview?.resource.spec))
+                if (
+                    pulling &&
+                    (!deploysAsIs(resource) ||
+                        resource.spec !== preview?.resource.spec ||
+                        !(await shipsWhatRuns(tx, resource, configFiles)))
+                )
                     throw stagedChanges();
 
                 // The config files were read before locking, at the commit and draft seen then.
