@@ -64,11 +64,18 @@
 
     const mutation = createMutation(() =>
         orpc.resources.updateImage.mutationOptions({
-            // Also when it's refused: then the image isn't what this card shows.
-            onSettled: () =>
-                queryClient.invalidateQueries({
+            // Also when it's refused: then the image isn't what this card shows. The spinner goes on
+            // until the card has the new one, not for the queries that read the cluster.
+            onSettled: () => {
+                void queryClient.invalidateQueries({
                     queryKey: orpc.resources.key(),
-                }),
+                });
+
+                return queryClient.refetchQueries({
+                    queryKey: orpc.resources.getProjectGraph.key(),
+                    type: "active",
+                });
+            },
         }),
     );
 </script>
