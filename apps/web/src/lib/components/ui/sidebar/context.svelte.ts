@@ -18,6 +18,9 @@ export type SidebarStateProps = {
      * the sub-components and any `bind:` references.
      */
     setOpen: (open: boolean) => void;
+
+    /** Whether the sidebar sits inside an inert subtree (e.g. the landing page hero). */
+    isInert?: Getter<boolean>;
 };
 
 class SidebarState {
@@ -38,6 +41,10 @@ class SidebarState {
     // without this, we would need to use `sidebar.isMobile.current` everywhere
     get isMobile() {
         return this.#isMobile.current;
+    }
+
+    get isInert() {
+        return this.props.isInert?.() ?? false;
     }
 
     // Event handler to apply to the `<svelte:window>`
