@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+    AXIS_LOCK_PX,
     CLOSE_COMMIT_RATIO,
     computeBackdropCloseDrag,
     computeOpenDrag,
     computeReleaseDurationMs,
+    computeSwipeOriginX,
     EDGE_GUARD_PX,
+    findTouchById,
     isInEdgeZone,
     MAX_OVERSWIPE_PX,
     MAX_RELEASE_MS,
@@ -116,5 +119,58 @@ describe("mobile sidebar swipe math", () => {
 
         // Pausing for > 80ms before releasing resets flick velocity to zero.
         expect(tracker.velocityX(100, 300)).toBe(0);
+    });
+
+    it("preserves distance and velocity on a single-move quick flick", () => {
+        // Opening in-content flick: finger jumps 70px in one touchmove and lifts there.
+        const openOrigin = computeSwipeOriginX(100, 170, 1, false);
+        expect(openOrigin).toBe(100 + AXIS_LOCK_PX);
+
+        const openTracker = new VelocityTracker(100, 0);
+        openTracker.push(170, 20);
+
+        const openMetrics = computeOpenDrag(170 - openOrigin, 288, "left");
+        expect(openMetrics.displacement).toBe(70 - AXIS_LOCK_PX);
+        expect(
+            shouldCommitSwipe(
+                openMetrics.displacement,
+                288,
+                openTracker.velocityX(170, 22),
+                OPEN_COMMIT_RATIO,
+            ),
+        ).toBe(true);
+
+        // Backdrop closing flick: finger jumps -70px in one touchmove and lifts there.
+        const closeOrigin = computeSwipeOriginX(340, 270, -1, false);
+        expect(closeOrigin).toBe(340 - AXIS_LOCK_PX);
+
+        const closeTracker = new VelocityTracker(340, 0);
+        closeTracker.push(270, 20);
+
+        const closeMetrics = computeBackdropCloseDrag(270 - closeOrigin, 288, "left");
+        expect(closeMetrics.displacement).toBe(70 - AXIS_LOCK_PX);
+        expect(
+            shouldCommitSwipe(
+                closeMetrics.displacement,
+                288,
+                -closeTracker.velocityX(270, 22),
+                CLOSE_COMMIT_RATIO,
+            ),
+        ).toBe(true);
+
+        // Edge swipes anchor at startX; slow drags right at slop start at 0 displacement.
+        expect(computeSwipeOriginX(10, 60, 1, true)).toBe(10);
+        expect(computeSwipeOriginX(100, 108, 1, false)).toBe(108);
+    });
+
+    it("matches only the tracked touch identifier across multi-touch events", () => {
+        const touches = [
+            { identifier: 4, clientX: 120 },
+            { identifier: 9, clientX: 310 },
+        ];
+
+        expect(findTouchById(touches, 4)).toEqual({ identifier: 4, clientX: 120 });
+        expect(findTouchById(touches, 9)).toEqual({ identifier: 9, clientX: 310 });
+        expect(findTouchById(touches, 2)).toBeNull();
     });
 });

@@ -46,7 +46,7 @@ const VELOCITY_STALE_MS = 80;
 const MIN_VELOCITY_SPAN_MS = 16;
 
 const INTERACTIVE_SELECTOR =
-    'button, a, input, select, textarea, label, summary, [role="button"], [role="link"]';
+    'button, a, input, select, textarea, label, summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"], [tabindex]:not([tabindex="-1"])';
 
 const ALWAYS_EXCLUDED_SELECTOR =
     'input[type="range"], [role="slider"], [data-slot="cropper"], [data-no-sidebar-swipe]';
@@ -62,6 +62,27 @@ const BLOCKING_OVERLAY_SELECTOR = [
 
 function clamp(value: number, min: number, max: number): number {
     return Math.min(max, Math.max(min, value));
+}
+
+export function targetElement(target: EventTarget | null): Element | null {
+    if (target instanceof Element) return target;
+
+    if (target instanceof Node) return target.parentElement;
+
+    return null;
+}
+
+export function findTouchById<T extends { identifier: number }>(
+    touches: ArrayLike<T>,
+    id: number,
+): T | null {
+    for (let index = 0; index < touches.length; index += 1) {
+        const candidate = touches[index];
+
+        if (candidate && candidate.identifier === id) return candidate;
+    }
+
+    return null;
 }
 
 /** Detects iOS / iPadOS WebKit touch browsers where touchstart preventDefault suppresses edge-back. */
@@ -80,9 +101,11 @@ export function isInEdgeZone(clientX: number, viewportWidth: number, side: Sideb
 }
 
 export function isInteractiveElement(target: EventTarget | null): boolean {
-    if (!(target instanceof Element)) return false;
+    const element = targetElement(target);
 
-    return Boolean(target.closest(INTERACTIVE_SELECTOR));
+    if (!element) return false;
+
+    return Boolean(element.closest(INTERACTIVE_SELECTOR));
 }
 
 export function hasBlockingOverlay(doc: Document, ownPopup: HTMLElement | null): boolean {
@@ -119,20 +142,100 @@ function canScrollHorizontallyInSwipeDirection(el: Element, side: SidebarSide): 
     return el.scrollLeft < el.scrollWidth - el.clientWidth - 1;
 }
 
+function canScrollElementVertically(
+    el: Element,
+    isRoot: boolean,
+    style: CSSStyleDeclaration,
+): boolean {
+    if (el.scrollHeight <= el.clientHeight + 1) return false;
+
+    const overflowY = style.overflowY;
+
+    if (isRoot) return overflowY !== "hidden" && overflowY !== "clip";
+
+    return overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay";
+}
+
+/**
+ * Scrolls the nearest vertically scrollable ancestor (chaining up to the document)
+ * when an iOS edge-guard touchstart prevented native scrolling and the drag went vertical.
+ */
+export function scrollVerticallyFromTarget(target: EventTarget | null, deltaY: number): boolean {
+    if (deltaY === 0) return false;
+
+    const start = targetElement(target);
+
+    if (!start) return false;
+
+    const doc = start.ownerDocument;
+    const win = doc.defaultView;
+
+    if (!win) return false;
+
+    const root = doc.scrollingElement;
+    let remaining = deltaY;
+    let scrolled = false;
+    let current: Element | null = start;
+
+    while (current) {
+        const isRoot = current === root;
+        const style = win.getComputedStyle(current);
+
+        if (canScrollElementVertically(current, isRoot, style)) {
+            const before = current.scrollTop;
+
+            current.scrollTo({ top: before + remaining, behavior: "instant" });
+
+            const applied = current.scrollTop - before;
+
+            if (applied !== 0) {
+                scrolled = true;
+                remaining -= applied;
+
+                if (Math.abs(remaining) < 0.5) return true;
+            }
+        }
+
+        if (isRoot) return scrolled;
+
+        const overscrollY = style.overscrollBehaviorY;
+
+        if (overscrollY === "contain" || overscrollY === "none") return scrolled;
+
+        current = current.parentElement;
+    }
+
+    if (root) {
+        const style = win.getComputedStyle(root);
+
+        if (canScrollElementVertically(root, true, style)) {
+            const before = root.scrollTop;
+
+            root.scrollTo({ top: before + remaining, behavior: "instant" });
+
+            if (root.scrollTop !== before) return true;
+        }
+    }
+
+    return scrolled;
+}
+
 export function isInsideSwipeExcludedArea(
     target: EventTarget | null,
     side: SidebarSide,
     fromEdge: boolean,
 ): boolean {
-    if (!(target instanceof Element)) return false;
+    const element = targetElement(target);
 
-    if (target.closest(ALWAYS_EXCLUDED_SELECTOR)) return true;
+    if (!element) return false;
+
+    if (element.closest(ALWAYS_EXCLUDED_SELECTOR)) return true;
 
     if (fromEdge) return false;
 
-    if (target.closest(CONTENT_EXCLUDED_SELECTOR)) return true;
+    if (element.closest(CONTENT_EXCLUDED_SELECTOR)) return true;
 
-    let current: Element | null = target;
+    let current: Element | null = element;
 
     while (current && current !== current.ownerDocument.body) {
         if (canScrollHorizontallyInSwipeDirection(current, side)) return true;
@@ -162,6 +265,21 @@ export function resolveSwipeAxisLock(
     if (absY * AXIS_RATIO >= absX) return "vertical";
 
     return Math.sign(dx) === expectedSign ? "horizontal" : "vertical";
+}
+
+/** Computes the drag origin at axis lock so slow drags start at 0 without discarding quick flicks. */
+export function computeSwipeOriginX(
+    startX: number,
+    currentX: number,
+    expectedSign: 1 | -1,
+    fromEdge: boolean,
+): number {
+    if (fromEdge) return startX;
+
+    const signedDelta = (currentX - startX) * expectedSign;
+    const slop = clamp(signedDelta, 0, AXIS_LOCK_PX);
+
+    return startX + expectedSign * slop;
 }
 
 export function computeOpenDrag(

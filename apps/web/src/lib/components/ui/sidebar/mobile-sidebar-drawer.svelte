@@ -10,7 +10,9 @@
         computeBackdropCloseDrag,
         computeOpenDrag,
         computeReleaseDurationMs,
+        computeSwipeOriginX,
         DEFAULT_DRAWER_WIDTH_PX,
+        findTouchById,
         hasActiveTextSelection,
         hasBlockingOverlay,
         isInEdgeZone,
@@ -19,7 +21,9 @@
         isIOSTouchDevice,
         OPEN_COMMIT_RATIO,
         resolveSwipeAxisLock,
+        scrollVerticallyFromTarget,
         shouldCommitSwipe,
+        targetElement,
         VelocityTracker,
         type SidebarSide,
     } from "./mobile-swipe.js";
@@ -51,11 +55,15 @@
     let releaseTimer: ReturnType<typeof setTimeout> | undefined;
 
     type SwipeSession = {
+        touchId: number;
         mode: "open" | "close";
         startX: number;
         startY: number;
+        lastY: number;
         originX: number;
         fromEdge: boolean;
+        edgeGuardCancelled: boolean;
+        scrollTarget: Element | null;
         locked: "pending" | "horizontal" | "vertical";
         drawerWidth: number;
         velocity: VelocityTracker;
@@ -95,14 +103,21 @@
     }
 
     function onTouchStart(event: TouchEvent) {
+        if (event.touches.length !== 1) {
+            cancelActiveSession();
+
+            return;
+        }
+
         if (
             !sidebar.isMobile ||
             sidebar.isInert ||
-            event.touches.length !== 1 ||
             event.defaultPrevented
         ) {
             return;
         }
+
+        if (session) cancelActiveSession();
 
         clearReleaseDuration();
 
@@ -134,6 +149,10 @@
                 return;
             }
 
+            // iOS Safari decides edge back-navigation on touchstart, so preventDefault must run here.
+            // If the gesture turns vertical, onTouchMove scrolls the container manually instead.
+            let edgeGuardCancelled = false;
+
             if (
                 fromEdge &&
                 isIOSTouchDevice() &&
@@ -141,14 +160,19 @@
                 event.cancelable
             ) {
                 event.preventDefault();
+                edgeGuardCancelled = true;
             }
 
             session = {
+                touchId: touch.identifier,
                 mode: "open",
                 startX: touch.clientX,
                 startY: touch.clientY,
+                lastY: touch.clientY,
                 originX: touch.clientX,
                 fromEdge,
+                edgeGuardCancelled,
+                scrollTarget: targetElement(event.target),
                 locked: "pending",
                 drawerWidth: DEFAULT_DRAWER_WIDTH_PX,
                 velocity: new VelocityTracker(
@@ -173,11 +197,15 @@
         }
 
         session = {
+            touchId: touch.identifier,
             mode: "close",
             startX: touch.clientX,
             startY: touch.clientY,
+            lastY: touch.clientY,
             originX: touch.clientX,
             fromEdge: false,
+            edgeGuardCancelled: false,
+            scrollTarget: null,
             locked: "pending",
             drawerWidth: ref?.offsetWidth || DEFAULT_DRAWER_WIDTH_PX,
             velocity: new VelocityTracker(
@@ -196,13 +224,38 @@
             return;
         }
 
-        const touch = event.touches[0];
+        const touch = findTouchById(event.touches, session.touchId);
 
-        if (!touch) return;
+        if (!touch) {
+            cancelActiveSession();
 
-        if (session.locked === "vertical") return;
+            return;
+        }
+
+        if (session.locked === "vertical") {
+            if (session.edgeGuardCancelled) {
+                scrollVerticallyFromTarget(
+                    session.scrollTarget,
+                    session.lastY - touch.clientY,
+                );
+                session.lastY = touch.clientY;
+            }
+
+            return;
+        }
+
+        session.velocity.push(touch.clientX, event.timeStamp);
 
         if (session.locked === "pending") {
+            if (
+                (session.mode === "open" && sidebar.openMobile) ||
+                (session.mode === "close" && !sidebar.openMobile)
+            ) {
+                session = null;
+
+                return;
+            }
+
             const dx = touch.clientX - session.startX;
             const dy = touch.clientY - session.startY;
 
@@ -222,14 +275,25 @@
                 session.fromEdge,
             );
 
+            if (session.locked === "vertical") {
+                if (session.edgeGuardCancelled) {
+                    scrollVerticallyFromTarget(
+                        session.scrollTarget,
+                        session.lastY - touch.clientY,
+                    );
+                    session.lastY = touch.clientY;
+                }
+
+                return;
+            }
+
             if (session.locked !== "horizontal") return;
 
-            session.originX = session.fromEdge
-                ? session.startX
-                : touch.clientX;
-            session.velocity = new VelocityTracker(
+            session.originX = computeSwipeOriginX(
+                session.startX,
                 touch.clientX,
-                event.timeStamp,
+                expectedSign,
+                session.fromEdge,
             );
 
             if (session.mode === "open") {
@@ -253,26 +317,17 @@
                     measured !== session.drawerWidth
                 ) {
                     session.drawerWidth = measured;
-
-                    const adjusted = computeOpenDrag(
-                        touch.clientX - session.originX,
-                        measured,
-                        side,
-                    );
-
-                    dragOffsetPx = adjusted.offsetPx;
-                    dragProgress = adjusted.progress;
                 }
             } else {
                 dragActive = true;
-                dragOffsetPx = 0;
-                dragProgress = 1;
             }
+        } else if (!sidebar.openMobile) {
+            cancelActiveSession();
+
+            return;
         }
 
         if (event.cancelable) event.preventDefault();
-
-        session.velocity.push(touch.clientX, event.timeStamp);
 
         const dragDx = touch.clientX - session.originX;
 
@@ -292,6 +347,17 @@
     function onTouchEnd(event: TouchEvent) {
         if (!session) return;
 
+        const changed = findTouchById(
+            event.changedTouches,
+            session.touchId,
+        );
+
+        if (!changed) {
+            if (event.touches.length === 0) cancelActiveSession();
+
+            return;
+        }
+
         const current = session;
 
         session = null;
@@ -302,8 +368,7 @@
         void ref?.getBoundingClientRect();
 
         const cancelled = event.type === "touchcancel";
-        const changed = event.changedTouches[0];
-        const endX = changed ? changed.clientX : current.originX;
+        const endX = changed.clientX;
 
         const rawVelocityX = cancelled
             ? 0
