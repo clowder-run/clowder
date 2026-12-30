@@ -21,6 +21,7 @@ import type { Context } from "../../packages/api/src/context";
 import { insertResourceDeployment } from "../../packages/api/src/resources/deployment";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
+import { builderCompose, updateBuilderCompose } from "../../packages/uncloud/src/builder";
 import { isString } from "../../packages/uncloud/src/guards";
 import { dropTestDatabase } from "../database";
 import { insertUserWithOrganization } from "../users";
@@ -299,6 +300,30 @@ describe("builders API", () => {
         await finish(interpolated);
     });
 
+    it("keeps edits to a builder's Compose file when its settings change", () => {
+        const before = { runtime: null, cacheGb: 10 };
+
+        const edited = builderCompose({ ...before, machine: "hazel" })
+            .replace("privileged: true", "privileged: true # needed\n    mem_limit: 4g")
+            .replace("- --oci-worker-gc\n", "- --oci-worker-gc\n      - --debug\n");
+
+        expect(updateBuilderCompose(edited, before, before)).toBe(edited);
+
+        const after = { runtime: "runsc", cacheGb: 25 };
+        const changed = updateBuilderCompose(edited, before, after);
+        expect(changed).toContain("# needed");
+        expect(parse(changed).services.buildkit).toEqual({
+            ...parse(builderCompose({ ...after, machine: "hazel" })).services.buildkit,
+            mem_limit: "4g",
+            command: ["--oci-worker-gc", "--debug", "--oci-worker-gc-keepstorage=25000,0,25000"],
+        });
+        expect(parse(updateBuilderCompose(changed, after, before))).toEqual(parse(edited));
+
+        expect(() => updateBuilderCompose("services: {}", before, after)).toThrow(
+            "no valid buildkit service",
+        );
+    });
+
     it("redeploys a changed builder, and removes one with its services and cache", async () => {
         const [builder, other] = await list();
 
@@ -327,6 +352,9 @@ describe("builders API", () => {
                 { clusterId, builderId: builder!.id },
                 { context: owner },
             );
+
+        const [saved] = await db.select().from(resources).where(eq(resources.id, builder!.id));
+        expect(parse(saved!.draftSpec!).services.buildkit).not.toHaveProperty("runtime");
 
         await expect(remove()).rejects.toThrow("is deploying");
         await finish(deploymentId);

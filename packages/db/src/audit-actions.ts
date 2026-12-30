@@ -55,6 +55,7 @@ export const auditActions = {
     "cluster.update_retention": "Changed metrics retention",
     "cluster.update_scrape_interval": "Changed scrape interval",
     "cluster.update_stored_metrics": "Changed stored metrics",
+    "cluster.update_monitoring_spec": "Edited monitoring Compose file",
     "cluster.set_domain": "Set cluster domain",
     "cluster.clear_domain": "Removed cluster domain",
     "cluster.set_default_gateway": "Set default Gateway",

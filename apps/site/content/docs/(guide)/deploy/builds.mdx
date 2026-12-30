@@ -15,6 +15,8 @@ Open the cluster's **Settings** tab and click **Add builder**. Pick the machine 
 - **Runtime** is the Docker runtime the builder runs with, such as `runsc` for [gVisor](https://gvisor.dev). Install it on the machine and register it with Docker as described in [alternative runtimes](https://docs.docker.com/engine/daemon/alternative-runtimes/). The cluster must run an Uncloud release newer than 0.22.
 - **Cache limit** is how much build cache the builder keeps. It deletes the oldest first.
 
+To change anything else, click the builder and edit its **Compose** tab, then deploy. Changing the settings above keeps your edits. Builds need the service to stay named `buildkit`.
+
 <Callout type="warn">
     The builder's container is privileged, because BuildKit starts containers itself. Only build
     repositories you trust, or give the builder a runtime that isolates it.

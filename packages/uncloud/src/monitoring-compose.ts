@@ -2,6 +2,7 @@ import type {
     ClusterInitializationConfiguration,
     MonitoringStorage,
 } from "@clowder/db/schema/index";
+import * as v from "valibot";
 import { parse, stringify } from "yaml";
 import { isString } from "./guards";
 import { scrapeIntervalOf } from "./scrape-interval";
@@ -84,7 +85,7 @@ export function renderMonitoringCompose(
         (original, key: string) => replacements.get(key) ?? original,
     );
 
-    // SAFETY: this is the repository-owned monitoring template, not user Compose input.
+    // SAFETY: this is the repository-owned template, or an edit checkMonitoringTemplate accepted.
     const compose = parse(substituted) as Compose;
     const greptime = compose.services[GREPTIME_SERVICE] ?? compose.services.greptimedb;
     const alloy = compose.services[ALLOY_SERVICE] ?? compose.services.alloy;
@@ -157,4 +158,24 @@ export function renderMonitoringCompose(
     }
 
     return stringify(compose);
+}
+
+const editedTemplate = v.object({
+    services: v.strictObject({
+        [GREPTIME_SERVICE]: v.looseObject({}),
+        [ALLOY_SERVICE]: v.looseObject({}),
+    }),
+});
+
+/** Throws unless the worker can deploy an edited monitoring Compose file. */
+export function checkMonitoringTemplate(
+    template: string,
+    config: ClusterInitializationConfiguration,
+) {
+    if (!v.is(editedTemplate, parse(template)))
+        throw new Error(
+            `The file needs the services ${GREPTIME_SERVICE} and ${ALLOY_SERVICE}, and no others.`,
+        );
+
+    renderMonitoringCompose(template, config, "password", "cluster", "token");
 }

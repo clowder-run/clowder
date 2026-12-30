@@ -11,8 +11,15 @@ import {
 } from "@clowder/db/schema/index";
 import * as uncloud from "@clowder/uncloud";
 import { getDeploymentWithLogs } from "@clowder/db/deployments";
-import { listOutdatedMonitoring, setInitializationStatus } from "@clowder/db/initialization";
-import { createInitializeClusterHandler } from "../../packages/uncloud/src/initialize-cluster";
+import {
+    listOutdatedMonitoring,
+    prepareMonitoring,
+    setInitializationStatus,
+} from "@clowder/db/initialization";
+import {
+    createInitializeClusterHandler,
+    MONITORING_TEMPLATE,
+} from "../../packages/uncloud/src/initialize-cluster";
 import { MONITORING_VERSION } from "../../packages/uncloud/src/monitoring-compose";
 import { encryptMonitoringPassword } from "../../packages/uncloud/src/secrets";
 import { eq } from "drizzle-orm";
@@ -945,6 +952,102 @@ describe("cluster initialization API (PostgreSQL)", () => {
             storedMetrics: "charted",
         });
         expect(await listOutdatedMonitoring(db, MONITORING_VERSION)).toContainEqual({ clusterId });
+    });
+
+    it("deploys an edited monitoring Compose file until it's reset", async () => {
+        const clusterId = randomUUID();
+        const projectId = randomUUID();
+        const resourceId = randomUUID();
+
+        await db.insert(clusters).values({
+            id: clusterId,
+            name: "Edited",
+            organizationId,
+            sidecarUrl: "http://sidecar.test",
+            sidecarToken: "token",
+            initializationStatus: "ready",
+            initializedAt: new Date(),
+            initializationRequestedAt: new Date(),
+            initializationConfiguration: config,
+        });
+        await db
+            .insert(projects)
+            .values({ id: projectId, clusterId, name: "Edited-internal", isInternal: true });
+        await db.insert(resources).values({
+            id: resourceId,
+            projectId,
+            environmentId: projectId,
+            name: "Monitoring",
+            type: "compose",
+            spec: MONITORING_TEMPLATE,
+            draftSpec: MONITORING_TEMPLATE,
+        });
+        await db.insert(clusterMonitoring).values({
+            clusterId,
+            projectId,
+            resourceId,
+            encryptedPassword: "test-ciphertext",
+            templateVersion: MONITORING_VERSION,
+        });
+
+        const save = (spec: string | null, expectedSpec: string | null) =>
+            call(
+                clusterRouter.updateMonitoringSpec,
+                { clusterId, spec, expectedSpec },
+                { context },
+            );
+
+        const state = async () => {
+            const [row] = await db
+                .select({
+                    custom: clusterMonitoring.customTemplate,
+                    draft: resources.draftSpec,
+                    status: clusters.initializationStatus,
+                })
+                .from(clusterMonitoring)
+                .innerJoin(resources, eq(resources.id, clusterMonitoring.resourceId))
+                .innerJoin(clusters, eq(clusters.id, clusterMonitoring.clusterId))
+                .where(eq(clusterMonitoring.clusterId, clusterId));
+
+            return row;
+        };
+
+        const edited = MONITORING_TEMPLATE.replace('GOGC: "25"', 'GOGC: "50"');
+        expect(edited).not.toBe(MONITORING_TEMPLATE);
+
+        // A refused edit leaves the running stack alone.
+        await expect(save("services: {}", MONITORING_TEMPLATE)).rejects.toThrow(
+            "needs the services",
+        );
+        await expect(
+            save(edited.replace("services:\n", "services:\n    extra: {}\n"), MONITORING_TEMPLATE),
+        ).rejects.toThrow("no others");
+        await expect(save(edited, "stale")).rejects.toMatchObject({ code: "CONFLICT" });
+        expect(await state()).toEqual({
+            custom: null,
+            draft: MONITORING_TEMPLATE,
+            status: "ready",
+        });
+
+        const { deploymentId } = await save(edited, MONITORING_TEMPLATE);
+        expect(await state()).toEqual({ custom: edited, draft: edited, status: "queued" });
+        expect((await getDeploymentWithLogs(db, deploymentId))?.name).toBe("InitializeCluster");
+        // What the worker reads the file from.
+        expect(await prepareMonitoring(db, clusterId, "unused", MONITORING_TEMPLATE)).toMatchObject(
+            { customTemplate: edited },
+        );
+
+        // One at a time: the first is still deploying.
+        await expect(save(null, edited)).rejects.toMatchObject({ code: "CONFLICT" });
+
+        // A file that fails to deploy can be reset.
+        await setInitializationStatus(db, clusterId, "failed", "broken");
+        await save(null, edited);
+        expect(await state()).toEqual({
+            custom: null,
+            draft: MONITORING_TEMPLATE,
+            status: "queued",
+        });
     });
 
     it("rejects sidecar URLs that are not http(s) URLs", async () => {

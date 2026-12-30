@@ -1,5 +1,7 @@
 <script lang="ts">
+    import { goto } from "$app/navigation";
     import { client, orpc, queryClient } from "$lib/api/orpc";
+    import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
     import CodeEditor from "$lib/components/shared/code-editor.svelte";
     import {
         Alert,
@@ -17,7 +19,13 @@
     let {
         resource,
         clusterId,
-    }: { resource: CanvasResource; clusterId: string } = $props();
+        monitoring,
+    }: {
+        resource: CanvasResource;
+        clusterId: string;
+        /** Set for the cluster's monitoring when the viewer may edit it, which Clowder manages otherwise. */
+        monitoring?: { edited: boolean };
+    } = $props();
 
     const input = $derived({
         projectId: resource.projectId,
@@ -35,11 +43,17 @@
     );
 
     // Until the project loads, nothing is editable, so a managed resource never flashes its edit controls.
-    const readOnly = $derived(
+    const managed = $derived(
         resource.imported ||
             !projectQuery.isSuccess ||
             projectQuery.data.managedResourceId === resource.id,
     );
+
+    let unlocked = $state(false);
+
+    const readOnly = $derived(managed && !unlocked);
+
+    let confirming = $state<"edit" | "reset" | null>(null);
 
     const details = $derived(resourceQuery.data);
 
@@ -79,6 +93,42 @@
     let saving = $state(false);
 
     let error = $state("");
+
+    /** Deploys monitoring with `spec`, or with Clowder's own file for null. */
+    async function deployMonitoring(spec: string | null) {
+        if (!details) return;
+
+        saving = true;
+        error = "";
+
+        try {
+            const { deploymentId } =
+                await client.cluster.updateMonitoringSpec({
+                    clusterId,
+                    spec,
+                    expectedSpec: details.draftSpec,
+                });
+
+            unlocked = false;
+            confirming = null;
+            await Promise.all([
+                queryClient.invalidateQueries({
+                    queryKey: orpc.resources.getResource.key(),
+                }),
+                queryClient.invalidateQueries({
+                    queryKey: orpc.cluster.key(),
+                }),
+            ]);
+            await goto(`/deployments/${deploymentId}`);
+        } catch (cause) {
+            error =
+                cause instanceof Error
+                    ? cause.message
+                    : "Unable to deploy monitoring.";
+        } finally {
+            saving = false;
+        }
+    }
 
     async function save() {
         if (!details) return;
@@ -154,14 +204,38 @@
                 disabled={saving ||
                     formatted.current ||
                     compose === details?.draftSpec}
-                onclick={save}
+                onclick={() =>
+                    monitoring ? deployMonitoring(compose) : save()}
             >
-                Save draft
+                {monitoring ? "Save and deploy" : "Save draft"}
+            </Button>
+        {:else if monitoring && details}
+            {#if monitoring.edited}
+                <Button
+                    size="xs"
+                    variant="outline"
+                    onclick={() => {
+                        error = "";
+                        confirming = "reset";
+                    }}
+                >
+                    Reset
+                </Button>
+            {/if}
+            <Button
+                size="xs"
+                variant="outline"
+                onclick={() => {
+                    if (monitoring.edited) unlocked = true;
+                    else confirming = "edit";
+                }}
+            >
+                Edit
             </Button>
         {/if}
     </div>
 
-    {#if error}
+    {#if error && !confirming}
         <Alert
             variant="error"
             class="rounded-none border-x-0 border-t-0"
@@ -228,6 +302,31 @@
         </div>
     {/if}
 </div>
+
+<ConfirmDialog
+    bind:open={
+        () => confirming !== null,
+        (open) => {
+            if (!open) confirming = null;
+        }
+    }
+    title={confirming === "reset"
+        ? "Reset the Compose file?"
+        : "Edit the Compose file?"}
+    description={confirming === "reset"
+        ? "Your edits are deleted, and monitoring is deployed again with Clowder's own file."
+        : "Clowder manages this file. Once you deploy an edit, Clowder's updates no longer change it until you reset it, and a mistake can stop metrics and logs."}
+    confirmLabel={confirming === "reset" ? "Reset" : "Edit"}
+    pending={saving}
+    error={confirming ? error : ""}
+    onconfirm={() => {
+        if (confirming === "reset") void deployMonitoring(null);
+        else {
+            unlocked = true;
+            confirming = null;
+        }
+    }}
+/>
 
 <style>
     /* Fill the panel instead of the editor's default 22-32rem box. */

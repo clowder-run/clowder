@@ -162,6 +162,8 @@
                 ] as const)
               : ([
                     "deployments",
+                    "compose",
+                    "variables",
                     "metrics",
                     "logs",
                     "terminal",
@@ -259,8 +261,8 @@
         };
     });
 
-    const caddyChanges = $derived(
-        isCaddy && resource && graphEntry?.changed
+    const changes = $derived(
+        cluster && !isMonitoring && resource && graphEntry?.changed
             ? [
                   {
                       resource,
@@ -401,13 +403,12 @@
 </svelte:head>
 
 {#snippet serviceActions()}
-    {#if caddyChanges.length > 0 && internalProjectId}
-        <ApplyBar
-            projectId={internalProjectId}
-            changes={caddyChanges}
-        />
+    {#if changes.length > 0 && internalProjectId}
+        <ApplyBar projectId={internalProjectId} {changes} />
     {:else if isMonitoring}
-        <Badge variant="secondary">System-managed</Badge>
+        <Badge variant="secondary">
+            {cluster?.monitoringEdited ? "Edited" : "System-managed"}
+        </Badge>
     {/if}
 {/snippet}
 
@@ -519,9 +520,7 @@
                         ]}
                         onclick={() => void tab.set(name)}
                     >
-                        {name === "compose" && isMonitoring
-                            ? "Compose (read-only)"
-                            : tabLabels[name]}
+                        {tabLabels[name]}
                     </button>
                 {/each}
             </div>
@@ -553,7 +552,7 @@
                                 deploymentId={deployment.current}
                                 name={resource.name}
                                 icon={null}
-                                redeploy={isCaddy &&
+                                redeploy={!isMonitoring &&
                                 !graphEntry?.changed &&
                                 deploysFromSpec(resource.type)
                                     ? {
@@ -591,7 +590,16 @@
                     {/if}
                 {:else if active === "compose"}
                     {#if composeTab.current}
-                        <composeTab.current {resource} {clusterId} />
+                        <composeTab.current
+                            {resource}
+                            {clusterId}
+                            monitoring={isMonitoring &&
+                            cluster.canInitialize
+                                ? {
+                                      edited: cluster.monitoringEdited,
+                                  }
+                                : undefined}
+                        />
                     {/if}
                 {:else if active === "metrics"}
                     {#if metricsView.current}

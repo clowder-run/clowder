@@ -535,6 +535,7 @@ export const clusterRouter = {
                 .select({
                     id: projects.id,
                     monitoringResourceId: clusterMonitoring.resourceId,
+                    monitoringEdited: sql<boolean>`${clusterMonitoring.customTemplate} is not null`,
                 })
                 .from(projects)
                 .leftJoin(clusterMonitoring, eq(clusterMonitoring.projectId, projects.id))
@@ -558,6 +559,7 @@ export const clusterRouter = {
                 canInitialize: hasScope(access.grants, { domain: "clusters", action: "write" }),
                 internalProjectId: internalProject?.id ?? null,
                 monitoringResourceId: internalProject?.monitoringResourceId ?? null,
+                monitoringEdited: internalProject?.monitoringEdited ?? false,
             };
         }),
 

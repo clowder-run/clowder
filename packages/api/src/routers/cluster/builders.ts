@@ -5,7 +5,7 @@ import { ensureInternalProject } from "@clowder/db/initialization";
 import { builders, clusters, deployments, resources } from "@clowder/db/schema/index";
 import { resourceSlug } from "@clowder/db/slug";
 import { unwrap } from "@clowder/uncloud";
-import { builderCompose } from "@clowder/uncloud/builder";
+import { builderCompose, updateBuilderCompose } from "@clowder/uncloud/builder";
 import { prefixName, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
 import { and, desc, eq, inArray } from "drizzle-orm";
@@ -51,11 +51,15 @@ async function lockBuilder(tx: Transaction, input: { clusterId: string; builderI
     return row;
 }
 
-/** Saves the builder's Compose file as its resource's draft and queues a deployment of it. */
-async function deployBuilder(tx: Transaction, builder: typeof builders.$inferSelect) {
+/** Saves `draftSpec` as the builder's Compose file and queues a deployment of it. */
+async function deployBuilder(
+    tx: Transaction,
+    builder: typeof builders.$inferSelect,
+    draftSpec: string,
+) {
     const [resource] = await tx
         .update(resources)
-        .set({ draftSpec: builderCompose(builder) })
+        .set({ draftSpec })
         .where(eq(resources.id, builder.resourceId))
         .returning();
 
@@ -162,7 +166,10 @@ export const buildersRouter = {
                     })
                     .returning();
 
-                return { id: resourceId, deploymentId: await deployBuilder(tx, builder!) };
+                return {
+                    id: resourceId,
+                    deploymentId: await deployBuilder(tx, builder!, builderCompose(builder!)),
+                };
             });
 
             // The deployment row is the durable outbox if enqueue is temporarily unavailable.
@@ -179,15 +186,25 @@ export const buildersRouter = {
         .use(uncloudMiddleware)
         .handler(async ({ context: { db }, input }) => {
             const deploymentId = await db.transaction(async (tx) => {
-                await lockBuilder(tx, input);
+                const { builder: before, resource } = await lockBuilder(tx, input);
+                const after = { runtime: input.runtime || null, cacheGb: input.cacheGb };
+                let draftSpec: string;
+
+                try {
+                    draftSpec = updateBuilderCompose(resource.draftSpec ?? "", before, after);
+                } catch (error) {
+                    if (!(error instanceof TypeError)) throw error;
+
+                    throw new ORPCError("BAD_REQUEST", { message: error.message, cause: error });
+                }
 
                 const [builder] = await tx
                     .update(builders)
-                    .set({ runtime: input.runtime || null, cacheGb: input.cacheGb })
+                    .set(after)
                     .where(eq(builders.resourceId, input.builderId))
                     .returning();
 
-                return deployBuilder(tx, builder!);
+                return deployBuilder(tx, builder!, draftSpec);
             });
 
             await queueResourceDeployment(deploymentId).catch(() => {});
