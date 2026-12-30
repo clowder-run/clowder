@@ -60,7 +60,7 @@
             {notification.title}
         </span>
         <span
-            class="block text-xs text-muted-foreground wrap-anywhere"
+            class="block text-xs whitespace-pre-line text-muted-foreground wrap-anywhere"
         >
             {notification.detail}
         </span>
