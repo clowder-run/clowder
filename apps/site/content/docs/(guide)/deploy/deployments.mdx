@@ -52,7 +52,7 @@ On Uncloud the deploy step times out after 15 minutes; on Kubernetes a rollout t
 
 **Roll back** in an earlier deployment's menu deploys what it shipped again: the Compose file or manifests, Variables, config files and, for a [Git resource](/docs/deploy/git), its commit. That also becomes the saved configuration, so staged changes to the resource are discarded. It's a new deployment, so you can go forward again the same way.
 
-If your last deployment failed, use **Roll back** on the active one to put everything back. With **Prefix names** off, services only the failed deployment added keep running; remove those yourself.
+If your last deployment failed, use **Roll back** on the active one to put everything back.
 
 These don't go back in time:
 

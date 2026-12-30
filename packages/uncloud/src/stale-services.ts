@@ -4,7 +4,9 @@ import { formatComposeFile, prefixName, resourceComposePrefix } from "./compose"
 import { BACKUP_AGENT_SERVICE } from "./backup-agent";
 import { BUILDER_SERVICE } from "./builder";
 import { CADDY_SERVICE } from "./caddy";
+import type { Service } from "./index";
 import { ALLOY_SERVICE, GREPTIME_SERVICE } from "./monitoring-compose";
+import * as v from "valibot";
 
 /** Cluster services Clowder runs itself; no resource deploy may ever remove them. */
 const RESERVED_SERVICES = [
@@ -149,4 +151,53 @@ export async function deployedServiceNames(db: Database, clusterId: string, reso
                 }),
             ),
     };
+}
+
+const createdContainer = v.object({ Created: v.pipe(v.string(), v.toDate()) });
+
+/**
+ * The services of `running` that failed or cancelled deployments of the resource started since its
+ * last successful one. Without a name prefix nothing else marks them as its own, so all their
+ * containers have to be newer than the attempt: another's service by that name is left alone.
+ */
+export async function attemptedServices(
+    db: Database,
+    resourceId: string,
+    running: readonly Pick<Service, "name" | "containers">[],
+) {
+    const { rows } = await db.$client.query<Snapshot & { created_at: Date }>(
+        `SELECT d.spec, i.prefix, d.created_at
+         FROM deployments d
+         JOIN resource_deployment_inputs i ON i.deployment_id = d.id
+         WHERE d.resource_id = $1 AND d.name = 'DeployResource'
+             AND d.status IN ('failed', 'cancelled')
+             -- Progress starts as Uncloud starts deploying.
+             AND d.progress > 0
+             AND d.created_at > coalesce((
+                 SELECT max(r.created_at) FROM deployments r
+                 WHERE r.resource_id = $1 AND r.name = 'DeployResource' AND r.status = 'ready'
+             ), '-infinity')
+         ORDER BY d.created_at DESC`,
+        [resourceId],
+    );
+
+    // The earliest attempt with a name wins, as it's set last.
+    const since = new Map(
+        rows.flatMap((row) => snapshotServices(row).map((name) => [name, row.created_at] as const)),
+    );
+
+    return running.flatMap(({ name, containers }) => {
+        const attemptedAt = since.get(name);
+
+        const own =
+            attemptedAt !== undefined &&
+            containers.length > 0 &&
+            containers.every(({ container }) => {
+                const parsed = v.safeParse(createdContainer, container);
+
+                return parsed.success && parsed.output.Created > attemptedAt;
+            });
+
+        return own ? [name] : [];
+    });
 }

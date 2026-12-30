@@ -24,7 +24,12 @@ import { deployCompose, environmentCredentials } from "./deploy-compose";
 import { hasSidecar, ucClient, unwrap } from "./index";
 import { parseIngressCompose } from "./ingress";
 import { bounded } from "./initialize-cluster";
-import { clusterReservedServices, deployedServiceNames, staleServices } from "./stale-services";
+import {
+    attemptedServices,
+    clusterReservedServices,
+    deployedServiceNames,
+    staleServices,
+} from "./stale-services";
 
 /** `{{ id.KEY }}` references: the deploy job resolves them once Uncloud supplies the cluster domain. */
 export type UncloudReferences = {
@@ -225,16 +230,18 @@ export async function deployToUncloud(
     // This resource's own names can't change meanwhile: it holds its resource lock.
     const { own } = await deployedServiceNames(db, clusterId, resourceId);
 
-    // Services left by a failed deploy are in no snapshot, but still carry this resource's prefix.
+    // Services left by a failed deploy are in no snapshot. They still carry this resource's prefix,
+    // or were started by that attempt.
+    const running = await unwrap(
+        uc.GET("/api/v1/services", { signal: bounded(signal, 30_000) }),
+    ).then(
+        ({ items }) => items,
+        () => [],
+    );
+
     const leftovers = input.prefix
-        ? await unwrap(uc.GET("/api/v1/services", { signal: bounded(signal, 30_000) })).then(
-              ({ items }) =>
-                  items
-                      .map((item) => item.name)
-                      .filter((name) => name.startsWith(`${input.prefix}-`)),
-              () => [],
-          )
-        : [];
+        ? running.map(({ name }) => name).filter((name) => name.startsWith(`${input.prefix}-`))
+        : await attemptedServices(db, resourceId, running);
 
     // Every service this deploy creates or may remove. Deploys sharing none run in parallel;
     // one that shares a name (a service moved between resources) waits, so stale removal

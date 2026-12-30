@@ -24,7 +24,12 @@ import { organizationProcedure } from "../..";
 import { databaseEngine } from "../../databases";
 import { isPreview } from "../../environment-kind";
 import { readGitFile } from "../../git";
-import { insertResourceDeployment, isFromSource, shippedDraft } from "../../resources/deployment";
+import {
+    insertResourceDeployment,
+    isFromSource,
+    commitBeforeRollback,
+    shippedDraft,
+} from "../../resources/deployment";
 import { composeVolumes } from "../../resources/removal";
 import {
     assertEnvironmentAccess,
@@ -334,6 +339,18 @@ export const resourceRollbackRouter = {
                     resource.id,
                 );
 
+                // After rollbacks that didn't finish, the commit from before the first of them.
+                const replacedCommit =
+                    (await commitBeforeRollback(tx, resource)) ??
+                    (resource.gitSource
+                        ? {
+                              revision: resource.gitSource.revision,
+                              message: resource.gitSource.message,
+                              blob: resource.gitSource.blob,
+                              tree: resource.gitSource.tree,
+                          }
+                        : undefined);
+
                 const [restored] = await tx
                     .update(resources)
                     .set({
@@ -366,6 +383,7 @@ export const resourceRollbackRouter = {
                         source: resource.type === "manifests" ? "manifests" : "docker",
                         ...metadata,
                         trigger: "manual",
+                        replacedCommit,
                         images: undefined,
                         urls: undefined,
                     },

@@ -535,6 +535,8 @@ export type DeploymentMetadata = {
         app?: string;
         revision: string;
     };
+    /** On a rollback: the commit its resource's Git source was on before. */
+    replacedCommit?: Pick<ResourceGitSource, "revision" | "message" | "blob" | "tree">;
     /** Each service's image with Variables and references resolved, saved by the worker. */
     images?: Record<string, string>;
     /** Where its `x-ports` are served over HTTP, saved by the worker. */

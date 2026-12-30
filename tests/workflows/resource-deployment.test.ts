@@ -71,6 +71,8 @@ describe("resource deployment worker", () => {
     let requestCount = 0;
     // Services the fake cluster runs, and the ones a deploy removed, in order.
     let running: string[] = [];
+    /** When the containers of `running` were created. */
+    let createdAt = new Date(0);
     const removed: string[] = [];
     let failingRemoval: string | null = null;
     let clusterDomain: string | null = null;
@@ -88,7 +90,15 @@ describe("resource deployment worker", () => {
         // Listing and removing services happen around a deploy; only Compose deploys are counted.
         if (request.method === "GET" && request.url === "/api/v1/services") {
             response.writeHead(200, { "Content-Type": "application/json" });
-            response.end(JSON.stringify({ items: running.map((name) => ({ id: name, name })) }));
+            response.end(
+                JSON.stringify({
+                    items: running.map((name) => ({
+                        id: name,
+                        name,
+                        containers: [{ container: { Created: createdAt.toISOString() } }],
+                    })),
+                }),
+            );
 
             return;
         }
@@ -318,6 +328,34 @@ describe("resource deployment worker", () => {
             true,
         );
     });
+
+    it.each([
+        ["removes", 60_000, ["extra"]],
+        ["leaves alone", -60_000, []],
+    ])(
+        "%s an unprefixed service a failed deploy named, going by when it was created",
+        async (_name, offset, expected) => {
+            const web = `services:\n  web:\n    image: nginx\n    environment:\n      PASSWORD: ${secret}\n`;
+            const first = await snapshot(web, "");
+            await queueResourceDeployment(first);
+            expect((await terminal(first)).status).toBe("ready");
+
+            mode = "error";
+            const failed = await snapshot(`${web}  extra:\n    image: nginx\n`, "");
+            await queueResourceDeployment(failed);
+            expect((await terminal(failed)).status).toBe("failed");
+
+            mode = "success";
+            running = ["web", "extra", "unrelated"];
+            createdAt = new Date(Date.now() + offset);
+            removed.length = 0;
+            const back = await snapshot(web, "");
+            await queueResourceDeployment(back);
+
+            expect((await terminal(back)).status).toBe("ready");
+            expect(removed).toEqual(expected);
+        },
+    );
 
     it("fails instead of deploying Variables it can't decrypt as empty", async () => {
         const id = await snapshot();

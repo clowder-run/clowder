@@ -16,7 +16,7 @@ import { assertEnvironmentAccess, scope } from "../../scopes";
 import { composeResourceTypes } from "../../databases";
 import { removeResources } from "../../resources/removal";
 import { editableResource } from "./access";
-import { isFromSource, shippedDraft } from "../../resources/deployment";
+import { commitBeforeRollback, shippedDraft } from "../../resources/deployment";
 
 export const resourceDiscardRouter = {
     /**
@@ -128,30 +128,13 @@ export const resourceDiscardRouter = {
                             message: `"${row.name}" can't go back: the Variables it last deployed with can't be decrypted.`,
                         });
 
-                    const git = last?.metadata?.git;
-
-                    // A rollback that didn't finish leaves the source on its commit. With auto-deploy on,
-                    // the source follows the branch instead.
-                    const moved =
-                        git &&
-                        !row.gitSource?.autoDeploy &&
-                        row.gitSource?.revision !== git.revision &&
-                        isFromSource(row.gitSource, git);
+                    const commit = await commitBeforeRollback(tx, row);
 
                     await tx
                         .update(resources)
                         .set({
                             draftSpec: row.spec,
-                            // Without the commit's own ids, a push has to be confirmed.
-                            ...(moved && {
-                                gitSource: {
-                                    ...row.gitSource!,
-                                    revision: git.revision,
-                                    message: last.metadata?.commit?.message ?? "",
-                                    blob: "",
-                                    tree: "",
-                                },
-                            }),
+                            ...(commit && { gitSource: { ...row.gitSource!, ...commit } }),
                             // Deploys before inputs were recorded only know their Compose; keep the rest.
                             ...(last && env !== undefined
                                 ? shippedDraft(row, { ...last, env })

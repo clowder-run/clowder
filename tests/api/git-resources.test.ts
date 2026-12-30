@@ -3987,6 +3987,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
                             revision: nextRevision,
                         },
                     },
+                    createdAt: new Date(0),
                     finishedAt: new Date(),
                 });
                 await db
@@ -4064,51 +4065,52 @@ describe("Git connections/resources (PostgreSQL)", () => {
                 });
             });
 
-            it("goes back to the live commit when it's discarded after being cancelled", async () => {
-                const { environmentId } = await storedResource();
-                const live = randomUUID();
-                await db.insert(deployments).values({
-                    id: live,
-                    jobId: live,
-                    clusterId: (await db.query.projects.findFirst({ where: { id: projectId } }))!
-                        .clusterId,
-                    resourceId,
-                    name: "DeployResource",
-                    status: "ready",
-                    spec: deployedSpec,
-                    metadata: {
-                        ...metadata,
-                        commit: { sha: revision, message: "Live commit" },
-                        environmentId,
-                        git: {
-                            connectionId,
-                            repositoryUrl,
-                            branch: "release",
-                            path: "deploy/compose.yaml",
-                            revision,
-                        },
-                    },
-                    finishedAt: new Date(Date.now() + 60_000),
-                });
-                await db
-                    .insert(resourceDeploymentInputs)
-                    .values({ deploymentId: live, prefix: "", env: "KEEP=value" });
+            it("gives the commit back when it's discarded without having finished", async () => {
+                const { gitSource } = await storedResource();
 
+                const discard = () =>
+                    call(
+                        resourcesRouter.discardChanges,
+                        { projectId, resourceIds: [resourceId] },
+                        { context: adminContext },
+                    );
+
+                // The second one starts from the first one's commit.
+                for (const status of ["failed", "cancelled"] as const) {
+                    const { id } = await rollback();
+
+                    await discard();
+                    expect((await storedResource()).gitSource?.revision).toBe(nextRevision);
+                    await db.update(deployments).set({ status }).where(eq(deployments.id, id));
+                }
+
+                await discard();
+                expect((await storedResource()).gitSource).toEqual({
+                    ...gitSource,
+                    autoDeploy: false,
+                });
+            });
+
+            it("leaves a commit pulled after an unfinished one alone when discarding", async () => {
                 const { id } = await rollback();
                 await db
                     .update(deployments)
                     .set({ status: "cancelled" })
                     .where(eq(deployments.id, id));
+
+                const { gitSource } = await storedResource();
+                const pulled = { ...gitSource!, revision: "e".repeat(40) };
+                await db
+                    .update(resources)
+                    .set({ gitSource: pulled })
+                    .where(eq(resources.id, resourceId));
                 await call(
                     resourcesRouter.discardChanges,
                     { projectId, resourceIds: [resourceId] },
                     { context: adminContext },
                 );
 
-                expect(await storedResource()).toMatchObject({
-                    draftSpec: deployedSpec,
-                    gitSource: { revision, message: "Live commit", autoDeploy: false },
-                });
+                expect((await storedResource()).gitSource).toEqual(pulled);
             });
 
             it("tells the apps of one repository apart", async () => {
