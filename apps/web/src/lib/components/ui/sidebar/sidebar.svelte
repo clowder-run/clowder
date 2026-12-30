@@ -1,15 +1,8 @@
 <script lang="ts">
-    import {
-        Sheet,
-        SheetContent,
-        SheetDescription,
-        SheetHeader,
-        SheetTitle,
-    } from "$lib/components/ui/sheet";
     import { cn, type WithElementRef } from "$lib/utils.js";
     import type { HTMLAttributes } from "svelte/elements";
-    import { SIDEBAR_WIDTH_MOBILE } from "./constants.js";
     import { useSidebar } from "./context.svelte.js";
+    import MobileSidebarDrawer from "./mobile-sidebar-drawer.svelte";
 
     let {
         ref = $bindable(null),
@@ -40,35 +33,14 @@
         {@render children?.()}
     </div>
 {:else if sidebar.isMobile}
-    <Sheet
-        bind:open={
-            () => sidebar.openMobile, (v) => sidebar.setOpenMobile(v)
-        }
+    <MobileSidebarDrawer
+        bind:ref
+        {side}
+        class={className}
         {...restProps}
     >
-        <SheetContent
-            bind:ref
-            data-sidebar="sidebar"
-            data-slot="sidebar"
-            data-mobile="true"
-            class={cn(
-                "w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden",
-                className,
-            )}
-            style="--sidebar-width: {SIDEBAR_WIDTH_MOBILE};"
-            {side}
-        >
-            <SheetHeader class="sr-only">
-                <SheetTitle>Sidebar</SheetTitle>
-                <SheetDescription>
-                    Displays the mobile sidebar.
-                </SheetDescription>
-            </SheetHeader>
-            <div class="flex h-full w-full flex-col">
-                {@render children?.()}
-            </div>
-        </SheetContent>
-    </Sheet>
+        {@render children?.()}
+    </MobileSidebarDrawer>
 {:else}
     <div
         bind:this={ref}
