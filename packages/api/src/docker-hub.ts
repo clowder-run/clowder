@@ -4,7 +4,7 @@ import {
     DOCKER_HUB_ALIASES,
     parseImageReference,
     type ImageReference,
-} from "./image-reference";
+} from "@clowder/config/image-reference";
 
 const HUB = "https://hub.docker.com";
 

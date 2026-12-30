@@ -295,15 +295,25 @@ export function ucClient(sidecarUrl: string, options: UcClientOptions = {}) {
              * Deploys a Compose file, streaming plan and progress events.
              *
              * `compose` must be the base64-encoded file contents; use
-             * `encodeComposeFile()` rather than encoding by hand.
+             * `encodeComposeFile()` rather than encoding by hand. Images are pulled with
+             * `registryConfig`, a Docker `config.json` with logins, if `/healthz` says that it takes them.
              */
             deployCompose(
                 compose: string,
                 deployOptions?: DeployComposeOptions,
-                options: StreamOptions = {},
+                options: StreamOptions & { registryConfig?: string } = {},
             ) {
                 return readEvents<DeployComposeEvent>(
                     client.POST("/api/v1/services/deploy/compose", {
+                        params: {
+                            header: options.registryConfig
+                                ? {
+                                      "X-Registry-Config": Buffer.from(
+                                          options.registryConfig,
+                                      ).toString("base64"),
+                                  }
+                                : {},
+                        },
                         body: { compose, options: deployOptions },
                         headers: sseHeaders,
                         parseAs: "stream",

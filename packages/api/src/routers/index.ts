@@ -13,6 +13,7 @@ import { resourcesRouter } from "./resources";
 import { connectionsRouter } from "./connections";
 import { backupsRouter } from "./backups";
 import { bucketsRouter } from "./buckets";
+import { registriesRouter } from "./registries";
 import { s3Router } from "./s3";
 import { sandboxesRouter } from "./sandboxes";
 import { terminalRouter } from "./terminal";
@@ -34,6 +35,7 @@ export type AppRouter = {
     environments: typeof environmentsRouter;
     resources: typeof resourcesRouter;
     connections: typeof connectionsRouter;
+    registries: typeof registriesRouter;
     s3: typeof s3Router;
     backups: typeof backupsRouter;
     buckets: typeof bucketsRouter;
@@ -54,6 +56,7 @@ export const appRouter: AppRouter = {
     environments: environmentsRouter,
     resources: resourcesRouter,
     connections: connectionsRouter,
+    registries: registriesRouter,
     s3: s3Router,
     backups: backupsRouter,
     buckets: bucketsRouter,

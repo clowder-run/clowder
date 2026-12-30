@@ -292,3 +292,12 @@ export function buildSpec(
         { aliasDuplicateObjects: false },
     );
 }
+
+/** Whether any service has a `build` section. Its `pull_policy`, maybe a variable, says if it's used. */
+export function mayBuild(compose: string) {
+    const { services } = composeConfig(compose);
+
+    return Object.values(isObject(services) ? services : {}).some(
+        (service) => isObject(service) && Boolean(service.build),
+    );
+}

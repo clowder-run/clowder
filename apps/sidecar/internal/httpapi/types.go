@@ -33,6 +33,8 @@ type StatusResponse struct {
 type HealthResponse struct {
 	Status  string `json:"status"`
 	Version string `json:"version"`
+	// Older sidecars ignore X-Registry-Config without an error, so Clowder looks for this first.
+	RegistryLogins bool `json:"registryLogins" doc:"Whether Compose deployments take registry logins in X-Registry-Config."`
 }
 
 // DomainResponse contains the cluster's DNS domain. Reserved is true when the
@@ -272,6 +274,8 @@ type ComposeDeployment struct {
 	// Content is the decoded Compose file.
 	Content string
 	Options DeployComposeOptions
+	// Registries are the logins images are pulled with, only while this deployment runs.
+	Registries registryConfig
 }
 
 // DeployComposeOptions mirrors the flags of the 'uc deploy' command.

@@ -662,7 +662,7 @@ func TestHealthReportsVersion(t *testing.T) {
 
 	response := doRequest(t, server, http.MethodGet, "/healthz", nil, "")
 	assert.Equal(t, http.StatusOK, response.StatusCode)
-	assert.JSONEq(t, `{"status":"ok","version":"1.5.1"}`, readBody(t, response))
+	assert.JSONEq(t, `{"status":"ok","version":"1.5.1","registryLogins":true}`, readBody(t, response))
 }
 
 func TestHealthOpenAPIScalarAndCORS(t *testing.T) {
@@ -671,7 +671,7 @@ func TestHealthOpenAPIScalarAndCORS(t *testing.T) {
 	response := doRequest(t, server, http.MethodGet, "/healthz", nil, "http://localhost:3000")
 	assert.Equal(t, http.StatusOK, response.StatusCode)
 	assert.Equal(t, "http://localhost:3000", response.Header.Get("Access-Control-Allow-Origin"))
-	assert.JSONEq(t, `{"status":"ok","version":"dev"}`, readBody(t, response))
+	assert.JSONEq(t, `{"status":"ok","version":"dev","registryLogins":true}`, readBody(t, response))
 
 	response = doRequest(t, server, http.MethodGet, "/openapi.json", nil, "")
 	assert.Equal(t, http.StatusOK, response.StatusCode)

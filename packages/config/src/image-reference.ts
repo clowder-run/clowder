@@ -1,8 +1,12 @@
-// Client-safe: the canvas palette and the server's registry calls both parse references here.
+// Client-safe: the canvas, the registry calls and deployments all parse references here.
 
 export const DOCKER_HUB = "registry-1.docker.io";
 
 export const DOCKER_HUB_ALIASES = new Set(["docker.io", "index.docker.io", DOCKER_HUB]);
+
+/** A registry as people know it. */
+export const registryLabel = (registry: string) =>
+    registry === DOCKER_HUB ? "Docker Hub" : registry;
 
 const COMPONENT = "[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseImageReference } from "../../packages/api/src/image-reference";
+import { parseImageReference } from "../../packages/config/src/image-reference";
 
 describe("image references", () => {
     it.each([

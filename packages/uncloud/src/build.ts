@@ -7,7 +7,7 @@ import {
     KEPT_DEPLOYMENTS,
 } from "@clowder/db/deployments";
 import type { DeploymentMetadata } from "@clowder/db/schema/index";
-import { mkdir, realpath, rm, stat } from "node:fs/promises";
+import { mkdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join, posix, sep } from "node:path";
 import * as v from "valibot";
 import YAML from "yaml";
@@ -42,6 +42,7 @@ import { isObject, isString } from "./guards";
 import { serveUncloudSocket, UcApiError, unwrap, type Machine, type UcClient } from "./index";
 import { bounded } from "./initialize-cluster";
 import { prepareRailpack } from "./railpack";
+import { dockerConfig, type DockerLogin } from "./registry-logins";
 import { connectUc, createWorkspace } from "./ssh-setup";
 
 /** Where a deployment that builds checks out its commit, saved when it was queued. */
@@ -228,6 +229,7 @@ export async function buildImages(
     spec: string,
     credentials: string[],
     checkout: CheckoutSource,
+    logins: DockerLogin[],
 ) {
     const builds = composeBuilds(spec);
 
@@ -366,6 +368,16 @@ export async function buildImages(
 
         try {
             await connectUc(workspace, socketPath);
+
+            // The workspace is buildctl's HOME, and it passes these to BuildKit for base images.
+            if (logins.length) {
+                const directory = join(workspace.dir, ".docker");
+                await mkdir(directory, { mode: 0o700 });
+                await writeFile(join(directory, "config.json"), dockerConfig(logins), {
+                    mode: 0o600,
+                });
+            }
+
             const buildkit = await serveBuildkit(workspace, service);
 
             try {

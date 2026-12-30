@@ -52,6 +52,7 @@ const targetKeys: Partial<Record<AuditTargetType, string>> = {
     notification_channel: "channelId",
     oidc_provider: "id",
     project: "projectId",
+    registry_login: "loginId",
     resource: "resourceId",
     s3_connection: "connectionId",
     sandbox_image: "imageId",

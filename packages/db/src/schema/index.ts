@@ -556,6 +556,8 @@ export type DeploymentMetadata = {
     replacedCommit?: Pick<ResourceGitSource, "revision" | "message" | "blob" | "tree">;
     /** Each service's image with Variables and references resolved, saved by the worker. */
     images?: Record<string, string>;
+    /** The services whose image it pulls again, since their tag names a newer one. */
+    pull?: string[];
     /** Where its `x-ports` are served over HTTP, saved by the worker. */
     urls?: string[];
     /** Config files shipped as overrides instead of Git versions, by `configs.*.file`. */
@@ -1397,5 +1399,35 @@ export const apiKeyEnvironments = t.pgTable(
             .onDelete("cascade"),
         t.index("api_key_environments_key_project_idx").on(table.apiKeyId, table.projectId),
         t.index("api_key_environments_environment_idx").on(table.environmentId),
+    ],
+);
+
+/** What an organization's deployments and builders sign in to private registries with. */
+export const registryLogins = t.pgTable(
+    "registry_logins",
+    {
+        id: t.uuid("id").primaryKey(),
+        organizationId: t
+            .text("organization_id")
+            .notNull()
+            .references(() => organization.id, { onDelete: "cascade" }),
+        // As `parseImageReference` returns it, so Docker Hub is always `registry-1.docker.io`.
+        registry: t.text("registry").notNull(),
+        username: t.text("username").notNull(),
+        password: encryptedText("password", "registry-login", "clowder").notNull(),
+        createdAt: t
+            .timestamp("created_at", { withTimezone: true })
+            .notNull()
+            .$defaultFn(() => new Date()),
+        updatedAt: t
+            .timestamp("updated_at", { withTimezone: true })
+            .notNull()
+            .$defaultFn(() => new Date())
+            .$onUpdate(() => new Date()),
+    },
+    (table) => [
+        t
+            .unique("registry_logins_organization_registry_uidx")
+            .on(table.organizationId, table.registry),
     ],
 );

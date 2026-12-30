@@ -62,6 +62,7 @@ const unaudited = [
     "projects.listProjects",
     "projects.setCanvasLayout",
     "projects.setFavorite",
+    "registries.list",
     "resources.describePods",
     // The dashboard runs these on its own, so recording them would bury everything else.
     "resources.getConnection",

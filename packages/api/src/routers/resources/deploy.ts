@@ -1,22 +1,29 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
+import { liveDeploymentFirst } from "@clowder/db/deployments";
 import {
     clusters,
     deployments,
     gitConnections,
     projects,
+    resourceDeploymentInputs,
     resources,
     type DeploymentMetadata,
 } from "@clowder/db/schema/index";
+import { organizationLogins, readableLogins } from "@clowder/db/registry-logins";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import { assertEnvironmentAccess, scope } from "../../scopes";
 import { assertPublishable, hideFileError } from "../../secrets";
-import { composeConfigFiles } from "@clowder/uncloud/compose";
+import { mayBuild } from "@clowder/uncloud/build-spec";
+import { composeConfigFiles, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
+import { changingVariables } from "../../project-graph";
+import { deploysAsIs, imagePulls, projectCluster, pullCandidate } from "../../image-pulls";
 import { editableResource } from "./access";
 import { assertPushable, committedSpec, unpushedGitSource } from "./git";
 import { getBoundGitRepository, getGitConnection, gitMessage } from "../connections";
@@ -50,10 +57,102 @@ export function deployTarget(
         );
 }
 
+/** What a resource's latest successful deployment shipped. */
+async function liveDeployment(db: Pick<Database, "select">, resourceId: string) {
+    const [live] = await db
+        .select({
+            id: deployments.id,
+            env: resourceDeploymentInputs.env,
+            prefix: resourceDeploymentInputs.prefix,
+            configFiles: resourceDeploymentInputs.configFiles,
+            metadata: deployments.metadata,
+        })
+        .from(deployments)
+        .innerJoin(
+            resourceDeploymentInputs,
+            eq(resourceDeploymentInputs.deploymentId, deployments.id),
+        )
+        .where(
+            and(
+                eq(deployments.resourceId, resourceId),
+                eq(deployments.name, "DeployResource"),
+                eq(deployments.status, "ready"),
+            ),
+        )
+        .orderBy(...liveDeploymentFirst)
+        .limit(1);
+
+    return live;
+}
+
+/** Each resource's Variables the next deploy changes, through other resources too, like on the canvas. */
+async function changedVariables(tx: Pick<Database, "selectDistinctOn">, environmentId: string) {
+    const rows = await tx
+        .selectDistinctOn([resources.id], {
+            id: resources.id,
+            slug: resources.slug,
+            type: resources.type,
+            spec: resources.spec,
+            draftSpec: resources.draftSpec,
+            settings: resources.settings,
+            deploymentId: resourceDeploymentInputs.deploymentId,
+            env: resourceDeploymentInputs.env,
+        })
+        .from(resources)
+        .leftJoin(
+            deployments,
+            and(
+                eq(deployments.resourceId, resources.id),
+                eq(deployments.name, "DeployResource"),
+                ne(deployments.status, "cancelled"),
+            ),
+        )
+        .leftJoin(
+            resourceDeploymentInputs,
+            eq(resourceDeploymentInputs.deploymentId, deployments.id),
+        )
+        .where(eq(resources.environmentId, environmentId))
+        .orderBy(resources.id, desc(deployments.createdAt));
+
+    return changingVariables(
+        rows.map(({ deploymentId, env, ...row }) => ({
+            ...row,
+            attempted: deploymentId ? { env } : null,
+        })),
+    );
+}
+
+/** Whether a deploy would ship the Variables, prefix, config files and sources of `live`. */
+async function shipsWhatRuns(
+    tx: Pick<Database, "select" | "selectDistinctOn">,
+    resource: typeof resources.$inferSelect,
+    configFiles: Record<string, string>,
+    live: NonNullable<Awaited<ReturnType<typeof liveDeployment>>>,
+) {
+    return (
+        live.env === resourceEnv(resource) &&
+        live.prefix === (resourceComposePrefix(resource) ?? "") &&
+        isDeepStrictEqual(live.configFiles, configFiles) &&
+        // Pushes that change nothing of a resource move its commit too, which only builds read.
+        (!mayBuild(resource.spec ?? "") ||
+            live.metadata?.git?.revision === resource.gitSource?.revision) &&
+        !(await changedVariables(tx, resource.environmentId)).get(resource.id)?.size
+    );
+}
+
+const pullInput = v.object({ pull: v.pipe(v.array(v.string()), v.minLength(1)) });
+
+/** The services a deploy pulls again, for the audit log. */
+function pulledServices<TInput>(rawInput: TInput) {
+    const parsed = v.safeParse(pullInput, rawInput);
+
+    return parsed.success ? { pull: parsed.output.pull.join(", ") } : null;
+}
+
 export const resourceDeployRouter = {
     deploy: organizationProcedure
         .meta(scope("resources", "deploy"))
-        .meta(audit("resource.deploy", "resource", ["recreate", "force", "commit"]))
+        .meta(audit("resource.deploy", "resource", ["recreate", "force", "commit"], pulledServices))
         .input(
             v.object({
                 projectId: v.pipe(v.string(), v.uuid()),
@@ -65,6 +164,12 @@ export const resourceDeployRouter = {
                 message: v.optional(gitMessage),
                 // False ships Git-backed edits as overrides, left out of the branch until a commit.
                 commit: v.optional(v.boolean(), true),
+                // Services that `listImageUpdates` offered a newer image under the same tag. Deploys
+                // what's already deployed, and never commits.
+                pull: v.optional(
+                    v.pipe(v.array(v.pipe(v.string(), v.maxLength(255))), v.maxLength(100)),
+                    [],
+                ),
             }),
         )
         .handler(async ({ context: { access, db, organizationId, session }, input }) => {
@@ -78,7 +183,8 @@ export const resourceDeployRouter = {
                 );
             const staged = preview ? unpushedGitSource(preview.resource) : null;
             // A redeploy never commits edits; nothing can commit to a public repository either.
-            const committing = input.commit && !input.recreate;
+            const pulling = input.pull.length > 0;
+            const committing = input.commit && !input.recreate && !pulling;
             const expected = committing && staged?.connectionId ? staged : null;
 
             if (preview && expected) assertPushable(preview.resource.type, expected.source.path);
@@ -125,6 +231,37 @@ export const resourceDeployRouter = {
                       )
                     : {};
 
+            const stagedChanges = () =>
+                new ORPCError("CONFLICT", {
+                    message: "Deploy or discard the resource's changes before pulling its image.",
+                });
+
+            // Read before the registry is asked: a deploy that finishes meanwhile may have pulled already.
+            const live = preview && pulling && (await liveDeployment(db, preview.resource.id));
+
+            if (preview && pulling) {
+                if (!deploysAsIs(preview.resource)) throw stagedChanges();
+
+                const [offered = []] = await imagePulls(
+                    await projectCluster(db, preview.resource.projectId),
+                    [{ ...pullCandidate(preview.resource), services: input.pull }],
+                    readableLogins(await organizationLogins(db, organizationId)),
+                    { fresh: true },
+                ).catch((error) => {
+                    if (error instanceof ORPCError) throw error;
+
+                    throw new ORPCError("BAD_GATEWAY", {
+                        message: "Couldn't check for a newer image. Try again.",
+                        cause: error,
+                    });
+                });
+
+                if (!input.pull.every((name) => offered.some(({ service }) => service === name)))
+                    throw new ORPCError("CONFLICT", {
+                        message: "It already runs the newest image of its tag.",
+                    });
+            }
+
             const id = await db.transaction(async (tx) => {
                 const [row] = await deployTarget(tx, organizationId, input).for("update", {
                     of: resources,
@@ -138,6 +275,21 @@ export const resourceDeployRouter = {
                     throw new ORPCError("CONFLICT", {
                         message: "This resource is staged for deletion. Undo the delete first.",
                     });
+
+                if (pulling) {
+                    if (!live || (await liveDeployment(tx, resource.id))?.id !== live.id)
+                        throw new ORPCError("CONFLICT", {
+                            message:
+                                "This resource was just deployed. Check for a newer image again.",
+                        });
+
+                    if (
+                        !deploysAsIs(resource) ||
+                        resource.spec !== preview?.resource.spec ||
+                        !(await shipsWhatRuns(tx, resource, configFiles, live))
+                    )
+                        throw stagedChanges();
+                }
 
                 // The config files were read before locking, at the commit and draft seen then.
                 if (
@@ -196,9 +348,11 @@ export const resourceDeployRouter = {
                           trigger: "manual",
                       };
 
-                const metadata: DeploymentMetadata = overrides.length
-                    ? { ...baseMetadata, configOverrides: overrides }
-                    : baseMetadata;
+                const metadata: DeploymentMetadata = {
+                    ...baseMetadata,
+                    ...(overrides.length && { configOverrides: overrides }),
+                    ...(pulling && { pull: input.pull }),
+                };
 
                 const deploymentId = await insertResourceDeployment(
                     tx,

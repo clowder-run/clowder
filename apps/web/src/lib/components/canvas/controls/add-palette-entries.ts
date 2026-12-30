@@ -11,7 +11,7 @@ import Layers from "$lib/lunicons/LayersIcon.svelte";
 import Settings from "$lib/lunicons/SettingsIcon.svelte";
 import SquareTerminal from "$lib/lunicons/TerminalIcon.svelte";
 import { dockerHubLogoUrl, dockerHubRepository } from "@clowder/api/docker-hub";
-import { parseImageReference } from "@clowder/api/image-reference";
+import { parseImageReference } from "@clowder/config/image-reference";
 import type { AppRouterClient } from "@clowder/api/routers/index";
 import { gitProviderServerUrls } from "@clowder/api/git/providers";
 import { s3Providers } from "@clowder/s3/providers";

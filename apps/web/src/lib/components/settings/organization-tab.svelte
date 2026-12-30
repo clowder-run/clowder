@@ -7,6 +7,7 @@
     import OrganizationDanger from "./organization-danger.svelte";
     import OrganizationDialog from "./organization-dialog.svelte";
     import OrganizationMembers from "./organization-members.svelte";
+    import OrganizationRegistryLogins from "./organization-registry-logins.svelte";
     import OrganizationSandboxImages from "./organization-sandbox-images.svelte";
     import OrganizationSso from "./organization-sso.svelte";
     import SettingsRow from "./settings-row.svelte";
@@ -89,6 +90,7 @@
             {#if user.role === "admin"}
                 <OrganizationSso />
             {/if}
+            <OrganizationRegistryLogins />
             <OrganizationSandboxImages />
         </div>
         {#if canManage}

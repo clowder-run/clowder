@@ -1,7 +1,13 @@
 import { guardedHttpsRequest, type GuardedResponse } from "@clowder/s3/guarded-request";
+import {
+    DOCKER_HUB,
+    parseImageReference,
+    registryLabel,
+    type ImageReference,
+} from "@clowder/config/image-reference";
+import type { DockerLogin } from "@clowder/uncloud/registry-logins";
 import * as v from "valibot";
 import { dockerHubImageSize } from "./docker-hub";
-import { DOCKER_HUB, parseImageReference, type ImageReference } from "./image-reference";
 
 // Index types first, so a multi-platform tag pins the index and each machine pulls its own platform.
 const MANIFEST_TYPES = [
@@ -34,12 +40,15 @@ function header(response: GuardedResponse, name: string) {
 /** Where to fetch an anonymous token for a registry's `Bearer realm=...` challenge. */
 export function tokenUrl(challenge: string) {
     const params = new Map(
-        Array.from(challenge.matchAll(/(\w+)="([^"]*)"/gu), ([, key, value]) => [key, value]),
+        Array.from(challenge.matchAll(/(\w+)="([^"]*)"/gu), ([, key = "", value]) => [
+            key.toLowerCase(),
+            value,
+        ]),
     );
 
     const realm = params.get("realm");
 
-    if (!challenge.startsWith("Bearer ") || !realm?.startsWith("https://"))
+    if (!/^bearer /iu.test(challenge) || !realm?.startsWith("https://"))
         throw new Error("The registry asked for credentials. Only public images are supported.");
 
     const url = new URL(realm);
@@ -53,20 +62,58 @@ export function tokenUrl(challenge: string) {
     return url;
 }
 
-async function anonymousToken(challenge: string) {
-    const response = await send(tokenUrl(challenge), "GET", {});
+const basic = ({ username, password }: DockerLogin) =>
+    `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`;
+
+/** The `Authorization` a registry's challenge asks for: the login itself, or a token for it. */
+async function authorization(challenge: string, login?: DockerLogin) {
+    if (login && /^basic\b/iu.test(challenge)) return basic(login);
+
+    if (login && !/realm="https:/iu.test(challenge))
+        throw new Error("The registry doesn't take logins over HTTPS.");
+
+    const response = await send(
+        tokenUrl(challenge),
+        "GET",
+        login ? { Authorization: basic(login) } : {},
+    );
 
     if (response.status !== 200)
-        throw new Error(`The registry refused an anonymous token (${response.status}).`);
+        throw new Error(
+            `The registry refused ${login ? "the login" : "an anonymous token"} (${response.status}).`,
+        );
 
     const body = v.parse(tokenSchema, JSON.parse(response.text));
 
-    return "token" in body ? body.token : body.access_token;
+    return `Bearer ${"token" in body ? body.token : body.access_token}`;
 }
 
-/** Requests something of `image`'s repository, fetching an anonymous token once when asked. */
-function repositoryClient(image: string, reference: ImageReference) {
-    let token: string | null = null;
+/**
+ * Signs in to a registry the way `docker login` does. Throws when it refuses. False when it lets
+ * anyone in here and only asks for a login at a repository, so nothing was checked.
+ */
+export async function checkRegistryLogin(login: DockerLogin) {
+    const url = new URL(`https://${login.registry}/v2/`);
+    const first = await send(url, "GET", {});
+    // GHCR names an example repository, which this login may not reach.
+    const challenge = header(first, "www-authenticate")?.replace(/,?scope="[^"]*"/iu, "");
+    const name = registryLabel(login.registry);
+
+    if (first.status !== 200 && !(first.status === 401 && challenge))
+        throw new Error(`${name} doesn't answer like a registry (${first.status}).`);
+
+    const response = await send(url, "GET", {
+        Authorization: challenge ? await authorization(challenge, login) : basic(login),
+    });
+
+    if (response.status !== 200) throw new Error(`${name} refused the login (${response.status}).`);
+
+    return first.status === 401;
+}
+
+/** Requests something of `image`'s repository, signing in once when asked. */
+function repositoryClient(image: string, reference: ImageReference, login?: DockerLogin) {
+    let authorized: string | null = null;
 
     return async (method: "GET" | "HEAD", path: string) => {
         const url = new URL(`https://${reference.registry}/v2/${reference.repository}/${path}`);
@@ -75,16 +122,16 @@ function repositoryClient(image: string, reference: ImageReference) {
             send(
                 url,
                 method,
-                token
-                    ? { Accept: MANIFEST_TYPES, Authorization: `Bearer ${token}` }
+                authorized
+                    ? { Accept: MANIFEST_TYPES, Authorization: authorized }
                     : { Accept: MANIFEST_TYPES },
             );
 
         let response = await request();
         const challenge = header(response, "www-authenticate");
 
-        if (response.status === 401 && challenge && !token) {
-            token = await anonymousToken(challenge);
+        if (response.status === 401 && challenge && !authorized) {
+            authorized = await authorization(challenge, login);
             response = await request();
         }
 
@@ -98,8 +145,8 @@ function repositoryClient(image: string, reference: ImageReference) {
 }
 
 /** Requests `image`'s manifests by tag or digest. */
-function manifests(image: string, reference: ImageReference) {
-    const request = repositoryClient(image, reference);
+function manifests(image: string, reference: ImageReference, login?: DockerLogin) {
+    const request = repositoryClient(image, reference, login);
 
     return (method: "GET" | "HEAD", tagOrDigest: string) =>
         request(method, `manifests/${tagOrDigest}`);
@@ -112,13 +159,13 @@ const TAGS_PER_PAGE = 1000;
 
 const MAX_TAG_PAGES = 10;
 
-/** Every tag of a public image's repository. Throws when there are too many to tell the newest. */
-export async function listImageTags(image: string) {
+/** Every tag of an image's repository. Throws when there are too many to tell the newest. */
+export async function listImageTags(image: string, login?: DockerLogin) {
     const reference = parseImageReference(image);
 
     if (!reference) throw new Error(`${image} is not a valid image reference.`);
 
-    const request = repositoryClient(image, reference);
+    const request = repositoryClient(image, reference, login);
     const tags: string[] = [];
     let last = "";
 
@@ -147,6 +194,24 @@ export async function listImageTags(image: string) {
     throw new Error(`${image} has too many tags.`);
 }
 
+/** The digest an image's tag points at now. */
+export async function imageDigest(image: string, login?: DockerLogin) {
+    const reference = parseImageReference(image);
+
+    if (!reference) throw new Error(`${image} is not a valid image reference.`);
+
+    const response = await manifests(image, reference, login)("HEAD", reference.tag);
+
+    // shortcut: assumes the registry returns the digest on HEAD, as Docker Hub, GHCR and Zot do;
+    // hash a GET of the manifest if one doesn't.
+    const digest = header(response, "docker-content-digest");
+
+    if (!digest || !DIGEST.test(digest))
+        throw new Error(`The registry did not return a digest for ${image}.`);
+
+    return digest;
+}
+
 /**
  * Pins a public image to the digest its tag points at now, as `name:tag@sha256:...`.
  * An image that already names a digest is returned as is.
@@ -158,16 +223,7 @@ export async function pinImageDigest(image: string) {
 
     if (reference.digest) return image;
 
-    const response = await manifests(image, reference)("HEAD", reference.tag);
-
-    // shortcut: assumes the registry returns the digest on HEAD, as Docker Hub, GHCR and Zot do;
-    // hash a GET of the manifest if one doesn't.
-    const digest = header(response, "docker-content-digest");
-
-    if (!digest || !DIGEST.test(digest))
-        throw new Error(`The registry did not return a digest for ${image}.`);
-
-    return `${reference.name}:${reference.tag}@${digest}`;
+    return `${reference.name}:${reference.tag}@${await imageDigest(image)}`;
 }
 
 const indexSchema = v.object({

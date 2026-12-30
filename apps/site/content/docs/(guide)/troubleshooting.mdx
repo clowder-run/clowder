@@ -36,7 +36,7 @@ Use `x-ports` only; see [Networking](/docs/deploy/networking).
 Service names are lowercase letters, digits and hyphens, starting and ending with a letter or digit. With the prefix, they're limited to 63 characters. Rename the service in the Compose file, like `my_app` to `my-app`.
 
 **"Uncloud HTTP …"**
-Uncloud refused the Compose file or failed to run it, for example when an image can't be pulled. The message after it is Uncloud's. For a private image, run `docker login` on the machines; see [Images](/docs/deploy/images#private-registries).
+Uncloud refused the Compose file or failed to run it, for example when an image can't be pulled. The message after it is Uncloud's. For a private image, add its registry's login; see [Images](/docs/deploy/images#private-registries).
 
 **A service I removed from Compose is still running.**
 Clowder removes services you delete from the file on the next deploy. If it says "Could not remove NAME", remove it with `uc rm NAME` and deploy again.

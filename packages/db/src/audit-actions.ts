@@ -15,6 +15,7 @@ export type AuditTargetType =
     | "oidc_provider"
     | "organization"
     | "project"
+    | "registry_login"
     | "resource"
     | "s3_connection"
     | "sandbox_image"
@@ -107,6 +108,8 @@ export const auditActions = {
     "project.create": "Created project",
     "project.update": "Updated project",
     "project.delete": "Deleted project",
+    "registry_login.save": "Saved registry login",
+    "registry_login.delete": "Removed registry login",
     "resource.create": "Created resource",
     "resource.import": "Imported workloads",
     "resource.update": "Updated resource",

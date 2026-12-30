@@ -71,7 +71,7 @@ import {
 } from "@clowder/uncloud/compose";
 import { composeResourceTypes } from "../../databases";
 import { serviceReader } from "../../service-values";
-import { imageKey } from "../../image-reference";
+import { imageKey } from "@clowder/config/image-reference";
 import { registryImageSize } from "../../registry";
 import { namespaceOf } from "../../environment-kind";
 import { environmentIdInput } from "../../environments";

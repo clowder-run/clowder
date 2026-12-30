@@ -164,4 +164,6 @@ With `Deploy on push`, Clowder watches the Compose file's directory. If the code
 - Machines reach each other on TCP port `51500` over Uncloud's network. If the deployment says it can't reach a machine, allow that port from `10.210.0.0/16` in its firewall.
 - The builder and the machines it builds for have the same CPU architecture.
 
-Private base images, Git submodules, Git LFS and Kubernetes clusters aren't supported yet.
+Private base images need a [registry login](/docs/deploy/images#private-registries).
+
+Git submodules, Git LFS and Kubernetes clusters aren't supported yet.

@@ -27,7 +27,7 @@ Clowder installs Docker and Uncloud on the server, joins it to the cluster at th
 
 **⋯ → Disk usage** shows what fills the disk Docker uses: images, volumes, containers, build cache and everything else, with the largest volumes. Measuring can take a minute.
 
-**Remove unused images** deletes the images that no container on the machine uses, running or stopped. Volumes, containers and the images Clowder built are kept. A service that needs one again pulls it again, so private images need the machine to still be signed in. It's refused while a deployment runs on the cluster.
+**Remove unused images** deletes the images that no container on the machine uses, running or stopped. Volumes, containers and the images Clowder built are kept. A service that needs one again pulls it again, so private images need their [registry login](/docs/deploy/images#private-registries). It's refused while a deployment runs on the cluster.
 
 ## Update Uncloud
 

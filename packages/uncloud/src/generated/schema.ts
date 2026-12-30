@@ -790,6 +790,8 @@ export interface components {
             truncated: boolean;
         };
         HealthResponse: {
+            /** @description Whether Compose deployments take registry logins in X-Registry-Config. */
+            registryLogins: boolean;
             status: string;
             version: string;
         };
@@ -2601,7 +2603,10 @@ export interface operations {
     deployCompose: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Base64-encoded JSON with registry logins in the format of DOCKER_AUTH_CONFIG, used to pull images while this deployment runs. */
+                "X-Registry-Config"?: string;
+            };
             path?: never;
             cookie?: never;
         };
