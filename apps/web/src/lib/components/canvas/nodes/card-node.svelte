@@ -185,46 +185,58 @@
                             aria-hidden="true"
                         />
                     {/if}
-                    <div class="flex min-w-0 flex-col">
-                        {#if draft !== null}
-                            <input
-                                bind:value={draft}
-                                data-rename
-                                aria-label="Resource name"
-                                maxlength={100}
-                                {@attach (input) => {
-                                    // Svelte Flow keeps focus on the node, which would take the arrow keys; autofocus loses to it.
-                                    input.focus();
-                                    input.select();
-                                }}
-                                class="nodrag nopan w-full min-w-0 rounded-sm bg-transparent text-base font-semibold ring-1 ring-ring outline-none"
-                                onblur={commit}
-                                onkeydown={(event) => {
-                                    // Kept from the canvas, whose Escape closes the panel.
-                                    event.stopPropagation();
-                                    if (event.key === "Enter")
-                                        commit();
-                                    if (event.key === "Escape")
-                                        draft = null;
-                                }}
-                            />
-                        {:else}
-                            <p
-                                class="truncate text-base font-semibold"
-                                {title}
-                                data-renamable={renamable
-                                    ? ""
-                                    : undefined}
-                                ondblclick={(event) => {
-                                    // Keeps Svelte Flow from zooming in on the double-click.
-                                    event.stopPropagation();
-                                    if (renamable)
-                                        draft = resource.name;
-                                }}
-                            >
-                                {title}
-                            </p>
-                        {/if}
+                    <div class="flex min-w-0 flex-1 flex-col">
+                        <div class="flex min-w-0 items-center gap-3">
+                            {#if draft !== null}
+                                <input
+                                    bind:value={draft}
+                                    data-rename
+                                    aria-label="Resource name"
+                                    maxlength={100}
+                                    {@attach (input) => {
+                                        // Svelte Flow keeps focus on the node, which would take the arrow keys; autofocus loses to it.
+                                        input.focus();
+                                        input.select();
+                                    }}
+                                    class="nodrag nopan w-full min-w-0 rounded-sm bg-transparent text-base font-semibold ring-1 ring-ring outline-none"
+                                    onblur={commit}
+                                    onkeydown={(event) => {
+                                        // Kept from the canvas, whose Escape closes the panel.
+                                        event.stopPropagation();
+                                        if (event.key === "Enter")
+                                            commit();
+                                        if (event.key === "Escape")
+                                            draft = null;
+                                    }}
+                                />
+                            {:else}
+                                <p
+                                    class="truncate text-base font-semibold"
+                                    {title}
+                                    data-renamable={renamable
+                                        ? ""
+                                        : undefined}
+                                    ondblclick={(event) => {
+                                        // Keeps Svelte Flow from zooming in on the double-click.
+                                        event.stopPropagation();
+                                        if (renamable)
+                                            draft = resource.name;
+                                    }}
+                                >
+                                    {title}
+                                </p>
+                            {/if}
+                            {#if service && !service.isNew && !resource.imported && !cluster.kubernetes && !actions.isPendingDelete(resource.id)}
+                                <ImageUpdate
+                                    {resource}
+                                    service={service.name}
+                                    image={service.image}
+                                    canPull={actions.canRedeploy(
+                                        resource.id,
+                                    )}
+                                />
+                            {/if}
+                        </div>
                         {#if domain}
                             <p
                                 class="truncate text-sm text-muted-foreground"
@@ -234,14 +246,6 @@
                             </p>
                         {/if}
                     </div>
-                    {#if service && !service.isNew && !resource.imported && !cluster.kubernetes && !actions.isPendingDelete(resource.id)}
-                        <ImageUpdate
-                            {resource}
-                            service={service.name}
-                            image={service.image}
-                            canPull={actions.canRedeploy(resource.id)}
-                        />
-                    {/if}
                 </div>
                 {#if actions.isPendingDelete(resource.id)}
                     <p
