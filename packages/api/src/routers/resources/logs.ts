@@ -209,6 +209,9 @@ export async function isMonitoringResource(db: Database, resourceId: string) {
     return Boolean(row);
 }
 
+// How many deploys in a row without a ready one are read for the services they started.
+const MAX_ATTEMPTS = 100;
+
 async function deployedServices(
     db: Database,
     cluster: LogCluster,
@@ -217,44 +220,53 @@ async function deployedServices(
 ) {
     const monitoring = await isMonitoringResource(db, resource.id);
 
-    const candidates = monitoring
-        ? []
-        : await db
-              .select({
-                  id: deployments.id,
-                  status: deployments.status,
-              })
-              .from(deployments)
-              .innerJoin(
-                  resourceDeploymentInputs,
-                  eq(resourceDeploymentInputs.deploymentId, deployments.id),
-              )
-              .where(
-                  and(
-                      eq(deployments.resourceId, resource.id),
-                      eq(deployments.clusterId, cluster.id),
-                      sql`(${deployments.status} = 'ready' OR EXISTS (
+    const attempts = (limit: number, status?: "ready") =>
+        db
+            .select({
+                id: deployments.id,
+                status: deployments.status,
+            })
+            .from(deployments)
+            .innerJoin(
+                resourceDeploymentInputs,
+                eq(resourceDeploymentInputs.deploymentId, deployments.id),
+            )
+            .where(
+                and(
+                    eq(deployments.resourceId, resource.id),
+                    eq(deployments.clusterId, cluster.id),
+                    status && eq(deployments.status, status),
+                    sql`(${deployments.status} = 'ready' OR EXISTS (
                 SELECT 1 FROM deployment_logs l WHERE l.deployment_id = ${deployments.id}
                 AND l.text = 'Deploying Compose to the cluster.' AND l.metadata->>'event' = 'step'
             ))`,
-                  ),
-              )
-              .orderBy(desc(deployments.createdAt), desc(deployments.id))
-              .limit(101)
-              .catch((error) => {
-                  if (
-                      error instanceof DrizzleQueryError &&
-                      v.is(v.object({ code: v.picklist(["42P01", "42703"]) }), error.cause)
-                  )
-                      throw new ORPCError("PRECONDITION_FAILED", {
-                          message:
-                              "Database schema is out of date. Run pnpm db:migrate on the server.",
-                      });
+                ),
+            )
+            .orderBy(desc(deployments.createdAt), desc(deployments.id))
+            .limit(limit)
+            .catch((error) => {
+                if (
+                    error instanceof DrizzleQueryError &&
+                    v.is(v.object({ code: v.picklist(["42P01", "42703"]) }), error.cause)
+                )
+                    throw new ORPCError("PRECONDITION_FAILED", {
+                        message:
+                            "Database schema is out of date. Run pnpm db:migrate on the server.",
+                    });
 
-                  throw new ORPCError("INTERNAL_SERVER_ERROR", {
-                      message: "Unable to read resource deployment history.",
-                  });
-              });
+                throw new ORPCError("INTERNAL_SERVER_ERROR", {
+                    message: "Unable to read resource deployment history.",
+                });
+            });
+
+    const candidates = monitoring ? [] : await attempts(MAX_ATTEMPTS);
+
+    // shortcut: services only an older failed attempt started are left out; raise MAX_ATTEMPTS if one is missed.
+    if (
+        candidates.length === MAX_ATTEMPTS &&
+        candidates.every((candidate) => candidate.status !== "ready")
+    )
+        candidates.push(...(await attempts(1, "ready")));
 
     const names = new Set<string>(monitoring ? [GREPTIME_SERVICE, ALLOY_SERVICE] : []);
 
@@ -268,12 +280,11 @@ async function deployedServices(
 
     // A failed partial deploy can leave services from the last successful snapshot alive.
     // Include subsequent attempted snapshots, never a queued or editable draft.
-    for (const [index, candidate] of candidates.entries()) {
-        if (index === 100) throw new Error("Too many deployment snapshots.");
+    for (const candidate of candidates) {
         signal.throwIfAborted();
 
         // Fetch one body at a time and stop at the latest ready deployment. Older
-        // candidates are metadata only, not up to 101 copies of a 4 MiB spec.
+        // candidates are metadata only, not a hundred copies of a 4 MiB spec.
         const [snapshot] = await db
             .select({
                 spec: deployments.spec,
@@ -448,6 +459,16 @@ async function kubernetesMonitoring(db: Database, clusterId: string) {
         .where(eq(kubernetesClusters.clusterId, clusterId));
 
     return cluster;
+}
+
+async function kubernetesLogHistory(db: Database, clusterId: string) {
+    const monitoring = await kubernetesMonitoring(db, clusterId);
+
+    return {
+        historyAvailable: Boolean(monitoring?.capabilities?.observability && monitoring.password),
+        // Set in the components YAML, which Clowder doesn't read back.
+        retentionDays: null,
+    };
 }
 
 /**
@@ -1019,15 +1040,9 @@ export const resourceLogsRouter = {
                     bounded(signal, REQUEST_TIMEOUT_MS),
                 );
 
-                const monitoring = await kubernetesMonitoring(db, clusterId);
-
                 return {
                     services: services.map(({ id, name }) => ({ id, name })),
-                    historyAvailable: Boolean(
-                        monitoring?.capabilities?.observability && monitoring.password,
-                    ),
-                    // Set in the components YAML, which Clowder doesn't read back.
-                    retentionDays: null,
+                    ...(await kubernetesLogHistory(db, clusterId)),
                 };
             }
 
@@ -1184,6 +1199,7 @@ export const resourceLogsRouter = {
                             target,
                             // A Kubernetes service's ID is its workload's name.
                             input.serviceNames ?? input.serviceIds,
+                            await kubernetesLogHistory(db, clusterId),
                             combined,
                         )) {
                             // Lines buffered before access was revoked must not reach the viewer.

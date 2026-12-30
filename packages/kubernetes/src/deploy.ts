@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { runBounded } from "@clowder/config/run-bounded";
 import { DeploymentError, type DeploymentAttempt } from "@clowder/db/deployments";
 import {
     applyObject,
@@ -41,38 +42,6 @@ const DELETE_TIMEOUT_MS = 5 * 60_000;
 const KEPT_KINDS = new Set(["PersistentVolumeClaim"]);
 
 const K8S_CONCURRENCY = 10;
-
-async function runBounded<T>(
-    items: readonly T[],
-    concurrency: number,
-    run: (item: T, index: number) => Promise<void>,
-) {
-    if (items.length === 0) return;
-
-    let next = 0;
-    let firstError: Error | undefined;
-
-    const worker = async () => {
-        while (!firstError && next < items.length) {
-            const index = next++;
-            const item = items[index];
-
-            if (item === undefined) return;
-
-            try {
-                await run(item, index);
-            } catch (error) {
-                firstError ??= error instanceof Error ? error : new Error(String(error));
-
-                return;
-            }
-        }
-    };
-
-    await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
-
-    if (firstError) throw firstError;
-}
 
 /** What the worker records about a resource's PersistentVolumeClaims while it deploys. */
 export type ClaimRecords = {

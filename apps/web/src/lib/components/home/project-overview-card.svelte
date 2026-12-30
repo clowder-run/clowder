@@ -15,31 +15,6 @@
             template: string | null;
         })[];
     };
-
-    export const statusLabels: Record<
-        Exclude<ResourceStatus, null>,
-        string
-    > = {
-        queued: "Deploy queued",
-        running: "Deploying",
-        ready: "Deployed",
-        failed: "Deploy failed",
-        cancelled: "Deploy cancelled",
-    };
-
-    export function dotClass(status: ResourceStatus) {
-        switch (status) {
-            case "ready":
-                return "bg-success";
-            case "failed":
-                return "bg-destructive";
-            case "queued":
-            case "running":
-                return "animate-pulse bg-warning";
-            default:
-                return "bg-muted-foreground/40";
-        }
-    }
 </script>
 
 <script lang="ts">

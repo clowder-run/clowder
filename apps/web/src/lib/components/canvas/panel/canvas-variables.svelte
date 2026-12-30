@@ -731,7 +731,8 @@
             search={search.current}
             onsearch={(value) => void search.set(value)}
         >
-            {#if resource.gitBranch && resourceQuery.isSuccess && !readOnly && !unreadable}
+            <!-- A preview whose branch lacks the file has no revision to read. -->
+            {#if resource.gitRevision && resourceQuery.isSuccess && !readOnly && !unreadable}
                 <Button
                     size="sm"
                     variant="ghost"

@@ -900,6 +900,37 @@ describe("resource logs backend", () => {
         },
     );
 
+    it("still finds the running services after a hundred failed attempts", async () => {
+        await deployment("ready");
+
+        const failed = Array.from({ length: 101 }, () => randomUUID());
+
+        await db.insert(deployments).values(
+            failed.map((id) => ({
+                id,
+                clusterId,
+                resourceId,
+                jobId: id,
+                name: "DeployResource",
+                status: "failed" as const,
+                spec: "services:\n  worker:\n    image: nginx\n",
+            })),
+        );
+        await db
+            .insert(resourceDeploymentInputs)
+            .values(failed.map((deploymentId) => ({ deploymentId, prefix: "" })));
+        await db.$client.query(
+            `INSERT INTO deployment_logs (deployment_id, text, metadata, created_at)
+             SELECT id, 'Deploying Compose to the cluster.', '{"event":"step"}', now() FROM unnest($1::uuid[]) id`,
+            [failed],
+        );
+
+        expect((await call(resourcesRouter.listLogServices, input, { context })).services).toEqual([
+            { id: "worker-id", name: "worker" },
+            { id: "web-id", name: "web" },
+        ]);
+    });
+
     it("inspects services concurrently with an eight-request ceiling", async () => {
         const names = Array.from({ length: 17 }, (_, index) => `service-${index}`);
         await deployment(

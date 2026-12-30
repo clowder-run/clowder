@@ -60,6 +60,12 @@ describe("pull request previews (PostgreSQL)", () => {
             return;
         }
 
+        if (url.pathname === "/api/v1/machines") {
+            response.end(JSON.stringify({ items: [{ id: "m1", name: "m1", state: "Up" }] }));
+
+            return;
+        }
+
         const name = url.searchParams.get("names");
         response.end(JSON.stringify({ items: name ? [{ name, machineName: "m1" }] : [] }));
     });

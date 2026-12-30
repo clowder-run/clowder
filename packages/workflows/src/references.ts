@@ -118,16 +118,7 @@ export async function referenceTargets(db: QueryDb, clusterId: string, ids?: str
     for (let wanted = ids; wanted.length > 0;) {
         for (const row of await queryTargets(db, clusterId, wanted)) found.set(row.id, row);
 
-        const referenced = new Set(
-            [...found.values()].flatMap((row) => {
-                try {
-                    return referencedResourceIds(referenceEnv(row, row.spec));
-                } catch {
-                    // Unreadable Variables reference nothing; resolving them reports the error.
-                    return [];
-                }
-            }),
-        );
+        const referenced = new Set([...found.values()].flatMap(targetReferences));
 
         wanted = [...referenced.difference(asked)];
 
@@ -135,6 +126,29 @@ export async function referenceTargets(db: QueryDb, clusterId: string, ids?: str
     }
 
     return [...found.values()];
+}
+
+/** The targets `ids` reach among `targets`, their own references included, as `referenceTargets` finds them. */
+export function reachableTargets(targets: ReferenceTarget[], ids: string[]) {
+    const reached = new Set(ids);
+
+    // A Set also visits what's added while it's walked.
+    for (const id of reached) {
+        const target = targets.find((candidate) => candidate.id === id);
+
+        if (target) for (const next of targetReferences(target)) reached.add(next);
+    }
+
+    return targets.filter((target) => reached.has(target.id));
+}
+
+function targetReferences(target: ReferenceTarget) {
+    try {
+        return referencedResourceIds(referenceEnv(target, target.spec));
+    } catch {
+        // Unreadable Variables reference nothing; resolving them reports the error.
+        return [];
+    }
 }
 
 async function queryTargets(db: QueryDb, clusterId: string, ids?: string[]) {

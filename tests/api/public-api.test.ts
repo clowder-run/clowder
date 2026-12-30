@@ -329,7 +329,12 @@ describe("public API v1 (PostgreSQL)", () => {
             if (request.method === "DELETE") deleted.push(request.url ?? "");
             response.writeHead(200, { "Content-Type": "application/json" });
             response.end(
-                JSON.stringify({ items: [{ machineId: "a", machineName: "hazel", volume: {} }] }),
+                JSON.stringify({
+                    items:
+                        request.url === "/api/v1/machines"
+                            ? [{ id: "a", name: "hazel", state: "Up" }]
+                            : [{ machineId: "a", machineName: "hazel", volume: {} }],
+                }),
             );
         });
 
@@ -648,6 +653,63 @@ describe("public API v1 (PostgreSQL)", () => {
         expect((await request(owner, "GET", `/resources/${webId}`)).body).toMatchObject({
             builtins: { WEB_PUBLIC_DOMAIN: "app.example.com" },
         });
+    });
+
+    it("lists resources with their references without asking for each one", async () => {
+        const projectId = randomUUID();
+        const domainsId = randomUUID();
+        const chainedId = randomUUID();
+
+        await db.insert(projects).values({ id: projectId, clusterId, name: "Many" });
+
+        const app = (name: string, env: string, id = randomUUID()) => ({
+            id,
+            projectId,
+            environmentId: projectId,
+            name,
+            type: "compose" as const,
+            draftSpec:
+                "services:\n  web:\n    image: nginx\n    x-ports:\n      - ${HOST}:80/https\n",
+            settings: { env },
+        });
+
+        const queries = async () => {
+            const asked = vi.spyOn(db.$client, "query");
+            const { body } = await request(owner, "GET", `/projects/${projectId}/resources`);
+            const count = asked.mock.calls.length;
+
+            asked.mockRestore();
+
+            return { body, count };
+        };
+
+        await db
+            .insert(resources)
+            .values([
+                app("domains", "HOST=dns.example.com\nDOMAIN=app.example.com\n", domainsId),
+                app("chained", `HOST={{ ${domainsId}.DOMAIN }}\n`, chainedId),
+                app("web-0", `HOST={{ ${chainedId}.HOST }}\n`),
+            ]);
+        const few = await queries();
+
+        await db
+            .insert(resources)
+            .values(
+                Array.from({ length: 5 }, (_, index) =>
+                    app(`web-${index + 1}`, `HOST={{ ${chainedId}.HOST }}\n`),
+                ),
+            );
+        const many = await queries();
+
+        expect(many.body).toHaveLength(8);
+        expect(
+            many.body.filter(
+                (row: { builtins: Record<string, string> }) =>
+                    row.builtins.WEB_PUBLIC_DOMAIN === "app.example.com",
+            ),
+        ).toHaveLength(7);
+        expect(few.count).toBeGreaterThan(0);
+        expect(many.count).toBe(few.count);
     });
 
     it("keeps comments and literal quoting when the same Variables are sent back", async () => {

@@ -24,6 +24,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { parse } from "yaml";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Context } from "../../packages/api/src/context";
+import { removeAllResources } from "../../packages/api/src/environments";
 import { removeResources } from "../../packages/api/src/resources/removal";
 import { volumesRouter } from "../../packages/api/src/routers/volumes";
 import { insertUserWithOrganization } from "../users";
@@ -46,6 +47,7 @@ describe("sandbox deployments", () => {
     let lookupStatus = 200;
     // Volume names the fake cluster has no volume by.
     let missingVolumes = new Set<string>();
+    let machineState = "Up";
     let deployError: string | null = null;
     // Runs while the deploy is in flight, before Uncloud confirms it.
     let duringDeploy = async () => {};
@@ -64,7 +66,9 @@ describe("sandbox deployments", () => {
             return json(
                 200,
                 JSON.stringify({
-                    items: [{ id: "m1", name: "hazel", state: "Up", publicIp: "203.0.113.7" }],
+                    items: [
+                        { id: "m1", name: "hazel", state: machineState, publicIp: "203.0.113.7" },
+                    ],
                 }),
             );
 
@@ -222,6 +226,7 @@ describe("sandbox deployments", () => {
         removeStatus = 200;
         lookupStatus = 200;
         missingVolumes = new Set();
+        machineState = "Up";
         deployError = null;
         duringDeploy = async () => {};
     });
@@ -510,6 +515,79 @@ describe("sandbox deployments", () => {
             [],
         );
         expect(await db.select().from(resources).where(eq(resources.id, resourceId))).toEqual([]);
+    });
+
+    it("removes nothing while a machine that may hold the volume is offline", async () => {
+        const resourceId = await volumeCard("offline-data");
+        const appId = randomUUID();
+
+        await db.insert(resources).values({
+            id: appId,
+            name: "stays",
+            type: "compose",
+            projectId,
+            environmentId: projectId,
+            spec: "services:\n  web:\n    image: nginx\n    volumes: [data:/data]\nvolumes:\n  data: {}\n",
+        });
+
+        // A sandbox on another cluster than its project left its volume in it.
+        const elsewhere = randomUUID();
+
+        await db.insert(clusters).values({
+            id: elsewhere,
+            name: "Elsewhere",
+            kind: "uncloud",
+            organizationId,
+            sidecarUrl: "http://127.0.0.1:9",
+            sidecarToken: "token",
+        });
+        await db.insert(projects).values({ id: elsewhere, name: "Other", clusterId: elsewhere });
+        await db
+            .update(resources)
+            .set({ projectId: elsewhere, environmentId: elsewhere })
+            .where(eq(resources.id, resourceId));
+
+        // Uncloud leaves its volumes out of the list, without an error.
+        machineState = "Suspect";
+        missingVolumes = new Set(["offline-data"]);
+
+        await expect(
+            call(volumesRouter.remove, { projectId: elsewhere, resourceId }, { context: owner() }),
+        ).rejects.toThrow("hazel isn't online");
+
+        for (const target of [appId, resourceId])
+            await expect(
+                db.transaction((tx) =>
+                    removeAllResources(
+                        tx,
+                        target === resourceId ? elsewhere : clusterId,
+                        eq(resources.id, target),
+                        true,
+                    ),
+                ),
+            ).rejects.toThrow("hazel isn't online");
+
+        expect(removed).toEqual([]);
+        expect(
+            await db
+                .select()
+                .from(resources)
+                .where(inArray(resources.id, [resourceId, appId])),
+        ).toHaveLength(2);
+    });
+
+    it("stops an ephemeral sandbox whose volume can't be deleted yet, and keeps its row", async () => {
+        const { id, volumeId, deploymentId } = await insertSandbox("DestroySandbox", "hazel");
+
+        await db.update(sandboxes).set({ ephemeral: true }).where(eq(sandboxes.resourceId, id));
+        machineState = "Down";
+
+        await expect(destroySandbox(db, deploymentId, signal)).rejects.toThrow(
+            "hazel isn't online",
+        );
+        expect(removed).toEqual([`sandbox-s-${id.slice(0, 8)}`]);
+        expect((await load(id, deploymentId)).sandbox.status).toBe("failed");
+        expect(await db.select().from(volumes).where(eq(volumes.id, volumeId))).toHaveLength(1);
     });
 
     it("keeps a volume card whose volume the machine refuses to delete", async () => {

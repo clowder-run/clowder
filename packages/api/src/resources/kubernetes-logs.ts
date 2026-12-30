@@ -98,6 +98,7 @@ const started = (pod: Pod) => pod.status.phase !== undefined && pod.status.phase
 export async function* kubernetesLogEvents(
     target: Target,
     names: string[] | undefined,
+    history: { historyAvailable: boolean; retentionDays: number | null },
     signal: AbortSignal,
 ): AsyncGenerator<ResourceLogEvent> {
     const { client, namespace, resource } = target;
@@ -128,7 +129,6 @@ export async function* kubernetesLogEvents(
 
     let shown = "";
 
-    // There's no log history without monitoring, so only the live tail exists.
     const showServices = () => {
         const services = logServices(resource.spec, [...pods.values()]);
         const ids = services.map((service) => service.id).join("\n");
@@ -139,8 +139,7 @@ export async function* kubernetesLogEvents(
         push({
             type: "services",
             services: services.map(({ id, name }) => ({ id, name })),
-            historyAvailable: false,
-            retentionDays: null,
+            ...history,
         });
 
         for (const service of services)

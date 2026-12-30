@@ -1,4 +1,5 @@
 import { ORPCError } from "@orpc/server";
+import { runBounded } from "@clowder/config/run-bounded";
 import type { Database } from "@clowder/db";
 import { deleteEmptyGroups } from "@clowder/db/groups";
 import { liveDeploymentFirst } from "@clowder/db/deployments";
@@ -27,6 +28,7 @@ import { prefixName, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { previewCompose } from "@clowder/uncloud/preview";
 import { referencedIds } from "./variables";
 import { removeBuiltImages } from "@clowder/uncloud/build";
+import { machinesForVolumes } from "@clowder/uncloud/sandbox";
 import { isPreview } from "../environment-kind";
 import {
     ownReservedServices,
@@ -36,6 +38,17 @@ import {
 import { and, eq, gt, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
 
 type Resource = typeof resources.$inferSelect;
+
+const REMOVE_CONCURRENCY = 5;
+
+/** Refuses while a machine is offline, before anything that can't be undone is removed. */
+export async function assertVolumesReachable(uc: UcClient) {
+    await machinesForVolumes(uc, AbortSignal.timeout(30_000)).catch((error) => {
+        throw new ORPCError("BAD_GATEWAY", {
+            message: `Could not check the volumes: ${error instanceof Error ? error.message : "the sidecar did not respond"}`,
+        });
+    });
+}
 
 type Transaction = Pick<
     Database,
@@ -186,6 +199,9 @@ function ownedVolumes(snapshot: { spec: string | null; prefix: string }) {
 /** The machines that have each of `names`; a volume that never got created has none. */
 async function existingVolumes(uc: UcClient, names: string[]) {
     const machines = new Map<string, string[]>();
+
+    // shortcut: a machine that's up but whose Docker doesn't answer is still missed, until the sidecar reports it.
+    if (names.length) await assertVolumesReachable(uc);
 
     // One name per call: the items don't say which name they matched.
     for (const name of names) {
@@ -528,31 +544,38 @@ export async function removeResources(
           )
         : new Map<string, string[]>();
 
-    for (const snapshot of deployed) {
-        for (const service of snapshot.services) {
-            if (running.has(service)) continue;
+    const stale = new Set(
+        deployed.flatMap(({ resource, services }) => {
+            const own = ownReserved(resource);
 
-            if (reserved.has(service) && !ownReserved(snapshot.resource).includes(service))
-                continue;
+            return services.filter(
+                (service) =>
+                    !running.has(service) && (!reserved.has(service) || own.includes(service)),
+            );
+        }),
+    );
 
-            const result = await uc
-                .DELETE("/api/v1/services/{id}", {
-                    params: { path: { id: service } },
-                    signal: AbortSignal.timeout(30_000),
-                })
-                .catch(() => null);
+    // Each may take its container's whole stop timeout.
+    await runBounded([...stale], REMOVE_CONCURRENCY, async (service) => {
+        const result = await uc
+            .DELETE("/api/v1/services/{id}", {
+                params: { path: { id: service } },
+                signal: AbortSignal.timeout(30_000),
+            })
+            .catch(() => null);
 
-            // Already gone is what we wanted.
-            if (result && (result.response.ok || result.response.status === 404)) continue;
+        // Already gone is what we wanted.
+        if (result && (result.response.ok || result.response.status === 404)) return;
 
-            const reason = result?.error?.error ?? "the sidecar did not respond";
+        const reason = result?.error?.error ?? "the sidecar did not respond";
 
-            throw new ORPCError("BAD_GATEWAY", {
-                message: `Could not remove service "${service}" from the cluster: ${reason}`,
-            });
-        }
+        throw new ORPCError("BAD_GATEWAY", {
+            message: `Could not remove service "${service}" from the cluster: ${reason}`,
+        });
+    });
 
-        // Leftover images only take up disk space, so they never keep a resource from going.
+    // Leftover images only take up disk space, so they never keep a resource from going.
+    await runBounded(deployed, REMOVE_CONCURRENCY, async (snapshot) => {
         if (snapshot.builtImages)
             await removeBuiltImages(
                 uc,
@@ -560,7 +583,7 @@ export async function removeResources(
                 new Set(),
                 AbortSignal.timeout(30_000),
             ).catch(() => {});
-    }
+    });
 
     await tx.delete(resources).where(inArray(resources.id, ids));
 
