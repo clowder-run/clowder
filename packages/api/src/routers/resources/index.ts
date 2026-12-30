@@ -88,6 +88,7 @@ import { machineName } from "../cluster/initialization";
 import { isMonitoringResource, resourceLogsRouter } from "./logs";
 
 import { resourceDeployRouter } from "./deploy";
+import { resourceRollbackRouter } from "./rollback";
 import { resourceMoveRouter } from "./move";
 import { resourceMountsRouter } from "./mounts";
 import { resourceGraphRouter } from "./graph";
@@ -278,6 +279,7 @@ export const resourcesRouter = {
     ...resourceLogsRouter,
     ...resourcePostgresRouter,
     ...resourceDeployRouter,
+    ...resourceRollbackRouter,
     ...resourceMoveRouter,
     ...resourceMountsRouter,
     ...resourceGraphRouter,

@@ -113,6 +113,7 @@ export const auditActions = {
     "resource.update_settings": "Updated resource settings",
     "resource.set_builder": "Changed resource builder",
     "resource.deploy": "Deployed resource",
+    "resource.rollback": "Rolled back resource",
     "resource.set_running": "Started or stopped resource",
     "resource.set_pending_delete": "Staged resource deletion",
     "resource.delete": "Deleted resource",

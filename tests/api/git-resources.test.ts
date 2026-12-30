@@ -3227,6 +3227,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
                     spec: draftSpec,
                     // The pushed commit, not the one the draft started from.
                     metadata: {
+                        environmentId: projectId,
                         source: "git",
                         trigger: "manual",
                         commit: { sha: nextRevision, message: "Deploy" },
@@ -3312,6 +3313,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
             expect(await resourceDeployments()).toEqual([
                 expect.objectContaining({
                     metadata: {
+                        environmentId: projectId,
                         source: "git",
                         trigger: "manual",
                         commit: { sha: revision, message: "Update Compose" },
@@ -3954,6 +3956,108 @@ describe("Git connections/resources (PostgreSQL)", () => {
             });
         });
 
+        describe("after a rollback", () => {
+            const metadata = {
+                source: "git",
+                trigger: "poll",
+                commit: { sha: nextRevision, message: "Older commit" },
+            } as const;
+
+            async function rollback(branch = "release") {
+                const { environmentId } = await storedResource();
+                const deploymentId = randomUUID();
+                await db.insert(deployments).values({
+                    id: deploymentId,
+                    jobId: deploymentId,
+                    clusterId: (await db.query.projects.findFirst({ where: { id: projectId } }))!
+                        .clusterId,
+                    resourceId,
+                    name: "DeployResource",
+                    status: "ready",
+                    spec: draftSpec,
+                    metadata: {
+                        ...metadata,
+                        environmentId,
+                        git: {
+                            connectionId,
+                            repositoryUrl,
+                            branch,
+                            path: "deploy/compose.yaml",
+                            revision: nextRevision,
+                        },
+                    },
+                    finishedAt: new Date(),
+                });
+                await db
+                    .insert(resourceDeploymentInputs)
+                    .values({ deploymentId, prefix: "", env: "KEEP=old" });
+
+                return call(
+                    resourcesRouter.rollback,
+                    { projectId, resourceId, deploymentId },
+                    { context: adminContext },
+                );
+            }
+
+            it("stays on the old commit instead of deploying the head again", async () => {
+                const blob = gitBlobId(draftSpec, nextRevision);
+
+                read.mockResolvedValue({
+                    revision: nextRevision,
+                    message: "Older commit",
+                    path: "deploy/compose.yaml",
+                    content: draftSpec,
+                    blob,
+                    tree: "d".repeat(40),
+                });
+                const { id } = await rollback();
+
+                expect(read).toHaveBeenCalledWith(
+                    expect.anything(),
+                    "deploy/compose.yaml",
+                    "deploy",
+                    nextRevision,
+                );
+                expect(await storedResource()).toMatchObject({
+                    draftSpec,
+                    gitSource: {
+                        revision: nextRevision,
+                        message: "Older commit",
+                        blob,
+                        tree: "d".repeat(40),
+                        autoDeploy: false,
+                    },
+                });
+                expect(
+                    (await db.query.deployments.findFirst({ where: { id } }))?.metadata,
+                ).toMatchObject({
+                    source: "git",
+                    trigger: "manual",
+                    commit: metadata.commit,
+                    git: { revision: nextRevision },
+                });
+
+                await watch();
+                expect(await resourceDeployments()).toHaveLength(2);
+            });
+
+            it("works while Git can't be read, leaving the draft uncommitted", async () => {
+                read.mockRejectedValue(new Error("Git host is down"));
+                await rollback();
+
+                expect((await storedResource()).gitSource).toMatchObject({
+                    revision: nextRevision,
+                    blob: "",
+                    tree: "",
+                });
+            });
+
+            it("refuses a deployment from another branch", async () => {
+                await expect(rollback("main")).rejects.toThrow("came from another source");
+                expect((await storedResource()).gitSource?.autoDeploy).toBe(true);
+            });
+        });
+
         it("only checks the branch head while nothing was pushed", async () => {
             const before = await storedResource();
             await watch();
@@ -3990,6 +4094,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
                     status: "queued",
                     spec: draftSpec,
                     metadata: {
+                        environmentId: projectId,
                         source: "git",
                         trigger: "poll",
                         commit: { sha: nextRevision, message: "Update Compose" },

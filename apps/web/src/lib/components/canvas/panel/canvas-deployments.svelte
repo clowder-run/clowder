@@ -45,6 +45,7 @@
         type CanvasResource,
         type CanvasService,
     } from "../graph";
+    import { composeServiceNames } from "./compose-environment";
 
     let {
         clusterId,
@@ -53,6 +54,7 @@
         selectedService,
         icon,
         changed,
+        internal = false,
     }: {
         clusterId: string;
         resource: CanvasResource;
@@ -61,6 +63,8 @@
         icon: string | null;
         /** Staged edits make "Redeploy" ship them, so it is only offered without any. */
         changed: boolean;
+        /** One of the cluster's own services, which can't be rolled back. */
+        internal?: boolean;
     } = $props();
 
     const clock = getCanvasClock();
@@ -244,16 +248,67 @@
         return icon ?? imageIcon(images(deployment)[0]);
     }
 
-    let pending = $state<"redeploy" | "cancel" | "remove">();
+    type Action = "redeploy" | "rollback" | "cancel" | "remove";
+
+    let pending = $state<Action>();
 
     let actionError = $state("");
 
     let removing = $state<Deployment>();
 
-    async function run(
-        action: "redeploy" | "cancel" | "remove",
-        work: () => Promise<object>,
-    ) {
+    let restoring = $state<Deployment>();
+
+    // A database's data stays as it is, so an older image or password may not work with it.
+    const canRollBack = $derived(
+        !internal &&
+            deploysFromSpec(resource.type) &&
+            resource.type !== "database" &&
+            !(resource.type === "manifests" && resource.engine),
+    );
+
+    /** Whether going back to `deployment` would change anything. */
+    function isPast(deployment: Deployment) {
+        if (deployment.status !== "ready") return false;
+
+        return deployment !== live || changed || items[0] !== live;
+    }
+
+    const detailsQuery = createQuery(() =>
+        orpc.resources.getResource.queryOptions({
+            input: {
+                projectId: resource.projectId,
+                resourceId: resource.id,
+            },
+            enabled: restoring !== undefined && !!resource.gitBranch,
+        }),
+    );
+
+    /** What rolling back to `target` does, with only the consequences it has. */
+    function rollbackEffects(target: Deployment) {
+        const manifests = resource.type === "manifests";
+        const kept = composeServiceNames(target.spec ?? "");
+
+        const removed = [
+            ...composeServiceNames(live?.spec ?? ""),
+        ].filter((name) => !kept.has(name));
+
+        return [
+            `This deploys the ${manifests ? "manifests" : "Compose file"}, Variables and config files from ${ago(target.createdAt, clock.now)}. Data in volumes stays as it is, and tags like latest and values from other resources are used as they are now.`,
+            changed &&
+                `The staged changes to ${resource.name} are discarded.`,
+            manifests &&
+                "Objects those manifests don't have are deleted, except volume claims.",
+            !manifests &&
+                removed.length > 0 &&
+                `Services it doesn't have may be stopped and removed: ${removed.join(", ")}.`,
+            detailsQuery.data?.gitSource?.autoDeploy &&
+                "Deploy on push is turned off, so the next push doesn't undo this.",
+        ]
+            .filter(Boolean)
+            .join(" ");
+    }
+
+    async function run(action: Action, work: () => Promise<object>) {
         pending = action;
         actionError = "";
 
@@ -263,9 +318,10 @@
                 queryKey: orpc.cluster.listAllDeployments.key(),
             });
             await queryClient.invalidateQueries({
-                queryKey: orpc.resources.listResources.key(),
+                queryKey: orpc.resources.key(),
             });
             removing = undefined;
+            restoring = undefined;
         } catch (cause) {
             actionError =
                 cause instanceof Error
@@ -340,6 +396,20 @@
                         onclick={redeploy}
                     >
                         Redeploy
+                    </MenuItem>
+                {/if}
+                {#if canRollBack && isPast(deployment)}
+                    <MenuItem
+                        disabled={pending !== undefined ||
+                            items.some((item) =>
+                                isActiveDeploymentStatus(item.status),
+                            )}
+                        onclick={() => {
+                            actionError = "";
+                            restoring = deployment;
+                        }}
+                    >
+                        Roll back
                     </MenuItem>
                 {/if}
                 {#if isActiveDeploymentStatus(deployment.status)}
@@ -704,6 +774,32 @@
         </FramePanel>
     {/if}
 </div>
+
+{#if restoring}
+    {@const target = restoring}
+    <ConfirmDialog
+        bind:open={
+            () => restoring !== undefined,
+            (open) => {
+                if (!open) restoring = undefined;
+            }
+        }
+        title="Roll back to this deployment?"
+        description={rollbackEffects(target)}
+        confirmLabel="Roll back"
+        pending={pending === "rollback"}
+        disabled={detailsQuery.isLoading}
+        error={actionError}
+        onconfirm={() =>
+            void run("rollback", () =>
+                client.resources.rollback({
+                    projectId: resource.projectId,
+                    resourceId: resource.id,
+                    deploymentId: target.id,
+                }),
+            )}
+    />
+{/if}
 
 {#if removing}
     {@const target = removing}

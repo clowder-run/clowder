@@ -65,6 +65,7 @@ const actionKinds: Partial<Record<AuditAction, Exclude<ActivityKind, "deployment
     "resource.push_git": "changed",
     "resource.regenerate_password": "changed",
     "resource.rename_postgres_role": "changed",
+    "resource.rollback": "changed",
     "resource.set_builder": "changed",
     "resource.set_git_source": "changed",
     "resource.set_git_watch": "changed",

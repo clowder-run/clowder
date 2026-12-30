@@ -808,17 +808,20 @@ async function readSource(run: Run, tree: Entry[], revision: string, path: strin
 const noFile = { content: "", blob: "" };
 
 /**
- * A file, or a directory of manifests ("." is the root), and its watched directory's tree. A null
- * path, an app source's, reads no file.
+ * A file, or a directory of manifests ("." is the root), and its watched directory's tree, at one
+ * commit (the branch head by default). A null path, an app source's, reads no file.
  */
 export async function readGitFile(
     repo: GitRepository,
     path: string | null,
     watchPath = posix.dirname(path ?? "."),
+    commit?: string,
 ): Promise<GitFileSnapshot> {
     if (path && path !== ".") validateGitPath(path);
 
-    return withRepository(repo, async (run, revision) => {
+    if (commit !== undefined && !oidPattern.test(commit)) invalid("Invalid Git commit");
+
+    return withRepository({ ...repo, commit }, async (run, revision) => {
         const { content, blob } =
             path === null
                 ? noFile
