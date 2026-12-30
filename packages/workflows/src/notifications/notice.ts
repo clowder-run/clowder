@@ -215,6 +215,13 @@ export function clusterEvent(problem: ClusterHealthProblem | null): Notification
     return problem ? "cluster.unhealthy" : "cluster.recovered";
 }
 
+/** Names the cluster in every title: some clients show nothing else of a message. */
+function describeProblems(cluster: string, issues: readonly string[]) {
+    const { title, detail } = describeIssues(`Cluster ${cluster}`, issues);
+
+    return { title: issues.length === 1 ? `${cluster}: ${title}` : title, detail };
+}
+
 export function clusterNotice(
     cluster: NonNullable<Notice["cluster"]>,
     issues: readonly string[],
@@ -225,7 +232,7 @@ export function clusterNotice(
 
     const { title, detail } =
         cluster.problem === "degraded"
-            ? describeIssues(name, issues)
+            ? describeProblems(cluster.name, issues)
             : cluster.problem === "unreachable"
               ? {
                     title: `${name} is unreachable`,
@@ -239,7 +246,7 @@ export function clusterNotice(
         title,
         detail: detail || null,
         url: base ? new URL(`/clusters/${cluster.id}`, base).toString() : null,
-        facts: [{ label: "Cluster", value: cluster.name }],
+        facts: [],
         at,
         deployment: null,
         cluster,

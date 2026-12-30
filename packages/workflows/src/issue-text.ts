@@ -2,9 +2,11 @@
 
 /** An issue, like `web-1 is running low on disk on /: 90% or more is used`, as what is wrong and the rest. */
 function splitIssue(issue: string) {
-    const [title = issue, ...detail] = issue.split(": ");
+    // A mount's path may hold a colon too, so what is used is told apart from the end.
+    const [, title, detail] =
+        /^(.+): (\d+% or more is used)$/u.exec(issue) ?? /^(.+?): (.+)$/su.exec(issue) ?? [];
 
-    return { title, detail: detail.join(": ") };
+    return { title: title ?? issue, detail: detail ?? "" };
 }
 
 /** What to call a degraded cluster's `issues`: the only one by itself, several by their number. */
