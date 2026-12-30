@@ -124,6 +124,7 @@ test("a failing deploy shows the cluster's error and stays failed", async ({ pag
 
     await expect(page.getByText(`Unable to pull image ${FAILING_IMAGE}`).first()).toBeVisible();
     await expect(status(page)).toHaveText("Failed");
+    await expect(page.getByText("The registry doesn't have this image or tag")).toBeVisible();
     await expect(page.getByRole("button", { name: "Cancel deployment" })).toHaveCount(0);
 
     // The list says why, narrows to one project, and deletes the failed deployment.

@@ -215,7 +215,10 @@ export async function startFakeSidecar() {
         }
 
         if (entries.some(([, service]) => service.image === FAILING_IMAGE)) {
-            sendEvent(response, { type: "error", error: `Unable to pull image ${FAILING_IMAGE}` });
+            sendEvent(response, {
+                type: "error",
+                error: `Unable to pull image ${FAILING_IMAGE}: manifest unknown`,
+            });
             response.end();
 
             return;

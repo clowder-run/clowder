@@ -11,6 +11,7 @@ import {
     resources,
 } from "@clowder/db/schema/index";
 import { eq } from "drizzle-orm";
+import { explainFailure } from "../explain-failure";
 
 /** One message, rendered by each channel in its own format. */
 export type Notice = {
@@ -130,6 +131,15 @@ export function deploymentEvent(status: string): NotificationEvent | null {
     return null;
 }
 
+/** The error, after what it means: channels cut long messages at the end. */
+function failureDetail(error: string | null) {
+    if (!error) return "No reason was recorded.";
+
+    const explanation = explainFailure(error);
+
+    return explanation ? `${explanation.cause} ${explanation.fix}\n\n${error}` : error;
+}
+
 export function deploymentNotice(deployment: SettledDeployment): Notice | null {
     const event = deploymentEvent(deployment.status);
 
@@ -164,7 +174,7 @@ export function deploymentNotice(deployment: SettledDeployment): Notice | null {
         event,
         tone: failed ? "failure" : "success",
         title,
-        detail: failed ? (deployment.error ?? "No reason was recorded.") : null,
+        detail: failed ? failureDetail(deployment.error) : null,
         url: base ? new URL(`/deployments/${deployment.id}`, base).toString() : null,
         facts,
         at: deployment.finishedAt ?? new Date(),

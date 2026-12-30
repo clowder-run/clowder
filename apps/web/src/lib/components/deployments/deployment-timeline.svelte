@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { DeploymentStep as Step } from "$lib/deployments/steps";
+    import { explainFailure } from "@clowder/workflows/explain-failure";
     import { formatDurationMs } from "$lib/format";
     import DeploymentStep from "./deployment-step.svelte";
     import StepNode from "./step-node.svelte";
@@ -13,6 +14,7 @@
         status,
         name,
         error,
+        logs,
         durationMs,
         outcomeAt,
     }: {
@@ -24,6 +26,8 @@
         status: string;
         name: string;
         error: string | null;
+        /** Every line of the log; the steps leave most of a build's out. */
+        logs: string[];
         durationMs: number;
         /** When the deployment settled or last retried, in epoch milliseconds. */
         outcomeAt: number;
@@ -39,6 +43,12 @@
     }
 
     const showOutcome = $derived(retrying || !active);
+
+    const explanation = $derived(
+        !active && status === "failed"
+            ? explainFailure(error, logs)
+            : null,
+    );
 
     const outcomeState = $derived(
         retrying
@@ -97,6 +107,16 @@
                     >
                         {error}
                     </span>{/if}
+                {#if explanation}
+                    <span
+                        class="mt-2 block font-sans text-foreground"
+                    >
+                        <span class="font-medium">
+                            {explanation.cause}
+                        </span>
+                        {explanation.fix}
+                    </span>
+                {/if}
             {:else}
                 Cancelled after {formatDurationMs(durationMs)}
             {/if}
