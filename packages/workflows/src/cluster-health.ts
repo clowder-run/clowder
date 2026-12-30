@@ -17,6 +17,7 @@ import {
 } from "@clowder/uncloud";
 import { and, eq, inArray, isNull, notExists, sql } from "drizzle-orm";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isUsageIssue, usageIssues } from "./machine-usage";
 import { queueClusterNotification } from "./notifications/send";
 
 const CHECK_TIMEOUT_MS = 10_000;
@@ -107,7 +108,9 @@ function confirmed(
     second: ClusterDiagnostics | null,
     stored: string[],
 ) {
-    if (!first && !second) return { problem: "unreachable" as const, issues: [] };
+    // Whether its machines still run low is unknown, and stays stored until it answers again.
+    if (!first && !second)
+        return { problem: "unreachable" as const, issues: stored.filter(isUsageIssue) };
 
     if (!first || !second) return null;
 
@@ -137,6 +140,22 @@ function matches(health: ClusterHealth | null, diagnostics: ClusterDiagnostics |
         !newIssues(diagnostics.issues, stored).length &&
         !newIssues(stored, diagnostics.issues).length
     );
+}
+
+/** The cluster's own diagnostics, with its machines that run out of disk or memory among the issues. */
+async function clusterIssues(
+    db: Database,
+    cluster: NonNullable<Awaited<ReturnType<typeof watchedCluster>>>,
+    stored: string[],
+    signal: AbortSignal,
+) {
+    const diagnostics = await clusterDiagnostics(db, cluster, signal);
+
+    if (!diagnostics) return null;
+
+    const low = await usageIssues(db, cluster, diagnostics.machines, stored, signal);
+
+    return { ...diagnostics, issues: [...diagnostics.issues, ...low] };
 }
 
 /** A cluster to check, or undefined when it's gone, being set up, getting a machine or being updated. */
@@ -194,7 +213,8 @@ export async function watchClusterHealth(
 
                 if (!cluster) return;
 
-                const first = await clusterDiagnostics(db, cluster, signal);
+                const stored = cluster.health?.issues ?? [];
+                const first = await clusterIssues(db, cluster, stored, signal);
 
                 if (matches(cluster.health, first)) return;
 
@@ -207,8 +227,8 @@ export async function watchClusterHealth(
 
                 const found = confirmed(
                     first,
-                    await clusterDiagnostics(db, current, signal),
-                    cluster.health?.issues ?? [],
+                    await clusterIssues(db, current, stored, signal),
+                    stored,
                 );
 
                 if (found) await saveHealth(db, id, cluster.health, found);

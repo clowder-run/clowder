@@ -6,6 +6,15 @@ description: See what needs attention, and get told outside the dashboard
 
 The bell at the top of the sidebar lists what needs attention: clusters that are degraded or unreachable, and resources whose latest deployment failed. A notification goes away once its problem is fixed.
 
+## Low disk and memory
+
+With [monitoring](/docs/clusters/monitoring) set up, a cluster also counts as degraded when a machine runs low:
+
+- **Disk**: a filesystem is 90% full or more. It's over once it drops below 85%. Each filesystem counts on its own, while the cluster's page shows a machine's total.
+- **Memory**: 95% or more is in use, averaged over 5 minutes. It's over below 90%.
+
+You're told once per problem, and that the cluster recovered once none is left. On Kubernetes, only the disks that hold a node's containers, pod logs and `/var/lib` are measured, and named by their device.
+
 ## Notification channels
 
 Clowder can also send notifications elsewhere: when a deployment fails or succeeds, when a cluster becomes degraded or unreachable or recovers, and when a [backup](/docs/deploy/backups) fails or works again. Deployments include cluster setups, added machines, monitoring setups and sandboxes. Clusters are checked every minute, and a change is sent once a second check 20 seconds later confirms it. Set it up under **Notification channels → Add channel** in the sidebar, starting with the service.

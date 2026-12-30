@@ -35,3 +35,10 @@ export const storedMetricsPattern: Record<StoredMetrics, string> = {
         "container_fs_(reads|writes)_bytes_total",
     ].join("|"),
 };
+
+/** Memory-backed and virtual mounts aren't disk capacity. Keep other filesystem types discoverable. */
+export const excludedFilesystemTypes =
+    "^(autofs|aufs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|ramfs|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tmpfs|tracefs)$";
+
+/** Boot partitions aren't application storage. Keep root and data mounts regardless of device name. */
+export const excludedFilesystemMounts = "^/boot($|/.*)";
