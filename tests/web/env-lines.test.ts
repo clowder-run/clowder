@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { composeEnvironment } from "../../apps/web/src/lib/components/canvas/panel/compose-environment";
 import {
+    missingEnvLines,
     formatEnvValue,
     parseEnv as parseVariables,
     parseEnvLines,
@@ -209,5 +210,39 @@ describe("parsePastedVariables quotes", () => {
 
         expect(env).toMatchObject({ key: "HASH", value: "$2b$x", quote: "'" });
         expect(yaml).toMatchObject({ key: "URL", value: "${HOST}/x", quote: undefined });
+    });
+});
+
+describe("missingEnvLines", () => {
+    const example = `# My app
+# docs: https://example.com
+
+# The database
+DATABASE_URL=postgres://localhost/app
+export PORT=3000
+# [web]
+# Sent in emails
+MAIL_FROM="Acme
+Inc"
+
+EMPTY=
+`;
+
+    it("takes the missing variables with their own comments", () => {
+        expect(missingEnvLines(example, new Set(["PORT", "EMPTY"]))).toBe(
+            `# The database
+DATABASE_URL=postgres://localhost/app
+# Sent in emails
+MAIL_FROM="Acme
+Inc"`,
+        );
+    });
+
+    it("is empty when nothing is missing", () => {
+        const known = new Set(["PORT", "EMPTY", "DATABASE_URL", "MAIL_FROM"]);
+
+        expect(missingEnvLines(example, known)).toBe("");
+        expect(missingEnvLines("# only comments\r\n", new Set())).toBe("");
+        expect(missingEnvLines("A=1\r\nB=2\r\n", new Set(["A"]))).toBe("B=2");
     });
 });

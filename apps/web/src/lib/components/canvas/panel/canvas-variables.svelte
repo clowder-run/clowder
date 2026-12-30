@@ -54,6 +54,7 @@
         VariableValue,
     } from "$lib/components/ui/variable";
     import {
+        missingEnvLines,
         parseEnvLines,
         parsePastedVariables,
         removeEnvVariable,
@@ -252,8 +253,16 @@
 
     let rawCompose: string | null = null;
 
+    /** The raw editor's text: the Variables, then the Compose services' sections, if any. */
+    function rawFile(variables: string, sections: string) {
+        return sections
+            ? `${variables.trimEnd()}${variables.trim() ? "\n\n" : ""}${sections}\n`
+            : variables;
+    }
+
     // The Variables .env, then each Compose service's `environment` under a `# [service]` header.
-    function openRaw() {
+    // `added` is put below the Variables without being saved.
+    function openRaw(added = "") {
         error = "";
 
         try {
@@ -264,9 +273,13 @@
                 rawCompose ?? "",
             );
 
-            rawInitial = sections
-                ? `${env.trimEnd()}${env.trim() ? "\n\n" : ""}${sections}\n`
-                : env;
+            rawInitial = rawFile(env, sections);
+            rawText = added
+                ? rawFile(
+                      `${env.trimEnd()}${env.trim() ? "\n\n" : ""}${added}\n`,
+                      sections,
+                  )
+                : rawInitial;
         } catch (cause) {
             error =
                 cause instanceof Error
@@ -276,8 +289,38 @@
             return;
         }
 
-        rawText = rawInitial;
         rawOpen = true;
+    }
+
+    let importing = $state(false);
+
+    // Its values are placeholders, so they open in the editor to be filled in, and nothing is saved yet.
+    async function importExample() {
+        importing = true;
+        error = "";
+
+        try {
+            const example =
+                await client.resources.getEnvExample(input);
+
+            const added = missingEnvLines(
+                example?.content ?? "",
+                new Set(rows.map(({ key }) => key)),
+            );
+
+            if (added) openRaw(added);
+            else
+                error = example
+                    ? `Every variable in ${example.file} is already set.`
+                    : "The repository has no .env.example, beside this resource's source or at its root.";
+        } catch (cause) {
+            error =
+                cause instanceof Error
+                    ? cause.message
+                    : "Could not read the repository.";
+        } finally {
+            importing = false;
+        }
     }
 
     async function saveRaw() {
@@ -678,7 +721,22 @@
             search={search.current}
             onsearch={(value) => void search.set(value)}
         >
-            <Button size="sm" variant="ghost" onclick={openRaw}>
+            {#if resource.gitBranch && resourceQuery.isSuccess && !readOnly && !unreadable}
+                <Button
+                    size="sm"
+                    variant="ghost"
+                    loading={importing}
+                    onclick={importExample}
+                >
+                    <FileCode class="size-4" aria-hidden="true" />
+                    Import .env.example
+                </Button>
+            {/if}
+            <Button
+                size="sm"
+                variant="ghost"
+                onclick={() => openRaw()}
+            >
                 <Braces class="size-4" aria-hidden="true" />
                 Raw editor
             </Button>

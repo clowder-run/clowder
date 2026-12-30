@@ -257,3 +257,34 @@ test("detaching keeps the draft but forgets the repository", async ({ page }) =>
         [{ git_connection_id: null }],
     );
 });
+
+test("missing variables are imported from .env.example, to fill in before saving", async ({
+    page,
+}) => {
+    commitOnServer(
+        ".env.example",
+        "# Where it listens\nPORT=3000\nSECRET_KEY=change-me\n",
+        "Add an example",
+    );
+
+    const target = await gitResource(page);
+    const [, projectId = ""] = /projects\/([^/]+)/u.exec(target.settings) ?? [];
+
+    await rpc(page, "resources/updateVariables", {
+        projectId,
+        resourceId: target.id,
+        env: "PORT=8080\n",
+    });
+    await page.goto(resourcePath(projectId, target.id, "variables"));
+    await panel(page).getByRole("button", { name: "Import .env.example" }).click();
+
+    await expect(editor(page)).toContainText("PORT=8080");
+    await expect(editor(page)).toContainText("SECRET_KEY=change-me");
+    await expect(editor(page)).not.toContainText("PORT=3000");
+    await dialog(page).getByRole("button", { name: "Update variables" }).click();
+    await expect(dialog(page)).toHaveCount(0);
+
+    // Once they are set there is nothing left to import.
+    await panel(page).getByRole("button", { name: "Import .env.example" }).click();
+    await expect(page.getByText("Every variable in .env.example is already set.")).toBeVisible();
+});

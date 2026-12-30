@@ -31,6 +31,7 @@ import {
     listGitFiles,
     manifestFiles,
     pushGitFile,
+    readEnvExample,
     readGitFile,
     validateGitPath,
     type GitRepository,
@@ -431,6 +432,32 @@ export const resourceGitRouter = {
 
                 return updated!;
             });
+        }),
+    /** The repository's `.env.example` at the synced commit, for the Variables it says are needed. */
+    getEnvExample: organizationProcedure
+        .meta(scope("resources", "write"))
+        .input(
+            v.object({
+                projectId: v.pipe(v.string(), v.uuid()),
+                resourceId: v.pipe(v.string(), v.uuid()),
+            }),
+        )
+        .use(resourceMiddleware)
+        .handler(async ({ context: { db, organizationId, resource } }) => {
+            const { gitSource, gitConnectionId } = resource;
+
+            if (!gitSource)
+                throw new ORPCError("BAD_REQUEST", { message: "This resource has no Git source." });
+
+            const repo = await getBoundGitRepository(
+                db,
+                organizationId,
+                gitConnectionId,
+                gitSource.repositoryUrl,
+                gitSource.branch,
+            );
+
+            return readEnvExample(repo, gitSource.path, gitSource.revision);
         }),
     pullGitSource: organizationProcedure
         .meta(scope("resources", "write"))

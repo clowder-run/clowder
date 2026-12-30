@@ -158,6 +158,7 @@ import {
     gitBlobId,
     readGitFile,
     readGitFileResults,
+    readEnvExample,
     readGitFiles,
     readGitSources,
     readGitHead,
@@ -198,6 +199,7 @@ describe("Git validation", () => {
             "pinnedAddress",
             "pushGitFile",
             "reachGitRemote",
+            "readEnvExample",
             "readGitFile",
             "readGitFileResults",
             "readGitFiles",
@@ -680,6 +682,28 @@ describe("Git plumbing and transport isolation", () => {
         expect(results.get("compose.yaml")).toEqual(expect.any(String));
         await expect(readGitFiles(repo, ["link"])).rejects.toMatchObject({ code: "BAD_REQUEST" });
         await expect(readGitFiles(repo, ["../outside"])).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+        });
+    });
+
+    it("finds the example .env beside a source, else at the root", async () => {
+        addFixture(".env.example", "ROOT=1\n");
+        addFixture("apps/web/.env.sample", "WEB=1\n");
+        addFixture("apps/web/Dockerfile", "FROM scratch\n");
+        addFixture("apps/api/Dockerfile", "FROM scratch\n");
+        const commit = commitFixture(initial);
+        const read = (path: string) => readEnvExample(repo, path, commit);
+        const web = { file: "apps/web/.env.sample", content: "WEB=1\n" };
+        const root = { file: ".env.example", content: "ROOT=1\n" };
+
+        // A directory that is built, and a file in it.
+        await expect(read("apps/web")).resolves.toEqual(web);
+        await expect(read("apps/web/Dockerfile")).resolves.toEqual(web);
+        await expect(read("apps/api")).resolves.toEqual(root);
+        await expect(read(".")).resolves.toEqual(root);
+        await expect(read("compose.yaml")).resolves.toEqual(root);
+        await expect(readEnvExample(repo, "compose.yaml", initial)).resolves.toBeNull();
+        await expect(readEnvExample(repo, "../outside", commit)).rejects.toMatchObject({
             code: "BAD_REQUEST",
         });
     });
