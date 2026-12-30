@@ -234,6 +234,7 @@ const resourceSchema = v.object({
     environmentId: id,
     name: v.string(),
     description: v.nullable(v.string()),
+    icon: v.nullable(v.string()),
     type: v.picklist(resourceTypes),
     /** The saved Compose file or manifests, deployed by the next deployment. */
     spec: v.nullable(v.string()),
@@ -612,6 +613,7 @@ async function publicResources(db: Database, rows: Resource[], access: Access) {
         environmentId: row.environmentId,
         name: row.name,
         description: row.description,
+        icon: row.icon,
         // SAFETY: callers only select rows whose type is one of resourceTypes.
         type: row.type as (typeof resourceTypes)[number],
         ...visibleValues(row, access),
@@ -1128,7 +1130,8 @@ export const publicRouter = {
                     environmentId: v.optional(id),
                 }),
             )
-            .output(v.array(resourceSchema))
+            // Uploaded icons can be a megabyte each. Read them one at a time with resources_get.
+            .output(v.array(v.omit(resourceSchema, ["icon"])))
             .handler(async ({ context, input }) => {
                 const project = await getPublicProject(context, input.projectId);
 
@@ -1269,7 +1272,7 @@ export const publicRouter = {
                     path: "/resources/{resourceId}",
                     summary: "Update a resource",
                     tags: ["Resources"],
-                    description: `Saves changes for the next deployment. Fields left out keep their value; \`git: null\` detaches the Git source, and \`variables\` replaces every Variable. Each part saves on its own, so a failed part leaves the ones before it saved. ${specNote}`,
+                    description: `Saves changes for the next deployment. Fields left out keep their value. Set \`icon\` to an image URL or \`null\` to clear it. \`git: null\` detaches the Git source, and \`variables\` replaces every Variable. Each part saves on its own, so a failed part leaves the ones before it saved. ${specNote}`,
                 }),
             )
             .errors({ BAD_REQUEST, NOT_FOUND, CONFLICT, BAD_GATEWAY, TIMEOUT, PAYLOAD_TOO_LARGE })
@@ -1278,6 +1281,7 @@ export const publicRouter = {
                     resourceId: id,
                     name: v.optional(name),
                     description,
+                    icon: v.nullish(v.pipe(v.string(), v.trim(), v.maxLength(1_000_000))),
                     spec: v.optional(gitText),
                     git: v.nullish(gitSourceInput),
                     variables,
@@ -1300,13 +1304,11 @@ export const publicRouter = {
                 // Providers send their whole configuration, so values equal to the saved ones
                 // are no changes. Re-setting the same Git source would re-import it and reset its
                 // draft and auto-deploy.
-                const newName = input.name === resource.name ? undefined : input.name;
-
-                const newDescription =
-                    input.description === undefined ||
-                    (input.description || null) === resource.description
-                        ? undefined
-                        : input.description;
+                const detailsChanged =
+                    (input.name !== undefined && input.name !== resource.name) ||
+                    (input.description !== undefined &&
+                        (input.description || null) !== resource.description) ||
+                    (input.icon !== undefined && (input.icon || null) !== resource.icon);
 
                 const newGit =
                     input.git === null
@@ -1388,10 +1390,7 @@ export const publicRouter = {
                 const newEnv = env === baseEnv ? undefined : env;
 
                 // Their details and Variables have no editor yet; see composeResourceTypes.
-                if (
-                    manifests &&
-                    (newEnv !== undefined || newName !== undefined || newDescription !== undefined)
-                )
+                if (manifests && (newEnv !== undefined || detailsChanged))
                     throw new ORPCError("BAD_REQUEST", {
                         message: "Manifests resources only take spec and git changes.",
                     });
@@ -1458,7 +1457,7 @@ export const publicRouter = {
                         { context: inner },
                     );
 
-                if (newName !== undefined || newDescription !== undefined)
+                if (detailsChanged)
                     await call(
                         resourcesRouter.updateDetails,
                         {
@@ -1469,7 +1468,9 @@ export const publicRouter = {
                                 (input.description === undefined
                                     ? resource.description
                                     : input.description) ?? undefined,
-                            icon: resource.icon ?? undefined,
+                            icon:
+                                (input.icon === undefined ? resource.icon : input.icon) ??
+                                undefined,
                         },
                         { context: inner },
                     );
