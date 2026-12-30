@@ -151,8 +151,7 @@ describe("MCP server at /mcp (PostgreSQL)", () => {
         });
         const [listed] = await callTool("resources_list", { projectId });
 
-        expect(listed.id).toBe(resourceId);
-        expect(listed).not.toHaveProperty("icon");
+        expect(listed).toMatchObject({ id: resourceId, icon });
         await callTool("resources_update", { resourceId, icon: null });
         expect(await callTool("resources_get", { resourceId })).toMatchObject({
             icon: null,

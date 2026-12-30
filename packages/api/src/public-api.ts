@@ -1130,8 +1130,7 @@ export const publicRouter = {
                     environmentId: v.optional(id),
                 }),
             )
-            // Uploaded icons can be a megabyte each. Read them one at a time with resources_get.
-            .output(v.array(v.omit(resourceSchema, ["icon"])))
+            .output(v.array(resourceSchema))
             .handler(async ({ context, input }) => {
                 const project = await getPublicProject(context, input.projectId);
 

@@ -2276,6 +2276,16 @@
                                                     }
                                                 ]
                                             },
+                                            "icon": {
+                                                "anyOf": [
+                                                    {
+                                                        "type": "string"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
                                             "type": {
                                                 "enum": [
                                                     "compose",
@@ -2416,6 +2426,7 @@
                                             "environmentId",
                                             "name",
                                             "description",
+                                            "icon",
                                             "type",
                                             "spec",
                                             "deployedSpec",
