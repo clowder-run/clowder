@@ -35,7 +35,7 @@ describe("parseEnvLines", () => {
         expect(rows).toEqual(parseEnv(sample));
     });
 
-    it.each(["K=abc#comment", 'K="unclosed', "K='a\nb'\nB=1"])(
+    it.each(["K=abc#comment", 'K="unclosed', "K='a\nb'\nB=1", "K=a\u2028b", "K \t=a"])(
         "matches parseEnv for %j",
         (text) => {
             const rows = Object.fromEntries(parseEnvLines(text).map((row) => [row.key, row.value]));
@@ -53,6 +53,20 @@ describe("parseEnvLines", () => {
             PASSWORD: "",
             DATABASE: "shop",
         });
+    });
+});
+
+describe("long input", () => {
+    // Each took seconds when reading it was quadratic.
+    it.each([
+        ["spaces inside a key", `A${" ".repeat(250_000)}b`],
+        ["spaces before a line separator", `A=${" ".repeat(250_000)}x\u2028y`],
+        ["lines after an unclosed quote", `A="${"\nx".repeat(125_000)}`],
+    ])("reads %s quickly", (_, text) => {
+        const start = performance.now();
+
+        parseEnvLines(text);
+        expect(performance.now() - start).toBeLessThan(1_000);
     });
 });
 

@@ -881,7 +881,8 @@ spec:
 
             const crashing = manifest.replace(
                 "spec:\n  selector",
-                "spec:\n  progressDeadlineSeconds: 10\n  selector",
+                // Without a readiness probe, a pod counts as ready for the instant before it exits.
+                "spec:\n  minReadySeconds: 5\n  progressDeadlineSeconds: 10\n  selector",
             );
 
             await expect(

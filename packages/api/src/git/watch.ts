@@ -1,5 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
+import { openAdvisoryLock } from "@clowder/db/advisory-lock";
 import {
     clusters,
     deployments,
@@ -44,12 +45,28 @@ const GROUP_CONCURRENCY = 4;
 // and two for syncPreviews.
 const GROUP_BUDGET_MS = 2 * 60_000;
 
+export const GIT_POLL_LOCK = "clowder:git-poll";
+
 // Runs once per WatchGitSources job: every minute for all sources (public repositories included,
 // which have no webhooks), and right after a push
 // webhook for that connection only. For every resource with auto-deploy on, it checks the branch
 // head and, when a push changed the watched directory, pulls the Compose file and deploys it.
 // Throwing fails this run only; the next one runs regardless.
 export async function watchGitSources(db: Database, signal: AbortSignal, connectionId?: string) {
+    if (connectionId) return checkGitSources(db, signal, connectionId);
+
+    // One poll at a time: a slow Git host would otherwise queue polls faster than they finish,
+    // and pushes wait in the same queue.
+    const lock = await openAdvisoryLock(db, GIT_POLL_LOCK);
+
+    try {
+        if (await lock.tryAcquire()) await checkGitSources(db, signal);
+    } finally {
+        await lock.release();
+    }
+}
+
+async function checkGitSources(db: Database, signal: AbortSignal, connectionId?: string) {
     const watched = await db
         .select({
             resource: resources,

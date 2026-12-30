@@ -184,6 +184,8 @@
                         .destroy({
                             projectId,
                             resourceId: resource.id,
+                            // The dialog promises that volumes are kept.
+                            deleteVolume: false,
                         })
                         .catch((cause) => {
                             throw new Error(

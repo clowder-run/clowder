@@ -323,6 +323,37 @@ describe("sandboxes API", () => {
         expect((await attempts(id))[0]).toMatchObject({ name: "DestroySandbox" });
     });
 
+    it("deletes the volume only while the latest destroy that said so asked for it", async () => {
+        const { id } = await create("calm-otter");
+
+        const destroy = async (deleteVolume?: boolean) => {
+            await call(
+                sandboxesRouter.destroy,
+                { ...sandboxInput(id), deleteVolume },
+                { context: owner },
+            );
+
+            return failed();
+        };
+
+        // The job failed, so the sandbox can be destroyed again.
+        const failed = async () => {
+            const [row] = await db
+                .update(sandboxes)
+                .set({ status: "failed" })
+                .where(eq(sandboxes.resourceId, id))
+                .returning({ ephemeral: sandboxes.ephemeral });
+
+            return row!.ephemeral;
+        };
+
+        expect(await destroy(true)).toBe(true);
+        expect(await destroy()).toBe(true);
+        await call(sandboxesRouter.retry, sandboxInput(id), { context: owner });
+        expect(await failed()).toBe(true);
+        expect(await destroy(false)).toBe(false);
+    });
+
     it("counts a sandbox as deployed on its project's card once it runs", async () => {
         const { id } = await create("busy-heron");
 

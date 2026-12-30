@@ -339,7 +339,8 @@ async function request(
     resourceId: string,
     from: SandboxStatus[],
     name: SandboxDeploymentName,
-    deleteVolume = false,
+    // Undefined keeps what the sandbox was created with, or what an earlier destroy asked for.
+    deleteVolume: boolean | undefined,
     access: Access,
 ) {
     const sandbox = await getSandbox(db, organizationId, projectId, resourceId, access);
@@ -349,7 +350,8 @@ async function request(
             status: name === "ProvisionSandbox" ? "provisioning" : "destroying",
         };
 
-        if (name === "DestroySandbox" && deleteVolume) values.ephemeral = true;
+        if (name === "DestroySandbox" && deleteVolume !== undefined)
+            values.ephemeral = deleteVolume;
 
         const [moved] = await tx
             .update(sandboxes)
@@ -902,7 +904,7 @@ export const sandboxesRouter = {
                 input.resourceId,
                 ["provisioning", "running", "stopped", "failed"],
                 "DestroySandbox",
-                input.deleteVolume ?? false,
+                input.deleteVolume,
                 access,
             ),
         ),
@@ -926,7 +928,7 @@ export const sandboxesRouter = {
                 input.resourceId,
                 ["failed"],
                 latest?.name === "DestroySandbox" ? "DestroySandbox" : "ProvisionSandbox",
-                false,
+                undefined,
                 access,
             );
         }),

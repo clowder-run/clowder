@@ -16,9 +16,9 @@
     import Plus from "$lib/lunicons/PlusIcon.svelte";
     import Trash2 from "$lib/lunicons/TrashIcon.svelte";
     import Warning from "$lib/lunicons/AlertTriangleIcon.svelte";
+    import { parseEnv } from "@clowder/config/env-lines";
     import { railpackPortWarning } from "@clowder/uncloud/build-settings";
     import {
-        parseEnvText,
         parseIngressCompose,
         removeIngressFromCompose,
         removeServiceCaddy,
@@ -86,7 +86,7 @@
 
     const ingressEntries = $derived(ingress?.entries ?? []);
 
-    const variablesPort = $derived(parseEnvText(env).get("PORT"));
+    const variablesPort = $derived(parseEnv(env).PORT);
 
     // A Railpack app listens on $PORT, so a domain on another port reaches nothing.
     const portWarning = (entry: IngressEntry) =>
