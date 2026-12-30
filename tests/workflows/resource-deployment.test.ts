@@ -330,8 +330,9 @@ describe("resource deployment worker", () => {
     });
 
     it.each([
-        ["removes", 60_000, ["extra"]],
-        ["leaves alone", -60_000, []],
+        ["removes", 0, ["extra"]],
+        ["leaves alone the older", -60_000, []],
+        ["leaves alone the newer", 60_000, []],
     ])(
         "%s an unprefixed service a failed deploy named, going by when it was created",
         async (_name, offset, expected) => {
@@ -347,7 +348,8 @@ describe("resource deployment worker", () => {
 
             mode = "success";
             running = ["web", "extra", "unrelated"];
-            createdAt = new Date(Date.now() + offset);
+            const attempt = await db.query.deployments.findFirst({ where: { id: failed } });
+            createdAt = new Date(attempt!.finishedAt!.getTime() + offset);
             removed.length = 0;
             const back = await snapshot(web, "");
             await queueResourceDeployment(back);
