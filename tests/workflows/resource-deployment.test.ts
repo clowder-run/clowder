@@ -723,6 +723,27 @@ describe("resource deployment worker", () => {
         }
     });
 
+    it("pulls the images it was asked to, in the shipped Compose file only", async () => {
+        mode = "success";
+        const id = await snapshot();
+        await db.$client.query(
+            `UPDATE deployments SET metadata = coalesce(metadata, '{}') || '{"pull":["web"]}' WHERE id = $1`,
+            [id],
+        );
+        await Effect.runPromise(
+            DeployResource.enqueue({ deploymentId: id }, { attempts: 1 }).pipe(
+                Effect.provide(JobStoreLive),
+            ),
+        );
+        expect((await terminal(id)).status).toBe("ready");
+
+        const shipped = Buffer.from(JSON.parse(requestBody).compose, "base64").toString();
+        expect(shipped).toContain("pull_policy: always");
+
+        const saved = await db.query.resources.findFirst({ where: { id: resourceId } });
+        expect(saved!.spec).not.toContain("pull_policy");
+    });
+
     it("fails on the first error without retrying", async () => {
         mode = "error";
         const id = await snapshot();

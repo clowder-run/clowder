@@ -92,6 +92,17 @@ export function newerTag(
     return newest.tag === tag ? null : newest.tag;
 }
 
+export const isDatabaseImage = (repository: string) => DATABASES.test(repository);
+
+export const isPostgresImage = (repository: string) => POSTGRES.test(repository);
+
+/** Keeps what a login may see apart in the cache: other organizations never get it, nor its next login. */
+export function registryAccount(registry: string, logins: RegistryLogin[]) {
+    const login = logins.find((saved) => saved.registry === registry);
+
+    return login ? `:${login.id}:${login.updatedAt.getTime()}` : "";
+}
+
 /** The versions a repository has. None when its registry doesn't answer or refuses. */
 function versionTags(
     image: string,
@@ -100,11 +111,8 @@ function versionTags(
 ) {
     const login = logins.find((saved) => saved.registry === registry);
 
-    // What a login may see is never shared with another organization, nor kept once it's replaced.
-    const account = login ? `:${login.id}:${login.updatedAt.getTime()}` : "";
-
     return swr(
-        `image-tags:${registry}/${repository}${account}`,
+        `image-tags:${registry}/${repository}${registryAccount(registry, logins)}`,
         Math.floor(Date.now() / 600_000),
         () =>
             listImageTags(image, login).then(

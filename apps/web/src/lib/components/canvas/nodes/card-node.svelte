@@ -167,6 +167,7 @@
                         {resource}
                         service={service.name}
                         image={service.image}
+                        canPull={actions.canRedeploy(resource.id)}
                     />
                 {/if}
                 <!-- Railway's header: 24px icon, then the name with the public domain beneath it. -->

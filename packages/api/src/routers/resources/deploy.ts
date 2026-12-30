@@ -8,6 +8,7 @@ import {
     resources,
     type DeploymentMetadata,
 } from "@clowder/db/schema/index";
+import { organizationLogins, readableLogins } from "@clowder/db/registry-logins";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
@@ -17,6 +18,7 @@ import { organizationProcedure } from "../..";
 import { assertEnvironmentAccess, scope } from "../../scopes";
 import { assertPublishable, hideFileError } from "../../secrets";
 import { composeConfigFiles } from "@clowder/uncloud/compose";
+import { deploysAsIs, imagePulls, projectCluster, pullCandidate } from "../../image-pulls";
 import { editableResource } from "./access";
 import { assertPushable, committedSpec, unpushedGitSource } from "./git";
 import { getBoundGitRepository, getGitConnection, gitMessage } from "../connections";
@@ -50,10 +52,19 @@ export function deployTarget(
         );
 }
 
+const pullInput = v.object({ pull: v.pipe(v.array(v.string()), v.minLength(1)) });
+
+/** The services a deploy pulls again, for the audit log. */
+function pulledServices<TInput>(rawInput: TInput) {
+    const parsed = v.safeParse(pullInput, rawInput);
+
+    return parsed.success ? { pull: parsed.output.pull.join(", ") } : null;
+}
+
 export const resourceDeployRouter = {
     deploy: organizationProcedure
         .meta(scope("resources", "deploy"))
-        .meta(audit("resource.deploy", "resource", ["recreate", "force", "commit"]))
+        .meta(audit("resource.deploy", "resource", ["recreate", "force", "commit"], pulledServices))
         .input(
             v.object({
                 projectId: v.pipe(v.string(), v.uuid()),
@@ -65,6 +76,12 @@ export const resourceDeployRouter = {
                 message: v.optional(gitMessage),
                 // False ships Git-backed edits as overrides, left out of the branch until a commit.
                 commit: v.optional(v.boolean(), true),
+                // Services that `listImageUpdates` offered a newer image under the same tag. Deploys
+                // what's already deployed, and never commits.
+                pull: v.optional(
+                    v.pipe(v.array(v.pipe(v.string(), v.maxLength(255))), v.maxLength(100)),
+                    [],
+                ),
             }),
         )
         .handler(async ({ context: { access, db, organizationId, session }, input }) => {
@@ -78,7 +95,8 @@ export const resourceDeployRouter = {
                 );
             const staged = preview ? unpushedGitSource(preview.resource) : null;
             // A redeploy never commits edits; nothing can commit to a public repository either.
-            const committing = input.commit && !input.recreate;
+            const pulling = input.pull.length > 0;
+            const committing = input.commit && !input.recreate && !pulling;
             const expected = committing && staged?.connectionId ? staged : null;
 
             if (preview && expected) assertPushable(preview.resource.type, expected.source.path);
@@ -125,6 +143,27 @@ export const resourceDeployRouter = {
                       )
                     : {};
 
+            const stagedChanges = () =>
+                new ORPCError("CONFLICT", {
+                    message: "Deploy or discard the resource's changes before pulling its image.",
+                });
+
+            if (preview && pulling) {
+                if (!deploysAsIs(preview.resource)) throw stagedChanges();
+
+                const [offered = []] = await imagePulls(
+                    await projectCluster(db, preview.resource.projectId),
+                    [pullCandidate(preview.resource)],
+                    readableLogins(await organizationLogins(db, organizationId)),
+                    { fresh: true },
+                );
+
+                if (!input.pull.every((name) => offered.some(({ service }) => service === name)))
+                    throw new ORPCError("CONFLICT", {
+                        message: "It already runs the newest image of its tag.",
+                    });
+            }
+
             const id = await db.transaction(async (tx) => {
                 const [row] = await deployTarget(tx, organizationId, input).for("update", {
                     of: resources,
@@ -138,6 +177,9 @@ export const resourceDeployRouter = {
                     throw new ORPCError("CONFLICT", {
                         message: "This resource is staged for deletion. Undo the delete first.",
                     });
+
+                if (pulling && (!deploysAsIs(resource) || resource.spec !== preview?.resource.spec))
+                    throw stagedChanges();
 
                 // The config files were read before locking, at the commit and draft seen then.
                 if (
@@ -196,9 +238,11 @@ export const resourceDeployRouter = {
                           trigger: "manual",
                       };
 
-                const metadata: DeploymentMetadata = overrides.length
-                    ? { ...baseMetadata, configOverrides: overrides }
-                    : baseMetadata;
+                const metadata: DeploymentMetadata = {
+                    ...baseMetadata,
+                    ...(overrides.length && { configOverrides: overrides }),
+                    ...(pulling && { pull: input.pull }),
+                };
 
                 const deploymentId = await insertResourceDeployment(
                     tx,

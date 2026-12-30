@@ -556,6 +556,8 @@ export type DeploymentMetadata = {
     replacedCommit?: Pick<ResourceGitSource, "revision" | "message" | "blob" | "tree">;
     /** Each service's image with Variables and references resolved, saved by the worker. */
     images?: Record<string, string>;
+    /** The services whose image it pulls again, since their tag names a newer one. */
+    pull?: string[];
     /** Where its `x-ports` are served over HTTP, saved by the worker. */
     urls?: string[];
     /** Config files shipped as overrides instead of Git versions, by `configs.*.file`. */

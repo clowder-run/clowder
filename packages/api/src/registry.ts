@@ -145,8 +145,8 @@ function repositoryClient(image: string, reference: ImageReference, login?: Dock
 }
 
 /** Requests `image`'s manifests by tag or digest. */
-function manifests(image: string, reference: ImageReference) {
-    const request = repositoryClient(image, reference);
+function manifests(image: string, reference: ImageReference, login?: DockerLogin) {
+    const request = repositoryClient(image, reference, login);
 
     return (method: "GET" | "HEAD", tagOrDigest: string) =>
         request(method, `manifests/${tagOrDigest}`);
@@ -194,6 +194,24 @@ export async function listImageTags(image: string, login?: DockerLogin) {
     throw new Error(`${image} has too many tags.`);
 }
 
+/** The digest an image's tag points at now. */
+export async function imageDigest(image: string, login?: DockerLogin) {
+    const reference = parseImageReference(image);
+
+    if (!reference) throw new Error(`${image} is not a valid image reference.`);
+
+    const response = await manifests(image, reference, login)("HEAD", reference.tag);
+
+    // shortcut: assumes the registry returns the digest on HEAD, as Docker Hub, GHCR and Zot do;
+    // hash a GET of the manifest if one doesn't.
+    const digest = header(response, "docker-content-digest");
+
+    if (!digest || !DIGEST.test(digest))
+        throw new Error(`The registry did not return a digest for ${image}.`);
+
+    return digest;
+}
+
 /**
  * Pins a public image to the digest its tag points at now, as `name:tag@sha256:...`.
  * An image that already names a digest is returned as is.
@@ -205,16 +223,7 @@ export async function pinImageDigest(image: string) {
 
     if (reference.digest) return image;
 
-    const response = await manifests(image, reference)("HEAD", reference.tag);
-
-    // shortcut: assumes the registry returns the digest on HEAD, as Docker Hub, GHCR and Zot do;
-    // hash a GET of the manifest if one doesn't.
-    const digest = header(response, "docker-content-digest");
-
-    if (!digest || !DIGEST.test(digest))
-        throw new Error(`The registry did not return a digest for ${image}.`);
-
-    return `${reference.name}:${reference.tag}@${digest}`;
+    return `${reference.name}:${reference.tag}@${await imageDigest(image)}`;
 }
 
 const indexSchema = v.object({

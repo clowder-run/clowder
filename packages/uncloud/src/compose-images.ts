@@ -1,5 +1,6 @@
-import { isMap, isScalar } from "yaml";
+import { isMap, isScalar, parse } from "yaml";
 import { parseComposeDocument } from "./compose-document";
+import { isObject } from "./guards";
 
 /**
  * The images written out in a Compose file, by service, with where. Left out: ones with a variable,
@@ -32,6 +33,31 @@ function writtenImages(compose: string) {
 /** Each service's image, where the file says it in so many words. */
 export function literalImages(compose: string) {
     return writtenImages(compose).map(({ service, image }) => ({ service, image }));
+}
+
+/** The images `literalImages` finds that a deploy may pull, so without ones only the machine has. */
+export function pullableImages(compose: string) {
+    const config: unknown = parse(compose, { merge: true, maxAliasCount: 100 });
+    const services = isObject(config) && isObject(config.services) ? config.services : {};
+
+    return literalImages(compose).filter(({ service }) => {
+        const definition = services[service];
+
+        return (
+            !isObject(definition) || !["never", "build"].includes(String(definition.pull_policy))
+        );
+    });
+}
+
+/** `compose` with `services` pulling their image even when the machine has one under its tag. */
+export function withPulledImages(compose: string, services: string[]) {
+    const doc = parseComposeDocument(compose);
+
+    for (const service of services)
+        if (isMap(doc.getIn(["services", service])))
+            doc.setIn(["services", service, "pull_policy"], "always");
+
+    return String(doc);
 }
 
 /** `compose` with `service`'s image changed from `from` to `to` and not a character more; null when it isn't `from`. */

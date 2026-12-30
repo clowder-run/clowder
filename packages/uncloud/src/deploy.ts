@@ -21,6 +21,7 @@ import {
     type VariableReferences,
 } from "./compose";
 import { buildImages, pruneBuiltImages, type CheckoutSource } from "./build";
+import { withPulledImages } from "./compose-images";
 import { composeDatabaseService } from "./database-engines";
 import { deployCompose, environmentCredentials } from "./deploy-compose";
 import { hasSidecar, ucClient, unwrap } from "./index";
@@ -239,11 +240,16 @@ export async function deployToUncloud(
     });
 
     // History shows what shipped; Variables and referenced resources may change later.
-    await db.$client.query(
+    const { rows } = await db.$client.query<{ pull: string[] | null }>(
         `UPDATE deployments SET metadata = coalesce(metadata, '{}'::jsonb) || $2::jsonb
-         WHERE id = $1`,
+         WHERE id = $1 RETURNING metadata->'pull' AS pull`,
         [attempt.deploymentId, JSON.stringify({ images, urls })],
     );
+
+    const pull = rows[0]?.pull ?? [];
+
+    // Only in what ships now: the saved Compose file keeps its own policy.
+    if (pull.length > 0) spec = withPulledImages(spec, pull);
 
     const compose = formatComposeFile(
         inlineComposeConfigs(spec, input.configFiles),

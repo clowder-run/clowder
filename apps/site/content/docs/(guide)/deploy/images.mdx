@@ -41,7 +41,13 @@ To build images from your own code instead, see [Image builds](/docs/deploy/buil
 When an image has a newer release, its card on the canvas shows an arrow, **Update available**. Click it to put the new tag in the Compose file. Like any change it's staged, so look at it and **Deploy**.
 
 - Only releases of the same major version are offered (`1.27.2` → `1.29.0`), or of the same minor one below 1.0. For databases, only bug fix releases (`8.0.36` → `8.0.40`), since a newer series may convert the data for good.
-- The tag needs at least two numbers, and keeps its ending, like `-alpine`. Tags such as `latest` and `18` already follow the newest image; see below.
+- The tag needs at least two numbers, and keeps its ending, like `-alpine`. For tags such as `latest` and `18`, see below.
 - Only images written out in the Compose file without variables. Private ones need a [registry login](#private-registries). A [Git resource](/docs/deploy/git)'s Compose file is changed in Git instead.
 
-Change the tag in the **Compose** tab and deploy. To get newer images under the same tag, like `latest`, add `pull_policy: always` to the service and deploy. From then on, **Redeploy** pulls the newest image.
+Tags like `latest` or `18` move to newer images by themselves. When a service runs an older one than its tag names now, its card shows the same arrow. Click it and hold **Pull and deploy** to restart the service on the newest image; the Compose file stays as it is.
+
+- It's offered while the resource has no staged changes, to members who may deploy. Clowder checks about every 10 minutes while the canvas is open.
+- [Rolling back](/docs/deploy/deployments) can't bring the previous image back, since the tag no longer names it.
+- For databases the tag has to name the release series, like `postgres:18` or `mysql:8.0`. `latest` could convert the data.
+
+To pull on every deployment instead, add `pull_policy: always` to the service.
