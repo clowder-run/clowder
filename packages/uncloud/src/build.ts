@@ -29,8 +29,14 @@ import {
     secretEnv,
     serveBuildkit,
 } from "./buildctl";
-import { BUILDER_SERVICE } from "./builder";
-import { ComposeVariableError, prefixName, resourceComposePrefix } from "./compose";
+import { BUILDER_SERVICE, builderSettings } from "./builder";
+import {
+    ComposeVariableError,
+    interpolateCompose,
+    prefixName,
+    resourceComposePrefix,
+    resourceEnv,
+} from "./compose";
 import { environmentCredentials, redactor } from "./deploy-compose";
 import { isObject, isString } from "./guards";
 import { serveUncloudSocket, UcApiError, unwrap, type Machine, type UcClient } from "./index";
@@ -89,6 +95,15 @@ export function serviceMachines<T extends { id: string; name: string }>(
     return names.length
         ? machines.filter(({ id, name }) => names.includes(id) || names.includes(name))
         : machines;
+}
+
+/** The runtime the builder's deployed Compose file asks for. */
+function deployedRuntime(builder: NonNullable<Awaited<ReturnType<typeof resourceBuilder>>>) {
+    const { runtime } = builderSettings(builder.spec, builder);
+
+    if (!builder.spec || !runtime?.includes("$")) return runtime;
+
+    return builderSettings(interpolateCompose(builder.spec, resourceEnv(builder)), builder).runtime;
 }
 
 /** The builder's running container, checked to have the runtime its settings ask for. */
@@ -315,7 +330,13 @@ export async function buildImages(
             };
         });
 
-        const container = await builderContainer(uc, service, builder, signal);
+        const container = await builderContainer(
+            uc,
+            service,
+            { name: builder.name, runtime: deployedRuntime(builder) },
+            signal,
+        );
+
         const used = new Set(plans.flatMap(({ machines }) => machines));
         const builderMachine = items.find(({ id }) => id === container.machineId);
         await checkRegistries(uc, service, container, builderMachine, [...used], signal);

@@ -2,9 +2,16 @@ import { appSecret } from "@clowder/config/env";
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
 import { createDeployment } from "@clowder/db/deployments";
-import { clusterMonitoring, clusters, resources } from "@clowder/db/schema/index";
-import { unwrap } from "@clowder/uncloud";
 import {
+    clusterMonitoring,
+    clusters,
+    resources,
+    type ClusterInitializationConfiguration,
+} from "@clowder/db/schema/index";
+import { unwrap } from "@clowder/uncloud";
+import { MONITORING_TEMPLATE } from "@clowder/uncloud/initialize-cluster";
+import {
+    checkMonitoringTemplate,
     GREPTIME_USERNAME,
     MONITORING_DATABASE,
     MONITORING_VERSION,
@@ -19,7 +26,9 @@ import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import * as v from "valibot";
 import { audit } from "../../audit";
 import { organizationProcedure, uncloudClient, uncloudMiddleware } from "../..";
-import { scope } from "../../scopes";
+import { assertScope, scope, type Access } from "../../scopes";
+import { assertSpecVisible } from "../../secrets";
+import { gitText } from "../connections";
 
 const clusterInput = v.object({ clusterId: v.pipe(v.string(), v.uuid()) });
 
@@ -66,6 +75,9 @@ export const initializationConfigurationInput = v.pipe(
         "Greptime and Alloy must use separate storage locations.",
     ),
 );
+
+/** What editing monitoring's Compose file takes on `resources`, besides `clusters:write`. */
+export const monitoringEditActions = ["write", "deploy", "secrets"] as const;
 
 export const initializationRouter = {
     getInitializationOptions: organizationProcedure
@@ -227,77 +239,32 @@ export const initializationRouter = {
                 }
             }
 
-            const requestedAt = new Date();
+            return requeueInitialization(db, organizationId, input.clusterId, { configuration });
+        }),
+    /**
+     * Deploys an edited Compose file for monitoring, which Clowder's updates then leave alone; null
+     * goes back to Clowder's own.
+     */
+    updateMonitoringSpec: organizationProcedure
+        .meta(scope("clusters", "write"))
+        .meta(audit("cluster.update_monitoring_spec", "cluster"))
+        .input(
+            v.object({
+                clusterId: v.pipe(v.string(), v.uuid()),
+                spec: v.nullable(gitText),
+                // The file the edit started from; a save over someone else's change is refused.
+                expectedSpec: v.nullable(v.string()),
+            }),
+        )
+        .handler(({ context: { access, db, organizationId }, input }) => {
+            // The file runs on every machine with host access and gets the sidecar's token, so it
+            // takes what deploying any other Compose file on the cluster does.
+            for (const action of monitoringEditActions)
+                assertScope(access.grants, { domain: "resources", action, orgWideOnly: true });
 
-            const result = await db.transaction(async (tx) => {
-                const update: PgUpdateSetSource<typeof clusters> = {
-                    initializationRequestedAt: requestedAt,
-                    initializationStatus: "queued",
-                    initializationError: null,
-                    // A ready cluster being re-run must look uninitialized to
-                    // the worker outbox (which only picks up NULL
-                    // initializedAt) until this attempt succeeds again.
-                    initializedAt: null,
-                };
-
-                if (configuration) update.initializationConfiguration = configuration;
-
-                const [cluster] = await tx
-                    .update(clusters)
-                    .set(update)
-                    .where(
-                        and(
-                            eq(clusters.id, input.clusterId),
-                            eq(clusters.organizationId, organizationId),
-                            inArray(clusters.initializationStatus, ["failed", "ready"]),
-                        ),
-                    )
-                    .returning({
-                        id: clusters.id,
-                        configuration: clusters.initializationConfiguration,
-                    });
-
-                if (!cluster || !cluster.configuration)
-                    throw new ORPCError("CONFLICT", {
-                        message:
-                            "Only failed or ready initialization can be re-run, and a saved configuration is required when no new one is provided.",
-                    });
-
-                // Keep the internal monitoring snapshot aligned with a replaced
-                // configuration. The worker redeploys from the cluster row, so
-                // this is display state only.
-                if (configuration) {
-                    const [monitoring] = await tx
-                        .select({ resourceId: clusterMonitoring.resourceId })
-                        .from(clusterMonitoring)
-                        .where(eq(clusterMonitoring.clusterId, cluster.id))
-                        .limit(1);
-
-                    if (monitoring) {
-                        await tx
-                            .update(resources)
-                            .set({ settings: configuration, updatedAt: new Date() })
-                            .where(eq(resources.id, monitoring.resourceId));
-                    }
-                }
-
-                const deployment = await createDeployment(tx, {
-                    clusterId: cluster.id,
-                    name: "InitializeCluster",
-                    jobId: `${cluster.id}:${requestedAt.toISOString()}`,
-                    configuration: cluster.configuration,
-                });
-
-                return {
-                    id: cluster.id,
-                    initializationStatus: "queued" as const,
-                    deploymentId: deployment.id,
-                };
+            return requeueInitialization(db, organizationId, input.clusterId, {
+                edit: { access, spec: input.spec, expectedSpec: input.expectedSpec },
             });
-
-            await queueClusterInitialization(result.id, requestedAt).catch(() => {});
-
-            return result;
         }),
     updateRetention: organizationProcedure
         .meta(scope("clusters", "write"))
@@ -580,3 +547,142 @@ export const monitoringRouter = {
             };
         }),
 };
+
+type MonitoringEdit = { access: Access; spec: string | null; expectedSpec: string | null };
+
+/** Has the worker set monitoring up again, from a new configuration or Compose file if given. */
+async function requeueInitialization(
+    db: Database,
+    organizationId: string,
+    clusterId: string,
+    {
+        configuration,
+        edit,
+    }: { configuration?: ClusterInitializationConfiguration; edit?: MonitoringEdit },
+) {
+    const requestedAt = new Date();
+
+    const result = await db.transaction(async (tx) => {
+        const update: PgUpdateSetSource<typeof clusters> = {
+            initializationRequestedAt: requestedAt,
+            initializationStatus: "queued",
+            initializationError: null,
+            // A ready cluster being re-run must look uninitialized to
+            // the worker outbox (which only picks up NULL
+            // initializedAt) until this attempt succeeds again.
+            initializedAt: null,
+        };
+
+        if (configuration) update.initializationConfiguration = configuration;
+
+        const [cluster] = await tx
+            .update(clusters)
+            .set(update)
+            .where(
+                and(
+                    eq(clusters.id, clusterId),
+                    eq(clusters.organizationId, organizationId),
+                    inArray(clusters.initializationStatus, ["failed", "ready"]),
+                ),
+            )
+            .returning({
+                id: clusters.id,
+                configuration: clusters.initializationConfiguration,
+            });
+
+        if (!cluster || !cluster.configuration)
+            throw new ORPCError("CONFLICT", {
+                message:
+                    "Only failed or ready initialization can be re-run, and a saved configuration is required when no new one is provided.",
+            });
+
+        if (edit) await saveMonitoringSpec(tx, cluster.id, cluster.configuration, edit);
+
+        // Keep the internal monitoring snapshot aligned with a replaced
+        // configuration. The worker redeploys from the cluster row, so
+        // this is display state only.
+        if (configuration) {
+            const [monitoring] = await tx
+                .select({ resourceId: clusterMonitoring.resourceId })
+                .from(clusterMonitoring)
+                .where(eq(clusterMonitoring.clusterId, cluster.id))
+                .limit(1);
+
+            if (monitoring) {
+                await tx
+                    .update(resources)
+                    .set({ settings: configuration, updatedAt: new Date() })
+                    .where(eq(resources.id, monitoring.resourceId));
+            }
+        }
+
+        const deployment = await createDeployment(tx, {
+            clusterId: cluster.id,
+            name: "InitializeCluster",
+            jobId: `${cluster.id}:${requestedAt.toISOString()}`,
+            configuration: cluster.configuration,
+        });
+
+        return {
+            id: cluster.id,
+            initializationStatus: "queued" as const,
+            deploymentId: deployment.id,
+        };
+    });
+
+    await queueClusterInitialization(result.id, requestedAt).catch(() => {});
+
+    return result;
+}
+
+async function saveMonitoringSpec(
+    tx: Pick<Database, "select" | "update">,
+    clusterId: string,
+    configuration: ClusterInitializationConfiguration,
+    { access, spec, expectedSpec }: MonitoringEdit,
+) {
+    const [resource] = await tx
+        .select({
+            id: resources.id,
+            projectId: resources.projectId,
+            environmentId: resources.environmentId,
+            draftSpec: resources.draftSpec,
+        })
+        .from(clusterMonitoring)
+        .innerJoin(resources, eq(resources.id, clusterMonitoring.resourceId))
+        .where(eq(clusterMonitoring.clusterId, clusterId))
+        .for("update", { of: resources });
+
+    if (!resource)
+        throw new ORPCError("CONFLICT", {
+            message: "Initialize monitoring before editing its Compose file.",
+        });
+
+    // Hidden values would be saved as the placeholders shown for them.
+    assertSpecVisible(access, resource);
+
+    if (resource.draftSpec !== expectedSpec)
+        throw new ORPCError("CONFLICT", {
+            message: "The Compose file changed. Reload it before saving or resetting it.",
+        });
+
+    if (spec !== null) {
+        try {
+            checkMonitoringTemplate(spec, configuration);
+        } catch (error) {
+            throw new ORPCError("BAD_REQUEST", {
+                message: error instanceof Error ? error.message : "Invalid Compose file.",
+                cause: error,
+            });
+        }
+    }
+
+    await tx
+        .update(clusterMonitoring)
+        .set({ customTemplate: spec })
+        .where(eq(clusterMonitoring.clusterId, clusterId));
+    await tx
+        .update(resources)
+        .set({ draftSpec: spec ?? MONITORING_TEMPLATE })
+        .where(eq(resources.id, resource.id));
+}

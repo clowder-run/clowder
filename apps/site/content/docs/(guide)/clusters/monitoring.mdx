@@ -17,6 +17,14 @@ Clowder updates the stack by itself when a new version needs it. Services whose 
 
 Clowder [tells you](/docs/organization/notifications#low-disk-and-memory) when a machine runs low on disk or memory.
 
+## Edit the Compose file
+
+To change the stack itself, open **Monitoring** from the cluster's page and click **Edit** in its **Compose** tab. **Save and deploy** sets monitoring up again with your file; its progress is under the cluster's deployments. Keep the `${...}` placeholders, which Clowder fills in when it deploys. Storage, GreptimeDB's machine and retention still come from the cluster's settings.
+
+Editing takes write access to clusters, and write, deploy and secrets access to resources across the organization, since the stack has root access to every machine.
+
+Clowder's updates don't change a file you edited. **Reset** goes back to Clowder's own.
+
 ## Stored metrics
 
 By default, a new cluster stores only the host and container metrics Clowder charts, about a tenth of them all. To query the rest from your own Grafana, pick **All metrics** in the setup wizard or in the **Monitoring** card on the cluster's page. Clusters set up before this became the default keep storing every metric.

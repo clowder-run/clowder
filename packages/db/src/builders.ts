@@ -13,6 +13,7 @@ export function clusterBuilders(db: Pick<Database, "select">, clusterId: string)
             projectId: resources.projectId,
             /** The Compose file it last deployed with. */
             spec: resources.spec,
+            draftSpec: resources.draftSpec,
             machine: builders.machine,
             runtime: builders.runtime,
             cacheGb: builders.cacheGb,

@@ -5,7 +5,7 @@ import { ensureInternalProject } from "@clowder/db/initialization";
 import { builders, clusters, deployments, resources } from "@clowder/db/schema/index";
 import { resourceSlug } from "@clowder/db/slug";
 import { unwrap } from "@clowder/uncloud";
-import { builderCompose } from "@clowder/uncloud/builder";
+import { builderCompose, builderSettings, updateBuilderCompose } from "@clowder/uncloud/builder";
 import { prefixName, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
 import { and, desc, eq, inArray } from "drizzle-orm";
@@ -51,11 +51,15 @@ async function lockBuilder(tx: Transaction, input: { clusterId: string; builderI
     return row;
 }
 
-/** Saves the builder's Compose file as its resource's draft and queues a deployment of it. */
-async function deployBuilder(tx: Transaction, builder: typeof builders.$inferSelect) {
+/** Saves `draftSpec` as the builder's Compose file and queues a deployment of it. */
+async function deployBuilder(
+    tx: Transaction,
+    builder: typeof builders.$inferSelect,
+    draftSpec: string,
+) {
     const [resource] = await tx
         .update(resources)
-        .set({ draftSpec: builderCompose(builder) })
+        .set({ draftSpec })
         .where(eq(resources.id, builder.resourceId))
         .returning();
 
@@ -89,7 +93,7 @@ export const buildersRouter = {
                 )
                 .orderBy(deployments.resourceId, desc(deployments.createdAt));
 
-            return rows.map(({ id, name, projectId, machine, runtime, cacheGb }, index) => {
+            return rows.map(({ id, name, projectId, machine, draftSpec, ...saved }, index) => {
                 const deployment = latest.find((item) => item.resourceId === id);
 
                 return {
@@ -97,8 +101,10 @@ export const buildersRouter = {
                     name,
                     projectId,
                     machine,
-                    runtime,
-                    cacheGb,
+                    ...builderSettings(draftSpec, {
+                        runtime: saved.runtime,
+                        cacheGb: saved.cacheGb,
+                    }),
                     isDefault: index === 0,
                     deployment: deployment
                         ? { id: deployment.id, status: deployment.status }
@@ -162,7 +168,10 @@ export const buildersRouter = {
                     })
                     .returning();
 
-                return { id: resourceId, deploymentId: await deployBuilder(tx, builder!) };
+                return {
+                    id: resourceId,
+                    deploymentId: await deployBuilder(tx, builder!, builderCompose(builder!)),
+                };
             });
 
             // The deployment row is the durable outbox if enqueue is temporarily unavailable.
@@ -175,19 +184,43 @@ export const buildersRouter = {
     updateBuilder: organizationProcedure
         .meta(scope("clusters", "write"))
         .meta(audit("builder.update", "builder", ["cacheGb"]))
-        .input(v.object({ ...builderInput, ...settings }))
+        .input(
+            v.object({
+                ...builderInput,
+                ...settings,
+                // Checked below when it changes: an edited Compose file may hold an expression.
+                runtime: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(1024)), ""),
+            }),
+        )
         .use(uncloudMiddleware)
         .handler(async ({ context: { db }, input }) => {
             const deploymentId = await db.transaction(async (tx) => {
-                await lockBuilder(tx, input);
+                const { builder: saved, resource } = await lockBuilder(tx, input);
+                const before = builderSettings(resource.draftSpec, saved);
+                const after = { runtime: input.runtime || null, cacheGb: input.cacheGb };
+
+                if (after.runtime !== before.runtime && !v.is(runtimeName, input.runtime))
+                    throw new ORPCError("BAD_REQUEST", {
+                        message: "Enter a runtime name like kata or runsc.",
+                    });
+
+                let draftSpec: string;
+
+                try {
+                    draftSpec = updateBuilderCompose(resource.draftSpec ?? "", before, after);
+                } catch (error) {
+                    if (!(error instanceof TypeError)) throw error;
+
+                    throw new ORPCError("BAD_REQUEST", { message: error.message, cause: error });
+                }
 
                 const [builder] = await tx
                     .update(builders)
-                    .set({ runtime: input.runtime || null, cacheGb: input.cacheGb })
+                    .set(after)
                     .where(eq(builders.resourceId, input.builderId))
                     .returning();
 
-                return deployBuilder(tx, builder!);
+                return deployBuilder(tx, builder!, draftSpec);
             });
 
             await queueResourceDeployment(deploymentId).catch(() => {});

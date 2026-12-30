@@ -19,7 +19,7 @@ import {
     renderMonitoringCompose,
 } from "./monitoring-compose";
 import { decryptMonitoringPassword, encryptMonitoringPassword } from "./secrets";
-import template from "../../../internal/monitoring/compose.yaml?raw";
+import bundledTemplate from "../../../internal/monitoring/compose.yaml?raw";
 import { setRetention, sidecarTransport, sql } from "./greptime";
 
 export { readSqlRows } from "./greptime";
@@ -76,6 +76,8 @@ function healthy(service: Service, machines: string[], requireHealthcheck: boole
         }),
     );
 }
+
+export { bundledTemplate as MONITORING_TEMPLATE };
 
 async function inspect(uc: UcClient, id: string, signal: AbortSignal) {
     return unwrap(uc.GET("/api/v1/services/{id}", { params: { path: { id } }, signal }));
@@ -295,8 +297,12 @@ export function createInitializeClusterHandler(
                     encryptionSecret,
                     clusterId,
                 ),
-                template,
+                bundledTemplate,
             );
+
+            const template = state.customTemplate ?? bundledTemplate;
+
+            if (state.customTemplate !== null) await log("Using the edited Compose file.");
 
             let password: string;
 

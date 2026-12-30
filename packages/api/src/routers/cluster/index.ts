@@ -42,7 +42,7 @@ import { deploymentsRouter } from "./deployments";
 import { domainRouter } from "./domain";
 import { gatewaysRouter } from "./gateways";
 import { checkAccess, isShippedAccount, namespacesInput, namespacesRouter } from "./namespaces";
-import { initializationRouter, monitoringRouter } from "./initialization";
+import { initializationRouter, monitoringEditActions, monitoringRouter } from "./initialization";
 import { inventoryRouter } from "./inventory";
 import { machinesRouter } from "./machines";
 import { metricsRouter } from "./metrics";
@@ -535,6 +535,7 @@ export const clusterRouter = {
                 .select({
                     id: projects.id,
                     monitoringResourceId: clusterMonitoring.resourceId,
+                    monitoringEdited: sql<boolean>`${clusterMonitoring.customTemplate} is not null`,
                 })
                 .from(projects)
                 .leftJoin(clusterMonitoring, eq(clusterMonitoring.projectId, projects.id))
@@ -556,8 +557,18 @@ export const clusterRouter = {
                 diagnosticsError: sidecarCheck?.error ?? null,
                 kubernetes: kubernetes?.overview ?? null,
                 canInitialize: hasScope(access.grants, { domain: "clusters", action: "write" }),
+                canEditMonitoring:
+                    hasScope(access.grants, { domain: "clusters", action: "write" }) &&
+                    monitoringEditActions.every((action) =>
+                        hasScope(access.grants, {
+                            domain: "resources",
+                            action,
+                            orgWideOnly: true,
+                        }),
+                    ),
                 internalProjectId: internalProject?.id ?? null,
                 monitoringResourceId: internalProject?.monitoringResourceId ?? null,
+                monitoringEdited: internalProject?.monitoringEdited ?? false,
             };
         }),
 
