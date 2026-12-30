@@ -273,16 +273,6 @@
         return deployment !== live || changed || items[0] !== live;
     }
 
-    const detailsQuery = createQuery(() =>
-        orpc.resources.getResource.queryOptions({
-            input: {
-                projectId: resource.projectId,
-                resourceId: resource.id,
-            },
-            enabled: restoring !== undefined && !!resource.gitBranch,
-        }),
-    );
-
     /** What rolling back to `target` does, with only the consequences it has. */
     function rollbackEffects(target: Deployment) {
         const manifests = resource.type === "manifests";
@@ -301,8 +291,8 @@
             !manifests &&
                 removed.length > 0 &&
                 `Services it doesn't have may be stopped and removed: ${removed.join(", ")}.`,
-            detailsQuery.data?.gitSource?.autoDeploy &&
-                "Deploy on push is turned off, so the next push doesn't undo this.",
+            resource.gitBranch &&
+                "Deploy on push is turned off if it's on, so the next push doesn't undo this.",
         ]
             .filter(Boolean)
             .join(" ");
@@ -317,7 +307,8 @@
             await queryClient.invalidateQueries({
                 queryKey: orpc.cluster.listAllDeployments.key(),
             });
-            await queryClient.invalidateQueries({
+            // Some of these read the cluster, which may be slow or down.
+            void queryClient.invalidateQueries({
                 queryKey: orpc.resources.key(),
             });
             removing = undefined;
@@ -423,7 +414,10 @@
                 {#if !main}
                     <MenuItem
                         variant="destructive"
-                        onclick={() => (removing = deployment)}
+                        onclick={() => {
+                            actionError = "";
+                            removing = deployment;
+                        }}
                     >
                         Delete deployment
                     </MenuItem>
@@ -788,7 +782,6 @@
         description={rollbackEffects(target)}
         confirmLabel="Roll back"
         pending={pending === "rollback"}
-        disabled={detailsQuery.isLoading}
         error={actionError}
         onconfirm={() =>
             void run("rollback", () =>

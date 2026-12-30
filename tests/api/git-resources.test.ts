@@ -4017,6 +4017,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
                     "deploy/compose.yaml",
                     "deploy",
                     nextRevision,
+                    10_000,
                 );
                 expect(await storedResource()).toMatchObject({
                     draftSpec,
@@ -4037,6 +4038,16 @@ describe("Git connections/resources (PostgreSQL)", () => {
                     git: { revision: nextRevision },
                 });
 
+                await db.update(deployments).set({ status: "ready" }).where(eq(deployments.id, id));
+                head.mockResolvedValue("e".repeat(40));
+                read.mockResolvedValue({
+                    revision: "e".repeat(40),
+                    message: "Newer commit",
+                    path: "deploy/compose.yaml",
+                    content: rawSpec,
+                    blob: gitBlobId(rawSpec, revision),
+                    tree: "f".repeat(40),
+                });
                 await watch();
                 expect(await resourceDeployments()).toHaveLength(2);
             });

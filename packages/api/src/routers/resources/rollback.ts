@@ -40,6 +40,8 @@ import { deployTarget } from "./deploy";
 
 type Resource = typeof resources.$inferSelect;
 
+const GIT_TIMEOUT_MS = 10_000;
+
 /** A resource's successful deployments with what they shipped. */
 function readyDeployments(db: Pick<Database, "select">, resourceId: string, deploymentId?: string) {
     return db
@@ -216,6 +218,7 @@ export const resourceRollbackRouter = {
                                   source.app ? null : source.path,
                                   source.watchPath,
                                   revision,
+                                  GIT_TIMEOUT_MS,
                               ),
                           )
                           .catch(() => ({ blob: "", tree: "" }))

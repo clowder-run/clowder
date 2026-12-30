@@ -816,22 +816,28 @@ export async function readGitFile(
     path: string | null,
     watchPath = posix.dirname(path ?? "."),
     commit?: string,
+    timeoutMs?: number,
 ): Promise<GitFileSnapshot> {
     if (path && path !== ".") validateGitPath(path);
 
     if (commit !== undefined && !oidPattern.test(commit)) invalid("Invalid Git commit");
 
-    return withRepository({ ...repo, commit }, async (run, revision) => {
-        const { content, blob } =
-            path === null
-                ? noFile
-                : await readSource(run, await entries(run, revision), revision, path);
+    return withRepository(
+        { ...repo, commit },
+        async (run, revision) => {
+            const { content, blob } =
+                path === null
+                    ? noFile
+                    : await readSource(run, await entries(run, revision), revision, path);
 
-        const tree = await directoryTree(run, revision, watchPath);
-        const message = await commitMessage(run, revision);
+            const tree = await directoryTree(run, revision, watchPath);
+            const message = await commitMessage(run, revision);
 
-        return { revision, message, path: path ?? watchPath, content, blob, tree };
-    });
+            return { revision, message, path: path ?? watchPath, content, blob, tree };
+        },
+        true,
+        timeoutMs,
+    );
 }
 
 /**

@@ -225,6 +225,33 @@ describe("rolling back a resource", () => {
         await expect(rollback(input, target)).rejects.toThrow("named its services and volumes");
     });
 
+    it("refuses Variables that can't be decrypted", async () => {
+        const input = await resource();
+        const target = await deployed(input.resourceId);
+        const before = await stored(input.resourceId);
+
+        await db.$client.query(
+            "UPDATE resource_deployment_inputs SET encrypted_env = 'enc:v1:AAAA.AAAA.AAAA.AAAA' WHERE deployment_id = $1",
+            [target],
+        );
+
+        await expect(rollback(input, target)).rejects.toThrow("can't be decrypted");
+        expect(await stored(input.resourceId)).toEqual(before);
+    });
+
+    it("refuses Clowder's own services", async () => {
+        const internal = randomUUID();
+        await db
+            .insert(projects)
+            .values({ id: internal, name: "Internal", clusterId, isInternal: true });
+        const input = await resource({ projectId: internal, environmentId: internal });
+        const target = await deployed(input.resourceId);
+
+        await expect(rollback({ ...input, projectId: internal }, target)).rejects.toThrow(
+            "own services",
+        );
+    });
+
     it("refuses what ran in another environment", async () => {
         const input = await resource();
 
