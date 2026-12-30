@@ -12,6 +12,7 @@ import {
     crashingResources,
     nextCrashLoops,
     NO_CRASH_LOOPS,
+    podContainerState,
     type SeenContainer,
     watchCrashLoops,
 } from "@clowder/workflows/crash-loops";
@@ -68,7 +69,14 @@ describe("telling crash loops apart", () => {
 
     const looping = (calmSince: string | null = null): CrashLoops => ({
         restarts: { c1: { count: 9, seen: [] } },
-        looping: { web: { resourceId: "resource", since: new Date(0).toISOString(), calmSince } },
+        looping: {
+            web: {
+                resourceId: "resource",
+                since: new Date(0).toISOString(),
+                calmSince,
+                goneSince: null,
+            },
+        },
         changed: {},
     });
 
@@ -126,7 +134,7 @@ describe("telling crash loops apart", () => {
                 )
             ).told,
         ).toEqual([]);
-        expect(await follow([{ seen: [] }], looping())).toMatchObject({
+        expect(await follow(times(17, { seen: [] }), looping())).toMatchObject({
             told: [],
             state: { looping: {} },
         });
@@ -158,6 +166,48 @@ describe("telling crash loops apart", () => {
         );
 
         expect(told).toEqual([]);
+    });
+
+    it("doesn't take one failed listing for the end of a loop", async () => {
+        const { told, state } = await follow(
+            [
+                { seen: [] },
+                ...[10, 11, 12, 13].map((count) => ({ seen: [container(count, "restarting")] })),
+            ],
+            looping(),
+        );
+
+        expect(told).toEqual([]);
+        expect(state.looping.web).toMatchObject({ goneSince: null });
+    });
+
+    it("gives a message a time after the resource's last change", async () => {
+        const stopped = new Date(2 * minute).toISOString();
+
+        const { state } = await follow(
+            [0, 1, 2, 3].map((count) => ({ seen: [container(count, "restarting")] })),
+            { ...NO_CRASH_LOOPS, changed: { resource: stopped } },
+        );
+
+        // Its first restart, at 1, was before that.
+        expect(state.changed.resource).toBe(stopped);
+    });
+
+    it("reads what Kubernetes will do with a container", () => {
+        const running = { name: "web", state: { running: {} } };
+        const done = { name: "migrate", state: { terminated: { exitCode: 0 } } };
+
+        const pod = (phase: string, deletionTimestamp?: string) => ({
+            metadata: { name: "web", uid: "u", deletionTimestamp },
+            spec: { containers: [] },
+            status: { phase, conditions: [], containerStatuses: [running] },
+        });
+
+        expect(podContainerState(pod("Running"), running, false)).toBe("running");
+        expect(podContainerState(pod("Running"), done, true)).toBe("running");
+        expect(podContainerState(pod("Running"), done, false)).toBe("restarting");
+        expect(podContainerState(pod("Failed"), done, true)).toBe("stopped");
+        expect(podContainerState(pod("Running", "2026-01-01"), running, false)).toBe("restarting");
     });
 
     it("tells about a resource once, whatever number of its services loop", async () => {
@@ -200,7 +250,12 @@ describe("telling crash loops apart", () => {
     });
 
     it("names a resource once, since its first loop", () => {
-        const loop = (since: string) => ({ resourceId: "r", since, calmSince: null });
+        const loop = (since: string) => ({
+            resourceId: "r",
+            since,
+            calmSince: null,
+            goneSince: null,
+        });
 
         expect([
             ...crashingResources({

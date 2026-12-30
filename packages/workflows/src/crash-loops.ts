@@ -87,25 +87,39 @@ export async function nextCrashLoops(
         if (!loop || isStopped) continue;
 
         // Only time it was seen running counts, with every machine there to be asked.
+        // shortcut: a machine that stays down holds up every recovery on its cluster, until it's removed.
         const calmSince = isRestarting || !complete ? null : (loop.calmSince ?? at);
 
-        if (calmSince === null || recent(calmSince)) looping[service] = { ...loop, calmSince };
+        if (calmSince === null || recent(calmSince))
+            looping[service] = { ...loop, calmSince, goneSince: null };
     }
 
-    if (!complete)
-        for (const [service, loop] of Object.entries(stored.looping))
-            // Its machine may be down, which says nothing about it.
-            if (!services.has(service)) looping[service] = { ...loop, calmSince: null };
+    for (const [service, loop] of Object.entries(stored.looping)) {
+        if (services.has(service)) continue;
+
+        // Its machine may be down, which says nothing about it. Else it was removed, unless listing its
+        // containers failed, which the sidecar doesn't tell: that's over soon.
+        const goneSince = complete ? (loop.goneSince ?? at) : null;
+
+        if (goneSince === null || recent(goneSince))
+            looping[service] = { ...loop, calmSince: null, goneSince };
+    }
 
     const unknown = [...suspects.keys()].filter((service) => !stored.looping[service]);
     // It may parse every resource's Compose file, so only when there is one to look up.
+    // shortcut: a loop Clowder didn't deploy is looked up every minute, remember those if it shows.
     const owned = unknown.length ? await owners(unknown) : new Map<string, string>();
 
     for (const service of unknown) {
         const resourceId = owned.get(service);
 
         if (resourceId)
-            looping[service] = { resourceId, since: suspects.get(service)!, calmSince: null };
+            looping[service] = {
+                resourceId,
+                since: suspects.get(service)!,
+                calmSince: null,
+                goneSince: null,
+            };
     }
 
     const changed = Object.fromEntries(
@@ -126,8 +140,11 @@ export async function nextCrashLoops(
                 .flatMap((loop) => (loop.resourceId === resourceId ? [loop.since] : []))
                 .toSorted()[0]!;
 
-            changes.push({ resourceId, crashing, at: since });
-            changed[resourceId] = since;
+            // Not from before the resource's last change, or it would look outdated on delivery.
+            const start = [since, stored.changed[resourceId] ?? ""].toSorted()[1]!;
+
+            changes.push({ resourceId, crashing, at: start });
+            changed[resourceId] = start;
             continue;
         }
 
@@ -198,12 +215,17 @@ async function uncloudContainers(cluster: Cluster, signal: AbortSignal) {
 type PodContainer = Pod["status"]["containerStatuses"][number];
 
 /** What Kubernetes will do with a container: one that ended is started again, unless the pod is done. */
-function podContainerState(pod: Pod, { state }: PodContainer, init: boolean) {
-    if (state.running || (init && state.terminated?.exitCode === 0)) return "running" as const;
+export function podContainerState(
+    pod: Pod,
+    { state }: PodContainer,
+    init: boolean,
+): SeenContainer["state"] {
+    if (pod.status.phase === "Succeeded" || pod.status.phase === "Failed") return "stopped";
 
-    return pod.status.phase === "Succeeded" || pod.status.phase === "Failed"
-        ? ("stopped" as const)
-        : ("restarting" as const);
+    // A pod on a node that's gone is stuck being deleted, with the state it had.
+    if (pod.metadata.deletionTimestamp) return "restarting";
+
+    return state.running || (init && state.terminated?.exitCode === 0) ? "running" : "restarting";
 }
 
 async function kubernetesContainers(db: Database, clusterId: string, signal: AbortSignal) {

@@ -908,7 +908,12 @@ describe("member grants", () => {
         await expect(list(context)).resolves.toMatchObject([{ job: "ProvisionSandbox" }]);
 
         const at = "2026-01-01T00:00:00.000Z";
-        const loop = (resourceId: string) => ({ resourceId, since: at, calmSince: null });
+        const loop = (resourceId: string) => ({
+            resourceId,
+            since: at,
+            calmSince: null,
+            goneSince: null,
+        });
 
         await db.update(clusters).set({
             crashLoops: {
