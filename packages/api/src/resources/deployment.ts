@@ -5,6 +5,7 @@ import {
     deployments,
     type DeploymentMetadata,
     type GitProvider,
+    type ResourceGitSource,
     resourceDeploymentInputs,
     resources,
 } from "@clowder/db/schema/index";
@@ -107,6 +108,18 @@ export function shippedDraft(
         settings: sql`${settingsWithEnv(row, shipped.env)} || jsonb_build_object('prefixNames', ${shipped.prefix !== ""}::boolean)`,
         draftConfigFiles: Object.keys(edited).length ? edited : null,
     };
+}
+
+/** Whether a deployment's Git snapshot came from `source`, at whatever commit. */
+export function isFromSource(source: ResourceGitSource | null, git: DeploymentMetadata["git"]) {
+    return (
+        source !== null &&
+        git !== undefined &&
+        source.repositoryUrl === git.repositoryUrl &&
+        source.branch === git.branch &&
+        composePath(source) === git.path &&
+        (source.app ? source.path : undefined) === git.app
+    );
 }
 
 export async function insertResourceDeployment(

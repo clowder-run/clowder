@@ -14,16 +14,17 @@ import { hasUnreadableEnv, prefixName } from "@clowder/uncloud/compose";
 import { pinnedVolumeName, volumeMounts } from "@clowder/uncloud/compose-volumes";
 import { referenceEnv } from "@clowder/workflows/references";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { and, desc, eq, isNull, ne } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
+import YAML from "yaml";
 
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import { databaseEngine } from "../../databases";
 import { isPreview } from "../../environment-kind";
-import { composePath, readGitFile } from "../../git";
-import { insertResourceDeployment, shippedDraft } from "../../resources/deployment";
+import { readGitFile } from "../../git";
+import { insertResourceDeployment, isFromSource, shippedDraft } from "../../resources/deployment";
 import { composeVolumes } from "../../resources/removal";
 import {
     assertEnvironmentAccess,
@@ -41,6 +42,11 @@ import { deployTarget } from "./deploy";
 type Resource = typeof resources.$inferSelect;
 
 const GIT_TIMEOUT_MS = 10_000;
+
+const notRestorable = () =>
+    new ORPCError("NOT_FOUND", {
+        message: "This deployment can't be rolled back to: it never succeeded.",
+    });
 
 /** A resource's successful deployments with what they shipped. */
 function readyDeployments(db: Pick<Database, "select">, resourceId: string, deploymentId?: string) {
@@ -89,28 +95,33 @@ function assertSameSource(source: ResourceGitSource | null, metadata: Deployment
     const git = metadata?.git;
     const fromGit = metadata && metadata.source !== "docker" && metadata.source !== "manifests";
 
-    if (!git && fromGit)
+    // Every app source looks the same without its own path.
+    if ((!git && fromGit) || (git && source?.app && git.app === undefined))
         throw new ORPCError("CONFLICT", {
             message:
                 "This deployment is from before Clowder recorded what it deployed from Git, so it can't be rolled back to.",
         });
 
-    if (
-        source?.repositoryUrl !== git?.repositoryUrl ||
-        source?.branch !== git?.branch ||
-        (source && composePath(source)) !== (git?.path ?? null) ||
-        (git?.app !== undefined && git.app !== source?.path)
-    )
+    if ((source || git) && !isFromSource(source, git))
         throw new ORPCError("CONFLICT", {
             message:
                 "This deployment came from another source than the resource has now. Change its source back first.",
         });
 }
 
-/** The volumes a Compose file's services mount; none when it doesn't parse, as a draft may not. */
-function serviceVolumes(spec: string | null) {
+/**
+ * The volumes a Compose file's services mount, by their names on the cluster; none when it doesn't
+ * parse, as a draft may not.
+ */
+function serviceVolumes(spec: string | null, prefix: string) {
     try {
-        return volumeMounts(spec ?? "");
+        // Written out, so mounts inherited through YAML merges count too.
+        const plain = YAML.stringify(YAML.parse(spec ?? "", { merge: true }));
+
+        return volumeMounts(plain).map(({ service, volume }) => ({
+            service,
+            name: pinnedVolumeName(plain, volume) ?? prefixName(volume, prefix || undefined),
+        }));
     } catch {
         return [];
     }
@@ -121,7 +132,7 @@ function serviceVolumes(spec: string | null) {
  * pinning the volume's name, and two containers would write to it.
  */
 async function assertServicesNotMoved(
-    tx: Pick<Database, "select">,
+    tx: Pick<Database, "select" | "selectDistinctOn">,
     clusterId: string,
     resource: Resource,
     target: { spec: string; prefix: string },
@@ -129,27 +140,41 @@ async function assertServicesNotMoved(
     // A preview's volumes are its own, even ones its Compose file pins a name for.
     if (resource.type === "manifests" || (await isPreview(tx, resource.environmentId))) return;
 
-    const current = [resource.spec, resource.draftSpec].map(serviceVolumes);
+    const current = [resource.spec, resource.draftSpec].map((spec) =>
+        serviceVolumes(spec, target.prefix),
+    );
 
     // One that either of them lacks comes back: a move changes the draft before it's deployed.
-    const returning = serviceVolumes(target.spec)
-        .filter(
-            ({ service, volume }) =>
-                !current.every((mounts) =>
-                    mounts.some((mount) => mount.service === service && mount.volume === volume),
-                ),
+    const returning = serviceVolumes(target.spec, target.prefix).flatMap(({ service, name }) =>
+        current.every((mounts) =>
+            mounts.some((mount) => mount.service === service && mount.name === name),
         )
-        .map(
-            ({ volume }) =>
-                pinnedVolumeName(target.spec, volume) ??
-                prefixName(volume, target.prefix || undefined),
-        );
+            ? []
+            : [name],
+    );
 
     if (returning.length === 0) return;
 
+    // The newest deployment too: one that's queued may ship what the draft no longer has.
+    const latest = tx
+        .selectDistinctOn([deployments.resourceId], {
+            resourceId: deployments.resourceId,
+            spec: deployments.spec,
+        })
+        .from(deployments)
+        .where(and(eq(deployments.clusterId, clusterId), eq(deployments.name, "DeployResource")))
+        .orderBy(deployments.resourceId, desc(deployments.createdAt))
+        .as("latest");
+
     const others = await tx
-        .select({ name: resources.name, spec: resources.spec, draftSpec: resources.draftSpec })
+        .select({
+            name: resources.name,
+            spec: resources.spec,
+            draftSpec: resources.draftSpec,
+            shipped: latest.spec,
+        })
         .from(resources)
+        .leftJoin(latest, eq(latest.resourceId, resources.id))
         .innerJoin(projects, eq(projects.id, resources.projectId))
         .innerJoin(environments, eq(environments.id, resources.environmentId))
         .where(
@@ -161,7 +186,7 @@ async function assertServicesNotMoved(
         );
 
     const owner = others.find((other) =>
-        [other.spec, other.draftSpec].some((spec) =>
+        [other.spec, other.draftSpec, other.shipped].some((spec) =>
             composeVolumes(spec).some(
                 ([, volume]) => volume?.name !== undefined && returning.includes(volume.name),
             ),
@@ -198,8 +223,11 @@ export const resourceRollbackRouter = {
             );
 
             const [wanted] = await readyDeployments(db, input.resourceId, input.deploymentId);
+
+            if (!wanted) throw notRestorable();
+
             const { gitSource: source, gitConnectionId: connectionId } = preview.resource;
-            const revision = wanted?.metadata?.git?.revision;
+            const revision = wanted.metadata?.git?.revision;
 
             // Read before the row lock, like deploy. Without Git the draft counts as not committed,
             // and a push of it as a conflict: a Git host that is down must not hold up a rollback.
@@ -273,10 +301,7 @@ export const resourceRollbackRouter = {
                 const [target] = await readyDeployments(tx, resource.id, input.deploymentId);
                 const [live] = await readyDeployments(tx, resource.id);
 
-                if (!target?.spec || !live)
-                    throw new ORPCError("NOT_FOUND", {
-                        message: "This deployment can't be rolled back to: it never succeeded.",
-                    });
+                if (!target?.spec || !live) throw notRestorable();
 
                 const { spec, env, prefix, configFiles, metadata } = target;
 
@@ -335,7 +360,8 @@ export const resourceRollbackRouter = {
                     tx,
                     restored!,
                     clusterId,
-                    false,
+                    // Kubernetes leaves pods running when only the ConfigMap they started with changes.
+                    resource.type === "manifests",
                     {
                         source: resource.type === "manifests" ? "manifests" : "docker",
                         ...metadata,

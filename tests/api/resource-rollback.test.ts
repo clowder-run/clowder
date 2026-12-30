@@ -314,6 +314,49 @@ describe("rolling back a resource", () => {
         },
     );
 
+    it.each([
+        [
+            "a mount inherited through a merge",
+            'x-db: &db\n  volumes: ["data:/data"]\nservices:\n  db:\n    <<: *db\n    image: postgres\nvolumes:\n  data:\n    name: shared-data\n',
+            compose("app:2"),
+        ],
+        [
+            "a volume that was renamed since",
+            'services:\n  db:\n    image: postgres\n    volumes: ["data:/data"]\nvolumes:\n  data:\n    name: shared-data\n',
+            'services:\n  db:\n    image: postgres\n    volumes: ["data:/data"]\nvolumes:\n  data:\n    name: new-data\n',
+        ],
+    ])("refuses %s when another resource is being deployed on it", async (_name, old, now) => {
+        const input = await resource({ spec: now, draftSpec: now });
+        const target = await deployed(input.resourceId, { spec: old });
+        const other = await resource({ name: "other-db" });
+
+        // Its draft changed after the deployment was queued.
+        await deployed(other.resourceId, {
+            status: "queued",
+            finishedAt: null,
+            spec: 'services:\n  db:\n    image: postgres\n    volumes: ["data:/data"]\nvolumes:\n  data:\n    name: shared-data\n',
+        });
+
+        await expect(rollback(input, target)).rejects.toThrow('"other-db" now uses one');
+
+        for (const { resourceId } of [input, other])
+            await db.delete(resources).where(eq(resources.id, resourceId));
+    });
+
+    it("recreates Kubernetes pods, which keep a ConfigMap's old values otherwise", async () => {
+        const spec = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: web\n";
+        const input = await resource({ type: "manifests", settings: null, spec, draftSpec: spec });
+
+        const { id } = await rollback(
+            input,
+            await deployed(input.resourceId, { spec }, { env: "" }),
+        );
+
+        expect(
+            await db.query.resourceDeploymentInputs.findFirst({ where: { deploymentId: id } }),
+        ).toMatchObject({ recreate: true });
+    });
+
     it("refuses unprefixed names another resource took", async () => {
         const settings = { prefixNames: false };
 

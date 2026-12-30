@@ -3963,7 +3963,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
                 commit: { sha: nextRevision, message: "Older commit" },
             } as const;
 
-            async function rollback(branch = "release") {
+            async function rollback(branch = "release", app?: string) {
                 const { environmentId } = await storedResource();
                 const deploymentId = randomUUID();
                 await db.insert(deployments).values({
@@ -3982,7 +3982,8 @@ describe("Git connections/resources (PostgreSQL)", () => {
                             connectionId,
                             repositoryUrl,
                             branch,
-                            path: "deploy/compose.yaml",
+                            path: app === undefined ? "deploy/compose.yaml" : ".",
+                            ...(app && { app }),
                             revision: nextRevision,
                         },
                     },
@@ -4061,6 +4062,67 @@ describe("Git connections/resources (PostgreSQL)", () => {
                     blob: "",
                     tree: "",
                 });
+            });
+
+            it("goes back to the live commit when it's discarded after being cancelled", async () => {
+                const { environmentId } = await storedResource();
+                const live = randomUUID();
+                await db.insert(deployments).values({
+                    id: live,
+                    jobId: live,
+                    clusterId: (await db.query.projects.findFirst({ where: { id: projectId } }))!
+                        .clusterId,
+                    resourceId,
+                    name: "DeployResource",
+                    status: "ready",
+                    spec: deployedSpec,
+                    metadata: {
+                        ...metadata,
+                        commit: { sha: revision, message: "Live commit" },
+                        environmentId,
+                        git: {
+                            connectionId,
+                            repositoryUrl,
+                            branch: "release",
+                            path: "deploy/compose.yaml",
+                            revision,
+                        },
+                    },
+                    finishedAt: new Date(Date.now() + 60_000),
+                });
+                await db
+                    .insert(resourceDeploymentInputs)
+                    .values({ deploymentId: live, prefix: "", env: "KEEP=value" });
+
+                const { id } = await rollback();
+                await db
+                    .update(deployments)
+                    .set({ status: "cancelled" })
+                    .where(eq(deployments.id, id));
+                await call(
+                    resourcesRouter.discardChanges,
+                    { projectId, resourceIds: [resourceId] },
+                    { context: adminContext },
+                );
+
+                expect(await storedResource()).toMatchObject({
+                    draftSpec: deployedSpec,
+                    gitSource: { revision, message: "Live commit", autoDeploy: false },
+                });
+            });
+
+            it("tells the apps of one repository apart", async () => {
+                const { gitSource } = await storedResource();
+                await db
+                    .update(resources)
+                    .set({ gitSource: { ...gitSource!, path: "worker", app: true, blob: "" } })
+                    .where(eq(resources.id, resourceId));
+
+                await expect(rollback("release", "")).rejects.toThrow("what it deployed from Git");
+                await expect(rollback("release", "api")).rejects.toThrow(
+                    "came from another source",
+                );
+                await expect(rollback("release", "worker")).resolves.toBeDefined();
             });
 
             it("refuses a deployment from another branch", async () => {

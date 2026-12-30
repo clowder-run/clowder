@@ -270,7 +270,16 @@
     function isPast(deployment: Deployment) {
         if (deployment.status !== "ready") return false;
 
-        return deployment !== live || changed || items[0] !== live;
+        const { git } = deployment.metadata ?? {};
+
+        return (
+            deployment !== live ||
+            changed ||
+            items[0] !== live ||
+            // Pulled since, which a redeploy would build.
+            (git !== undefined &&
+                git.revision !== resource.gitRevision)
+        );
     }
 
     /** What rolling back to `target` does, with only the consequences it has. */

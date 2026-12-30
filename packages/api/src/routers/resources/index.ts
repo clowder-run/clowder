@@ -602,6 +602,7 @@ export const resourcesRouter = {
                     // A workload Clowder didn't deploy: the canvas shows it read-only.
                     imported: resources.imported,
                     gitBranch: sql<string | null>`${resources.gitSource}->>'branch'`,
+                    gitRevision: sql<string | null>`${resources.gitSource}->>'revision'`,
                     // Null with a branch is a public repository, which never takes commits.
                     gitConnectionId: resources.gitConnectionId,
                     // Connected, not an app source, and (for manifests) a single YAML file.
