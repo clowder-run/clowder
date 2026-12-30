@@ -375,7 +375,13 @@ export async function startFakeSidecar() {
                 machineId: MACHINE.id,
                 machineName: MACHINE.name,
                 exitCode: 0,
-                stdout: "",
+                // What the disk usage dialog's command prints; the others ignore it.
+                stdout: [
+                    "/dev/sda1 100000000000 20000000000",
+                    "40GB Images\n10GB Local Volumes",
+                    "0 12GB sha256:aaa ghcr.io/acme/app 1.0",
+                    "8GB shop_data",
+                ].join("\n--clowder--\n"),
                 stderr: "",
                 truncated: false,
             });

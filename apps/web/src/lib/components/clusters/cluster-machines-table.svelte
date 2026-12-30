@@ -85,6 +85,7 @@
         usage,
         pending,
         ondetails,
+        ondisk,
         onadd,
         onremove,
     }: {
@@ -97,6 +98,7 @@
         /** Whether the first usage is still loading. */
         pending: boolean;
         ondetails: (machine: Machine) => void;
+        ondisk: (machine: Machine) => void;
         onadd?: () => void;
         onremove?: (machine: Machine) => void;
     } = $props();
@@ -342,6 +344,15 @@
                                     >
                                         <Info aria-hidden="true" />
                                         Details
+                                    </MenuItem>
+                                    <MenuItem
+                                        onclick={() =>
+                                            ondisk(machine)}
+                                    >
+                                        <HardDrive
+                                            aria-hidden="true"
+                                        />
+                                        Disk usage
                                     </MenuItem>
                                     {#if usage}
                                         <MenuLinkItem

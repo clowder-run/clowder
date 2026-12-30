@@ -90,6 +90,7 @@ export const auditActions = {
     "machine.add": "Added machine",
     "machine.discard": "Discarded pending machine",
     "machine.remove": "Removed machine",
+    "machine.remove_unused_images": "Removed unused images",
     "member.join": "Joined with single sign-on",
     "member.update_role": "Changed member role",
     "member.remove": "Removed member",

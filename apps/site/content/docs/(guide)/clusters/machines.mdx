@@ -23,6 +23,12 @@ Clowder installs Docker and Uncloud on the server, joins it to the cluster at th
 - A server with a private address (such as `10.x`, `192.168.x`) joins without a public IP. The cluster's domain only points at public machines.
 - Your services don't move to the new machine on their own, not even global ones. Redeploy a service, or list the machine in its [`x-machines`](/docs/deploy/compose#whats-supported), to run it there.
 
+## Disk usage
+
+**⋯ → Disk usage** shows what fills the disk Docker uses: images, volumes, containers, build cache and everything else, with the largest volumes. Measuring can take a minute.
+
+**Remove unused images** deletes the images that no container on the machine uses, running or stopped. Volumes, containers and the images Clowder built are kept. A service that needs one again pulls it again, so private images need the machine to still be signed in. It's refused while a deployment runs on the cluster.
+
 ## Update Uncloud
 
 When a machine runs an older Uncloud than the one your Clowder version comes with, the cluster's page shows **Uncloud … is available**. Click **Update** and confirm.

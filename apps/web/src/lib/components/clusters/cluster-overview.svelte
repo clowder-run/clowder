@@ -21,6 +21,7 @@
     import ClusterProjectsTable from "./cluster-projects-table.svelte";
     import { useClusterUsage } from "./cluster-usage.svelte";
     import MachineDetailsDialog from "./machine-details-dialog.svelte";
+    import MachineDiskDialog from "./machine-disk-dialog.svelte";
 
     type Cluster = NonNullable<
         Awaited<ReturnType<AppRouterClient["cluster"]["getCluster"]>>
@@ -254,7 +255,8 @@
     ]);
 
     const opened = $derived(
-        view.dialog.current === "machine"
+        view.dialog.current === "machine" ||
+            view.dialog.current === "machine-disk"
             ? machines.find(({ id }) => id === view.machine.current)
             : undefined,
     );
@@ -275,6 +277,11 @@
                 pending={usage.pending}
                 ondetails={({ id }) =>
                     void view.set({ dialog: "machine", machine: id })}
+                ondisk={({ id }) =>
+                    void view.set({
+                        dialog: "machine-disk",
+                        machine: id,
+                    })}
                 onadd={cluster.canInitialize
                     ? () => void view.set({ dialog: "add-machine" })
                     : undefined}
@@ -305,7 +312,14 @@
     </div>
 </div>
 
-{#if opened}
+{#if opened && view.dialog.current === "machine-disk"}
+    <MachineDiskDialog
+        clusterId={cluster.id}
+        machine={opened}
+        canManage={cluster.canInitialize}
+        onclose={() => void view.set({ dialog: null, machine: null })}
+    />
+{:else if opened}
     <MachineDetailsDialog
         machine={opened}
         info={info?.get(opened.id)}
