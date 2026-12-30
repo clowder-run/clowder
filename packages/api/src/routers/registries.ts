@@ -55,7 +55,7 @@ export const registriesRouter = {
             }),
         )
         .handler(async ({ context: { db, organizationId }, input }) => {
-            await checkRegistryLogin(input).catch((error) => {
+            const checked = await checkRegistryLogin(input).catch((error) => {
                 throw new ORPCError("BAD_REQUEST", {
                     message: error instanceof Error ? error.message : "The registry refused.",
                 });
@@ -73,7 +73,7 @@ export const registriesRouter = {
                 // The audit log names a new target after its output's `name`.
                 .returning({ id: registryLogins.id, name: registryLogins.registry });
 
-            return saved!;
+            return { ...saved!, checked };
         }),
     remove: organizationProcedure
         .meta(scope("clusters", "write", { orgWideOnly: true }))

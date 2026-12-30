@@ -24,7 +24,7 @@ services:
 
 ## Private registries
 
-Add the registry under **Settings → Organization → Registry logins** with a username and a password or access token, then deploy. Clowder signs in once to check the login and stores the password encrypted.
+Add the registry under **Settings → Organization → Registry logins** with a username and a password or access token, then deploy. Clowder signs in once to check the login, says so if the registry didn't check it, and stores the password encrypted.
 
 - One login per registry. Saving another one for the same registry replaces it.
 - Every deployment to the organization's Uncloud clusters and every [image build](/docs/deploy/builds) uses it, so anyone who may deploy can pull what the login can. Use a token that can only read.

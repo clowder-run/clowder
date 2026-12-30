@@ -158,6 +158,18 @@ describe("registry logins", () => {
         },
     );
 
+    it("says when the registry didn't check the login", async () => {
+        request.mockImplementation(async () => ({ status: 200, headers: {}, text: "{}" }));
+        await expect(
+            call(registriesRouter.save, login, { context: member }),
+        ).resolves.toMatchObject({ checked: false });
+
+        registry(bearer);
+        await expect(
+            call(registriesRouter.save, login, { context: member }),
+        ).resolves.toMatchObject({ checked: true });
+    });
+
     it("keeps a password as it was entered", async () => {
         request.mockImplementation(async (url, _method, headers) => ({
             status: headers.Authorization ? 200 : 401,

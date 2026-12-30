@@ -89,8 +89,8 @@ async function authorization(challenge: string, login?: DockerLogin) {
 }
 
 /**
- * Signs in to a registry the way `docker login` does. Throws when it refuses. Like there, one that
- * only asks for a login at a repository accepts any.
+ * Signs in to a registry the way `docker login` does. Throws when it refuses. False when it lets
+ * anyone in here and only asks for a login at a repository, so nothing was checked.
  */
 export async function checkRegistryLogin(login: DockerLogin) {
     const url = new URL(`https://${login.registry}/v2/`);
@@ -107,6 +107,8 @@ export async function checkRegistryLogin(login: DockerLogin) {
     });
 
     if (response.status !== 200) throw new Error(`${name} refused the login (${response.status}).`);
+
+    return first.status === 401;
 }
 
 /** Requests something of `image`'s repository, signing in once when asked. */

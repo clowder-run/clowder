@@ -26,6 +26,7 @@
         MenuPopup,
         MenuTrigger,
     } from "$lib/components/ui/menu";
+    import { toastManager } from "$lib/components/ui/toast";
     import { isForbidden } from "$lib/api/errors";
     import { orpc, queryClient } from "$lib/api/orpc";
     import { registryLabel } from "@clowder/config/image-reference";
@@ -75,8 +76,16 @@
 
     const saveState = createMutation(() =>
         orpc.registries.save.mutationOptions({
-            onSuccess: async () => {
+            onSuccess: async ({ name, checked }) => {
                 close();
+
+                if (!checked)
+                    toastManager.add({
+                        type: "warning",
+                        title: "Login saved without a check",
+                        description: `${registryLabel(name)} doesn't ask for a login until an image is pulled.`,
+                    });
+
                 await refresh();
             },
         }),
