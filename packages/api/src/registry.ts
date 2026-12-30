@@ -64,14 +64,12 @@ async function anonymousToken(challenge: string) {
     return "token" in body ? body.token : body.access_token;
 }
 
-/** Requests `image`'s manifests by tag or digest, fetching an anonymous token once when asked. */
-function manifests(image: string, reference: ImageReference) {
+/** Requests something of `image`'s repository, fetching an anonymous token once when asked. */
+function repositoryClient(image: string, reference: ImageReference) {
     let token: string | null = null;
 
-    return async (method: "GET" | "HEAD", tagOrDigest: string) => {
-        const url = new URL(
-            `https://${reference.registry}/v2/${reference.repository}/manifests/${tagOrDigest}`,
-        );
+    return async (method: "GET" | "HEAD", path: string) => {
+        const url = new URL(`https://${reference.registry}/v2/${reference.repository}/${path}`);
 
         const request = () =>
             send(
@@ -97,6 +95,56 @@ function manifests(image: string, reference: ImageReference) {
 
         return response;
     };
+}
+
+/** Requests `image`'s manifests by tag or digest. */
+function manifests(image: string, reference: ImageReference) {
+    const request = repositoryClient(image, reference);
+
+    return (method: "GET" | "HEAD", tagOrDigest: string) =>
+        request(method, `manifests/${tagOrDigest}`);
+}
+
+const tagsSchema = v.object({ tags: v.nullable(v.array(v.string())) });
+
+// Without `n`, some registries answer with everything at once, more than a response may hold.
+const TAGS_PER_PAGE = 1000;
+
+const MAX_TAG_PAGES = 10;
+
+/** Every tag of a public image's repository. Throws when there are too many to tell the newest. */
+export async function listImageTags(image: string) {
+    const reference = parseImageReference(image);
+
+    if (!reference) throw new Error(`${image} is not a valid image reference.`);
+
+    const request = repositoryClient(image, reference);
+    const tags: string[] = [];
+    let last = "";
+
+    for (let page = 0; page < MAX_TAG_PAGES; page += 1) {
+        const query = new URLSearchParams({ n: String(TAGS_PER_PAGE), ...(last && { last }) });
+        const response = await request("GET", `tags/list?${query}`);
+
+        const found = v.parse(tagsSchema, JSON.parse(response.text)).tags ?? [];
+
+        tags.push(...found);
+
+        const next = /<([^>]+)>;\s*rel="?next"?/u.exec(header(response, "link") ?? "")?.[1];
+
+        // A registry may leave the link out of a full page that isn't the last one.
+        if (!next && found.length !== TAGS_PER_PAGE) return tags;
+
+        // Only where to go on, never the address: the registry is untrusted.
+        last =
+            (next
+                ? new URL(next, `https://${reference.registry}`).searchParams.get("last")
+                : found.at(-1)) ?? "";
+
+        if (!last) break;
+    }
+
+    throw new Error(`${image} has too many tags.`);
 }
 
 /**

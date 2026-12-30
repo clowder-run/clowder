@@ -474,6 +474,7 @@ const handlers: Handlers<AppRouterClient> = {
     },
     resources: {
         listResources: () => [...resources.values()].map(row),
+        listImageUpdates: () => [],
         getProjectGraph: () => ({
             databaseAccess: { query: true, write: true },
             resources: [...resources.values()].map(graphEntry),

@@ -78,6 +78,7 @@ import { environmentIdInput } from "../../environments";
 import { assertPrefixFree } from "../environments";
 import { lockedComposeResource, resourceEditInput, resourceGitRouter } from "./git";
 import { resourceDiscardRouter } from "./discard";
+import { resourceImagesRouter } from "./images";
 import { resourceMetricsRouter } from "./metrics";
 import { resourcePostgresRouter } from "./postgres";
 import { assertProjectVisible, editableResource, organizationProject } from "./access";
@@ -279,6 +280,7 @@ export const resourcesRouter = {
     ...resourceLogsRouter,
     ...resourcePostgresRouter,
     ...resourceDeployRouter,
+    ...resourceImagesRouter,
     ...resourceRollbackRouter,
     ...resourceMoveRouter,
     ...resourceMountsRouter,
