@@ -52,6 +52,15 @@ A failed call returns the API's error, like `NOT_FOUND` or `CONFLICT` with its m
 
 Like the API, MCP has no logs or terminal. The rules in [AI agents](/docs/agents#rules-that-save-time) apply: creating a resource doesn't deploy it, and a deployment is done when `deployments_get` returns `ready`, `failed` or `cancelled`.
 
+## Resource icons
+
+Call `resources_update` with the `resourceId` of a Compose or database resource and an `icon`. The dashboard shows the change without a deployment.
+
+- For a hosted image, pass its HTTPS URL, for example `https://example.com/logo.png`.
+- For a local image, encode its bytes as base64 and include the media type, for example `data:image/png;base64,<base64-encoded PNG bytes>`. The entire string can be up to 1,000,000 characters.
+
+Pass `null` to clear the custom icon. Leave out `icon` to keep it. Both `resources_get` and `resources_list` return the saved value, including the image data for embedded icons.
+
 ## Agent skill
 
 The repository has a [skill](https://github.com/clowder-run/clowder/tree/master/skills/clowder) that tells an agent when to use MCP, the API or Alchemy, and the rules above. For Claude Code, copy it into your project or home folder:

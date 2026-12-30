@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { createDb } from "@clowder/db";
+import { clusters, projects } from "@clowder/db/schema/index";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import type { Context } from "../../packages/api/src/context";
@@ -19,7 +20,7 @@ describe("MCP server at /mcp (PostgreSQL)", () => {
     // One stateless JSON-RPC exchange, like an MCP client's POST to /mcp.
     async function rpc(
         method: string,
-        params?: { name: string; arguments: Record<string, string> },
+        params?: { name: string; arguments: Record<string, string | null> },
     ) {
         const response = await serveMcp(
             new Request("http://clowder.test/mcp", {
@@ -109,6 +110,61 @@ describe("MCP server at /mcp (PostgreSQL)", () => {
 
         expect(listed.isError, JSON.stringify(listed)).toBeFalsy();
         expect(JSON.stringify(listed.content)).toContain("[]");
+    });
+
+    it("sets and clears a resource icon without losing it on a rename", async () => {
+        const clusterId = randomUUID();
+        const projectId = randomUUID();
+        await db.insert(clusters).values({
+            id: clusterId,
+            name: "Main",
+            organizationId: context.apiKey!.organizationId,
+            sidecarUrl: "http://127.0.0.1:9",
+            sidecarToken: "t",
+        });
+        await db.insert(projects).values({ id: projectId, clusterId, name: "Shop" });
+
+        async function callTool(name: string, args: Record<string, string | null>) {
+            const result = await rpc("tools/call", { name, arguments: args });
+
+            expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+
+            return JSON.parse(result.content[0].text);
+        }
+
+        const { id: resourceId } = await callTool("resources_create", {
+            projectId,
+            name: "api",
+            description: "Backend",
+        });
+
+        const icon = "https://example.test/logo.png";
+
+        expect(await callTool("resources_update", { resourceId, icon })).toMatchObject({
+            icon,
+            description: "Backend",
+        });
+        await callTool("resources_update", { resourceId, name: "web" });
+        expect(await callTool("resources_get", { resourceId })).toMatchObject({
+            name: "web",
+            icon,
+        });
+        const [listed] = await callTool("resources_list", { projectId });
+
+        expect(listed).toMatchObject({ id: resourceId, icon });
+
+        // A one-pixel PNG sent inline, without an image host.
+        const embedded =
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPQKPoJAAJZAZR/r3rIAAAAAElFTkSuQmCC";
+
+        await callTool("resources_update", { resourceId, icon: embedded });
+        expect(await callTool("resources_get", { resourceId })).toMatchObject({ icon: embedded });
+
+        await callTool("resources_update", { resourceId, icon: null });
+        expect(await callTool("resources_get", { resourceId })).toMatchObject({
+            icon: null,
+            latestDeployment: null,
+        });
     });
 
     it("reports invalid input as a tool error naming the field", async () => {
