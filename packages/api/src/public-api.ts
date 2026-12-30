@@ -25,8 +25,10 @@ import {
 import { moveComposeEnvironment } from "@clowder/uncloud/compose-ports";
 import {
     referencedResourceIds,
+    reachableTargets,
     referenceTargets,
     resolveReferences,
+    type ReferenceTarget,
 } from "@clowder/workflows/references";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { setTimeout as delay } from "node:timers/promises";
@@ -433,9 +435,8 @@ async function builtinContext(db: Database, projectId: string) {
  * What the `{{ id.KEY }}` references in `envText` resolve to, as a deploy resolves them, so a
  * public domain built from one is kept. None when they can't resolve; deploying reports why.
  */
-async function builtinReferences(
-    db: Database,
-    clusterId: string,
+function builtinReferences(
+    all: ReferenceTarget[],
     resourceId: string,
     envText: string,
     domain: string | undefined,
@@ -446,7 +447,7 @@ async function builtinReferences(
 
         if (!ids.length) return undefined;
 
-        const targets = await referenceTargets(db, clusterId, ids);
+        const targets = reachableTargets(all, ids);
 
         if (targets.some((target) => !canReadReferenceTarget(access, target, resourceId)))
             return undefined;
@@ -462,15 +463,22 @@ async function builtinReferences(
 /** What a deployment ran: its Compose, naming prefix (empty when unprefixed) and env. */
 type DeployInputs = { spec: string | null; env: string | null; prefix: string };
 
+/** The Variables a resource runs with, their values hidden from callers who can't read them. */
+function runningEnv(row: Resource, live: DeployInputs | undefined, access: Access) {
+    const stored = live ? (live.env ?? "") : resourceEnvOrEmpty(row);
+
+    return canReadSecrets(access, row) ? stored : hideEnvValues(stored);
+}
+
 /** Like the dashboard's "variables added by Clowder", from what runs, as references read it. */
-async function builtinVariables(
-    db: Database,
+function builtinVariables(
     row: Resource,
     context: Awaited<ReturnType<typeof builtinContext>>,
     live: DeployInputs | undefined,
+    targets: ReferenceTarget[],
     access: Access,
 ) {
-    const { projectName, clusterId, domain } = context;
+    const { projectName, domain } = context;
     // The live spec and the inputs it shipped with come from one deployment row, so a deploy
     // finishing meanwhile can't pair one deploy's services with another's names.
     const written = live?.spec ?? row.spec ?? row.draftSpec;
@@ -487,10 +495,9 @@ async function builtinVariables(
         resourceName: row.name,
     };
 
-    const stored = live ? (live.env ?? "") : resourceEnvOrEmpty(row);
     // Public domains are built from Variables.
-    const envText = canReadSecrets(access, row) ? stored : hideEnvValues(stored);
-    const references = await builtinReferences(db, clusterId, row.id, envText, domain, access);
+    const envText = runningEnv(row, live, access);
+    const references = builtinReferences(targets, row.id, envText, domain, access);
 
     const list = (env: string) =>
         composeSystemVariables(
@@ -586,25 +593,22 @@ async function publicResources(db: Database, rows: Resource[], access: Access) {
 
     const deployedInputs = new Map(lastReady.map(({ resourceId, ...row }) => [resourceId, row]));
 
-    // Callers pass one project's rows, so this asks the sidecar once.
-    const contexts = new Map<string, Awaited<ReturnType<typeof builtinContext>>>();
+    const [first] = rows;
 
-    for (const { projectId } of rows)
-        if (!contexts.has(projectId)) contexts.set(projectId, await builtinContext(db, projectId));
+    if (!first) return [];
 
-    const builtins = new Map<string, Record<string, string>>();
+    // Callers pass one project's rows, so its context and what they reference are asked once.
+    const context = await builtinContext(db, first.projectId);
 
-    for (const row of rows)
-        builtins.set(
-            row.id,
-            await builtinVariables(
-                db,
-                row,
-                contexts.get(row.projectId)!,
-                deployedInputs.get(row.id),
-                access,
-            ),
-        );
+    const referenced = new Set(
+        rows.flatMap((row) =>
+            referencedResourceIds(runningEnv(row, deployedInputs.get(row.id), access)),
+        ),
+    );
+
+    const targets = referenced.size
+        ? await referenceTargets(db, context.clusterId, [...referenced])
+        : [];
 
     return rows.map((row) => ({
         id: row.id,
@@ -615,7 +619,7 @@ async function publicResources(db: Database, rows: Resource[], access: Access) {
         // SAFETY: callers only select rows whose type is one of resourceTypes.
         type: row.type as (typeof resourceTypes)[number],
         ...visibleValues(row, access),
-        builtins: builtins.get(row.id)!,
+        builtins: builtinVariables(row, context, deployedInputs.get(row.id), targets, access),
         git: snapshot(access, row).expectedSource,
         latestDeployment: deployment.get(row.id) ?? null,
         createdAt: row.createdAt,

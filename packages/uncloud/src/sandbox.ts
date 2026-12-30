@@ -134,15 +134,27 @@ async function removeService(uc: UcClient, service: string, signal: AbortSignal)
 }
 
 /**
+ * The cluster's machines, refusing when one is offline: Uncloud lists volumes without the ones on
+ * machines that don't answer, so their data would be taken for gone.
+ */
+export async function machinesForVolumes(uc: UcClient, signal: AbortSignal) {
+    const { items } = await unwrap(uc.GET("/api/v1/machines", { signal }));
+    const offline = items.filter((item) => item.state.toLowerCase() === "down");
+
+    if (offline.length)
+        throw new Error(
+            `${offline.map((item) => item.name).join(", ")} is offline and may hold the data. Bring it back, or remove it from the cluster, then try again.`,
+        );
+
+    return items.map((item) => item.name);
+}
+
+/**
  * Deletes a Docker volume from every machine that has one by its name. Never forced: Docker refuses
- * a volume a container still uses.
+ * a volume a container still uses. Asks each machine itself, so one that doesn't answer is an error.
  */
 export async function removeVolume(uc: UcClient, volumeName: string, signal: AbortSignal) {
-    const found = await unwrap(
-        uc.GET("/api/v1/volumes", { params: { query: { names: volumeName } }, signal }),
-    );
-
-    for (const machine of new Set(found.items.map((item) => item.machineName))) {
+    for (const machine of await machinesForVolumes(uc, signal)) {
         await unwrap(
             uc.DELETE("/api/v1/machines/{machine}/volumes/{volume}", {
                 params: { path: { machine, volume: volumeName } },
@@ -325,6 +337,9 @@ export function destroySandbox(db: Database, deploymentId: string, signal: Abort
         signal,
         async ({ sandbox, volume }, uc, log) => {
             const service = sandboxServiceName(sandbox.slug);
+
+            // Before the service goes, so an offline machine leaves the sandbox as it was.
+            if (sandbox.ephemeral && volume) await machinesForVolumes(uc, signal);
 
             await log(`Removing ${service}.`);
             await removeService(uc, service, signal);

@@ -9,7 +9,8 @@ import {
 } from "@clowder/db/schema/index";
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import * as v from "valibot";
-import { removeResources } from "./resources/removal";
+import { uncloudClient } from ".";
+import { assertVolumesReachable, removeResources } from "./resources/removal";
 import { removeVolumeCards } from "./routers/volumes";
 
 /** Which of the project's environments; production, which has the project's id, when left out. */
@@ -113,6 +114,12 @@ export async function removeAllResources(
     deleteVolumes: boolean,
 ) {
     const owned = await tx.select().from(resources).where(scope).for("update");
+
+    if (deleteVolumes && owned.some((resource) => resource.type === "volume")) {
+        const [cluster] = await tx.select().from(clusters).where(eq(clusters.id, clusterId));
+
+        if (cluster?.kind === "uncloud") await assertVolumesReachable(uncloudClient(cluster));
+    }
 
     // Without `deleteVolumes`, removeResources refuses the cards.
     await removeResources(

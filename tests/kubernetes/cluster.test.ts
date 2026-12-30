@@ -2179,6 +2179,13 @@ spec:
 
         expect(historyAvailable).toBe(true);
 
+        // The live stream's answer replaces the list's in the browser.
+        const watched = await call(resourcesRouter.streamLogs, scope, { context });
+        const { value: opening } = await watched.next();
+
+        expect(opening).toMatchObject({ type: "services", historyAvailable: true });
+        await watched.return(undefined);
+
         const now = Date.now();
 
         const search = {
