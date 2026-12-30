@@ -1,15 +1,15 @@
 import type { GreptimeTransport } from "@clowder/uncloud/greptime";
+import { GREPTIME_SERVICE } from "@clowder/uncloud/monitoring-compose";
 import { machineUsage, usageIssuesOf } from "@clowder/workflows/machine-usage";
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { promisify } from "node:util";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
-
-const exec = promisify(execFile);
+import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { parse } from "yaml";
+import template from "../../internal/monitoring/compose.yaml?raw";
 
 describe("reading usage from GreptimeDB", () => {
     const clusterId = randomUUID();
-    let container = "";
+    let container: StartedTestContainer | undefined;
     let url = "";
 
     const greptime: GreptimeTransport = async (path, form, _authorization, signal) => {
@@ -30,25 +30,12 @@ describe("reading usage from GreptimeDB", () => {
     }
 
     beforeAll(async () => {
-        container = (
-            await exec("docker", [
-                "run",
-                "--rm",
-                "-d",
-                "-p",
-                "127.0.0.1::4000",
-                "greptime/greptimedb:v1.2.1",
-                "standalone",
-                "start",
-                "--http-addr",
-                "0.0.0.0:4000",
-            ])
-        ).stdout.trim();
-        url = `http://${(await exec("docker", ["port", container, "4000"])).stdout.trim()}`;
-        await vi.waitFor(async () => expect((await fetch(`${url}/health`)).ok).toBe(true), {
-            timeout: 20_000,
-            interval: 100,
-        });
+        container = await new GenericContainer(parse(template).services[GREPTIME_SERVICE].image)
+            .withCommand(["standalone", "start", "--http-addr", "0.0.0.0:4000"])
+            .withExposedPorts(4000)
+            .withWaitStrategy(Wait.forHttp("/health", 4000))
+            .start();
+        url = `http://${container.getHost()}:${container.getMappedPort(4000)}`;
         await sql("CREATE DATABASE monitoring");
 
         for (const metric of ["MemTotal", "MemAvailable"])
@@ -69,24 +56,35 @@ describe("reading usage from GreptimeDB", () => {
         await memory("MemTotal", "m1", 100);
         await memory("MemAvailable", "m1", 2, 30);
         await memory("MemAvailable", "m1", 6, 90);
-        // Out of the window, and another cluster's.
+        await memory("MemTotal", "m2", 1000);
+        await memory("MemAvailable", "m2", 500);
+        // A failed scrape, one out of the window, and another cluster's.
+        await sql(
+            `INSERT INTO monitoring."node_memory_MemAvailable_bytes" VALUES ('${clusterId}', 'm2', 'NaN'::DOUBLE, now() - INTERVAL '45 seconds')`,
+        );
         await memory("MemAvailable", "m1", 100, 600);
         await memory("MemTotal", "m2", 100, 60, randomUUID());
         await memory("MemAvailable", "m2", 1, 60, randomUUID());
 
-        const mounts: [device: string, fstype: string, mount: string, avail: number][] = [
+        const mounts: [
+            device: string,
+            fstype: string,
+            mount: string,
+            avail: number,
+            size?: number,
+        ][] = [
             ["/dev/sda1", "ext4", "/", 5],
             ["/dev/sda1", "ext4", "/var/lib/docker", 5],
-            ["/dev/sdb1", "xfs", "/data", 80],
+            ["/dev/sdb1", "xfs", "/data", 800, 1000],
             ["/dev/loop1", "squashfs", "/snap/core", 0],
             ["snap", "fuse.snapfuse", "/snap/lxd", 0],
             ["/dev/sda2", "vfat", "/boot/efi", 0],
             ["tmpfs", "tmpfs", "/run", 0],
         ];
 
-        for (const [device, fstype, mount, avail] of mounts)
+        for (const [device, fstype, mount, avail, size = 100] of mounts)
             for (const [metric, value] of [
-                ["size", 100],
+                ["size", size],
                 ["avail", avail],
             ])
                 await sql(
@@ -95,7 +93,7 @@ describe("reading usage from GreptimeDB", () => {
     }, 60_000);
 
     afterAll(async () => {
-        if (container) await exec("docker", ["stop", "-t", "0", container]);
+        await container?.stop();
     });
 
     it("averages memory and tells filesystems apart by device", async () => {
@@ -106,14 +104,18 @@ describe("reading usage from GreptimeDB", () => {
             AbortSignal.timeout(10_000),
         );
 
-        expect(usage.memory).toEqual([
-            { machine: "m1", mount: undefined, used: expect.closeTo(0.96) },
-        ]);
+        expect(usage.memory).toHaveLength(2);
+        expect(usage.memory).toEqual(
+            expect.arrayContaining([
+                { machine: "m1", used: expect.closeTo(0.96) },
+                { machine: "m2", used: expect.closeTo(0.5) },
+            ]),
+        );
         expect(usage.disk).toHaveLength(2);
         expect(usage.disk).toEqual(
             expect.arrayContaining([
-                { machine: "m1", mount: "/", used: expect.closeTo(0.95) },
-                { machine: "m1", mount: "/data", used: expect.closeTo(0.2) },
+                { machine: "m1", mounts: ["/", "/var/lib/docker"], used: expect.closeTo(0.95) },
+                { machine: "m1", mounts: ["/data"], used: expect.closeTo(0.2) },
             ]),
         );
     });
@@ -123,7 +125,7 @@ describe("what counts as running low", () => {
     const root = "web-1 is running low on disk on /: 90% or more is used";
     const data = "web-1 is running low on disk on /data: 90% or more is used";
     const machines = new Set(["web-1", "web-2"]);
-    const disk = (used: number, mount = "/") => ({ machine: "web-1", mount, used });
+    const disk = (used: number, mount = "/") => ({ machine: "web-1", mounts: [mount], used });
 
     it("starts at the limit and ends well below it", () => {
         expect(usageIssuesOf("disk", [disk(0.89)], [], machines)).toEqual([]);
@@ -142,8 +144,14 @@ describe("what counts as running low", () => {
         ]);
     });
 
+    it("keeps an issue's name when the device is mounted elsewhere too", () => {
+        const sample = { machine: "web-1", mounts: ["/backup", "/data"], used: 0.87 };
+
+        expect(usageIssuesOf("disk", [sample], [data], machines)).toEqual([data]);
+    });
+
     it("keeps what it knows nothing new about", () => {
-        const other = { machine: "web-2", mount: "/", used: 0.1 };
+        const other = { machine: "web-2", mounts: ["/"], used: 0.1 };
 
         // The metrics are down, then only this machine's are missing.
         expect(usageIssuesOf("disk", [], [root], machines)).toEqual([root]);

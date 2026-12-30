@@ -32,10 +32,10 @@ type Resource = keyof typeof limits;
 type Cluster = SidecarColumns & { id: string; kind: ClusterKind };
 
 /** The share of `resource` in use on a machine, or on one of its filesystems. */
-type Sample = { machine: string; mount?: string; used: number };
+type Sample = { machine: string; mounts?: string[]; used: number };
 
 // What comes before the first colon tells issues apart, so it names the filesystem.
-const issueText = (resource: Resource, { machine, mount }: Sample) =>
+const issueText = (resource: Resource, machine: string, mount?: string) =>
     `${machine} is running low on ${resource}${mount ? ` on ${mount}` : ""}: ${limits[resource].raise * 100}% or more is used`;
 
 const ISSUE = /^(?<machine>.+) is running low on (?<resource>disk|memory)\b/u;
@@ -87,7 +87,9 @@ async function monitoringOf(db: Database, cluster: Cluster) {
         : null;
 }
 
-const sampleRows = v.array(v.tuple([v.string(), v.nullable(v.string()), v.number()]));
+const memoryRows = v.array(v.tuple([v.string(), v.number()]));
+
+const diskRows = v.array(v.tuple([v.string(), v.number(), v.string(), v.string(), v.string()]));
 
 /** The average share in use over the last five minutes: per machine, and per filesystem for disks. */
 export async function machineUsage(
@@ -96,11 +98,13 @@ export async function machineUsage(
     clusterId: string,
     signal: AbortSignal,
 ): Promise<Record<Resource, Sample[]>> {
-    // The cluster's ID comes from our own database and is a UUID.
+    // The cluster's ID comes from our own database and is a UUID. A failed scrape stores NaN, which
+    // would make the whole average NaN.
     const average = (metric: string, columns: string, filter = "") =>
         `SELECT ${columns}, avg(greptime_value) AS amount
          FROM ${MONITORING_DATABASE}."${metric}"
-         WHERE customer_id = '${clusterId}' AND greptime_timestamp >= now() - INTERVAL '5 minutes' ${filter}
+         WHERE customer_id = '${clusterId}' AND greptime_timestamp >= now() - INTERVAL '5 minutes'
+             AND NOT isnan(greptime_value) ${filter}
          GROUP BY ${columns}`;
 
     const filesystem = "machine_id, device, fstype, mountpoint";
@@ -110,31 +114,42 @@ export async function machineUsage(
          AND NOT regexp_like(fstype, '^(erofs|udf|fuse[.].*)$')
          AND NOT regexp_like(mountpoint, '${excludedFilesystemMounts}')`;
 
-    const query = async (text: string) =>
-        v
-            .parse(sampleRows, await sql(greptime, password, text, signal))
-            .map(([machine, mount, used]) => ({ machine, mount: mount ?? undefined, used }));
-
-    const [memory, disk] = await Promise.all([
-        query(
-            `SELECT a.machine_id, NULL, 1 - a.amount / t.amount
+    const [memory, filesystemRows] = await Promise.all([
+        sql(
+            greptime,
+            password,
+            `SELECT a.machine_id, 1 - a.amount / t.amount
              FROM (${average("node_memory_MemAvailable_bytes", "machine_id")}) a
              JOIN (${average("node_memory_MemTotal_bytes", "machine_id")}) t ON a.machine_id = t.machine_id
              WHERE t.amount > 0`,
+            signal,
         ),
-        // A device can be mounted in several places; they all are as full.
-        query(
-            `SELECT a.machine_id, min(a.mountpoint), max(1 - a.amount / s.amount)
+        sql(
+            greptime,
+            password,
+            `SELECT a.machine_id, 1 - a.amount / s.amount, a.device, a.fstype, a.mountpoint
              FROM (${average("node_filesystem_avail_bytes", filesystem, filesystems)}) a
              JOIN (${average("node_filesystem_size_bytes", filesystem, filesystems)}) s
                  ON a.machine_id = s.machine_id AND a.device = s.device
                  AND a.fstype = s.fstype AND a.mountpoint = s.mountpoint
-             WHERE s.amount > 0
-             GROUP BY a.machine_id, a.device, a.fstype`,
+             WHERE s.amount > 0`,
+            signal,
         ),
     ]);
 
-    return { memory, disk };
+    // A device can be mounted in several places, which all are as full.
+    const devices = Map.groupBy(v.parse(diskRows, filesystemRows), ([machine, , device, fstype]) =>
+        JSON.stringify([machine, device, fstype]),
+    );
+
+    return {
+        memory: v.parse(memoryRows, memory).map(([machine, used]) => ({ machine, used })),
+        disk: Array.from(devices.values(), (rows) => ({
+            machine: rows[0]![0],
+            mounts: rows.map(([, , , , mount]) => mount).toSorted(),
+            used: Math.max(...rows.map(([, used]) => used)),
+        })),
+    };
 }
 
 /** The issues `samples` make, next to the `stored` ones that nothing is known about. */
@@ -148,10 +163,14 @@ export function usageIssuesOf(
     const { raise, clear } = limits[resource];
     const sampled = new Set(samples.map(({ machine }) => machine));
 
-    const low = samples.flatMap((sample) => {
-        const text = issueText(resource, sample);
+    const low = samples.flatMap(({ machine, mounts = [], used }) => {
+        // Named as before, whatever else the device was mounted on since.
+        const names = [undefined, ...mounts].map((mount) => issueText(resource, machine, mount));
+        const known = names.find((text) => stored.includes(text));
 
-        return sample.used >= (stored.includes(text) ? clear : raise) ? [text] : [];
+        return used >= (known ? clear : raise)
+            ? [known ?? issueText(resource, machine, mounts[0])]
+            : [];
     });
 
     const unknown = stored.filter((issue) => {
@@ -200,13 +219,13 @@ export async function usageIssues(
                 : new Map(machines.map(({ id, name }) => [id, name]));
 
         const named = (samples: Sample[]) =>
-            samples.flatMap(({ machine, mount, used }) => {
+            samples.flatMap(({ machine, mounts, used }) => {
                 if (!names) return [{ machine, used }];
 
                 const name = names.get(machine);
 
                 // It left the cluster, but its last samples are recent.
-                return name === undefined ? [] : [{ machine: name, mount, used }];
+                return name === undefined ? [] : [{ machine: name, mounts, used }];
             });
 
         const present = names && new Set(names.values());

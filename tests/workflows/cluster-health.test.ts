@@ -3,13 +3,16 @@ import {
     clusterMonitoring,
     clusters,
     deployments,
+    kubernetesClusters,
     notificationChannels,
     projects,
     resources,
 } from "@clowder/db/schema/index";
 import type { ClusterDiagnostics } from "@clowder/uncloud";
 import { encryptMonitoringPassword } from "@clowder/uncloud/secrets";
+import * as kubernetesMonitoring from "@clowder/kubernetes/monitoring";
 import { watchClusterHealth } from "@clowder/workflows/cluster-health";
+import { usageIssues } from "@clowder/workflows/machine-usage";
 import { type ClusterNotification, SendClusterNotification } from "@clowder/workflows/jobs";
 import { deliverClusterNotification } from "@clowder/workflows/notifications/send";
 import { jobs } from "@clowder/workflows/schema";
@@ -48,7 +51,9 @@ let disk: number | null = 0;
 const sidecar = createServer((request, response) => {
     if (request.url?.endsWith("/http")) {
         void text(request).then((body) => {
-            const rows = body.includes("node_filesystem") ? [["machine-1", "/", disk]] : [];
+            const rows = body.includes("node_filesystem")
+                ? [["machine-1", disk, "/dev/sda1", "ext4", "/"]]
+                : [];
 
             response.writeHead(disk === null ? 502 : 200, { "content-type": "application/json" });
             response.end(
@@ -355,4 +360,59 @@ describe("a machine running out of disk", () => {
             expect.objectContaining({ problem: "degraded", issues: [low] }),
         ]);
     });
+});
+
+it("reads a Kubernetes cluster's nodes by name, without their mounts", async () => {
+    const id = randomUUID();
+    const [existing] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
+
+    await db
+        .insert(clusters)
+        .values({ id, name: "k8s", kind: "kubernetes", organizationId: existing!.organizationId });
+    await db.insert(kubernetesClusters).values({
+        clusterId: id,
+        server: "https://k8s.test",
+        token: "token",
+        monitoringPassword: encryptMonitoringPassword("password", secret, id),
+    });
+
+    const greptime = vi.fn(async (_path: string, form: URLSearchParams) => {
+        const rows = form.get("sql")!.includes("node_filesystem")
+            ? [["node-1", 0.93, "/dev/sda1", "ext4", "/etc/hosts"]]
+            : [["node-1", 0.5]];
+
+        return {
+            status: 200,
+            truncated: false,
+            body: JSON.stringify({ output: [{ records: { rows } }] }),
+        };
+    });
+
+    const proxy = vi.spyOn(kubernetesMonitoring, "greptimeProxy").mockReturnValue(greptime);
+
+    const cluster = {
+        id,
+        kind: "kubernetes" as const,
+        sidecarUrl: null,
+        sidecarToken: null,
+        sidecarCertificate: null,
+    };
+
+    const low = "node-1 is running low on disk: 90% or more is used";
+
+    const issues = (stored: string[]) =>
+        usageIssues(db, cluster, [], stored, new AbortController().signal);
+
+    // Its components aren't installed, or the hourly check missed them.
+    await expect(issues([low])).resolves.toEqual([low]);
+    expect(greptime).not.toHaveBeenCalled();
+
+    await db.$client.query(
+        `UPDATE kubernetes_clusters SET capabilities = '{"observability": true}' WHERE cluster_id = $1`,
+        [id],
+    );
+    await expect(issues([])).resolves.toEqual([low]);
+
+    proxy.mockRestore();
+    await db.delete(clusters).where(eq(clusters.id, id));
 });
