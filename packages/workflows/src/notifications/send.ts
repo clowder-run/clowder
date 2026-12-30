@@ -352,7 +352,8 @@ export async function queueCrashNotification(
     clusterId: string,
     resourceId: string,
     crashing: boolean,
-    at: Date,
+    /** When it changed, in ISO 8601: the same each time it's queued, so a repeat is dropped. */
+    at: string,
 ) {
     const [row] = await db
         .select({ organizationId: clusters.organizationId })
@@ -378,7 +379,7 @@ export async function queueCrashNotification(
                     resourceId,
                     channelId: id,
                     crashing,
-                    at: at.toISOString(),
+                    at,
                 }),
             { discard: true },
         ),
@@ -400,6 +401,7 @@ export async function deliverCrashNotification(
             project: { id: projects.id, name: projects.name },
             environment: { id: environments.id, name: environments.name },
             cluster: clusters.name,
+            crashLoops: clusters.crashLoops,
         })
         .from(notificationChannels)
         .innerJoin(clusters, eq(clusters.organizationId, notificationChannels.organizationId))
@@ -419,6 +421,9 @@ export async function deliverCrashNotification(
 
     // Removed or paused since it was queued.
     if (!row?.channel.enabled) return;
+
+    // It stopped, was stopped or started again since. The change itself may not be saved yet.
+    if ((row.crashLoops?.changed[resourceId] ?? "") > at) return;
 
     await deliverNotice(db, row.channel, crashNotice(row, crashing, new Date(at)), signal);
 }

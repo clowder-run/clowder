@@ -101,8 +101,10 @@ export type ClusterHealth = {
 export type CrashLoops = {
     /** By container: its restart count, and the recent checks that saw it rise. */
     restarts: Record<string, { count: number; seen: string[] }>;
-    /** By service: the ones that keep restarting, since when, and when it last was seen. */
-    looping: Record<string, { resourceId: string; since: string; lastAt: string }>;
+    /** By service: the ones that keep restarting, since when, and since when it's calm, if it is. */
+    looping: Record<string, { resourceId: string; since: string; calmSince: string | null }>;
+    /** By resource: when what channels were told about it last changed. A message from before is outdated. */
+    changed: Record<string, string>;
 };
 
 export const clusters = t.pgTable(

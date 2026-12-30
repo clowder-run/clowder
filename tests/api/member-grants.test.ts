@@ -908,18 +908,23 @@ describe("member grants", () => {
         await expect(list(context)).resolves.toMatchObject([{ job: "ProvisionSandbox" }]);
 
         const at = "2026-01-01T00:00:00.000Z";
-        const loop = (resourceId: string) => ({ resourceId, since: at, lastAt: at });
+        const loop = (resourceId: string) => ({ resourceId, since: at, calmSince: null });
 
         await db.update(clusters).set({
             crashLoops: {
                 restarts: {},
                 looping: { a: loop(shopStaging), b: loop(shopProduction) },
+                changed: {},
             },
         });
 
         const crashing = (by: Context) =>
             call(appRouter.projects.listCrashingResources, undefined, { context: by });
 
+        // It links to the logs, which take the same permission.
+        await expect(crashing(context)).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await db.delete(memberGrants);
+        await grant({ projects: ["read"], resources: ["read"] }, shop, staging);
         await expect(crashing(context)).resolves.toEqual([
             expect.objectContaining({ id: shopStaging, since: new Date(at) }),
         ]);

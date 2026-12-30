@@ -8,7 +8,7 @@ The bell at the top of the sidebar lists what needs attention: clusters that are
 
 ## Crash loops
 
-A resource counts as crash looping when one of its containers is seen restarting in 3 of Clowder's checks, one a minute, within 15 minutes. A few quick restarts while a machine boots don't count. It's over once the service runs for 15 minutes without another one. Stopping or deleting the resource ends it without a message.
+A resource counts as crash looping when one of its containers is seen restarting in 3 of Clowder's checks, one a minute, within 15 minutes. A few quick restarts while a machine boots don't count. It's over once the service was seen running for 15 minutes without another one, with every machine up. Stopping or deleting the resource ends it without a message.
 
 ## Low disk and memory
 

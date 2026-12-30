@@ -123,9 +123,14 @@ function deployedServices(row: Snapshot & Builder) {
 /** The latest successful deployment's snapshot for each resource on a cluster. */
 async function latestSnapshots(db: Database, clusterId: string) {
     const { rows } = await db.$client.query<
-        Snapshot & { resource_id: string; slug: string; settings: unknown }
+        Snapshot & {
+            resource_id: string;
+            slug: string;
+            settings: unknown;
+            finished_at: Date | null;
+        }
     >(
-        `SELECT DISTINCT ON (d.resource_id) d.resource_id, d.spec, i.prefix, r.slug, r.settings
+        `SELECT DISTINCT ON (d.resource_id) d.resource_id, d.spec, i.prefix, r.slug, r.settings, d.finished_at
          FROM deployments d
          JOIN resources r ON r.id = d.resource_id
          JOIN projects p ON p.id = r.project_id
@@ -140,7 +145,10 @@ async function latestSnapshots(db: Database, clusterId: string) {
 
 /** The resource that runs each service on a cluster, by its deployed name. */
 export async function deployedServiceOwners(db: Database, clusterId: string) {
-    const snapshots = await latestSnapshots(db, clusterId);
+    const snapshots = (await latestSnapshots(db, clusterId)).toSorted(
+        // Without prefixes a service can move between resources: the last one to deploy it runs it.
+        (a, b) => (a.finished_at?.getTime() ?? 0) - (b.finished_at?.getTime() ?? 0),
+    );
 
     return new Map(
         snapshots.flatMap((row) => deployedServices(row).map((name) => [name, row.resource_id])),

@@ -11,11 +11,13 @@ import {
 import {
     crashingResources,
     nextCrashLoops,
+    NO_CRASH_LOOPS,
     type SeenContainer,
     watchCrashLoops,
 } from "@clowder/workflows/crash-loops";
 import { SendCrashNotification } from "@clowder/workflows/jobs";
 import { crashNotice } from "@clowder/workflows/notifications/notice";
+import { deliverCrashNotification } from "@clowder/workflows/notifications/send";
 import { jobs } from "@clowder/workflows/schema";
 import { eq, getTableName } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -40,125 +42,171 @@ const container = (restarts: number, state: SeenContainer["state"] = "running", 
 describe("telling crash loops apart", () => {
     const owners = vi.fn(async () => new Map([["web", "resource"]]));
 
+    type Check = { seen: SeenContainer[]; complete?: boolean };
+
     /** Checks once a minute, starting from `stored`, and says at which minutes something was told. */
-    async function follow(
-        checks: SeenContainer[][],
-        stored: CrashLoops = { restarts: {}, looping: {} },
-        complete = false,
-    ) {
+    async function follow(checks: Check[], stored = NO_CRASH_LOOPS) {
         const told: string[] = [];
         let state = stored;
 
-        for (const [index, seen] of checks.entries()) {
-            const { next, crashing, recovered } = await nextCrashLoops(
-                state,
-                seen,
-                index * minute,
-                complete,
-                owners,
-            );
+        for (const [index, { seen, complete = true }] of checks.entries()) {
+            const check = () => nextCrashLoops(state, seen, index * minute, complete, owners);
+            const { next, changes } = await check();
 
+            // Queued before the state is saved, so the same check may queue again.
+            expect((await check()).changes).toEqual(changes);
             state = next;
 
-            if (crashing.length) told.push(`crashing at ${index}`);
-
-            if (recovered.length) told.push(`recovered at ${index}`);
+            for (const { crashing } of changes)
+                told.push(`${crashing ? "crashing" : "recovered"} at ${index}`);
         }
 
         return { told, state };
     }
 
-    const looping: CrashLoops = {
+    const times = (count: number, check: Check) => Array.from({ length: count }, () => check);
+
+    const looping = (calmSince: string | null = null): CrashLoops => ({
         restarts: { c1: { count: 9, seen: [] } },
-        looping: {
-            web: {
-                resourceId: "resource",
-                since: new Date(0).toISOString(),
-                lastAt: new Date(0).toISOString(),
-            },
-        },
-    };
+        looping: { web: { resourceId: "resource", since: new Date(0).toISOString(), calmSince } },
+        changed: {},
+    });
 
     afterEach(() => {
-        owners.mockClear();
+        owners.mockReset().mockImplementation(async () => new Map([["web", "resource"]]));
     });
 
     it("tells once about one that restarts again and again, then once when it's over", async () => {
-        const quiet = Array.from({ length: 20 }, () => [container(6)]);
-
         const { told, state } = await follow([
-            [container(0)],
-            ...[1, 2, 3, 4, 5, 6].map((count) => [container(count, "restarting")]),
-            ...quiet,
+            ...[0, 1, 2, 3, 4, 5].map((count) => ({ seen: [container(count, "restarting")] })),
+            ...times(20, { seen: [container(5)] }),
         ]);
 
-        // The first count may be old, so three more have to follow it. The last restart is at 6.
-        expect(told).toEqual(["crashing at 4", "recovered at 21"]);
+        // Calm from the check at 6.
+        expect(told).toEqual(["crashing at 3", "recovered at 21"]);
         expect(state.looping).toEqual({});
-        expect(owners).toHaveBeenCalledTimes(1);
+        expect(owners).toHaveBeenCalledTimes(2);
     });
 
     it("isn't fooled by quick restarts while a machine boots, or by old ones", async () => {
-        const booted = Array.from({ length: 20 }, () => [container(7)]);
+        const booted = times(20, { seen: [container(7)] });
 
-        await expect(follow([[container(0)], ...booted])).resolves.toMatchObject({ told: [] });
-        await expect(follow([[container(120)], [container(120)]])).resolves.toMatchObject({
-            told: [],
-        });
+        expect((await follow([{ seen: [container(0)] }, ...booted])).told).toEqual([]);
+        expect((await follow(times(3, { seen: [container(120)] }))).told).toEqual([]);
         expect(owners).not.toHaveBeenCalled();
     });
 
     it("starts over when a deploy replaces the container", async () => {
         const { told } = await follow(
-            [1, 2, 3, 4, 5, 6].map((count) => [container(1, "restarting", `c${count}`)]),
+            [1, 2, 3, 4, 5, 6].map((id) => ({ seen: [container(1, "restarting", `c${id}`)] })),
         );
 
         expect(told).toEqual([]);
     });
 
-    it("says nothing when it's stopped", async () => {
-        const { told, state } = await follow([[container(9, "stopped")]], looping);
+    it("ends silently, and for good, when it's stopped or removed", async () => {
+        const crashed = [0, 1, 2, 3].map((count) => ({ seen: [container(count, "restarting")] }));
 
-        expect(told).toEqual([]);
-        expect(state.looping).toEqual({});
+        // It restarted once more right before it was stopped.
+        const stopped = await follow([
+            ...crashed,
+            ...times(4, { seen: [container(4, "stopped")] }),
+        ]);
+
+        expect(stopped.told).toEqual(["crashing at 3"]);
+        expect(stopped.state.looping).toEqual({});
+        // A message that is still on its way is outdated.
+        expect(stopped.state.changed.resource).toBe(new Date(4 * minute).toISOString());
+
+        expect(
+            (
+                await follow(
+                    [{ seen: [container(4, "stopped")] }],
+                    looping(new Date(0).toISOString()),
+                )
+            ).told,
+        ).toEqual([]);
+        expect(await follow([{ seen: [] }], looping())).toMatchObject({
+            told: [],
+            state: { looping: {} },
+        });
     });
 
-    it("isn't over while its machine is down", async () => {
-        const gone = Array.from({ length: 30 }, () => []);
+    it("doesn't take an outage, or a sibling that's fine, for a recovery", async () => {
+        const down = { seen: [container(0, "running", "c2")], complete: false };
 
-        await expect(follow(gone, looping)).resolves.toMatchObject({
-            told: [],
-            state: { looping: looping.looping },
+        await expect(
+            follow(times(40, { seen: [], complete: false }), looping()),
+        ).resolves.toMatchObject({ told: [], state: { looping: { web: { calmSince: null } } } });
+
+        // The machine with the broken replica is down for longer than it takes to recover.
+        const { told } = await follow(
+            [
+                ...times(20, down),
+                ...times(16, { seen: [container(0), container(0, "running", "c2")] }),
+            ],
+            looping(),
+        );
+
+        expect(told).toEqual(["recovered at 35"]);
+    });
+
+    it("isn't over while one of its containers doesn't come up", async () => {
+        const { told } = await follow(
+            times(30, { seen: [container(9, "restarting"), container(0, "running", "c2")] }),
+            looping(),
+        );
+
+        expect(told).toEqual([]);
+    });
+
+    it("tells about a resource once, whatever number of its services loop", async () => {
+        owners.mockImplementation(
+            async () =>
+                new Map([
+                    ["web", "resource"],
+                    ["worker", "resource"],
+                ]),
+        );
+
+        const worker = (restarts: number, state: SeenContainer["state"]) => ({
+            id: "w1",
+            service: "worker",
+            restarts,
+            state,
         });
-        // Kubernetes lists every pod, so there it was removed.
-        await expect(follow([[]], looping, true)).resolves.toMatchObject({
-            told: [],
-            state: { looping: {} },
-        });
-        owners.mockResolvedValueOnce(new Map());
-        await expect(follow([[]], looping)).resolves.toMatchObject({
-            told: [],
-            state: { looping: {} },
-        });
+
+        const { told } = await follow([
+            ...[0, 1, 2, 3, 4, 5].map((count) => ({
+                seen: [
+                    container(count, "restarting"),
+                    worker(Math.max(0, count - 2), "restarting"),
+                ],
+            })),
+            ...times(20, { seen: [container(5), worker(3, "running")] }),
+        ]);
+
+        expect(told).toEqual(["crashing at 3", "recovered at 21"]);
     });
 
     it("leaves services Clowder didn't deploy alone", async () => {
-        owners.mockResolvedValueOnce(new Map());
+        owners.mockImplementation(async () => new Map());
 
         const { told } = await follow(
-            [0, 1, 2, 3].map((count) => [container(count, "restarting")]),
+            [0, 1, 2, 3, 4].map((count) => ({ seen: [container(count, "restarting")] })),
         );
 
         expect(told).toEqual([]);
     });
 
     it("names a resource once, since its first loop", () => {
-        const loop = (since: string) => ({ resourceId: "r", since, lastAt: since });
+        const loop = (since: string) => ({ resourceId: "r", since, calmSince: null });
 
         expect([
             ...crashingResources({
                 restarts: {},
                 looping: { web: loop("2026-01-02"), db: loop("2026-01-01") },
+                changed: {},
             }),
         ]).toEqual([["r", "2026-01-01"]]);
     });
@@ -196,7 +244,14 @@ describe("watching a cluster", () => {
     let db: ReturnType<typeof createDb>;
     let restarts: number | null = 0;
 
-    const sidecar = createServer((_request, response) => {
+    const sidecar = createServer((request, response) => {
+        if (request.url === "/api/v1/machines") {
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(JSON.stringify({ items: [{ id: "m1", name: "web-1", state: "Up" }] }));
+
+            return;
+        }
+
         response.writeHead(restarts === null ? 503 : 200, { "content-type": "application/json" });
         response.end(
             JSON.stringify({
@@ -306,5 +361,30 @@ describe("watching a cluster", () => {
         expect(rows).toEqual([
             { payload: expect.objectContaining({ resourceId, clusterId, crashing: true }) },
         ]);
+    });
+
+    it("drops a message about what changed since", async () => {
+        const { signal } = new AbortController();
+        const [channel] = await db.select().from(notificationChannels);
+        const [cluster] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
+        const { since } = cluster!.crashLoops!.looping["shop-web"]!;
+
+        const deliver = () =>
+            deliverCrashNotification(
+                db,
+                { clusterId, resourceId, channelId: channel!.id, crashing: true, at: since },
+                signal,
+            );
+
+        // The channel's address is refused, so only a delivery that is sent fails.
+        await db
+            .update(notificationChannels)
+            .set({ config: JSON.stringify({ type: "webhook", url: "http://127.0.0.1:1" }) });
+        await expect(deliver()).rejects.toThrow();
+
+        await db.update(clusters).set({
+            crashLoops: { ...NO_CRASH_LOOPS, changed: { [resourceId]: new Date().toISOString() } },
+        });
+        await expect(deliver()).resolves.toBeUndefined();
     });
 });

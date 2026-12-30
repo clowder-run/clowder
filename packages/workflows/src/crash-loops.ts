@@ -8,6 +8,7 @@ import {
     RESOURCE_LABEL,
     WORKLOAD_LABEL,
 } from "@clowder/kubernetes/manifests";
+import type { Pod } from "@clowder/kubernetes/pods";
 import { hasSidecar, ucClient, unwrap } from "@clowder/uncloud";
 import { deployedServiceOwners } from "@clowder/uncloud/stale-services";
 import { and, eq, isNull, sql } from "drizzle-orm";
@@ -24,93 +25,129 @@ const LOOP_CHECKS = 3;
 
 const WINDOW_MS = 15 * 60_000;
 
+// Far longer than a message is retried.
+const REMEMBERED_MS = 24 * 60 * 60_000;
+
 /** A container as one check sees it. */
 export type SeenContainer = {
     id: string;
     service: string;
-    /** Known on Kubernetes, where it's a label. */
-    resourceId?: string;
     restarts: number;
     state: "running" | "restarting" | "stopped";
 };
 
-const NOTHING: CrashLoops = { restarts: {}, looping: {} };
+/** A resource that started to crash loop, or stopped. `at` stays the same when a check is repeated. */
+type Change = { resourceId: string; crashing: boolean; at: string };
 
-/**
- * What a check changes: `stored` with what it saw, and the services that turned out to crash loop or
- * to have stopped doing so. `owners` finds the resource of a service, undefined when it has none.
- */
+export const NO_CRASH_LOOPS: CrashLoops = { restarts: {}, looping: {}, changed: {} };
+
+const loopsOf = ({ looping }: Pick<CrashLoops, "looping">, resourceId: string) =>
+    Object.values(looping).some((loop) => loop.resourceId === resourceId);
+
+/** `stored` with what a check saw, and what that changes for resources. */
 export async function nextCrashLoops(
     stored: CrashLoops,
     containers: SeenContainer[],
     now: number,
     /** Whether `containers` is all of them: Uncloud leaves out those on machines that are down. */
     complete: boolean,
-    owners: () => Promise<ReadonlyMap<string, string>>,
+    /** The resource that runs each of these services; none for one Clowder didn't deploy. */
+    owners: (services: string[]) => Promise<ReadonlyMap<string, string>>,
 ) {
     const at = new Date(now).toISOString();
     const recent = (time: string) => now - Date.parse(time) < WINDOW_MS;
+    const services = Map.groupBy(containers, ({ service }) => service);
     const restarts: CrashLoops["restarts"] = {};
-    const restarted = new Set<string>();
+    const looping: CrashLoops["looping"] = {};
     const suspects = new Map<string, string>();
 
-    for (const { id, service, restarts: count } of containers) {
-        if (count === 0) continue;
+    for (const [service, own] of services) {
+        // Stopped by someone: what it did before doesn't matter anymore.
+        const isStopped = own.every(({ state }) => state === "stopped");
+        let isRestarting = own.some(({ state }) => state === "restarting");
 
-        const before = stored.restarts[id];
-        const rose = before !== undefined && count > before.count;
+        for (const { id, restarts: count } of own) {
+            const before = stored.restarts[id];
+            // One seen for the first time may have restarted long ago.
+            const rose = before !== undefined && count > before.count;
 
-        // One seen for the first time may have restarted long ago.
-        const seen =
-            before && count >= before.count
-                ? [...before.seen.filter(recent), ...(rose ? [at] : [])]
-                : [];
+            const seen =
+                before && count >= before.count && !isStopped
+                    ? [...before.seen.filter(recent), ...(rose ? [at] : [])]
+                    : [];
 
-        restarts[id] = { count, seen };
+            restarts[id] = { count, seen };
+            isRestarting ||= rose;
 
-        if (rose) restarted.add(service);
+            if (seen.length >= LOOP_CHECKS) suspects.set(service, seen[0]!);
+        }
 
-        if (seen.length >= LOOP_CHECKS) suspects.set(service, seen[0]!);
+        const loop = stored.looping[service];
+
+        if (!loop || isStopped) continue;
+
+        // Only time it was seen running counts, with every machine there to be asked.
+        const calmSince = isRestarting || !complete ? null : (loop.calmSince ?? at);
+
+        if (calmSince === null || recent(calmSince)) looping[service] = { ...loop, calmSince };
     }
 
-    const looping: CrashLoops["looping"] = {};
-    const recovered: { service: string; resourceId: string }[] = [];
-    const crashing: { service: string; resourceId: string }[] = [];
+    if (!complete)
+        for (const [service, loop] of Object.entries(stored.looping))
+            // Its machine may be down, which says nothing about it.
+            if (!services.has(service)) looping[service] = { ...loop, calmSince: null };
 
-    const known = Object.keys(stored.looping);
-    const isNew = [...suspects.keys()].some((service) => !stored.looping[service]);
-    const isMissing = known.some((name) => !containers.some(({ service }) => service === name));
-    // It parses every resource's Compose file, so only when something has to be looked up.
-    const owned = isNew || (isMissing && !complete) ? await owners() : new Map<string, string>();
+    const unknown = [...suspects.keys()].filter((service) => !stored.looping[service]);
+    // It may parse every resource's Compose file, so only when there is one to look up.
+    const owned = unknown.length ? await owners(unknown) : new Map<string, string>();
 
-    for (const [service, loop] of Object.entries(stored.looping)) {
-        const own = containers.filter((container) => container.service === service);
+    for (const service of unknown) {
+        const resourceId = owned.get(service);
 
-        if (own.length === 0) {
-            // Its machine may be down, which says nothing about it. Otherwise it was removed.
-            if (!complete && owned.get(service) === loop.resourceId) looping[service] = loop;
-        } else if (restarted.has(service)) looping[service] = { ...loop, lastAt: at };
-        else if (own.every(({ state }) => state === "stopped")) continue;
-        else if (recent(loop.lastAt) || !own.some(({ state }) => state === "running"))
-            looping[service] = loop;
-        else recovered.push({ service, resourceId: loop.resourceId });
+        if (resourceId)
+            looping[service] = { resourceId, since: suspects.get(service)!, calmSince: null };
     }
 
-    for (const [service, since] of suspects) {
-        if (stored.looping[service]) continue;
+    const changed = Object.fromEntries(
+        Object.entries(stored.changed).filter(([, time]) => now - Date.parse(time) < REMEMBERED_MS),
+    );
 
-        const resourceId =
-            containers.find((container) => container.service === service)?.resourceId ??
-            owned.get(service);
+    const changes: Change[] = [];
+    // One of several services that loop is one problem.
+    const loops = [...Object.values(stored.looping), ...Object.values(looping)];
 
-        if (!resourceId) continue;
+    for (const resourceId of new Set(loops.map((loop) => loop.resourceId))) {
+        const crashing = loopsOf({ looping }, resourceId);
 
-        looping[service] = { resourceId, since, lastAt: at };
-        crashing.push({ service, resourceId });
+        if (crashing === loopsOf(stored, resourceId)) continue;
+
+        if (crashing) {
+            const since = Object.values(looping)
+                .flatMap((loop) => (loop.resourceId === resourceId ? [loop.since] : []))
+                .toSorted()[0]!;
+
+            changes.push({ resourceId, crashing, at: since });
+            changed[resourceId] = since;
+            continue;
+        }
+
+        // The last of its services to calm down. One that was stopped or removed ends it silently.
+        const calm = Object.entries(stored.looping).flatMap(([service, loop]) =>
+            loop.resourceId === resourceId && loop.calmSince && isRunning(services.get(service))
+                ? [loop.calmSince]
+                : [],
+        );
+
+        if (calm.length) changes.push({ resourceId, crashing, at: calm.toSorted().at(-1)! });
+
+        changed[resourceId] = calm.toSorted().at(-1) ?? at;
     }
 
-    return { next: { restarts, looping }, crashing, recovered };
+    return { next: { restarts, looping, changed }, changes };
 }
+
+const isRunning = (containers: SeenContainer[] = []) =>
+    containers.some(({ state }) => state === "running");
 
 const inspectSchema = v.object({
     Id: v.string(),
@@ -137,19 +174,36 @@ async function uncloudContainers(cluster: Cluster, signal: AbortSignal) {
         certificate: cluster.sidecarCertificate,
     });
 
-    const { items } = await unwrap(uc.GET("/api/v1/services", { signal }));
+    const [services, machines] = await Promise.all([
+        unwrap(uc.GET("/api/v1/services", { signal })),
+        unwrap(uc.GET("/api/v1/machines", { signal })),
+    ]);
 
-    return items.flatMap(({ name, containers }) =>
-        containers.flatMap(({ container }): SeenContainer[] => {
-            const parsed = v.safeParse(inspectSchema, container);
+    return {
+        complete: machines.items.every(({ state }) => state === "Up"),
+        containers: services.items.flatMap(({ name, containers }) =>
+            containers.flatMap(({ container }): SeenContainer[] => {
+                const parsed = v.safeParse(inspectSchema, container);
 
-            if (!parsed.success) return [];
+                if (!parsed.success) return [];
 
-            const { Id: id, RestartCount: restarts, State } = parsed.output;
+                const { Id: id, RestartCount: restarts, State } = parsed.output;
 
-            return [{ id, service: name, restarts, state: containerState(State?.Status) }];
-        }),
-    );
+                return [{ id, service: name, restarts, state: containerState(State?.Status) }];
+            }),
+        ),
+    };
+}
+
+type PodContainer = Pod["status"]["containerStatuses"][number];
+
+/** What Kubernetes will do with a container: one that ended is started again, unless the pod is done. */
+function podContainerState(pod: Pod, { state }: PodContainer, init: boolean) {
+    if (state.running || (init && state.terminated?.exitCode === 0)) return "running" as const;
+
+    return pod.status.phase === "Succeeded" || pod.status.phase === "Failed"
+        ? ("stopped" as const)
+        : ("restarting" as const);
 }
 
 async function kubernetesContainers(db: Database, clusterId: string, signal: AbortSignal) {
@@ -180,23 +234,44 @@ async function kubernetesContainers(db: Database, clusterId: string, signal: Abo
         pods = lists.flatMap((list) => list ?? []);
     }
 
-    return pods.flatMap(({ metadata, status }): SeenContainer[] => {
-        const resourceId = metadata.labels?.[RESOURCE_LABEL];
+    const containers = pods.flatMap((pod): SeenContainer[] => {
+        const { labels, uid } = pod.metadata;
+        const { containerStatuses, initContainerStatuses = [] } = pod.status;
+        const resourceId = labels?.[RESOURCE_LABEL];
 
         if (!resourceId) return [];
 
-        const service = `${resourceId}/${metadata.labels?.[WORKLOAD_LABEL] ?? ""}`;
+        const seen = (init: boolean) => (status: PodContainer) => ({
+            id: `${uid}/${status.name}`,
+            service: `${resourceId}/${labels?.[WORKLOAD_LABEL] ?? ""}`,
+            restarts: status.restartCount ?? 0,
+            state: podContainerState(pod, status, init),
+        });
 
-        return [...(status.initContainerStatuses ?? []), ...status.containerStatuses].map(
-            ({ name = "", restartCount = 0, state }) => ({
-                id: `${metadata.uid}/${name}`,
-                service,
-                resourceId,
-                restarts: restartCount,
-                state: state.running ? "running" : state.waiting ? "restarting" : "stopped",
-            }),
-        );
+        return [...initContainerStatuses.map(seen(true)), ...containerStatuses.map(seen(false))];
     });
+
+    // The API server lists every pod, whatever its node is doing.
+    return { complete: true, containers };
+}
+
+/** The resources that workloads are labelled with. Anyone can write a label, so only ones on this cluster. */
+async function labelledOwners(db: Database, clusterId: string, services: string[]) {
+    const ids = services.map((service) => service.split("/", 1)[0]!);
+
+    const { rows } = await db.$client.query<{ id: string }>(
+        `SELECT r.id FROM resources r JOIN projects p ON p.id = r.project_id
+         WHERE p.cluster_id = $1 AND r.id::text = ANY($2::text[])`,
+        [clusterId, ids],
+    );
+
+    const known = new Set(rows.map(({ id }) => id));
+
+    return new Map(
+        services.flatMap((service, index) =>
+            known.has(ids[index]!) ? [[service, ids[index]!] as const] : [],
+        ),
+    );
 }
 
 async function checkCluster(db: Database, id: string, signal: AbortSignal) {
@@ -217,27 +292,32 @@ async function checkCluster(db: Database, id: string, signal: AbortSignal) {
 
     const kubernetes = cluster.kind === "kubernetes";
 
-    const containers = kubernetes
+    const seen = kubernetes
         ? await kubernetesContainers(db, id, signal)
         : await uncloudContainers(cluster, signal);
 
-    if (!containers) return;
+    if (!seen) return;
 
     const stored = cluster.crashLoops;
-    const now = Date.now();
 
-    const { next, crashing, recovered } = await nextCrashLoops(
-        stored ?? NOTHING,
-        containers,
-        now,
-        kubernetes,
-        () => deployedServiceOwners(db, id),
+    const { next, changes } = await nextCrashLoops(
+        stored ?? NO_CRASH_LOOPS,
+        seen.containers,
+        Date.now(),
+        seen.complete,
+        (services) =>
+            kubernetes ? labelledOwners(db, id, services) : deployedServiceOwners(db, id),
     );
 
-    if (isDeepStrictEqual(next, stored ?? NOTHING)) return;
+    if (isDeepStrictEqual(next, stored ?? NO_CRASH_LOOPS)) return;
+
+    signal.throwIfAborted();
 
     // Together, so a failure to queue leaves the change for the next tick.
     await db.transaction(async (tx) => {
+        // The job's minute isn't for waiting on someone else's change to the cluster.
+        await tx.execute(sql`SET LOCAL lock_timeout = '3s'`);
+
         const [saved] = await tx
             .update(clusters)
             .set({ crashLoops: next })
@@ -252,13 +332,8 @@ async function checkCluster(db: Database, id: string, signal: AbortSignal) {
 
         if (!saved) return;
 
-        for (const { resourceId } of crashing)
-            await queueCrashNotification(tx, id, resourceId, true, new Date(now));
-
-        for (const { resourceId } of recovered)
-            // Another of its services may still be at it.
-            if (!Object.values(next.looping).some((loop) => loop.resourceId === resourceId))
-                await queueCrashNotification(tx, id, resourceId, false, new Date(now));
+        for (const { resourceId, crashing, at } of changes)
+            await queueCrashNotification(tx, id, resourceId, crashing, at);
     });
 }
 

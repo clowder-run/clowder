@@ -327,7 +327,7 @@ export const projectsRouter = {
 
     /** Resources with a service that keeps restarting, for the sidebar's notifications. */
     listCrashingResources: organizationProcedure
-        .meta(scope("projects", "read"))
+        .meta(scope("resources", "read"))
         .handler(async ({ context: { access, db, organizationId } }) => {
             const found = await db
                 .select({ crashLoops: clusters.crashLoops })
