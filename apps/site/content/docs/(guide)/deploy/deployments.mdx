@@ -36,7 +36,7 @@ The deployment's **Details** tab shows its steps and **Logs** every line, includ
 
 ## When one fails
 
-`ready` doesn't mean the app works: check its **Logs** and URL. When it fails, the error says what went wrong, such as an invalid Compose file, a missing required variable or an image Uncloud couldn't pull. Fix the resource and deploy again: a failed deployment is never retried.
+`ready` doesn't mean the app works: check its **Logs** and URL. When it fails, the error says what went wrong, such as an invalid Compose file, a missing required variable or an image Uncloud couldn't pull. For common errors, such as an image that doesn't exist or a build that ran out of memory, Clowder adds what it means and what to do. Fix the resource and deploy again: a failed deployment is never retried.
 
 On Uncloud the deploy step times out after 15 minutes; on Kubernetes a rollout times out after 10. See [Troubleshooting](/docs/troubleshooting) for common errors.
 

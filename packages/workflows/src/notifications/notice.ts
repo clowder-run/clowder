@@ -3,6 +3,7 @@ import type { Database } from "@clowder/db";
 import {
     clusters,
     type ClusterHealthProblem,
+    deploymentLogs,
     type DeploymentMetadata,
     deployments,
     environments,
@@ -10,7 +11,8 @@ import {
     projects,
     resources,
 } from "@clowder/db/schema/index";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
+import { explainFailure, isBuild, LAST_LINES } from "../explain-failure";
 
 /** One message, rendered by each channel in its own format. */
 export type Notice = {
@@ -49,6 +51,8 @@ export type SettledDeployment = {
     name: string;
     status: string;
     error: string | null;
+    /** The end of a failed build's log, which has its reason. */
+    log?: string[];
     metadata: DeploymentMetadata | null;
     createdAt: Date;
     finishedAt: Date | null;
@@ -119,7 +123,18 @@ export async function loadSettledDeployment(
         .where(eq(deployments.id, deploymentId))
         .limit(1);
 
-    return row ?? null;
+    if (!row) return null;
+
+    if (row.status !== "failed" || !row.error || !isBuild(row.error)) return row;
+
+    const lines = await db
+        .select({ text: deploymentLogs.text })
+        .from(deploymentLogs)
+        .where(eq(deploymentLogs.deploymentId, deploymentId))
+        .orderBy(desc(deploymentLogs.id))
+        .limit(LAST_LINES);
+
+    return { ...row, log: lines.map(({ text }) => text).toReversed() };
 }
 
 export function deploymentEvent(status: string): NotificationEvent | null {
@@ -128,6 +143,15 @@ export function deploymentEvent(status: string): NotificationEvent | null {
     if (status === "failed") return "deployment.failed";
 
     return null;
+}
+
+/** The error, after what it means: channels cut long messages at the end. */
+function failureDetail({ error, log }: SettledDeployment) {
+    if (!error) return "No reason was recorded.";
+
+    const explanation = explainFailure(error, log);
+
+    return explanation ? `${explanation.cause} ${explanation.fix}\n\n${error}` : error;
 }
 
 export function deploymentNotice(deployment: SettledDeployment): Notice | null {
@@ -164,7 +188,7 @@ export function deploymentNotice(deployment: SettledDeployment): Notice | null {
         event,
         tone: failed ? "failure" : "success",
         title,
-        detail: failed ? (deployment.error ?? "No reason was recorded.") : null,
+        detail: failed ? failureDetail(deployment) : null,
         url: base ? new URL(`/deployments/${deployment.id}`, base).toString() : null,
         facts,
         at: deployment.finishedAt ?? new Date(),

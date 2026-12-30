@@ -545,6 +545,9 @@
                             status={stream.status}
                             name={deployment.name}
                             error={deployment.error}
+                            logs={stream.rows.map(
+                                (row) => row.message,
+                            )}
                             durationMs={stream.durationMs}
                             outcomeAt={new Date(
                                 stream.retrying
