@@ -17,7 +17,7 @@ const BUILD_NUMBER = /[-.](?:ls|r)\d+$/u;
 
 // The data on disk belongs to a release series; the next one may convert it for good.
 const DATABASES =
-    /db\b|chroma|victoria|postgres|postgis|timescale|pgvector|mysql|mariadb|percona|mongo|clickhouse|redis|valkey|keydb|dragonfly|elasticsearch|opensearch|cassandra|scylla|couchdb|cockroach|influxdb|neo4j|qdrant|weaviate|milvus|meilisearch|typesense|rabbitmq|kafka|etcd|minio/u;
+    /db\b|chroma|victoria|postgres|postgis|timescale|pgvector|mysql|mariadb|percona|mongo|clickhouse|redis|valkey|keydb|dragonfly|elasticsearch|opensearch|cassandra|scylla|couchdb|cockroach|influxdb|neo4j|qdrant|weaviate|milvus|meilisearch|typesense|rabbitmq|kafka|nats|pulsar|zookeeper|consul|vault|etcd|minio/u;
 
 const POSTGRES = /postgres|postgis|timescale|pgvector/u;
 

@@ -13,9 +13,12 @@
         createQuery,
     } from "@tanstack/svelte-query";
 
+    import { watch } from "runed";
+
     let {
         resource,
         service,
+        image,
     }: {
         resource: {
             id: string;
@@ -23,6 +26,8 @@
             environmentId: string;
         };
         service: string;
+        /** What the card runs, as drawn now: an update for another image is outdated. */
+        image: string | undefined;
     } = $props();
 
     // Every card of the canvas asks the same, so it's fetched once.
@@ -41,8 +46,20 @@
         query.data?.find(
             (item) =>
                 item.resourceId === resource.id &&
-                item.service === service,
+                item.service === service &&
+                item.from === image,
         ),
+    );
+
+    // Edited somewhere else, like in the Compose tab.
+    watch(
+        () => image,
+        () => {
+            void queryClient.invalidateQueries({
+                queryKey: orpc.resources.listImageUpdates.key(),
+            });
+        },
+        { lazy: true },
     );
 
     const mutation = createMutation(() =>

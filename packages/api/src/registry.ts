@@ -126,14 +126,20 @@ export async function listImageTags(image: string) {
         const query = new URLSearchParams({ n: String(TAGS_PER_PAGE), ...(last && { last }) });
         const response = await request("GET", `tags/list?${query}`);
 
-        tags.push(...(v.parse(tagsSchema, JSON.parse(response.text)).tags ?? []));
+        const found = v.parse(tagsSchema, JSON.parse(response.text)).tags ?? [];
+
+        tags.push(...found);
 
         const next = /<([^>]+)>;\s*rel="?next"?/u.exec(header(response, "link") ?? "")?.[1];
 
-        if (!next) return tags;
+        // A registry may leave the link out of a full page that isn't the last one.
+        if (!next && found.length !== TAGS_PER_PAGE) return tags;
 
         // Only where to go on, never the address: the registry is untrusted.
-        last = new URL(next, `https://${reference.registry}`).searchParams.get("last") ?? "";
+        last =
+            (next
+                ? new URL(next, `https://${reference.registry}`).searchParams.get("last")
+                : found.at(-1)) ?? "";
 
         if (!last) break;
     }

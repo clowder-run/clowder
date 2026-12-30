@@ -9,12 +9,15 @@ import { organizationProcedure } from "../..";
 import { composeResourceTypes } from "../../databases";
 import { environmentIdInput } from "../../environments";
 import { imageUpdates } from "../../image-updates";
-import { savedSpec } from "../../project-graph";
 import { assertEnvironmentAccess, hasScopeIn, scope } from "../../scopes";
 import { editableProject, editableResource } from "./access";
 import { deployTarget } from "./deploy";
 
 type Resource = typeof resources.$inferSelect;
+
+/** What the next deploy ships. A draft someone emptied is empty, not what's deployed. */
+const nextSpec = ({ draftSpec, spec }: Pick<Resource, "draftSpec" | "spec">) =>
+    draftSpec ?? spec ?? "";
 
 /** Whether a changed image would stay: a push replaces the Compose file of one that has it in Git. */
 const keepsDraft = ({ gitSource }: Pick<Resource, "gitSource">) => !gitSource || gitSource.app;
@@ -61,7 +64,7 @@ export const resourceImagesRouter = {
                 rows
                     .filter(keepsDraft)
                     .map(async (row) =>
-                        (await imageUpdates(savedSpec(row) ?? "", row.type === "database")).map(
+                        (await imageUpdates(nextSpec(row), row.type === "database")).map(
                             (update) => ({ resourceId: row.id, ...update }),
                         ),
                     ),
@@ -99,7 +102,7 @@ export const resourceImagesRouter = {
 
             // Asks the registry, so before the row is locked.
             const offered = await imageUpdates(
-                savedSpec(seen.resource) ?? "",
+                nextSpec(seen.resource),
                 seen.resource.type === "database",
             );
 
@@ -122,10 +125,9 @@ export const resourceImagesRouter = {
 
                 assertEnvironmentAccess(access, resource.projectId, resource.environmentId);
 
-                const spec = savedSpec(resource);
-
-                const draftSpec =
-                    spec && keepsDraft(resource) ? replaceImage(spec, service, from, to) : null;
+                const draftSpec = keepsDraft(resource)
+                    ? replaceImage(nextSpec(resource), service, from, to)
+                    : null;
 
                 if (draftSpec === null) throw changed();
 

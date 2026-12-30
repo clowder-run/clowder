@@ -47,6 +47,7 @@ describe("the newest release in a series", () => {
         ["postgres:18.1-alpine", ["18.3-alpine", "19.0-alpine"], "18.3-alpine"],
         ["postgres:9.5.3", ["9.5.25", "9.6.24"], "9.5.25"],
         ["mongo:8.0", ["8.3"], null],
+        ["nats:2.11.8-alpine", ["2.11.9-alpine", "2.12.1-alpine"], "2.11.9-alpine"],
         ["greptime/greptimedb:v1.2.0", ["v1.2.1", "v1.3.3"], "v1.2.1"],
     ])("stays in a database's series: %s", (image, tags, expected) => {
         expect(newest(image, tags)).toBe(expected);
@@ -151,6 +152,21 @@ describe("listing tags", () => {
 
         registry(...Array.from({ length: 11 }, (_, index) => [`1.${index}.0`]));
         await expect(listImageTags("ghcr.io/acme/app:1.0.0")).rejects.toThrow("too many tags");
+    });
+
+    it("goes on after a full page without a link", async () => {
+        const page = Array.from({ length: 1000 }, (_, index) => `1.0.${index}`);
+
+        request.mockImplementation(async (url) => ({
+            status: 200,
+            headers: {},
+            text: JSON.stringify({ tags: url.searchParams.get("last") ? ["1.1.0"] : page }),
+        }));
+
+        const tags = await listImageTags("ghcr.io/acme/app:1.0.0");
+
+        expect(tags).toHaveLength(1001);
+        expect(request.mock.lastCall![0].searchParams.get("last")).toBe("1.0.999");
     });
 
     it("never follows a page to another host", async () => {
@@ -319,6 +335,8 @@ describe("image updates of a project", () => {
         await resource({ gitSource: git });
         await resource({ pendingDelete: true });
         await resource({ type: "manifests" });
+        // Emptied on purpose, so what's deployed must not come back.
+        await resource({ draftSpec: "" });
         await expect(list()).resolves.toEqual([]);
 
         // Clowder keeps this one's Compose file, so the change stays.

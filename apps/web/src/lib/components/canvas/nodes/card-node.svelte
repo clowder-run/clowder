@@ -163,7 +163,11 @@
                         New
                     </span>
                 {:else if service && !cluster.kubernetes && !actions.isPendingDelete(resource.id)}
-                    <ImageUpdate {resource} service={service.name} />
+                    <ImageUpdate
+                        {resource}
+                        service={service.name}
+                        image={service.image}
+                    />
                 {/if}
                 <!-- Railway's header: 24px icon, then the name with the public domain beneath it. -->
                 <div class="flex min-w-0 items-start gap-3">
