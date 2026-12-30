@@ -47,6 +47,7 @@ describe("the newest release in a series", () => {
         ["postgres:18.1-alpine", ["18.3-alpine", "19.0-alpine"], "18.3-alpine"],
         ["postgres:9.5.3", ["9.5.25", "9.6.24"], "9.5.25"],
         ["mongo:8.0", ["8.3"], null],
+        ["greptime/greptimedb:v1.2.0", ["v1.2.1", "v1.3.3"], "v1.2.1"],
     ])("stays in a database's series: %s", (image, tags, expected) => {
         expect(newest(image, tags)).toBe(expected);
     });
