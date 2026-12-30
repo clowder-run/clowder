@@ -17,8 +17,9 @@ export type EnvVariable = {
 };
 
 // Like parseEnv, a key is whatever precedes the first `=`, trimmed, after any leading `=`; a `#`
-// line is a comment.
-const assignment = /^[\s=]*(?:export\s+)?([^\s=#][^=]*?)\s*=\s*(.*)$/u;
+// line is a comment. The key is trimmed after matching, and `.` matches any character, since
+// backtracking over a long line would block the server.
+const assignment = /^[\s=]*(?:export\s+)?([^\s=#][^=]*)=\s*(.*)$/su;
 
 const quotes = new Set(['"', "'", "`"]);
 
@@ -29,14 +30,17 @@ function unquote(raw: string, lines: string[], index: number) {
     if (!quote || !quotes.has(quote))
         return { value: (raw.split("#")[0] ?? "").trim(), end: index };
 
-    let text = raw.slice(1);
+    let line = raw.slice(1);
+
+    let text = line;
 
     let end = index;
 
     // A quoted value continues onto later lines until its closing quote.
-    while (!text.includes(quote) && end + 1 < lines.length) {
+    while (!line.includes(quote) && end + 1 < lines.length) {
         end += 1;
-        text += `\n${lines[end]}`;
+        line = lines[end]!;
+        text += `\n${line}`;
     }
 
     const close = text.indexOf(quote);
@@ -224,7 +228,7 @@ export function parseAllAssignments(text: string) {
 
         const { value, quote, end } = unquote(match[2] ?? "", lines, index);
 
-        entries.push({ key: match[1], value, quote, start: index, end });
+        entries.push({ key: match[1].trimEnd(), value, quote, start: index, end });
         index = end;
     }
 

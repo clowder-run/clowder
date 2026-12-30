@@ -2054,8 +2054,9 @@ export const publicRouter = {
                         projectId: sandbox.projectId,
                         resourceId: sandbox.id,
                         deleteVolume:
-                            input.query.deleteVolume === true ||
-                            input.query.deleteVolume === "true",
+                            input.query.deleteVolume === undefined
+                                ? undefined
+                                : String(input.query.deleteVolume) === "true",
                     },
                     { context: internalContext(context) },
                 );

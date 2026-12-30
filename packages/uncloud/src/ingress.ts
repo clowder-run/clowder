@@ -2,6 +2,7 @@
 // edit them back into the YAML, preserving comments and formatting.
 // Docs: https://uncloud.run/docs/concepts/ingress/publishing-services
 
+import { parseEnv } from "@clowder/config/env-lines";
 import { isNumber, isObject, isString } from "./guards";
 import YAML, { Scalar, isMap, isScalar, isSeq } from "yaml";
 import type { Document, YAMLMap } from "yaml";
@@ -54,51 +55,6 @@ export type IngressSnapshot = {
 const HOSTNAME_LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/u;
 
 const MAX_PORT = 65535;
-
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
-
-/**
- * Browser-safe `.env` reader (subset of `node:util` parseEnv, which cannot
- * bundle for the client): `KEY=value` lines, `export ` prefix, `#` comments,
- * single/double/backtick quotes. Values stay single-line, matching the
- * Variables form validation.
- */
-export function parseEnvText(envText: string): Map<string, string> {
-    const vars = new Map<string, string>();
-
-    for (const line of envText.split("\n")) {
-        const trimmed = line.trim();
-
-        if (trimmed === "" || trimmed.startsWith("#")) continue;
-
-        const unexported = trimmed.startsWith("export ")
-            ? trimmed.slice("export ".length).trimStart()
-            : trimmed;
-
-        const separator = unexported.indexOf("=");
-
-        if (separator <= 0) continue;
-
-        const key = unexported.slice(0, separator).trim();
-
-        if (!ENV_NAME.test(key)) continue;
-
-        let value = unexported.slice(separator + 1).trim();
-        const quote = value[0];
-
-        if (quote === '"' || quote === "'" || quote === "`") {
-            const end = value.indexOf(quote, 1);
-            value = end === -1 ? value.slice(1) : value.slice(1, end);
-        } else {
-            const comment = value.indexOf(" #");
-            value = (comment === -1 ? value : value.slice(0, comment)).trim();
-        }
-
-        vars.set(key, value);
-    }
-
-    return vars;
-}
 
 export type VarLookup = (name: string) => string | undefined;
 
@@ -738,7 +694,7 @@ export function parseIngressCompose(
 
     // Like a deploy, in file order: a Variable sees the built-ins and the Variables above it,
     // e.g. `${SILO_SERVICE_NAME}.${CLOWDER_DOMAIN}`.
-    for (const [name, value] of parseEnvText(envText))
+    for (const [name, value] of Object.entries(parseEnv(envText)))
         resolved.set(name, interpolateComposeVariables(value, lookup));
 
     return parseIngressComposeWith(composeText, lookup);

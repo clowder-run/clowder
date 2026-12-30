@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { call, ORPCError } from "@orpc/server";
 import { createDb } from "@clowder/db";
+import { openAdvisoryLock } from "@clowder/db/advisory-lock";
 import { memberScopeCatalog, type MemberPermissions } from "@clowder/db/api-key-scopes";
 import { relations } from "@clowder/db/relations";
 import {
@@ -34,7 +35,7 @@ import { gitBlobId } from "../../packages/api/src/git";
 import * as gitOAuth from "../../packages/api/src/git/oauth";
 import * as gitProvider from "../../packages/api/src/git/provider";
 import { decryptGitCredentials, encryptGitCredentials } from "../../packages/api/src/git/secrets";
-import { watchGitSources } from "../../packages/api/src/git/watch";
+import { GIT_POLL_LOCK, watchGitSources } from "../../packages/api/src/git/watch";
 import { gitWebhookSecret, receiveGitWebhook } from "../../packages/api/src/git/webhook";
 import { connectionsRouter } from "../../packages/api/src/routers/connections";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
@@ -214,6 +215,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
     const databaseName = `clowder_git_test_${randomUUID().replaceAll("-", "")}`;
     let admin: ReturnType<typeof createDb>;
     let db: ReturnType<typeof createDb>;
+    let pollDb: ReturnType<typeof createDb>;
     let databaseCreated = false;
     let ownerContext: Context;
     let adminContext: Context;
@@ -319,6 +321,8 @@ describe("Git connections/resources (PostgreSQL)", () => {
             },
             relations,
         });
+        // A poll holds a second connection for its lock.
+        pollDb = createDb({ DATABASE_URL: url.toString() });
         await migrate(db, { migrationsFolder: resolve("packages/db/src/migrations") });
 
         const contexts: Context[] = [];
@@ -363,6 +367,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
     afterAll(async () => {
         vi.unstubAllEnvs();
         await db?.$client.end();
+        await pollDb?.$client.end();
 
         if (admin) {
             try {
@@ -3843,7 +3848,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
         const resourceDeployments = () =>
             db.select().from(deployments).where(eq(deployments.resourceId, resourceId));
 
-        const watch = () => watchGitSources(db, new AbortController().signal);
+        const watch = () => watchGitSources(pollDb, new AbortController().signal);
 
         beforeEach(async () => {
             // Resources left by earlier tests stay in the database; watch only this one.
@@ -4565,6 +4570,24 @@ describe("Git connections/resources (PostgreSQL)", () => {
             expect(head).toHaveBeenCalledTimes(1);
         });
 
+        it("skips a poll while another one runs, but not a webhook's check", async () => {
+            const lock = await openAdvisoryLock(pollDb, GIT_POLL_LOCK);
+
+            try {
+                expect(await lock.tryAcquire()).toBe(true);
+                await watch();
+                expect(head).not.toHaveBeenCalled();
+
+                await watchGitSources(db, new AbortController().signal, connectionId);
+                expect(head).toHaveBeenCalledTimes(1);
+            } finally {
+                await lock.release();
+            }
+
+            await watch();
+            expect(head).toHaveBeenCalledTimes(2);
+        });
+
         describe("with slow repositories", () => {
             const added: string[] = [];
 
@@ -4674,7 +4697,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
                 const controller = new AbortController();
                 let settled = false;
 
-                const run = watchGitSources(db, controller.signal).finally(() => {
+                const run = watchGitSources(pollDb, controller.signal).finally(() => {
                     settled = true;
                 });
 
@@ -4775,7 +4798,7 @@ describe("Git connections/resources (PostgreSQL)", () => {
             try {
                 const first = watchGitSources(db, new AbortController().signal, connectionId);
                 await firstStarted;
-                const second = watchGitSources(db, new AbortController().signal);
+                const second = watchGitSources(pollDb, new AbortController().signal);
 
                 await Promise.all([first, second]);
 

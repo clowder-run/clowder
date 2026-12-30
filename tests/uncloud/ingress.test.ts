@@ -9,13 +9,13 @@ import {
     interpolateComposeVariables,
     isCaddyFileRef,
     parseCaddyRoutes,
-    parseEnvText,
     parseIngressCompose,
     portTextError,
     removeIngressFromCompose,
     removeServiceCaddy,
     setServiceCaddy,
 } from "../../packages/uncloud/src/ingress";
+import { parseEnv } from "../../packages/config/src/env-lines";
 
 const composeWith = (body: string): string => `services:\n${body}`;
 
@@ -435,20 +435,17 @@ www.example.com {
 describe("environment variables", () => {
     const env = "SEAFILE_HOST=files.example.com\nPORT=8000\nEMPTY=\n";
 
-    it("parses .env text", () => {
-        const vars = parseEnvText(
-            "# comment\n\nexport QUOTED=\"spaced value\" # trailing\nSINGLE='q'\nEMPTY=\nINVALID-LINE\nno-equals\n",
+    it("reads Variables like a deploy, ending a bare value at its #", () => {
+        const { entries } = parseIngressCompose(
+            "services:\n  web:\n    image: x\n    x-ports:\n      - ${HOST}:80/https\n",
+            "HOST=shop.example.com#old\n",
         );
 
-        expect(vars.get("QUOTED")).toBe("spaced value");
-        expect(vars.get("SINGLE")).toBe("q");
-        expect(vars.get("EMPTY")).toBe("");
-        expect(vars.has("INVALID-LINE")).toBe(false);
-        expect(vars.has("no-equals")).toBe(false);
+        expect(entries[0]).toMatchObject({ hostname: "shop.example.com" });
     });
 
     it("interpolates plain, braced, default, and required forms", () => {
-        const lookup = (name: string): string | undefined => parseEnvText(env).get(name);
+        const lookup = (name: string): string | undefined => parseEnv(env)[name];
 
         expect(interpolateComposeVariables("$SEAFILE_HOST", lookup)).toBe("files.example.com");
         expect(interpolateComposeVariables("${SEAFILE_HOST}", lookup)).toBe("files.example.com");
