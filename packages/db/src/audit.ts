@@ -15,6 +15,7 @@ import {
     organization,
     projects,
     resourceGroups,
+    registryLogins,
     resources,
     s3Connections,
     sandboxImages,
@@ -184,6 +185,16 @@ export function auditTargetNames(
                     and(
                         inArray(notificationChannels.id, ids),
                         eq(notificationChannels.organizationId, organizationId),
+                    ),
+                );
+        case "registry_login":
+            return db
+                .select({ id: registryLogins.id, name: registryLogins.registry })
+                .from(registryLogins)
+                .where(
+                    and(
+                        inArray(registryLogins.id, ids),
+                        eq(registryLogins.organizationId, organizationId),
                     ),
                 );
         case "sandbox_image":

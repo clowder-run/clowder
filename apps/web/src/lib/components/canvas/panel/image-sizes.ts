@@ -1,4 +1,4 @@
-import { imageKey } from "@clowder/api/image-reference";
+import { imageKey } from "@clowder/config/image-reference";
 import { RangeSetBuilder, StateField, type EditorState, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { formatImageSize } from "$lib/format";

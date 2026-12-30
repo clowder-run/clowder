@@ -31,7 +31,7 @@
         MenuTrigger,
     } from "$lib/components/ui/menu";
     import { orpc, queryClient } from "$lib/api/orpc";
-    import { parseImageReference } from "@clowder/api/image-reference";
+    import { parseImageReference } from "@clowder/config/image-reference";
     import {
         createMutation,
         createQuery,

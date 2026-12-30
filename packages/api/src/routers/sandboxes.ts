@@ -31,7 +31,7 @@ import * as v from "valibot";
 import { audit } from "../audit";
 import { organizationProcedure, readyCluster, uncloudClient } from "..";
 import { assertEnvironmentAccess, assertScope, hasScopeIn, scope, type Access } from "../scopes";
-import { parseImageReference } from "../image-reference";
+import { parseImageReference } from "@clowder/config/image-reference";
 import { pinImageDigest } from "../registry";
 import { environmentIdInput, projectEnvironment } from "../environments";
 import { assertProjectVisible, editableProject } from "./resources/access";

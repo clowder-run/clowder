@@ -7,6 +7,7 @@ import {
 import { stripVTControlCharacters } from "node:util";
 import { type DeployComposeEvent, encodeComposeFile, UcApiError, type UcClient } from "./index";
 import { isBoolean, isNumber, isObject, isString } from "./guards";
+import { dockerConfig, loginCredentials, type DockerLogin } from "./registry-logins";
 import { parse } from "yaml";
 
 // Values under these keys are credentials, e.g. a template's `POSTGRES_PASSWORD: {{ 32 }}`.
@@ -66,6 +67,7 @@ export async function deployCompose(
     credentials: string[] = [],
     onProgress: (percent: number) => Promise<void> = async () => {},
     recreate = false,
+    logins: DockerLogin[] = [],
 ) {
     const values = new Set<string>();
 
@@ -85,7 +87,7 @@ export async function deployCompose(
         for (const credential of environmentCredentials(key, value)) add(credential);
     }
 
-    for (const value of credentials) add(value);
+    for (const value of [...credentials, ...loginCredentials(logins)]) add(value);
     const config: unknown = parse(compose, { merge: true, maxAliasCount: 100 });
 
     if (isObject(config) && isObject(config.services)) {
@@ -126,7 +128,7 @@ export async function deployCompose(
         uc.stream.deployCompose(
             encodeComposeFile(compose),
             { services, skipHealth: false, ...(recreate && { recreate }) },
-            { signal },
+            { signal, registryConfig: logins.length ? dockerConfig(logins) : undefined },
         ),
         signal,
         onLog,

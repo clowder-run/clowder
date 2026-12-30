@@ -3104,6 +3104,17 @@
         "/api/v1/services/deploy/compose": {
             "post": {
                 "operationId": "deployCompose",
+                "parameters": [
+                    {
+                        "description": "Base64-encoded JSON with registry logins in the format of DOCKER_AUTH_CONFIG, used to pull images while this deployment runs.",
+                        "in": "header",
+                        "name": "X-Registry-Config",
+                        "schema": {
+                            "description": "Base64-encoded JSON with registry logins in the format of DOCKER_AUTH_CONFIG, used to pull images while this deployment runs.",
+                            "type": "string"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {

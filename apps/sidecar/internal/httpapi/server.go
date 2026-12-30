@@ -36,6 +36,7 @@ const (
 	maxExecOutputBytes   = 1024 * 1024
 	maxRequestBodyBytes  = 8 * 1024 * 1024
 	maxComposeFileBytes  = 4 * 1024 * 1024
+	maxHeaderBytes       = 64 * 1024
 	maxMetricsBytes      = 16 * 1024 * 1024
 	uncloudMetricsPort   = 51090
 	uncloudMetricsPath   = "/metrics"
@@ -297,9 +298,11 @@ func New(backend Backend, cfg Config) (*Server, error) {
 
 func (s *Server) buildApp() (*fiber.App, huma.API) {
 	app := fiber.New(fiber.Config{
-		BodyLimit:   maxRequestBodyBytes,
-		ReadTimeout: readTimeout,
-		IdleTimeout: idleTimeout,
+		BodyLimit: maxRequestBodyBytes,
+		// Also the limit for a request's headers, which may hold several registry logins.
+		ReadBufferSize: maxHeaderBytes,
+		ReadTimeout:    readTimeout,
+		IdleTimeout:    idleTimeout,
 		// WriteTimeout is deliberately unset: it is a connection-wide deadline in
 		// fasthttp and would terminate healthy long-lived event streams.
 		ErrorHandler: errorHandler,
@@ -490,6 +493,11 @@ type listImagesInput struct {
 
 type bodyInput[T any] struct {
 	Body T
+}
+
+type deployComposeInput struct {
+	RegistryConfig string `header:"X-Registry-Config" doc:"Base64-encoded JSON with registry logins in the format of DOCKER_AUTH_CONFIG, used to pull images while this deployment runs."`
+	Body           DeployComposeRequest
 }
 
 type renameMachineInput struct {
@@ -1075,7 +1083,7 @@ func (s *Server) runService(ctx context.Context, input *bodyInput[api.ServiceSpe
 // deployCompose deploys services from a base64-encoded Compose file, replicating
 // the behaviour of the 'uc deploy' command without the interactive build and
 // confirmation steps. Deployment progress is streamed as JSON Server-Sent Events.
-func (s *Server) deployCompose(ctx context.Context, input *bodyInput[DeployComposeRequest]) (*huma.StreamResponse, error) {
+func (s *Server) deployCompose(ctx context.Context, input *deployComposeInput) (*huma.StreamResponse, error) {
 	request := input.Body
 	if len(request.Compose) > base64.StdEncoding.EncodedLen(maxComposeFileBytes) {
 		return nil, huma.Error413RequestEntityTooLarge("compose file must not exceed 4 MiB")
@@ -1090,11 +1098,16 @@ func (s *Server) deployCompose(ctx context.Context, input *bodyInput[DeployCompo
 	if len(bytes.TrimSpace(content)) == 0 {
 		return nil, huma.Error400BadRequest("compose file must not be empty")
 	}
+	registries, err := parseRegistryConfig(input.RegistryConfig)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
 
 	streamCtx, cancel := s.streamContext(ctx)
 	events, err := s.backend.DeployCompose(streamCtx, ComposeDeployment{
-		Content: string(content),
-		Options: request.Options,
+		Content:    string(content),
+		Options:    request.Options,
+		Registries: registries,
 	})
 	if err != nil {
 		cancel()

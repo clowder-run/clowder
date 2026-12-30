@@ -19,8 +19,8 @@ import (
 	"github.com/psviderski/uncloud/pkg/client"
 	"github.com/psviderski/uncloud/pkg/client/compose"
 	"github.com/psviderski/uncloud/pkg/client/deploy"
-	deployop "github.com/psviderski/uncloud/pkg/client/operation"
 	"github.com/psviderski/uncloud/pkg/client/deploy/scheduler"
+	deployop "github.com/psviderski/uncloud/pkg/client/operation"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -31,6 +31,7 @@ import (
 type clientBackend struct {
 	*client.Client
 	hostServiceName string
+	registryLogins  registryLogins
 }
 
 const DefaultHostServiceName = "sidecar"
@@ -906,14 +907,19 @@ func (b *clientBackend) DeployCompose(
 		SkipHealthMonitor: deployment.Options.SkipHealth,
 	}
 
+	// Planning already asks registries about images.
+	forgetLogins := b.registryLogins.use(deployment.Registries)
+
 	composeDeploy, err := compose.NewDeploymentWithStrategy(ctx, b.Client, project, strategy)
 	if err != nil {
+		forgetLogins()
 		return nil, redactedDeployError{err, redact("create compose deployment: " + err.Error())}
 	}
 
 	events := make(chan DeployComposeEvent, 16)
 	go func() {
 		defer close(events)
+		defer forgetLogins()
 		runComposeDeployment(ctx, b.Client, composeDeploy, events, redact)
 	}()
 	return events, nil

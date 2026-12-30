@@ -1399,3 +1399,33 @@ export const apiKeyEnvironments = t.pgTable(
         t.index("api_key_environments_environment_idx").on(table.environmentId),
     ],
 );
+
+/** What an organization's deployments and builders sign in to private registries with. */
+export const registryLogins = t.pgTable(
+    "registry_logins",
+    {
+        id: t.uuid("id").primaryKey(),
+        organizationId: t
+            .text("organization_id")
+            .notNull()
+            .references(() => organization.id, { onDelete: "cascade" }),
+        // As `parseImageReference` returns it, so Docker Hub is always `registry-1.docker.io`.
+        registry: t.text("registry").notNull(),
+        username: t.text("username").notNull(),
+        password: encryptedText("password", "registry-login", "clowder").notNull(),
+        createdAt: t
+            .timestamp("created_at", { withTimezone: true })
+            .notNull()
+            .$defaultFn(() => new Date()),
+        updatedAt: t
+            .timestamp("updated_at", { withTimezone: true })
+            .notNull()
+            .$defaultFn(() => new Date())
+            .$onUpdate(() => new Date()),
+    },
+    (table) => [
+        t
+            .unique("registry_logins_organization_registry_uidx")
+            .on(table.organizationId, table.registry),
+    ],
+);

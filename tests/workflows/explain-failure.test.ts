@@ -55,10 +55,10 @@ describe("explaining a failed deployment", () => {
     });
 
     it.each([
-        ["pull access denied for shop/app", "docker login on the machines"],
+        ["pull access denied for shop/app", "login in the organization's settings"],
         [
             "failed to solve: shop/base:1: failed to resolve source metadata for docker.io/shop/base:1: pull access denied",
-            "only use public base images",
+            "login in the organization's settings",
         ],
         [
             "Deployment/web didn't roll out: web-1: ImagePullBackOff (manifest unknown)",

@@ -437,6 +437,43 @@ test.describe("audit log", () => {
     });
 });
 
+test("registry logins can be replaced and removed", async ({ browser }) => {
+    const { context, page, organizationId } = await freshAccount(browser);
+
+    await sql(
+        `INSERT INTO registry_logins (id, organization_id, registry, username, password, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, 'registry-1.docker.io', 'robot', 'old', now(), now())`,
+        [organizationId],
+    );
+    await openTab(page, "organization");
+
+    const logins = page.getByRole("region", { name: "Registry logins" });
+    await expect(logins.getByRole("listitem")).toContainText("Docker Hub");
+
+    await logins.getByRole("button", { name: "Actions for Docker Hub" }).click();
+    await page.getByRole("menuitem", { name: "Replace" }).click();
+    await expect(dialog(page).getByLabel("Registry")).toHaveValue("Docker Hub");
+    await expect(dialog(page).getByLabel("Username")).toHaveValue("robot");
+    await expect(dialog(page).getByLabel("Password or access token")).toHaveValue("");
+    await page.keyboard.press("Escape");
+
+    // Loopback is never reached, so this one can't be checked.
+    await logins.getByRole("button", { name: "Add registry login" }).click();
+    await dialog(page).getByLabel("Registry").fill("127.0.0.1:5000");
+    await dialog(page).getByLabel("Username").fill("robot");
+    await dialog(page).getByLabel("Password or access token").fill("s3cret");
+    await dialog(page).getByRole("button", { name: "Save login" }).click();
+    await expect(dialog(page).getByRole("alert")).toContainText("Couldn't reach 127.0.0.1:5000");
+    await page.screenshot({ path: process.env.SHOT ?? "/dev/null", type: "png" });
+    await page.keyboard.press("Escape");
+
+    await logins.getByRole("button", { name: "Actions for Docker Hub" }).click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
+    await dialog(page).getByRole("button", { name: "Remove login" }).click(hold);
+    await expect(logins.getByRole("listitem")).toHaveCount(0);
+    await context.close();
+});
+
 test.describe("danger zone", () => {
     test("an empty organization can be deleted", async ({ browser }) => {
         const { context, page, organizationId } = await freshAccount(browser);

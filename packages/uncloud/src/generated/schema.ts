@@ -2601,7 +2601,10 @@ export interface operations {
     deployCompose: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Base64-encoded JSON with registry logins in the format of DOCKER_AUTH_CONFIG, used to pull images while this deployment runs. */
+                "X-Registry-Config"?: string;
+            };
             path?: never;
             cookie?: never;
         };

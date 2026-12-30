@@ -1,7 +1,8 @@
 import { swr } from "@clowder/cache";
 import { literalImages } from "@clowder/uncloud/compose-images";
+import type { RegistryLogin } from "@clowder/db/registry-logins";
 import { IMAGE_REGISTRY } from "@clowder/uncloud/build-spec";
-import { parseImageReference, type ImageReference } from "./image-reference";
+import { parseImageReference, type ImageReference } from "@clowder/config/image-reference";
 import { listImageTags } from "./registry";
 
 export type ImageUpdate = { service: string; from: string; to: string };
@@ -91,18 +92,34 @@ export function newerTag(
     return newest.tag === tag ? null : newest.tag;
 }
 
-/** The versions a repository has. None when its registry doesn't answer or wants credentials. */
-function versionTags(image: string, { registry, repository }: ImageReference) {
-    return swr(`image-tags:${registry}/${repository}`, Math.floor(Date.now() / 600_000), () =>
-        listImageTags(image).then(
-            (tags) => tags.filter((tag) => parseVersion(tag)),
-            () => [],
-        ),
+/** The versions a repository has. None when its registry doesn't answer or refuses. */
+function versionTags(
+    image: string,
+    { registry, repository }: ImageReference,
+    logins: RegistryLogin[],
+) {
+    const login = logins.find((saved) => saved.registry === registry);
+
+    // What a login may see is never shared with another organization, nor kept once it's replaced.
+    const account = login ? `:${login.id}:${login.updatedAt.getTime()}` : "";
+
+    return swr(
+        `image-tags:${registry}/${repository}${account}`,
+        Math.floor(Date.now() / 600_000),
+        () =>
+            listImageTags(image, login).then(
+                (tags) => tags.filter((tag) => parseVersion(tag)),
+                () => [],
+            ),
     );
 }
 
 /** The services of a Compose file whose image has a newer release in its series. */
-export async function imageUpdates(compose: string, database: boolean): Promise<ImageUpdate[]> {
+export async function imageUpdates(
+    compose: string,
+    database: boolean,
+    logins: RegistryLogin[],
+): Promise<ImageUpdate[]> {
     let images: ReturnType<typeof literalImages>;
 
     try {
@@ -125,7 +142,7 @@ export async function imageUpdates(compose: string, database: boolean): Promise<
             )
                 return null;
 
-            const to = newerTag(reference, await versionTags(image, reference), database);
+            const to = newerTag(reference, await versionTags(image, reference, logins), database);
 
             return to && { service, from: image, to: `${reference.name}:${to}` };
         }),

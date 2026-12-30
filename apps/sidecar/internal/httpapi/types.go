@@ -272,6 +272,8 @@ type ComposeDeployment struct {
 	// Content is the decoded Compose file.
 	Content string
 	Options DeployComposeOptions
+	// Registries are the logins images are pulled with, only while this deployment runs.
+	Registries registryConfig
 }
 
 // DeployComposeOptions mirrors the flags of the 'uc deploy' command.

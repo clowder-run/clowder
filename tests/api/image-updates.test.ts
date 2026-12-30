@@ -17,7 +17,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Context } from "../../packages/api/src/context";
 import { newerTag } from "../../packages/api/src/image-updates";
-import { parseImageReference } from "../../packages/api/src/image-reference";
+import { parseImageReference } from "../../packages/config/src/image-reference";
 import { listImageTags } from "../../packages/api/src/registry";
 import { resourcesRouter } from "../../packages/api/src/routers/resources";
 import { dropTestDatabase } from "../database";

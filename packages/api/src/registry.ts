@@ -1,7 +1,13 @@
 import { guardedHttpsRequest, type GuardedResponse } from "@clowder/s3/guarded-request";
+import {
+    DOCKER_HUB,
+    parseImageReference,
+    registryLabel,
+    type ImageReference,
+} from "@clowder/config/image-reference";
+import type { DockerLogin } from "@clowder/uncloud/registry-logins";
 import * as v from "valibot";
 import { dockerHubImageSize } from "./docker-hub";
-import { DOCKER_HUB, parseImageReference, type ImageReference } from "./image-reference";
 
 // Index types first, so a multi-platform tag pins the index and each machine pulls its own platform.
 const MANIFEST_TYPES = [
@@ -53,20 +59,50 @@ export function tokenUrl(challenge: string) {
     return url;
 }
 
-async function anonymousToken(challenge: string) {
-    const response = await send(tokenUrl(challenge), "GET", {});
+const basic = ({ username, password }: DockerLogin) =>
+    `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`;
+
+/** The `Authorization` a registry's challenge asks for: the login itself, or a token for it. */
+async function authorization(challenge: string, login?: DockerLogin) {
+    if (login && /^basic\b/iu.test(challenge)) return basic(login);
+
+    const response = await send(
+        tokenUrl(challenge),
+        "GET",
+        login ? { Authorization: basic(login) } : {},
+    );
 
     if (response.status !== 200)
-        throw new Error(`The registry refused an anonymous token (${response.status}).`);
+        throw new Error(
+            `The registry refused ${login ? "the login" : "an anonymous token"} (${response.status}).`,
+        );
 
     const body = v.parse(tokenSchema, JSON.parse(response.text));
 
-    return "token" in body ? body.token : body.access_token;
+    return `Bearer ${"token" in body ? body.token : body.access_token}`;
 }
 
-/** Requests something of `image`'s repository, fetching an anonymous token once when asked. */
-function repositoryClient(image: string, reference: ImageReference) {
-    let token: string | null = null;
+/** Signs in to a registry the way `docker login` does. Throws when it refuses. */
+export async function checkRegistryLogin(login: DockerLogin) {
+    const url = new URL(`https://${login.registry}/v2/`);
+    const first = await send(url, "GET", {});
+    // GHCR names an example repository, which this login may not reach.
+    const challenge = header(first, "www-authenticate")?.replace(/,?scope="[^"]*"/u, "");
+    const name = registryLabel(login.registry);
+
+    if (first.status !== 200 && !(first.status === 401 && challenge))
+        throw new Error(`${name} doesn't answer like a registry (${first.status}).`);
+
+    const response = await send(url, "GET", {
+        Authorization: challenge ? await authorization(challenge, login) : basic(login),
+    });
+
+    if (response.status !== 200) throw new Error(`${name} refused the login (${response.status}).`);
+}
+
+/** Requests something of `image`'s repository, signing in once when asked. */
+function repositoryClient(image: string, reference: ImageReference, login?: DockerLogin) {
+    let authorized: string | null = null;
 
     return async (method: "GET" | "HEAD", path: string) => {
         const url = new URL(`https://${reference.registry}/v2/${reference.repository}/${path}`);
@@ -75,16 +111,16 @@ function repositoryClient(image: string, reference: ImageReference) {
             send(
                 url,
                 method,
-                token
-                    ? { Accept: MANIFEST_TYPES, Authorization: `Bearer ${token}` }
+                authorized
+                    ? { Accept: MANIFEST_TYPES, Authorization: authorized }
                     : { Accept: MANIFEST_TYPES },
             );
 
         let response = await request();
         const challenge = header(response, "www-authenticate");
 
-        if (response.status === 401 && challenge && !token) {
-            token = await anonymousToken(challenge);
+        if (response.status === 401 && challenge && !authorized) {
+            authorized = await authorization(challenge, login);
             response = await request();
         }
 
@@ -112,13 +148,13 @@ const TAGS_PER_PAGE = 1000;
 
 const MAX_TAG_PAGES = 10;
 
-/** Every tag of a public image's repository. Throws when there are too many to tell the newest. */
-export async function listImageTags(image: string) {
+/** Every tag of an image's repository. Throws when there are too many to tell the newest. */
+export async function listImageTags(image: string, login?: DockerLogin) {
     const reference = parseImageReference(image);
 
     if (!reference) throw new Error(`${image} is not a valid image reference.`);
 
-    const request = repositoryClient(image, reference);
+    const request = repositoryClient(image, reference, login);
     const tags: string[] = [];
     let last = "";
 

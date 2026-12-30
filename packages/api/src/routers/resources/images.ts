@@ -1,4 +1,5 @@
 import { ORPCError } from "@orpc/server";
+import { organizationLogins, readableLogins } from "@clowder/db/registry-logins";
 import { resources } from "@clowder/db/schema/index";
 import { replaceImage } from "@clowder/uncloud/compose-images";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -60,11 +61,13 @@ export const resourceImagesRouter = {
                     ),
                 );
 
+            const logins = readableLogins(await organizationLogins(db, organizationId));
+
             const updates = await Promise.all(
                 rows
                     .filter(keepsDraft)
                     .map(async (row) =>
-                        (await imageUpdates(nextSpec(row), row.type === "database")).map(
+                        (await imageUpdates(nextSpec(row), row.type === "database", logins)).map(
                             (update) => ({ resourceId: row.id, ...update }),
                         ),
                     ),
@@ -104,6 +107,7 @@ export const resourceImagesRouter = {
             const offered = await imageUpdates(
                 nextSpec(seen.resource),
                 seen.resource.type === "database",
+                readableLogins(await organizationLogins(db, organizationId)),
             );
 
             if (

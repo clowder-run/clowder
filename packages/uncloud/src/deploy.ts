@@ -4,8 +4,10 @@ import {
     DeploymentError,
     type DeploymentAttempt,
 } from "@clowder/db/deployments";
+import { organizationLogins, readableLogins } from "@clowder/db/registry-logins";
 import type { resourceDeploymentInputs } from "@clowder/db/schema/index";
 import { parseEnv } from "@clowder/config/env-lines";
+import { registryLabel } from "@clowder/config/image-reference";
 import YAML from "yaml";
 import {
     assertServiceNames,
@@ -23,6 +25,7 @@ import { composeDatabaseService } from "./database-engines";
 import { deployCompose, environmentCredentials } from "./deploy-compose";
 import { hasSidecar, ucClient, unwrap } from "./index";
 import { parseIngressCompose } from "./ingress";
+import { imageRegistries, loginCredentials } from "./registry-logins";
 import { bounded } from "./initialize-cluster";
 import {
     attemptedServices,
@@ -93,7 +96,12 @@ export async function deployToUncloud(
     const { clusterId, resourceId, spec: deployedSpec, signal, log } = attempt;
 
     const cluster = await db.query.clusters.findFirst({
-        columns: { sidecarUrl: true, sidecarToken: true, sidecarCertificate: true },
+        columns: {
+            organizationId: true,
+            sidecarUrl: true,
+            sidecarToken: true,
+            sidecarCertificate: true,
+        },
         where: { id: clusterId },
     });
 
@@ -156,6 +164,9 @@ export async function deployToUncloud(
         throw new DeploymentError(error.message);
     }
 
+    const savedLogins = await organizationLogins(db, cluster.organizationId);
+    const logins = readableLogins(savedLogins);
+
     // `.env` and referenced values may not appear in the Compose environment,
     // e.g. `image: app:${TAG}`, so they get the same key-based masking here.
     const credentials = [
@@ -167,10 +178,11 @@ export async function deployToUncloud(
         ...Object.entries(resolved).flatMap(([reference, value]) =>
             environmentCredentials(reference.slice(reference.lastIndexOf(".") + 1), value),
         ),
+        ...loginCredentials(logins),
     ];
 
     try {
-        spec = await buildImages(db, attempt, cluster, uc, spec, credentials, checkout);
+        spec = await buildImages(db, attempt, cluster, uc, spec, credentials, checkout, logins);
     } catch (error) {
         if (!(error instanceof DeploymentError || error instanceof ComposeVariableError))
             throw error;
@@ -179,6 +191,18 @@ export async function deployToUncloud(
     }
 
     const images = composeImages(spec);
+    const registries = imageRegistries(Object.values(images));
+
+    const broken = savedLogins.find(
+        ({ registry, password }) => password === null && registries.has(registry),
+    );
+
+    if (broken) {
+        const reason = `The saved login for ${registryLabel(broken.registry)} can't be decrypted. Save it again in the organization's settings.`;
+
+        await log(reason, "error", "attempt-failed");
+        throw new DeploymentError(reason);
+    }
 
     const urls = parseIngressCompose(spec).entries.flatMap((entry) => {
         if (entry.kind !== "http") return [];
@@ -298,6 +322,8 @@ export async function deployToUncloud(
             credentials,
             attempt.setProgress,
             input.recreate,
+            // Only what this deploy needs: the sidecar has no use for the others.
+            logins.filter(({ registry }) => registries.has(registry)),
         );
     } finally {
         await deployLogs.flush();

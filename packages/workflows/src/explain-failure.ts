@@ -146,13 +146,11 @@ export const LAST_LINES = 60;
 const IMAGE_MISSING =
     /doesn't exist, or it's private|doesn't have this image|couldn't pull the image/u;
 
-/** Who pulls the image, and so where it has to be signed in. */
+/** Where whoever pulls the image has to be signed in. */
 function privateImageFix(error: string) {
-    if (isBuild(error)) return "The builder can only use public base images.";
-
     return /ErrImagePull|ImagePullBackOff/u.test(error)
         ? "A private one needs an imagePullSecrets entry in the manifests."
-        : "For a private one, run docker login on the machines.";
+        : "For a private one, add or renew its registry's login in the organization's settings.";
 }
 
 /** BuildKit's error, which only says which command failed. */
