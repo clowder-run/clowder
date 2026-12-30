@@ -162,13 +162,6 @@
                     >
                         New
                     </span>
-                {:else if service && !cluster.kubernetes && !actions.isPendingDelete(resource.id)}
-                    <ImageUpdate
-                        {resource}
-                        service={service.name}
-                        image={service.image}
-                        canPull={actions.canRedeploy(resource.id)}
-                    />
                 {/if}
                 <!-- Railway's header: 24px icon, then the name with the public domain beneath it. -->
                 <div class="flex min-w-0 items-start gap-3">
@@ -241,6 +234,14 @@
                             </p>
                         {/if}
                     </div>
+                    {#if service && !service.isNew && !resource.imported && !cluster.kubernetes && !actions.isPendingDelete(resource.id)}
+                        <ImageUpdate
+                            {resource}
+                            service={service.name}
+                            image={service.image}
+                            canPull={actions.canRedeploy(resource.id)}
+                        />
+                    {/if}
                 </div>
                 {#if actions.isPendingDelete(resource.id)}
                     <p
