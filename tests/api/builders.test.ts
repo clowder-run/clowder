@@ -43,6 +43,7 @@ describe("builders API", () => {
     let stranger: Context;
     // What the fake sidecar was asked to delete, and the volume it still has.
     const deleted: string[] = [];
+    let machineState = "Up";
 
     const server = createServer((request, response) => {
         const url = new URL(request.url ?? "/", "http://sidecar.test");
@@ -57,7 +58,10 @@ describe("builders API", () => {
             response.writeHead(204);
             response.end();
         } else if (url.pathname === "/api/v1/machines")
-            reply(200, JSON.stringify({ items: [{ id: "a", name: "hazel", state: "Up" }] }));
+            reply(
+                200,
+                JSON.stringify({ items: [{ id: "a", name: "hazel", state: machineState }] }),
+            );
         else if (url.pathname === "/api/v1/volumes")
             reply(
                 200,
@@ -423,6 +427,11 @@ describe("builders API", () => {
             .from(resources)
             .where(eq(resources.id, builder!.id));
 
+        // Its cache may be on a machine that doesn't answer, so BuildKit stays too.
+        machineState = "Down";
+        await expect(remove()).rejects.toThrow("hazel isn't online");
+        expect(deleted).toEqual([]);
+        machineState = "Up";
         await remove();
 
         expect(deleted).toEqual([

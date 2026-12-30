@@ -134,16 +134,16 @@ async function removeService(uc: UcClient, service: string, signal: AbortSignal)
 }
 
 /**
- * The cluster's machines, refusing when one is offline: Uncloud lists volumes without the ones on
- * machines that don't answer, so their data would be taken for gone.
+ * The cluster's machines, refusing when one is offline or suspected to be: Uncloud lists volumes
+ * without the ones on machines that don't answer, so their data would be taken for gone.
  */
 export async function machinesForVolumes(uc: UcClient, signal: AbortSignal) {
     const { items } = await unwrap(uc.GET("/api/v1/machines", { signal }));
-    const offline = items.filter((item) => item.state.toLowerCase() === "down");
+    const offline = items.filter((item) => item.state.toLowerCase() !== "up");
 
     if (offline.length)
         throw new Error(
-            `${offline.map((item) => item.name).join(", ")} is offline and may hold the data. Bring it back, or remove it from the cluster, then try again.`,
+            `${offline.map((item) => item.name).join(", ")} isn't online and may hold the data. Bring it back, or remove it from the cluster, then try again.`,
         );
 
     return items.map((item) => item.name);
@@ -337,9 +337,6 @@ export function destroySandbox(db: Database, deploymentId: string, signal: Abort
         signal,
         async ({ sandbox, volume }, uc, log) => {
             const service = sandboxServiceName(sandbox.slug);
-
-            // Before the service goes, so an offline machine leaves the sandbox as it was.
-            if (sandbox.ephemeral && volume) await machinesForVolumes(uc, signal);
 
             await log(`Removing ${service}.`);
             await removeService(uc, service, signal);

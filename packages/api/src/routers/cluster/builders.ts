@@ -13,10 +13,10 @@ import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 
 import { audit } from "../../audit";
-import { organizationProcedure, uncloudMiddleware } from "../..";
+import { organizationProcedure, uncloudClient, uncloudMiddleware } from "../..";
 import { scope } from "../../scopes";
 import { insertResourceDeployment } from "../../resources/deployment";
-import { removeResources } from "../../resources/removal";
+import { assertVolumesReachable, removeResources } from "../../resources/removal";
 import { runtimeName } from "../sandboxes";
 import { deleteDockerVolume } from "../volumes";
 
@@ -274,6 +274,8 @@ export const buildersRouter = {
                     .from(clusters)
                     .where(eq(clusters.id, input.clusterId));
 
+                // Before BuildKit goes, so a refused delete leaves the builder running.
+                await assertVolumesReachable(uncloudClient(cluster!));
                 await removeResources(tx, input.clusterId, [resource]);
                 await deleteDockerVolume({
                     ...cluster!,

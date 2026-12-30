@@ -6,8 +6,9 @@ import {
     kubernetesClusters,
     projects,
     resources,
+    volumes,
 } from "@clowder/db/schema/index";
-import { and, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import * as v from "valibot";
 import { uncloudClient } from ".";
 import { assertVolumesReachable, removeResources } from "./resources/removal";
@@ -115,10 +116,26 @@ export async function removeAllResources(
 ) {
     const owned = await tx.select().from(resources).where(scope).for("update");
 
-    if (deleteVolumes && owned.some((resource) => resource.type === "volume")) {
-        const [cluster] = await tx.select().from(clusters).where(eq(clusters.id, clusterId));
+    if (deleteVolumes) {
+        // A sandbox's volume may be on another cluster than its project.
+        const holding = await tx
+            .select()
+            .from(clusters)
+            .where(
+                and(
+                    eq(clusters.kind, "uncloud"),
+                    inArray(
+                        clusters.id,
+                        tx
+                            .select({ id: volumes.clusterId })
+                            .from(volumes)
+                            .innerJoin(resources, eq(resources.id, volumes.resourceId))
+                            .where(scope),
+                    ),
+                ),
+            );
 
-        if (cluster?.kind === "uncloud") await assertVolumesReachable(uncloudClient(cluster));
+        for (const cluster of holding) await assertVolumesReachable(uncloudClient(cluster));
     }
 
     // Without `deleteVolumes`, removeResources refuses the cards.
