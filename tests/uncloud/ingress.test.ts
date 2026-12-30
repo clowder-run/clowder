@@ -435,13 +435,31 @@ www.example.com {
 describe("environment variables", () => {
     const env = "SEAFILE_HOST=files.example.com\nPORT=8000\nEMPTY=\n";
 
-    it("reads Variables like a deploy, ending a bare value at its #", () => {
+    it.each([
+        ["ends a bare value at its #", "NAME=shop.example.com#old\n", "shop.example.com"],
+        [
+            "resolves a reassigned variable to its last value",
+            "HOST=old.example.com\nNAME=${HOST}\nHOST=new.example.com\n",
+            "new.example.com",
+        ],
+    ])("reads Variables like a deploy: %s", (_, env, hostname) => {
         const { entries } = parseIngressCompose(
-            "services:\n  web:\n    image: x\n    x-ports:\n      - ${HOST}:80/https\n",
-            "HOST=shop.example.com#old\n",
+            "services:\n  web:\n    image: x\n    x-ports:\n      - ${NAME}:80/https\n",
+            env,
         );
 
-        expect(entries[0]).toMatchObject({ hostname: "shop.example.com" });
+        expect(entries[0]).toMatchObject({ hostname });
+    });
+
+    it("keeps a single-quoted Variable literal, like a deploy", () => {
+        const { entries, issues } = parseIngressCompose(
+            "services:\n  web:\n    image: x\n    x-ports:\n      - ${NAME}:80/https\n",
+            "HOST=a.example.com\nNAME='${HOST}'\n",
+        );
+
+        // `${HOST}` itself is no hostname.
+        expect(entries).toEqual([]);
+        expect(issues).toHaveLength(1);
     });
 
     it("interpolates plain, braced, default, and required forms", () => {

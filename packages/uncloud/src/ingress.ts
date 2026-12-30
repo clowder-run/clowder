@@ -2,7 +2,7 @@
 // edit them back into the YAML, preserving comments and formatting.
 // Docs: https://uncloud.run/docs/concepts/ingress/publishing-services
 
-import { parseEnv } from "@clowder/config/env-lines";
+import { parseAllAssignments } from "@clowder/config/env-lines";
 import { isNumber, isObject, isString } from "./guards";
 import YAML, { Scalar, isMap, isScalar, isSeq } from "yaml";
 import type { Document, YAMLMap } from "yaml";
@@ -692,10 +692,13 @@ export function parseIngressCompose(
     const resolved = new Map<string, string>();
     const lookup = (name: string): string | undefined => resolved.get(name) ?? builtIns[name];
 
-    // Like a deploy, in file order: a Variable sees the built-ins and the Variables above it,
-    // e.g. `${SILO_SERVICE_NAME}.${CLOWDER_DOMAIN}`.
-    for (const [name, value] of Object.entries(parseEnv(envText)))
-        resolved.set(name, interpolateComposeVariables(value, lookup));
+    // A Map keeps each key's first position and last assignment, the order a deploy resolves them in.
+    const variables = new Map(parseAllAssignments(envText).map((entry) => [entry.key, entry]));
+
+    // Like a deploy, single-quoted values are literal, and any other sees the built-ins and the
+    // Variables above it, e.g. `${SILO_SERVICE_NAME}.${CLOWDER_DOMAIN}`.
+    for (const [name, { value, quote }] of variables)
+        resolved.set(name, quote === "'" ? value : interpolateComposeVariables(value, lookup));
 
     return parseIngressComposeWith(composeText, lookup);
 }
