@@ -519,3 +519,26 @@ test.describe("monitoring", () => {
         ).toHaveCount(0);
     });
 });
+
+test("a machine's disk usage opens from its menu and cleans up unused images", async ({ page }) => {
+    // The other fake machine's ID isn't one Uncloud would give.
+    await addWorker();
+    const { id } = await createCluster(page);
+
+    await page.goto(`/clusters/${id}`);
+    await page
+        .getByRole("button", { name: `Actions for ${WORKER.name}` })
+        .first()
+        .click();
+    await page.getByRole("menuitem", { name: "Disk usage" }).click();
+
+    const dialog = page.getByRole("dialog", { name: `Disk usage of ${WORKER.name}` });
+    await expect(dialog).toContainText("shop_data");
+    await expect(dialog).toContainText("Unused images");
+    await dialog.getByRole("button", { name: "Hold to remove unused images" }).click(hold);
+
+    await expect
+        .poll(() => sql("SELECT id FROM audit_logs WHERE action = 'machine.remove_unused_images'"))
+        .toHaveLength(1);
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+});

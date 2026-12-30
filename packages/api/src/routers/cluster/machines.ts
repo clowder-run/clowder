@@ -4,14 +4,15 @@ import { forgetJoinedMachine, latestMachineAttempt } from "@clowder/db/clusters"
 import { clusters, deployments } from "@clowder/db/schema/index";
 import { UcApiError, unwrap } from "@clowder/uncloud";
 import { addMachineLock } from "@clowder/uncloud/add-machine";
+import { type DiskUsage, machineDiskUsage, removeUnusedImages } from "@clowder/uncloud/disk-usage";
 import { sshKeyPair } from "@clowder/uncloud/ssh-key";
 import { queueAddMachine, queueUpdateUncloud } from "@clowder/workflows/runtime";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import { audit } from "../../audit";
 import { organizationProcedure, uncloudMiddleware, uncloudOnly } from "../..";
-import { scope } from "../../scopes";
+import { hasScope, scope, type Access } from "../../scopes";
 import { assertNoAttempt, assertReachableHost, serverInput } from "./provisioning";
 
 const clusterId = v.pipe(v.string(), v.uuid());
@@ -122,6 +123,21 @@ function removalError(error: Error) {
     );
 }
 
+/** Volume names tell what runs in projects the caller may not see. */
+function visibleUsage({ grants }: Access, usage: DiskUsage): DiskUsage {
+    return hasScope(grants, { domain: "volumes", action: "read", orgWideOnly: true })
+        ? usage
+        : { ...usage, largestVolumes: [] };
+}
+
+function diskError(error: Error) {
+    return error instanceof UcApiError || error.name === "TimeoutError"
+        ? error
+        : new ORPCError("BAD_GATEWAY", {
+              message: error.message,
+          });
+}
+
 export const machinesRouter = {
     // What each machine is, for the cluster page: diagnostics only say how it's doing.
     listMachines: organizationProcedure
@@ -142,6 +158,63 @@ export const machinesRouter = {
                 publicIp: publicIp || null,
                 subnet: network?.subnet || null,
             }));
+        }),
+
+    // What fills the disk Docker uses. Docker adds up every file, so it's only asked for on demand.
+    getMachineDiskUsage: organizationProcedure
+        .meta(scope("clusters", "read"))
+        .input(v.object({ clusterId, machineId }))
+        .use(uncloudMiddleware)
+        .handler(async ({ context: { access, uc }, input }) =>
+            visibleUsage(
+                access,
+                await machineDiskUsage(uc, input.machineId).catch((error: Error) => {
+                    throw diskError(error);
+                }),
+            ),
+        ),
+
+    // Removes the images no container uses, and returns what's left on the disk.
+    removeUnusedImages: organizationProcedure
+        .meta(scope("clusters", "write"))
+        .meta(audit("machine.remove_unused_images", "cluster", ["machineId"]))
+        .input(v.object({ clusterId, machineId }))
+        .use(uncloudMiddleware)
+        .handler(async ({ context: { access, db, uc }, input }) => {
+            const usage = await db.transaction(async (tx) => {
+                // Deployments hold it shared. One pulls an image before a container uses it, so none
+                // may run meanwhile; a queued one waits.
+                const {
+                    rows: [lock],
+                } = await tx.execute<{ taken: boolean }>(
+                    sql`SELECT pg_try_advisory_xact_lock(hashtextextended(${`stoat:resource-deploy:${input.clusterId}`}, 0)) AS taken`,
+                );
+
+                // Sandboxes, monitoring and added machines pull theirs under other locks. One that starts
+                // right after this may fail, and pulls it again when it's retried.
+                const [running] = await tx
+                    .select({ id: deployments.id })
+                    .from(deployments)
+                    .where(
+                        and(
+                            eq(deployments.clusterId, input.clusterId),
+                            eq(deployments.status, "running"),
+                        ),
+                    )
+                    .limit(1);
+
+                if (!lock?.taken || running)
+                    throw new ORPCError("CONFLICT", {
+                        message:
+                            "A deployment is running on this cluster. Try again once it's done.",
+                    });
+
+                return removeUnusedImages(uc, input.machineId).catch((error: Error) => {
+                    throw diskError(error);
+                });
+            });
+
+            return visibleUsage(access, usage);
         }),
 
     // Saves the server to add with a new single-use key; adding it starts once the key is authorized.
