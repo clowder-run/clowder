@@ -5,6 +5,7 @@ import {
     deployments,
     type DeploymentMetadata,
     type GitProvider,
+    type ResourceGitSource,
     resourceDeploymentInputs,
     resources,
 } from "@clowder/db/schema/index";
@@ -13,7 +14,7 @@ import { composeBuilds } from "@clowder/uncloud/build-spec";
 import { ComposeVariableError } from "@clowder/uncloud/compose";
 import { ManifestError, parseManifests } from "@clowder/kubernetes/manifests";
 import { checkManifestReferences, checkVariableReferences } from "@clowder/workflows/references";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 
@@ -24,6 +25,7 @@ import {
     resourceEnv,
 } from "@clowder/uncloud/compose";
 import { composePath, readGitFiles, validateGitPath, type GitRepository } from "../git";
+import { settingsWithEnv } from "./variables";
 
 type Transaction = Pick<Database, "select" | "insert" | "execute">;
 
@@ -84,6 +86,67 @@ export function validateManifests(spec: string) {
 // The deployment source for a Git connection's provider; a plain Git server is just "git".
 export function deploymentSource(provider: GitProvider): DeploymentMetadata["source"] {
     return provider === "generic" ? "git" : provider;
+}
+
+/** The Variables, name prefix and config file edits `row` had when it deployed `shipped`; `row` must be locked. */
+export function shippedDraft(
+    row: typeof resources.$inferSelect,
+    shipped: Pick<typeof resourceDeploymentInputs.$inferSelect, "prefix" | "configFiles"> & {
+        env: string;
+        metadata: DeploymentMetadata | null;
+    },
+) {
+    const edited = Object.fromEntries(
+        (shipped.metadata?.configOverrides ?? []).flatMap((file) => {
+            const value = shipped.configFiles[file];
+
+            return value === undefined ? [] : [[file, value]];
+        }),
+    );
+
+    return {
+        settings: sql`${settingsWithEnv(row, shipped.env)} || jsonb_build_object('prefixNames', ${shipped.prefix !== ""}::boolean)`,
+        draftConfigFiles: Object.keys(edited).length ? edited : null,
+    };
+}
+
+/**
+ * The commit `resource`'s Git source goes back to when its last deployment is a rollback that failed
+ * or was cancelled, unless the source moved on since. The row must be locked.
+ */
+export async function commitBeforeRollback(
+    tx: Pick<Database, "select">,
+    resource: Pick<typeof resources.$inferSelect, "id" | "gitSource">,
+) {
+    const [last] = await tx
+        .select({ status: deployments.status, metadata: deployments.metadata })
+        .from(deployments)
+        .where(and(eq(deployments.resourceId, resource.id), eq(deployments.name, "DeployResource")))
+        .orderBy(desc(deployments.createdAt))
+        .limit(1);
+
+    const { git, replacedCommit } = last?.metadata ?? {};
+
+    if (
+        (last?.status !== "failed" && last?.status !== "cancelled") ||
+        git?.revision !== resource.gitSource?.revision ||
+        !isFromSource(resource.gitSource, git)
+    )
+        return undefined;
+
+    return replacedCommit;
+}
+
+/** Whether a deployment's Git snapshot came from `source`, at whatever commit. */
+export function isFromSource(source: ResourceGitSource | null, git: DeploymentMetadata["git"]) {
+    return (
+        source !== null &&
+        git !== undefined &&
+        source.repositoryUrl === git.repositoryUrl &&
+        source.branch === git.branch &&
+        composePath(source) === git.path &&
+        (source.app ? source.path : undefined) === git.app
+    );
 }
 
 export async function insertResourceDeployment(
@@ -174,6 +237,7 @@ export async function insertResourceDeployment(
               repositoryUrl: resource.gitSource.repositoryUrl,
               branch: resource.gitSource.branch,
               path: composePath(resource.gitSource),
+              ...(resource.gitSource.app && { app: resource.gitSource.path }),
               revision: resource.gitSource.revision,
           }
         : undefined;
@@ -203,7 +267,11 @@ export async function insertResourceDeployment(
         name: "DeployResource",
         status: "queued",
         spec,
-        metadata: git ? { ...metadata, git } : metadata,
+        metadata: {
+            ...metadata,
+            environmentId: resource.environmentId,
+            ...(git && { git }),
+        },
     });
     await tx
         .insert(resourceDeploymentInputs)

@@ -582,6 +582,7 @@
                             selectedService={undefined}
                             icon={null}
                             changed={graphEntry?.changed ?? false}
+                            internal
                         />
                     {/if}
                 {:else if active === "variables"}

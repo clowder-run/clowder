@@ -42,13 +42,27 @@ On Uncloud the deploy step times out after 15 minutes; on Kubernetes a rollout t
 
 ## Cancel
 
-**Cancel** in the deployment's menu stops a queued or running deployment. What it already changed on the cluster stays; there is no rollback.
+**Cancel** in the deployment's menu stops a queued or running deployment. What it already changed on the cluster stays; [roll back](#roll-back) to undo it.
 
 ## Redeploy
 
 **Redeploy** recreates the resource's containers from its live configuration, even if nothing changed. It's offered on the active deployment when nothing is staged. Services can be briefly unavailable while they restart.
 
-There is no rollback to an older deployment. To go back, change the configuration back and deploy, or, for a Git resource, revert the commit.
+## Roll back
+
+**Roll back** in an earlier deployment's menu deploys what it shipped again: the Compose file or manifests, Variables, config files and, for a [Git resource](/docs/deploy/git), its commit. That also becomes the saved configuration, so staged changes to the resource are discarded. It's a new deployment, so you can go forward again the same way.
+
+If your last deployment failed, use **Roll back** on the active one to put everything back.
+
+These don't go back in time:
+
+- **Data in volumes.** [Restore a backup](/docs/deploy/backups#restore) for that. Databases can't be rolled back for this reason.
+- **Moving image tags**, such as `latest`, which use the image they point to now. Images Clowder built are built again from the old commit.
+- **[References](/docs/deploy/configs#reference-another-resource)**, which use the other resource's values as they are now.
+
+For a Git resource, **Deploy on push** is turned off, or the branch would be deployed again within a minute. To follow the branch again, pull from Git, deploy, and turn it back on.
+
+Clowder refuses to roll back when it can't do it safely: the resource's Git source or **Prefix names** setting changed, the resource moved to another environment, a service's volume now belongs to another resource, or the deployment is too old to have its Git commit recorded.
 
 **Remove** deletes an old deployment and its logs from Clowder without touching the containers.
 

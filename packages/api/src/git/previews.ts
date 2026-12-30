@@ -446,6 +446,13 @@ async function deployNewResources(
                 // Deployed, edited or deleted meanwhile; the next run sees what's left to do.
                 if (!locked || deployed || locked.draftSpec !== resource.draftSpec) return null;
 
+                const overrides = Object.entries(locked.draftConfigFiles ?? {}).flatMap(
+                    ([file, content]) =>
+                        configFiles[file] === undefined || configFiles[file] === content
+                            ? []
+                            : [file],
+                );
+
                 return insertResourceDeployment(
                     tx,
                     locked,
@@ -453,6 +460,7 @@ async function deployNewResources(
                     false,
                     gitSource
                         ? {
+                              ...(overrides.length && { configOverrides: overrides }),
                               source: deploymentSource(provider ?? "generic"),
                               trigger,
                               commit: { sha: gitSource.revision, message: gitSource.message },

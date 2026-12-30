@@ -403,6 +403,7 @@ describe("core project and resource isolation (PostgreSQL)", () => {
                     groupId: null,
                     imported: false,
                     gitBranch: gitSource?.branch ?? null,
+                    gitRevision: gitSource?.revision ?? null,
                     gitConnectionId,
                     gitCommittable: true,
                     createdAt,

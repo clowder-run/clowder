@@ -241,6 +241,7 @@ function row(item: Resource): ResourceRow {
         projectId,
         groupId: null,
         gitBranch: item.git ? "main" : null,
+        gitRevision: null,
         gitConnectionId: item.git ? "github" : null,
         gitCommittable: false,
         createdAt: epoch,

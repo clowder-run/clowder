@@ -55,7 +55,7 @@ services:
 
 ## Deploy on push
 
-Turn on **Deploy on push** under **Settings → Source → Auto deploy**, and every push to the branch that changes the Compose file or the **Watch directory** deploys it.
+Turn on **Deploy on push** under **Settings → Source → Auto deploy**, and every push to the branch that changes the Compose file or the **Watch directory** deploys it. [Rolling back](/docs/deploy/deployments#roll-back) turns it off.
 
 - With a GitHub, Forgejo or other connection that has a token or OAuth, Clowder registers a push webhook on the repository and deploys right away. `APP_URL` must be Clowder's public domain, reachable from the Git host.
 - Otherwise, as for generic Git servers, Clowder checks the branch every minute. To deploy right away, add the push webhook to the repository yourself; see [Git connections](/docs/connections/git#push-webhook).

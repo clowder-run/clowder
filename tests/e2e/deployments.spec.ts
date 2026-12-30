@@ -171,6 +171,54 @@ test("cancelling a stuck deploy stops it and allows the next one", async ({ page
     await expect(status(page)).toHaveText("Ready");
 });
 
+test("rolling back deploys what an earlier deployment shipped", async ({ page }) => {
+    const target = await resource(page);
+    await deploy(page, target.path);
+    await expect(status(page)).toHaveText("Ready");
+
+    await sql("UPDATE resources SET draft_spec = $2 WHERE id = $1", [
+        target.id,
+        "services:\n  web:\n    image: nginx:broken\n  worker:\n    image: nginx:broken\n",
+    ]);
+    await deploy(page, target.path);
+    // Adding services deploys right away; only removing some asks first.
+    await expect(status(page)).toHaveText("Ready");
+
+    await page.goto(resourcePath(target.projectId, target.id, "deployments"));
+    await page
+        .getByRole("region", { name: "Active deployment" })
+        .getByRole("button", { name: "Deployment actions" })
+        .click();
+    await expect(page.getByRole("menuitem", { name: "Redeploy" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Roll back" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    await page
+        .getByRole("listitem")
+        .filter({ hasText: "nginx:alpine" })
+        .getByRole("button", { name: "Deployment actions" })
+        .click();
+    await page.getByRole("menuitem", { name: "Roll back" }).click();
+
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText("may be stopped and removed: worker");
+    await dialog.getByRole("button", { name: "Hold to roll back" }).click(hold);
+    await expect(dialog).toHaveCount(0);
+
+    await expect.poll(async () => (await receivedComposes()).length).toBe(3);
+    expect((await receivedComposes()).at(-1)).toContain("image: nginx:alpine");
+    await expect
+        .poll(async () => {
+            const [row] = await sql<{ spec: string; draft_spec: string }>(
+                "SELECT spec, draft_spec FROM resources WHERE id = $1",
+                [target.id],
+            );
+
+            return row?.spec === row?.draft_spec && row?.spec.includes("nginx:alpine");
+        })
+        .toBe(true);
+});
+
 test("only one deploy of a resource runs at a time", async ({ page }) => {
     const target = await resource(page, HANGING_IMAGE);
     await deploy(page, target.path);

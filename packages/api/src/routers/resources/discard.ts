@@ -7,7 +7,7 @@ import {
     resourceDeploymentInputs,
     resources,
 } from "@clowder/db/schema/index";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import * as v from "valibot";
 
 import { audit } from "../../audit";
@@ -16,7 +16,7 @@ import { assertEnvironmentAccess, scope } from "../../scopes";
 import { composeResourceTypes } from "../../databases";
 import { removeResources } from "../../resources/removal";
 import { editableResource } from "./access";
-import { settingsWithEnv } from "../../resources/variables";
+import { commitBeforeRollback, shippedDraft } from "../../resources/deployment";
 
 export const resourceDiscardRouter = {
     /**
@@ -121,34 +121,24 @@ export const resourceDiscardRouter = {
                         .orderBy(...liveDeploymentFirst)
                         .limit(1);
 
-                    if (last?.env === null)
+                    const env = last?.env;
+
+                    if (env === null)
                         throw new ORPCError("PRECONDITION_FAILED", {
                             message: `"${row.name}" can't go back: the Variables it last deployed with can't be decrypted.`,
                         });
 
-                    // Deploys before inputs were recorded only know their Compose; keep the rest.
-                    const settings = last
-                        ? sql`${settingsWithEnv(row, last.env)} || jsonb_build_object('prefixNames', ${last.prefix !== ""}::boolean)`
-                        : resources.settings;
-
-                    const shipped = last?.configFiles ?? {};
-
-                    const restored = Object.fromEntries(
-                        (last?.metadata?.configOverrides ?? []).flatMap((file) => {
-                            const value = shipped[file];
-
-                            if (value === undefined) return [];
-
-                            return [[file, value]];
-                        }),
-                    );
+                    const commit = await commitBeforeRollback(tx, row);
 
                     await tx
                         .update(resources)
                         .set({
                             draftSpec: row.spec,
-                            draftConfigFiles: Object.keys(restored).length ? restored : null,
-                            settings,
+                            ...(commit && { gitSource: { ...row.gitSource!, ...commit } }),
+                            // Deploys before inputs were recorded only know their Compose; keep the rest.
+                            ...(last && env !== undefined
+                                ? shippedDraft(row, { ...last, env })
+                                : { draftConfigFiles: null }),
                             pendingDelete: false,
                         })
                         .where(eq(resources.id, row.id));

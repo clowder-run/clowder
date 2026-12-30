@@ -523,6 +523,8 @@ export type DeploymentStatus = "queued" | "running" | "ready" | "failed" | "canc
 export type DeploymentMetadata = {
     source: Exclude<GitProvider, "generic"> | "git" | "docker" | "manifests";
     trigger: "manual" | "webhook" | "poll";
+    /** Where the resource was; its Variables stay behind when it moves. Missing on older deployments. */
+    environmentId?: string;
     commit?: { sha: string; message: string };
     /** Where a deployment that builds images checks out its commit, as the resource had it when queued. */
     git?: {
@@ -531,8 +533,12 @@ export type DeploymentMetadata = {
         repositoryUrl: string;
         branch: string;
         path: string;
+        /** An app source's own path; `path` is the same for all of them. Missing on older deployments. */
+        app?: string;
         revision: string;
     };
+    /** On a rollback: the commit its resource's Git source was on before. */
+    replacedCommit?: Pick<ResourceGitSource, "revision" | "message" | "blob" | "tree">;
     /** Each service's image with Variables and references resolved, saved by the worker. */
     images?: Record<string, string>;
     /** Where its `x-ports` are served over HTTP, saved by the worker. */

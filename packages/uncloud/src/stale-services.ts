@@ -4,7 +4,9 @@ import { formatComposeFile, prefixName, resourceComposePrefix } from "./compose"
 import { BACKUP_AGENT_SERVICE } from "./backup-agent";
 import { BUILDER_SERVICE } from "./builder";
 import { CADDY_SERVICE } from "./caddy";
+import type { Service } from "./index";
 import { ALLOY_SERVICE, GREPTIME_SERVICE } from "./monitoring-compose";
+import * as v from "valibot";
 
 /** Cluster services Clowder runs itself; no resource deploy may ever remove them. */
 const RESERVED_SERVICES = [
@@ -149,4 +151,55 @@ export async function deployedServiceNames(db: Database, clusterId: string, reso
                 }),
             ),
     };
+}
+
+const createdContainer = v.object({ Created: v.pipe(v.string(), v.toDate()) });
+
+/**
+ * The services of `running` that failed or cancelled deployments of the resource started since its
+ * last successful one. Without a name prefix nothing else marks them as its own, so all their
+ * containers have to be from while an attempt ran: another's service by that name is left alone.
+ */
+export async function attemptedServices(
+    db: Database,
+    resourceId: string,
+    running: readonly Pick<Service, "name" | "containers">[],
+) {
+    const { rows } = await db.$client.query<Snapshot & { created_at: Date; finished_at: Date }>(
+        `SELECT d.spec, i.prefix, d.created_at, d.finished_at
+         FROM deployments d
+         JOIN resource_deployment_inputs i ON i.deployment_id = d.id
+         WHERE d.resource_id = $1 AND d.name = 'DeployResource'
+             AND d.status IN ('failed', 'cancelled')
+             -- Progress starts as Uncloud starts deploying.
+             AND d.progress > 0 AND d.finished_at IS NOT NULL
+             AND d.created_at > coalesce((
+                 SELECT max(r.created_at) FROM deployments r
+                 WHERE r.resource_id = $1 AND r.name = 'DeployResource' AND r.status = 'ready'
+             ), '-infinity')`,
+        [resourceId],
+    );
+
+    const attempts = rows.map((row) => ({ ...row, names: new Set(snapshotServices(row)) }));
+
+    return running.flatMap(({ name, containers }) => {
+        const named = attempts.filter(({ names }) => names.has(name));
+
+        const own =
+            containers.length > 0 &&
+            containers.every(({ container }) => {
+                const parsed = v.safeParse(createdContainer, container);
+
+                return (
+                    parsed.success &&
+                    named.some(
+                        (attempt) =>
+                            parsed.output.Created >= attempt.created_at &&
+                            parsed.output.Created <= attempt.finished_at,
+                    )
+                );
+            });
+
+        return own ? [name] : [];
+    });
 }
