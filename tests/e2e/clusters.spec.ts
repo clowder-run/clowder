@@ -431,6 +431,35 @@ test("an unreachable sidecar shows as unknown instead of breaking the page", asy
     });
 });
 
+test("switching a builder's tab closes the open deployment", async ({ page }) => {
+    await page.goto("/clusters");
+    const cluster = await createCluster(page);
+
+    const builder = await rpc(page, "cluster/createBuilder", {
+        clusterId: cluster.id,
+        name: "builder",
+        machine: MACHINE.name,
+        cacheGb: 10,
+    });
+
+    const service = `/clusters/${cluster.id}/services/${builder.id}`;
+    const sections = page.getByRole("tablist", { name: "builder sections" });
+    const close = page.getByRole("button", { name: "Close deployment" });
+
+    await page.goto(service);
+    await page.getByRole("button", { name: /^View logs for /u }).click();
+    await expect(close).toBeVisible();
+
+    await sections.getByRole("tab", { name: "Compose" }).click();
+    await expect(close).toHaveCount(0);
+    await expect(page.locator(".cm-content")).toContainText("moby/buildkit");
+    await expect(page).toHaveURL(`${service}?tab=compose`);
+
+    // One step back returns to the deployment.
+    await page.goBack();
+    await expect(close).toBeVisible();
+});
+
 test.describe("monitoring", () => {
     test.setTimeout(3 * 60_000);
 

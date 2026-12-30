@@ -518,7 +518,11 @@
                                 ? "text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-foreground"
                                 : "text-muted-foreground hover:text-foreground",
                         ]}
-                        onclick={() => void tab.set(name)}
+                        onclick={() => {
+                            // An open deployment covers every tab.
+                            void deployment.set(null);
+                            void tab.set(name);
+                        }}
                     >
                         {tabLabels[name]}
                     </button>
