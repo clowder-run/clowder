@@ -134,7 +134,7 @@ function diskError(error: Error) {
     return error instanceof UcApiError || error.name === "TimeoutError"
         ? error
         : new ORPCError("BAD_GATEWAY", {
-              message: `Couldn't measure the disk: ${error.message}`,
+              message: error.message,
           });
 }
 
@@ -181,7 +181,7 @@ export const machinesRouter = {
         .input(v.object({ clusterId, machineId }))
         .use(uncloudMiddleware)
         .handler(async ({ context: { access, db, uc }, input }) => {
-            await db.transaction(async (tx) => {
+            const usage = await db.transaction(async (tx) => {
                 // Deployments hold it shared. One pulls an image before a container uses it, so none
                 // may run meanwhile; a queued one waits.
                 const {
@@ -190,7 +190,8 @@ export const machinesRouter = {
                     sql`SELECT pg_try_advisory_xact_lock(hashtextextended(${`stoat:resource-deploy:${input.clusterId}`}, 0)) AS taken`,
                 );
 
-                // Sandboxes, monitoring and added machines pull theirs under other locks.
+                // Sandboxes, monitoring and added machines pull theirs under other locks. One that starts
+                // right after this may fail, and pulls it again when it's retried.
                 const [running] = await tx
                     .select({ id: deployments.id })
                     .from(deployments)
@@ -208,17 +209,12 @@ export const machinesRouter = {
                             "A deployment is running on this cluster. Try again once it's done.",
                     });
 
-                await removeUnusedImages(uc, input.machineId).catch((error: Error) => {
+                return removeUnusedImages(uc, input.machineId).catch((error: Error) => {
                     throw diskError(error);
                 });
             });
 
-            return visibleUsage(
-                access,
-                await machineDiskUsage(uc, input.machineId).catch((error: Error) => {
-                    throw diskError(error);
-                }),
-            );
+            return visibleUsage(access, usage);
         }),
 
     // Saves the server to add with a new single-use key; adding it starts once the key is authorized.

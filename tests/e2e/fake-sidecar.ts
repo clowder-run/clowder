@@ -177,6 +177,7 @@ function steadySeries({ query = "", start, end, step }: Record<string, string>, 
 export async function startFakeSidecar() {
     let received: string[] = [];
     let workers: Machine[] = [];
+    let imagesRemoved = false;
     let metered: string | undefined;
     const services = new Map<string, Service>();
     const reserved = { domain: SIDECAR_DOMAIN, reserved: true };
@@ -282,6 +283,7 @@ export async function startFakeSidecar() {
             services.clear();
             domain = reserved;
             workers = [];
+            imagesRemoved = false;
             metered = undefined;
 
             return json(response, 200, received);
@@ -370,21 +372,25 @@ export async function startFakeSidecar() {
         }
 
         // Initialization checks that the sidecar installed the GeoIP database on each machine.
-        if (request.method === "POST" && /^\/api\/v1\/machines\/[^/]+\/exec$/u.test(path))
+        if (request.method === "POST" && /^\/api\/v1\/machines\/[^/]+\/exec$/u.test(path)) {
+            // Once asked to remove images, the next measurement finds none unused.
+            imagesRemoved ||= Buffer.concat(chunks).toString().includes('"rm"');
+
             return json(response, 200, {
                 machineId: MACHINE.id,
                 machineName: MACHINE.name,
                 exitCode: 0,
                 // What the disk usage dialog's command prints; the others ignore it.
                 stdout: [
-                    "/dev/sda1 100000000000 20000000000",
+                    "/dev/sda1 100000000000 80000000000 20000000000",
                     "40GB Images\n10GB Local Volumes",
-                    "0 12GB sha256:aaa ghcr.io/acme/app 1.0",
+                    `${imagesRemoved ? 1 : 0} 12GB sha256:aaa ghcr.io/acme/app 1.0`,
                     "8GB shop_data",
                 ].join("\n--clowder--\n"),
                 stderr: "",
                 truncated: false,
             });
+        }
 
         if (get && path === "/api/v1/services")
             return json(response, 200, { items: [...services.values()] });

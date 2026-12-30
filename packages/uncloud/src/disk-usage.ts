@@ -13,6 +13,8 @@ export type DiskUsage = {
     other: number;
     /** Images no container uses that can go: roughly what removing them frees. */
     unusedImages: { count: number; size: number };
+    /** Images Clowder built that no container uses, kept to roll back to. */
+    keptImages: number;
     /** The biggest volumes, by their names on the machine. */
     largestVolumes: { name: string; size: number }[];
 };
@@ -31,7 +33,7 @@ const SECTION = "--clowder--";
 
 // Docker's data may be on a disk of its own, and its images on another with the containerd image store.
 const MEASURE = `
-df -B1 --output=source,size,avail "$(docker info --format '{{.DockerRootDir}}')" /var/lib/containerd 2>/dev/null | tail -n +2 | sort -u
+df -B1 --output=source,size,used,avail "$(docker info --format '{{.DockerRootDir}}')" /var/lib/containerd 2>/dev/null | tail -n +2 | sort -u
 echo ${SECTION}
 docker system df --format '{{println .Size .Type}}' || exit 1
 echo ${SECTION}
@@ -47,17 +49,23 @@ export function dockerSize(text: string) {
     return match ? Number(match[1]) * units[match[2]!.toUpperCase()]! : 0;
 }
 
-/** Images no container uses, running or stopped, except the ones Clowder built: no registry has those. */
+/** Images no container uses, running or stopped. No registry has the ones Clowder `built`. */
 function unusedImages(lines: string[]) {
     return lines.flatMap((line) => {
         const [containers, size = "", id = "", repository = "", tag = ""] = line.split(" ");
 
-        if (containers !== "0" || repository.startsWith(`${IMAGE_REGISTRY}/`)) return [];
+        if (containers !== "0") return [];
 
-        // By name, since an ID with several names can't be removed without force.
-        const reference = repository === "<none>" || tag === "<none>" ? id : `${repository}:${tag}`;
+        const isNamed = [repository, tag].every((part) => part && part !== "<none>");
 
-        return [{ reference, size: dockerSize(size) }];
+        return [
+            {
+                // By name, since an ID with several names can't be removed without force.
+                reference: isNamed ? `${repository}:${tag}` : id,
+                size: dockerSize(size),
+                built: repository.startsWith(`${IMAGE_REGISTRY}/`),
+            },
+        ];
     });
 }
 
@@ -70,7 +78,9 @@ export function parseDiskUsage(output: string) {
     const filesystems = disks.map((line) => line.trim().split(/\s+/u).map(Number));
     const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
     const total = sum(filesystems.map(([, size = 0]) => size));
-    const free = sum(filesystems.map(([, , available = 0]) => available));
+    // Not what's left of the total: some of it is reserved for root.
+    const used = sum(filesystems.map(([, , used = 0]) => used));
+    const free = sum(filesystems.map(([, , , available = 0]) => available));
 
     const held = (type: string) =>
         dockerSize(totals.find((line) => line.endsWith(` ${type}`))?.split(" ")[0] ?? "");
@@ -82,14 +92,17 @@ export function parseDiskUsage(output: string) {
         buildCache: held("Build Cache"),
     };
 
-    const unused = unusedImages(images);
+    const { built = [], pulled: unused = [] } = Object.groupBy(unusedImages(images), (image) =>
+        image.built ? "built" : "pulled",
+    );
 
     const usage: DiskUsage = {
         total,
         free,
         ...docker,
-        other: Math.max(0, total - free - sum(Object.values(docker))),
+        other: Math.max(0, used - sum(Object.values(docker))),
         unusedImages: { count: unused.length, size: sum(unused.map(({ size }) => size)) },
+        keptImages: sum(built.map(({ size }) => size)),
         largestVolumes: volumes
             .map((line) => {
                 const [size = "", name = ""] = line.split(" ");
@@ -135,17 +148,33 @@ export async function machineDiskUsage(uc: UcClient, machineId: string) {
 }
 
 /**
- * Removes the images no container uses. Call it while nothing deploys: an image is pulled before
- * its container exists. Docker refuses any that got one meanwhile, which stay.
+ * Removes the images no container uses, and returns the usage after it. Throws when some are left.
+ * Call it while nothing deploys: an image is pulled before its container exists. Docker refuses to
+ * remove one that got a container meanwhile.
  */
 export async function removeUnusedImages(uc: UcClient, machineId: string) {
     const { unused } = await measure(uc, machineId);
+    let reason = "";
 
-    for (let index = 0; index < unused.length; index += REMOVE_AT_ONCE)
-        await run(
+    for (let index = 0; index < unused.length; index += REMOVE_AT_ONCE) {
+        const { exitCode, stderr } = await run(
             uc,
             machineId,
             ["docker", "image", "rm", "--", ...unused.slice(index, index + REMOVE_AT_ONCE)],
             REMOVE_TIMEOUT_MS,
         );
+
+        // Docker goes on after one it can't remove, so the rest still count.
+        if (exitCode !== 0) reason ||= stderr.trim().split("\n", 1)[0]!;
+    }
+
+    const after = await measure(uc, machineId);
+    const left = new Set(after.unused).intersection(new Set(unused)).size;
+
+    if (left > 0)
+        throw new Error(
+            `${left} of ${unused.length} images couldn't be removed${reason && `: ${reason}`}`,
+        );
+
+    return after.usage;
 }

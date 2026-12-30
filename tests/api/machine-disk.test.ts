@@ -26,7 +26,7 @@ import { insertUserWithOrganization } from "../users";
 
 const GB = 1e9;
 
-const measured = `/dev/sda1 100000000000 20000000000
+const measured = `/dev/sda1 100000000000 75000000000 20000000000
 --clowder--
 40GB Images
 1.5GB Containers
@@ -35,7 +35,8 @@ const measured = `/dev/sda1 100000000000 20000000000
 --clowder--
 1 3GB sha256:aaa postgres 18
 0 10GB sha256:bbb ghcr.io/acme/app 1.0
-0 2GB sha256:ccc <none> <none>
+0 2GB sha256:ccc  
+0 1GB sha256:eee acme/old <none>
 0 5GB sha256:ddd clowder.internal/shop-x1/web abc123
 --clowder--
 0B empty
@@ -54,8 +55,10 @@ describe("reading Docker's answer", () => {
             containers: 1.5 * GB,
             volumes: 20 * GB,
             buildCache: 0.5 * GB,
-            other: 18 * GB,
-            unusedImages: { count: 2, size: 12 * GB },
+            // The 5 GB reserved for root are nobody's.
+            other: 13 * GB,
+            unusedImages: { count: 3, size: 13 * GB },
+            keptImages: 5 * GB,
             largestVolumes: [
                 { name: "shop_data", size: 15 * GB },
                 { name: "blog_data", size: 5 * GB },
@@ -63,7 +66,7 @@ describe("reading Docker's answer", () => {
             ],
         });
         // One without a name can only go by its ID.
-        expect(unused).toEqual(["ghcr.io/acme/app:1.0", "sha256:ccc"]);
+        expect(unused).toEqual(["ghcr.io/acme/app:1.0", "sha256:ccc", "sha256:eee"]);
     });
 
     it("reads Docker's units", () => {
@@ -80,6 +83,9 @@ describe("a machine's disk", () => {
     const input = { clusterId, machineId: "ab".repeat(16) };
     const commands: string[][] = [];
     let real = false;
+    /** Whether Docker refuses to remove an image. */
+    let refused = false;
+    let removed = false;
     let admin: ReturnType<typeof createDb>;
     let db: ReturnType<typeof createDb>;
     let owner: Context;
@@ -96,10 +102,23 @@ describe("a machine's disk", () => {
         const stdout =
             real && command[0] === "sh"
                 ? (await promisify(execFile)(command[0], command.slice(1))).stdout
-                : measured;
+                : removed
+                  ? measured.replaceAll(/^0 .*(?:app|ccc|eee).*\n/gmu, "")
+                  : measured;
+
+        if (command[0] === "docker") removed = !refused;
+
+        const failed = command[0] === "docker" && refused;
 
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify({ exitCode: 0, stdout, stderr: "", truncated: false }));
+        response.end(
+            JSON.stringify({
+                exitCode: failed ? 1 : 0,
+                stdout,
+                stderr: failed ? "Error: conflict: image is being used\nmore" : "",
+                truncated: false,
+            }),
+        );
     });
 
     const signedIn = (userId: string, organizationId: string) =>
@@ -167,6 +186,8 @@ describe("a machine's disk", () => {
     beforeEach(() => {
         commands.length = 0;
         real = false;
+        refused = false;
+        removed = false;
     });
 
     it("measures with commands this machine's Docker understands", async () => {
@@ -192,8 +213,9 @@ describe("a machine's disk", () => {
     });
 
     it("removes unused images without force", async () => {
-        await call(clusterRouter.removeUnusedImages, input, { context: owner });
+        const usage = await call(clusterRouter.removeUnusedImages, input, { context: owner });
 
+        expect(usage.unusedImages.count).toBe(0);
         expect(commands.map(([program]) => program)).toEqual(["sh", "docker", "sh"]);
         expect(commands[1]).toEqual([
             "docker",
@@ -202,14 +224,25 @@ describe("a machine's disk", () => {
             "--",
             "ghcr.io/acme/app:1.0",
             "sha256:ccc",
+            "sha256:eee",
         ]);
         await expect(
             call(clusterRouter.removeUnusedImages, input, { context: member }),
         ).rejects.toMatchObject({ code: "FORBIDDEN" });
     });
 
+    it("says when Docker refused", async () => {
+        refused = true;
+
+        await expect(
+            call(clusterRouter.removeUnusedImages, input, { context: owner }),
+        ).rejects.toThrow(
+            "3 of 3 images couldn't be removed: Error: conflict: image is being used",
+        );
+    });
+
     it("refuses while anything deploys, which pulls an image before using it", async () => {
-        const refused = () =>
+        const isRefused = () =>
             expect(
                 call(clusterRouter.removeUnusedImages, input, { context: owner }),
             ).rejects.toMatchObject({ code: "CONFLICT" });
@@ -218,7 +251,7 @@ describe("a machine's disk", () => {
         await db
             .insert(deployments)
             .values({ id, jobId: id, clusterId, name: "ProvisionSandbox", status: "running" });
-        await refused();
+        await isRefused();
         await db.update(deployments).set({ status: "ready" });
 
         // What a deployment holds, before its row says it's running.
@@ -228,7 +261,7 @@ describe("a machine's disk", () => {
             await lock.query("SELECT pg_advisory_lock_shared(hashtextextended($1, 0))", [
                 `stoat:resource-deploy:${clusterId}`,
             ]);
-            await refused();
+            await isRefused();
         } finally {
             lock.release(true);
         }

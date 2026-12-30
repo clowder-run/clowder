@@ -52,6 +52,8 @@
                     }),
                     usage,
                 ),
+            // Some may be gone even so.
+            onError: () => usageQuery.refetch(),
         }),
     );
 
@@ -65,16 +67,26 @@
             usage.images,
         );
 
+        const kept = Math.min(
+            usage.keptImages,
+            usage.images - unused,
+        );
+
         return [
             {
                 label: "Images in use",
-                size: usage.images - unused,
+                size: usage.images - unused - kept,
                 color: "bg-chart-1",
             },
             {
                 label: "Unused images",
                 size: unused,
                 color: "bg-chart-2",
+            },
+            {
+                label: "Built images to roll back to",
+                size: kept,
+                color: "bg-chart-1/50",
             },
             {
                 label: "Volumes",
