@@ -15,7 +15,7 @@ jobs:
     canary-release:
         name: Create Canary Release
         needs: tests
-        runs-on: blacksmith-4vcpu-ubuntu-2404
+        runs-on: fc-4vcpu-4gb
         permissions:
             contents: write
             packages: write
@@ -141,9 +141,8 @@ jobs:
                   make_latest: false
                   prerelease: true
 
-    # Each architecture builds on a native runner (QEMU-emulated arm64 builds take
-    # hours) and is pushed by digest. publish-docker-canary joins the digests into
-    # one multi-arch tag.
+    # Each architecture builds in its own job (arm64 through QEMU) and is pushed by digest.
+    # publish-docker-canary joins the digests into one multi-arch tag.
     build-docker-canary:
         name: Build ${{ matrix.package.app }} (${{ matrix.platform.arch }})
         needs: canary-release
@@ -154,11 +153,13 @@ jobs:
             packages: write
         strategy:
             fail-fast: false
+            # 8 GB each, on a host with 30 GB for runners.
+            max-parallel: 3
             matrix:
                 package: ${{ fromJson(needs.canary-release.outputs.packages) }}
                 platform:
-                    - { name: linux/amd64, arch: amd64, runner: blacksmith-8vcpu-ubuntu-2404 }
-                    - { name: linux/arm64, arch: arm64, runner: blacksmith-8vcpu-ubuntu-2404-arm }
+                    - { name: linux/amd64, arch: amd64, runner: fc-4vcpu-8gb }
+                    - { name: linux/arm64, arch: arm64, runner: fc-4vcpu-8gb }
         steps:
             - name: Checkout
               uses: actions/checkout@v4
@@ -171,8 +172,14 @@ jobs:
               with:
                   images: ${{ matrix.package.image }}
 
-            - name: Setup Blacksmith Builder
-              uses: useblacksmith/setup-docker-builder@v1
+            - name: Set up QEMU
+              if: matrix.platform.arch == 'arm64'
+              uses: docker/setup-qemu-action@v3
+              with:
+                  platforms: arm64
+
+            - name: Set up Docker Buildx
+              uses: docker/setup-buildx-action@v3
 
             - name: Docker Login to GHCR
               uses: docker/login-action@v3
@@ -183,7 +190,7 @@ jobs:
 
             - name: Docker Image Build
               id: build
-              uses: useblacksmith/build-push-action@v2
+              uses: docker/build-push-action@v6
               with:
                   context: ${{ matrix.package.context }}
                   file: ${{ matrix.package.dir }}/Dockerfile
@@ -212,7 +219,7 @@ jobs:
     publish-docker-canary:
         name: Publish ${{ matrix.package.app }}
         needs: [canary-release, build-docker-canary]
-        runs-on: blacksmith-4vcpu-ubuntu-2404
+        runs-on: fc-4vcpu-4gb
         permissions:
             contents: read
             packages: write

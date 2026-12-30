@@ -1,4 +1,5 @@
-FROM node:24-trixie AS base
+# Build stages run on the builder's own CPU, whatever the image's: emulating them is far too slow.
+FROM --platform=$BUILDPLATFORM node:24-trixie AS base
 
 RUN npm install --global pnpm@12.21.0
 
@@ -19,19 +20,21 @@ COPY . .
 # Shown in the sidebar footer. Without APP_VERSION this is a "-dev" build.
 ARG GIT_COMMIT
 ARG APP_VERSION
+# varlock has a native helper, so the runtime packages are the ones for the image's CPU.
+ARG TARGETARCH
 
 RUN --mount=type=secret,id=web_env,target=/app/apps/web/.env.local,required=false \
     --mount=type=cache,id=clowder-pnpm,target=/pnpm/store \
     export NODE_ENV=production APP_SECRET=build-only-secret-that-is-not-used-at-runtime APP_URL=http://localhost:3001 DATABASE_URL=postgresql://build:build@localhost:5432/build \
     && pnpm install --prod=false --offline --frozen-lockfile --store-dir /pnpm/store \
     && pnpm --filter @clowder/clowder build \
-    && pnpm --config.allow-unused-patches=true deploy --filter @clowder/clowder --prod /app/runtime --legacy \
+    && pnpm --config.allow-unused-patches=true deploy --filter @clowder/clowder --prod --cpu=$([ "$TARGETARCH" = arm64 ] && echo arm64 || echo x64) /app/runtime --legacy \
     && find apps/web/build -name '*.map' -delete \
     && find packages/db/src/migrations -name snapshot.json -delete
 
 # The Uncloud CLI that ProvisionCluster uses to create clusters over SSH. Keep the version in sync
 # with github.com/psviderski/uncloud in apps/sidecar/go.mod, and the hashes with its checksums.txt.
-FROM alpine:3.24 AS uc
+FROM --platform=$BUILDPLATFORM alpine:3.24 AS uc
 
 ARG TARGETARCH
 ARG UNCLOUD_VERSION=0.22.0

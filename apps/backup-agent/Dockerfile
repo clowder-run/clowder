@@ -1,4 +1,5 @@
-FROM golang:1.26.1-alpine AS build
+# Build stages run on the builder's own CPU, whatever the image's: emulating them is far too slow.
+FROM --platform=$BUILDPLATFORM golang:1.26.1-alpine AS build
 
 WORKDIR /src
 
@@ -7,10 +8,11 @@ COPY *.go ./
 RUN go test ./...
 # Clowder's release version (root package.json), passed by CI as a build arg.
 ARG APP_VERSION=dev
-RUN CGO_ENABLED=0 go build -ldflags="-w -s -X main.version=${APP_VERSION}" -o /out/clowder-backup .
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOARCH=$TARGETARCH go build -ldflags="-w -s -X main.version=${APP_VERSION}" -o /out/clowder-backup .
 
 
-FROM alpine:3.23.3 AS tools
+FROM --platform=$BUILDPLATFORM alpine:3.23.3 AS tools
 
 ARG TARGETARCH
 ARG WALG_VERSION=3.0.11

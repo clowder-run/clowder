@@ -1,4 +1,5 @@
-FROM golang:1.26.1-alpine AS build
+# Build stages run on the builder's own CPU, whatever the image's: emulating them is far too slow.
+FROM --platform=$BUILDPLATFORM golang:1.26.1-alpine AS build
 
 WORKDIR /src/clowder/sidecar
 
@@ -10,12 +11,13 @@ RUN go test ./...
 # Clowder's release version (root package.json), passed by CI as a build arg. Keep it after the
 # cached test layers so changing the version doesn't invalidate them.
 ARG APP_VERSION=dev
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s -X main.version=${APP_VERSION}" -o /out/sidecar ./cmd/sidecar
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -ldflags="-w -s -X main.version=${APP_VERSION}" -o /out/sidecar ./cmd/sidecar
 
 
 # DB-IP's IP to Country Lite (CC BY 4.0, https://db-ip.com), for Alloy's visitor-by-country
 # metrics. A new month's file can be missing for its first days, so fall back to the previous one.
-FROM alpine:3.23.3 AS geoip
+FROM --platform=$BUILDPLATFORM alpine:3.23.3 AS geoip
 
 ARG USER_AGENT="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
 

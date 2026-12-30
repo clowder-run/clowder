@@ -1,4 +1,5 @@
-FROM node:24-trixie AS build
+# Build stages run on the builder's own CPU, whatever the image's: emulating them is far too slow.
+FROM --platform=$BUILDPLATFORM node:24-trixie AS build
 
 RUN npm install --global pnpm@12.21.0
 
@@ -19,7 +20,7 @@ RUN --mount=type=cache,id=clowder-pnpm,target=/pnpm/store \
 
 # The Uncloud CLI that ProvisionCluster uses to create clusters over SSH. Keep the version and
 # hashes the same as in apps/web/Dockerfile.
-FROM alpine:3.24 AS uc
+FROM --platform=$BUILDPLATFORM alpine:3.24 AS uc
 
 ARG TARGETARCH
 ARG UNCLOUD_VERSION=0.22.0
