@@ -18,7 +18,7 @@ jobs:
     prepare:
         name: Prepare Release
         needs: tests
-        runs-on: blacksmith-4vcpu-ubuntu-2404
+        runs-on: fc-4vcpu-8gb
         permissions:
             contents: write
         outputs:
@@ -201,7 +201,7 @@ jobs:
     publish-docker:
         name: Publish ${{ matrix.package.app }}
         needs: [prepare, build-docker]
-        runs-on: blacksmith-4vcpu-ubuntu-2404
+        runs-on: fc-4vcpu-4gb
         permissions:
             contents: read
             packages: write
@@ -250,7 +250,7 @@ jobs:
     list-templates:
         name: List Released Templates
         needs: publish-docker
-        runs-on: blacksmith-4vcpu-ubuntu-2404
+        runs-on: fc-2vcpu-2gb
         permissions:
             contents: write
         steps:
