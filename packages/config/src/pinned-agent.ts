@@ -22,6 +22,8 @@ export function pinnedAgent(certificate: string, options: PinnedAgentOptions = {
         pinnedAgents.get(key) ??
         new Agent({
             connect: { ca: certificate },
+            // Polls come every 15 to 60 seconds; undici's 4 would pay a TLS handshake for each.
+            keepAliveTimeout: 60_000,
             ...(options.streaming && { bodyTimeout: 0 }),
         });
 

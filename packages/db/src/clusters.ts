@@ -1,4 +1,5 @@
-import { and, desc, eq, gte, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { newestDeploymentFirst } from "./deployments";
+import { and, eq, gte, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import {
     clusters,
@@ -144,7 +145,7 @@ export async function latestMachineAttempt(db: Database, clusterId: string, prep
                 gte(deployments.createdAt, new Date(preparedAt)),
             ),
         )
-        .orderBy(desc(deployments.createdAt))
+        .orderBy(newestDeploymentFirst)
         .limit(1);
 
     return row ?? null;
@@ -163,7 +164,7 @@ export async function latestProvisioningDeployments(db: Database, clusterIds: st
                 eq(deployments.name, "ProvisionCluster"),
             ),
         )
-        .orderBy(deployments.clusterId, desc(deployments.createdAt));
+        .orderBy(deployments.clusterId, newestDeploymentFirst);
 
     return new Map(rows.map((row) => [row.clusterId, row]));
 }

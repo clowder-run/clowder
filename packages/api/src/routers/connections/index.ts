@@ -1,3 +1,4 @@
+import { newestDeploymentFirst } from "@clowder/db/deployments";
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
 import {
@@ -8,7 +9,7 @@ import {
     projects,
     resources,
 } from "@clowder/db/schema/index";
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 
@@ -747,7 +748,7 @@ export const connectionsRouter = {
                         ),
                     ),
                 )
-                .orderBy(deployments.resourceId, desc(deployments.createdAt));
+                .orderBy(deployments.resourceId, newestDeploymentFirst);
 
             const lastDeploys = new Map(latest.map((row) => [row.resourceId, row]));
 

@@ -50,13 +50,18 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 
     if (!row) error(404);
 
-    // The permission listProjectOverviews takes, which links these icons.
-    const access = accessFor(
-        (await loadMemberGrants(db, locals.session.user.id, row.organizationId)) ?? [],
-        { domain: "projects", action: "read" },
+    const grants = (await loadMemberGrants(db, locals.session.user.id, row.organizationId)) ?? [];
+
+    // The permissions of the lists that link these icons: listProjectOverviews, and listResources.
+    const visible = (["projects", "resources"] as const).some((domain) =>
+        canAccessEnvironment(
+            accessFor(grants, { domain, action: "read" }),
+            row.projectId,
+            row.environmentId,
+        ),
     );
 
-    if (!canAccessEnvironment(access, row.projectId, row.environmentId)) error(404);
+    if (!visible) error(404);
 
     const match = row.icon ? DATA_URL.exec(row.icon) : null;
 

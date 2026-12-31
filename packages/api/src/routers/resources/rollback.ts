@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
-import { liveDeploymentFirst } from "@clowder/db/deployments";
+import { liveDeploymentFirst, newestDeploymentFirst } from "@clowder/db/deployments";
 import {
     deployments,
     environments,
@@ -14,7 +14,7 @@ import { hasUnreadableEnv, prefixName } from "@clowder/uncloud/compose";
 import { pinnedVolumeName, volumeMounts } from "@clowder/uncloud/compose-volumes";
 import { referenceEnv } from "@clowder/workflows/references";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
-import { and, desc, eq, isNull, ne } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import YAML from "yaml";
@@ -168,7 +168,7 @@ async function assertServicesNotMoved(
         })
         .from(deployments)
         .where(and(eq(deployments.clusterId, clusterId), eq(deployments.name, "DeployResource")))
-        .orderBy(deployments.resourceId, desc(deployments.createdAt))
+        .orderBy(deployments.resourceId, newestDeploymentFirst)
         .as("latest");
 
     const others = await tx

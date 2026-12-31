@@ -56,10 +56,13 @@ const EXPIRY_BATCH_SIZE = 100;
 // Builds whose images stay on the machines, so going back to one is quick; their rows stay too.
 export const KEPT_DEPLOYMENTS = 3;
 
+/** Newest first, as the indexes on `created_at` are sorted: a plain `desc()` means nulls first, which none match. */
+export const newestDeploymentFirst = sql`${deployments.createdAt} desc nulls last`;
+
 /** Sorts a resource's ready deployments, the one it runs first. `deployments_resource_ready_idx` matches it. */
 export const liveDeploymentFirst = [
     sql`${deployments.finishedAt} desc nulls last`,
-    desc(deployments.createdAt),
+    newestDeploymentFirst,
 ];
 
 export async function createDeployment(
@@ -311,7 +314,7 @@ export function listDeployments(db: Database, clusterId: string, limit = 20, vis
         .from(deployments)
         .leftJoin(resources, eq(deployments.resourceId, resources.id))
         .where(and(eq(deployments.clusterId, clusterId), visibility))
-        .orderBy(desc(deployments.createdAt))
+        .orderBy(newestDeploymentFirst)
         .limit(limit);
 }
 

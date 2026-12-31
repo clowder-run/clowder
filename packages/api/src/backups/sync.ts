@@ -73,7 +73,12 @@ const CLUSTER_CONCURRENCY = 2;
 // How long a sync asked for by hand keeps following a backup or restore, so its progress shows.
 const FOLLOW_MS = 2 * 60_000;
 
+// Every pass asks all of the cluster's agents, so a long one is followed less closely.
 const FOLLOW_EVERY_MS = 3_000;
+
+const FOLLOW_LONG_EVERY_MS = 15_000;
+
+const FOLLOW_CLOSELY_MS = 30_000;
 
 const DEPLOY_TIMEOUT_MS = 5 * 60_000;
 
@@ -189,7 +194,7 @@ async function syncCluster(db: Database, clusterId: string, follow: boolean, sig
         // Whoever has it looks for what it missed once it's done.
         if (!(await lock.tryAcquire())) return false;
 
-        const deadline = Date.now() + FOLLOW_MS;
+        const started = Date.now();
 
         for (;;) {
             seen = await askedFor(db, clusterId);
@@ -197,12 +202,14 @@ async function syncCluster(db: Database, clusterId: string, follow: boolean, sig
             const progress = await syncOnce(db, clusterId, signal);
 
             // What only waits for something may do so for days, such as a machine that is off.
-            if (!progress || !follow || Date.now() > deadline) {
+            if (!progress || !follow || Date.now() > started + FOLLOW_MS) {
                 working = progress === "working";
                 break;
             }
 
-            await sleep(FOLLOW_EVERY_MS, undefined, { signal });
+            const close = Date.now() < started + FOLLOW_CLOSELY_MS;
+
+            await sleep(close ? FOLLOW_EVERY_MS : FOLLOW_LONG_EVERY_MS, undefined, { signal });
         }
     } finally {
         await lock.release();

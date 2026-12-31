@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Database } from "@clowder/db";
-import { cancelDeployment } from "@clowder/db/deployments";
+import { cancelDeployment, newestDeploymentFirst } from "@clowder/db/deployments";
 import {
     clusters,
     deployments,
@@ -14,18 +14,7 @@ import {
 } from "@clowder/db/schema/index";
 import { composeConfigFiles } from "@clowder/uncloud/compose";
 import { cancelDeploymentJob, queueResourceDeployment } from "@clowder/workflows/runtime";
-import {
-    and,
-    asc,
-    desc,
-    eq,
-    inArray,
-    isNotNull,
-    isNull,
-    notExists,
-    notInArray,
-    sql,
-} from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, notExists, notInArray, sql } from "drizzle-orm";
 
 import { composeResourceTypes } from "../databases";
 import { removeAllResources } from "../environments";
@@ -594,7 +583,7 @@ async function updateComment(db: Database, account: AccountInput, preview: Previ
         .from(deployments)
         .innerJoin(resources, eq(resources.id, deployments.resourceId))
         .where(and(inPreview, eq(deployments.name, "DeployResource")))
-        .orderBy(desc(deployments.createdAt));
+        .orderBy(newestDeploymentFirst);
 
     const body = previewComment(
         rows.map(({ id, name }) => {
