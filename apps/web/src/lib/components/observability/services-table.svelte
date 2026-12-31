@@ -34,6 +34,7 @@
         bandwidth,
         bytes,
         containerHealth,
+        containerLabel,
         containerRows,
         cores,
         percent,
@@ -56,6 +57,7 @@
     import WarningCircle from "$lib/lunicons/AlertCircleIcon.svelte";
     import {
         createTable,
+        filterFns,
         functionalUpdate,
         getCoreRowModel,
         getFilteredRowModel,
@@ -82,8 +84,9 @@
         data: ServiceRow[];
         loading?: boolean;
         search?: string;
+        /** Always groups by service, with every service's containers shown. */
         expandAll?: boolean;
-        /** Lists one machine's containers, with a switch to group them by service. */
+        /** Every row is on the same machine, so its cluster and machine columns are hidden. */
         oneMachine?: boolean;
         hovered?: string;
     } = $props();
@@ -192,11 +195,15 @@
     // Keys whose expansion differs from the default, so `expandAll` needs no per-row setup.
     const toggled = new SvelteSet<string>();
 
-    const containers = $derived(oneMachine && !grouped.current);
+    const containers = $derived(!expandAll && !grouped.current);
 
     const rows = $derived(containers ? containerRows(data) : data);
 
     const noun = $derived(containers ? "container" : "service");
+
+    const title = $derived(
+        oneMachine || containers ? "Containers" : "Services",
+    );
 
     function healthOf(row: ServiceRow) {
         const [container] = row.containers;
@@ -288,7 +295,20 @@
             getSortedRowModel: getSortedRowModel(),
             getFilteredRowModel: getFilteredRowModel(),
             getRowId: (row) => row.key,
-            globalFilterFn: "includesString",
+            // A grouped service also matches by its containers' names, like the charts.
+            globalFilterFn: (row, columnId, value: string, addMeta) =>
+                filterFns.includesString(
+                    row,
+                    columnId,
+                    value,
+                    addMeta,
+                ) ||
+                (columnId === "name" &&
+                    row.original.containers.some((container) =>
+                        containerLabel(container)
+                            .toLowerCase()
+                            .includes(value.toLowerCase()),
+                    )),
         });
 
         const state = {
@@ -393,7 +413,17 @@
     // redrawing for each row that scrolls past it.
     function hover(key: string) {
         clearTimeout(hoverTimer);
-        hoverTimer = setTimeout(() => (hovered = key), 100);
+        hoverTimer = setTimeout(() => {
+            // The charts draw services, so a container highlights the one it belongs to.
+            hovered =
+                data.find(
+                    (service) =>
+                        service.key === key ||
+                        service.containers.some(
+                            (container) => container.key === key,
+                        ),
+                )?.key ?? "";
+        }, 100);
     }
 
     onDestroy(() => clearTimeout(hoverTimer));
@@ -653,7 +683,7 @@
         >
             <div class="flex items-center gap-3">
                 <FrameTitle>
-                    {oneMachine ? "Containers" : "Services"}
+                    {title}
                 </FrameTitle>
                 {#if loading}
                     <span
@@ -683,10 +713,10 @@
             <div
                 class={[
                     "flex w-full items-center gap-3",
-                    oneMachine ? "sm:w-auto" : "max-w-64",
+                    expandAll ? "max-w-64" : "sm:w-auto",
                 ]}
             >
-                {#if oneMachine}
+                {#if !expandAll}
                     <label
                         class="flex shrink-0 cursor-pointer items-center gap-2 text-sm"
                     >
@@ -707,9 +737,9 @@
                         search = event.currentTarget.value;
                         scrollToFirstRow();
                     }}
-                    class={oneMachine
-                        ? "min-w-0 flex-1 sm:w-64 sm:flex-none"
-                        : "max-w-64"}
+                    class={expandAll
+                        ? "max-w-64"
+                        : "min-w-0 flex-1 sm:w-64 sm:flex-none"}
                 />
             </div>
         </FrameHeader>
@@ -745,9 +775,7 @@
                     class="{pageScroll} max-h-[60vh] overflow-auto xl:[@media(min-height:56rem)]:max-h-none xl:[@media(min-height:56rem)]:min-h-0 xl:[@media(min-height:56rem)]:flex-1"
                     tabindex="0"
                     role="region"
-                    aria-label={oneMachine
-                        ? "Containers usage table"
-                        : "Services usage table"}
+                    aria-label={`${title} usage table`}
                 >
                     <table class="grid w-full {tableWidth} text-sm">
                         <caption class="sr-only">
@@ -788,11 +816,9 @@
                                                     class="truncate font-mono text-xs leading-4"
                                                     title={container.name}
                                                 >
-                                                    {container.name ||
-                                                        container.id.slice(
-                                                            0,
-                                                            12,
-                                                        )}
+                                                    {containerLabel(
+                                                        container,
+                                                    )}
                                                 </div>
                                                 <div
                                                     class="mt-0.5 truncate text-xs leading-4 {reasonColors[
@@ -990,7 +1016,7 @@
                                             ? `No ${noun}s match your search.`
                                             : oneMachine
                                               ? "No containers on this machine."
-                                              : "No services for the selected clusters and machines."}
+                                              : `No ${noun}s for the selected clusters and machines.`}
                                     </TableCell>
                                 </TableRow>{/each}
                         </TableBody>

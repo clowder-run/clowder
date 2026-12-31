@@ -184,7 +184,7 @@ test.describe("with monitoring", () => {
         page.on("pageerror", (error) => errors.push(error.message));
         // Too short to fit the table below the charts.
         await page.setViewportSize({ width: 1280, height: 600 });
-        await page.goto(`/observability/services?clusters=${clusterId}`);
+        await page.goto(`/observability/services?clusters=${clusterId}&grouped=true`);
 
         const table = page.getByRole("region", { name: "Services usage table" });
         const rows = table.locator("tbody tr");
@@ -230,8 +230,25 @@ test.describe("with monitoring", () => {
             await expect(rows.filter({ hasText: "table-" })).toHaveCount(names.length);
         }
 
+        // A container's name finds the service it belongs to.
+        await filter.fill("table-30-e2e");
+        await expect(rows).toHaveCount(1);
         await table.getByRole("button", { name: "Show containers of table-30" }).click();
         await expect(rows.filter({ hasText: "table-30-e2e" })).toBeVisible();
+
+        await filter.fill("");
+
+        // Ungrouped, every container is a row of its own that still says its machine.
+        await page.getByRole("switch", { name: "Grouped" }).click();
+
+        const containers = page
+            .getByRole("region", { name: "Containers usage table" })
+            .locator("tbody tr");
+
+        await expect(containers.filter({ hasText: /table-\d+-e2e/u })).toHaveCount(names.length);
+        await expect(
+            containers.filter({ hasText: "table-30-e2e" }).filter({ hasText: MACHINE.name }),
+        ).toHaveCount(1);
         expect(errors).toEqual([]);
     });
 

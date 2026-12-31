@@ -1,7 +1,7 @@
 // Run in the browser console on /observability after services load.
 // Repeat at wide desktop and narrow widths, and after expanding a service.
 function checkServicesTableWidth() {
-    const viewport = document.querySelector('[aria-label="Services usage table"]');
+    const viewport = document.querySelector('[aria-label$=" usage table"]');
     const table = viewport?.querySelector("table");
     const header = table?.querySelector("thead tr");
     const rows = [...(table?.querySelectorAll("tbody tr") ?? [])];
