@@ -265,6 +265,8 @@
 <style>
     .spinner::before {
         content: "⠋";
+        /* Allo has no braille, and looking for it downloads the whole font. */
+        font-family: monospace;
         animation: braille 0.8s steps(1) infinite;
     }
 

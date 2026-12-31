@@ -51,7 +51,7 @@
         TableHeader,
         TableRow,
     } from "$lib/components/ui/table";
-    import { bytes } from "$lib/observability";
+    import { bytes } from "$lib/format";
     import { s3TestPollInterval, savedS3Connection } from "$lib/s3";
     import { s3Providers } from "@clowder/s3/providers";
     import {

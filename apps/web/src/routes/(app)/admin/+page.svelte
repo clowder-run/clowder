@@ -1,6 +1,6 @@
 <script lang="ts">
     import { orpc } from "$lib/api/orpc";
-    import DailyChart from "$lib/components/admin/daily-chart.svelte";
+    import LazyView from "$lib/components/shared/lazy-view.svelte";
     import ChartSkeleton from "$lib/components/observability/chart-skeleton.svelte";
     import { useHeaderActions } from "$lib/components/sidebar/header-actions";
     import {
@@ -257,11 +257,22 @@
         </FrameHeader>
         <FramePanel class="flex-1">
             {#if activity}
-                <DailyChart
-                    label={`${title} per day, last ${daily.length} days: ${summary}`}
-                    days={chartDays}
-                    {series}
-                />
+                <LazyView
+                    load={() =>
+                        import("$lib/components/admin/daily-chart.svelte")}
+                >
+                    {#snippet children(DailyChart)}
+                        <DailyChart
+                            label={`${title} per day, last ${daily.length} days: ${summary}`}
+                            days={chartDays}
+                            {series}
+                        />
+                    {/snippet}
+                    {#snippet pending()}
+                        <!-- As tall as the chart. -->
+                        <div class="h-40 sm:h-48"></div>
+                    {/snippet}
+                </LazyView>
                 {#if series.length > 1}
                     <ul
                         class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs"

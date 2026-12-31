@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "$lib/tv";
 
 export type SegmentedControlSize = "default" | "lg" | "sm";
 

@@ -18,20 +18,8 @@ import { s3Providers } from "@clowder/s3/providers";
 import type { Component } from "svelte";
 
 import type { VolumeTarget } from "../graph";
+import type { AddPage } from "./add-pages";
 import { imageCompose, imageServiceName } from "./docker-image";
-
-export const addPages = [
-    "root",
-    "git",
-    "database",
-    "template",
-    "docker",
-    "bucket",
-    "volume",
-    "config",
-] as const;
-
-export type AddPage = (typeof addPages)[number];
 
 export type CreateInput = Omit<
     Parameters<AppRouterClient["resources"]["createResource"]>[0],

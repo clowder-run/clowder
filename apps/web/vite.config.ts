@@ -46,11 +46,6 @@ const clientChunkGroups = {
                         codeSplitting: {
                             groups: [
                                 {
-                                    name: "vendor-ui",
-                                    test: /node_modules\/(@floating-ui|svelte-toolbelt)\//,
-                                    priority: 20,
-                                },
-                                {
                                     name: "vendor-data",
                                     test: /node_modules\/(@tanstack\/svelte-query|@tanstack\/query-core|@orpc\/client|@orpc\/tanstack-query|nuqs-svelte)\//,
                                     priority: 20,

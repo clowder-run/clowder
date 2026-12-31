@@ -9,11 +9,7 @@
         FramePanel,
         FrameTitle,
     } from "$lib/components/ui/frame";
-    import {
-        bytes,
-        usageLevel,
-        usedOfTotal,
-    } from "$lib/observability";
+    import { bytes, usageLevel, usedOfTotal } from "$lib/format";
     import { bucketFill, type S3Bucket } from "./s3";
     import { storageTiles } from "./storage-tiles";
 

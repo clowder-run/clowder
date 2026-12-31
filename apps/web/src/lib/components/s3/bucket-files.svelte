@@ -4,7 +4,7 @@
     import { Skeleton } from "$lib/components/ui/skeleton";
     import { formatDate } from "$lib/format";
     import { client, orpc } from "$lib/api/orpc";
-    import { bytes } from "$lib/observability";
+    import { bytes } from "$lib/format";
     import Download from "$lib/lunicons/DownloadIcon.svelte";
     import {
         FileTree,

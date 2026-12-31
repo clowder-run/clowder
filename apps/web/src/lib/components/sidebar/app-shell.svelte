@@ -5,6 +5,7 @@
     import { orpc } from "$lib/api/orpc";
     import { Lazy } from "$lib/lazy.svelte";
     import LazyError from "$lib/components/shared/lazy-error.svelte";
+    import LazyView from "$lib/components/shared/lazy-view.svelte";
     import ClusterStatusBadge from "$lib/components/clusters/cluster-status-badge.svelte";
     import GitStatusBadge from "$lib/components/connections/git-status-badge.svelte";
     import S3StatusBadge from "$lib/components/s3/s3-status-badge.svelte";
@@ -35,7 +36,6 @@
     } from "./breadcrumb-trail.svelte";
     import { setHeaderActions } from "./header-actions";
     import ProjectSwitcher from "./project-switcher.svelte";
-    import EnvironmentSwitcher from "./environment-switcher.svelte";
     import { isProjectView, sectionTitle } from "./nav-sections";
 
     import type { Snippet } from "svelte";
@@ -439,7 +439,14 @@
                     >
                         /
                     </span>
-                    <EnvironmentSwitcher />
+                    <LazyView
+                        load={() =>
+                            import("./environment-switcher.svelte")}
+                    >
+                        {#snippet children(EnvironmentSwitcher)}
+                            <EnvironmentSwitcher />
+                        {/snippet}
+                    </LazyView>
                 {:else}
                     <BreadcrumbTrail {trail} trailing={status} />
                 {/if}

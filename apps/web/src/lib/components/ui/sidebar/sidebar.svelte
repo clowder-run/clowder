@@ -2,7 +2,7 @@
     import { cn, type WithElementRef } from "$lib/utils.js";
     import type { HTMLAttributes } from "svelte/elements";
     import { useSidebar } from "./context.svelte.js";
-    import MobileSidebarDrawer from "./mobile-sidebar-drawer.svelte";
+    import LazyView from "$lib/components/shared/lazy-view.svelte";
 
     let {
         ref = $bindable(null),
@@ -10,7 +10,7 @@
         variant = "sidebar",
         collapsible = "offcanvas",
         class: className,
-        children,
+        children: content,
         ...restProps
     }: WithElementRef<HTMLAttributes<HTMLDivElement>> & {
         side?: "left" | "right";
@@ -30,17 +30,21 @@
         bind:this={ref}
         {...restProps}
     >
-        {@render children?.()}
+        {@render content?.()}
     </div>
 {:else if sidebar.isMobile}
-    <MobileSidebarDrawer
-        bind:ref
-        {side}
-        class={className}
-        {...restProps}
-    >
-        {@render children?.()}
-    </MobileSidebarDrawer>
+    <LazyView load={() => import("./mobile-sidebar-drawer.svelte")}>
+        {#snippet children(MobileSidebarDrawer)}
+            <MobileSidebarDrawer
+                bind:ref
+                {side}
+                class={className}
+                {...restProps}
+            >
+                {@render content?.()}
+            </MobileSidebarDrawer>
+        {/snippet}
+    </LazyView>
 {:else}
     <div
         bind:this={ref}
@@ -85,7 +89,7 @@
                 data-slot="sidebar-inner"
                 class="bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5 flex size-full flex-col"
             >
-                {@render children?.()}
+                {@render content?.()}
             </div>
         </div>
     </div>

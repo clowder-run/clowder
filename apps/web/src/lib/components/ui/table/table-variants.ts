@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "$lib/tv";
 
 /** The scrolling box around a table. */
 export const tableVariants = tv({

@@ -1,7 +1,7 @@
 import type { AppRouterClient } from "@clowder/api/routers/index";
 import { resourceHref } from "$lib/api/hrefs";
 import type { AttentionItem } from "$lib/components/shared/attention-list.svelte";
-import { bytes, usageLevel } from "$lib/observability";
+import { bytes, usageLevel } from "$lib/format";
 import { s3Providers } from "@clowder/s3/providers";
 
 export type S3Connection = Awaited<ReturnType<AppRouterClient["s3"]["get"]>>;
