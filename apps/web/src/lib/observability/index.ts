@@ -967,18 +967,23 @@ export function serviceRows(clusters: ClusterData[], machineKey = ""): ServiceRo
     );
 }
 
-/** One row per container, in the shape the services table sorts, filters and draws. */
+/**
+ * One row per container, in the shape the services table sorts, filters and draws. A service without
+ * any keeps its own row, so the problem still shows.
+ */
 export function containerRows(services: ServiceRow[]): ServiceRow[] {
     return services.flatMap((service) =>
-        service.containers.map((container) => ({
-            ...service,
-            ...container,
-            name: container.name || container.id.slice(0, 12),
-            containers: [container],
-            running: Number(container.running),
-            unhealthy: Number(container.health === "unhealthy"),
-            machines: [container.machineName],
-        })),
+        service.containers.length
+            ? service.containers.map((container) => ({
+                  ...service,
+                  ...container,
+                  name: container.name || container.id.slice(0, 12),
+                  containers: [container],
+                  running: Number(container.running),
+                  unhealthy: Number(container.health === "unhealthy"),
+                  machines: [container.machineName],
+              }))
+            : [service],
     );
 }
 

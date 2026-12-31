@@ -430,8 +430,13 @@
 
         return query
             ? services.filter((row) =>
-                  [row.name, row.clusterName, ...row.machines].some(
-                      (field) => field.toLowerCase().includes(query),
+                  [
+                      row.name,
+                      row.clusterName,
+                      ...row.machines,
+                      ...row.containers.map(({ name }) => name),
+                  ].some((field) =>
+                      field.toLowerCase().includes(query),
                   ),
               )
             : services;
