@@ -47,8 +47,12 @@ jobs:
               run: pnpm run check-types
 
     e2e:
-        name: E2E Tests
-        runs-on: fc-4vcpu-8gb
+        name: E2E Tests (${{ matrix.shard }}/${{ strategy.job-total }})
+        runs-on: fc-8vcpu-12gb
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: [1, 2, 3, 4]
         steps:
             - name: Checkout Repo
               uses: actions/checkout@v4
@@ -69,11 +73,11 @@ jobs:
               run: pnpm exec playwright install --with-deps chromium
 
             - name: Run E2E Tests
-              run: pnpm run test:e2e
+              run: pnpm run test:e2e --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
             - name: Upload E2E Artifacts
               if: failure()
               uses: actions/upload-artifact@v4
               with:
-                  name: e2e-results
+                  name: e2e-results-${{ matrix.shard }}
                   path: test-results/e2e
