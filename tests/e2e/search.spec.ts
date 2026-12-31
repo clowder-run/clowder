@@ -27,8 +27,13 @@ test("Ctrl+K finds a resource from anywhere and opens it on its canvas", async (
 test("the sidebar's Search button opens it, and Enter picks the highlighted project", async ({
     page,
 }) => {
-    await page.goto("/", { waitUntil: "networkidle" });
-    await page.getByRole("button", { name: "Search" }).click();
+    await page.goto("/");
+
+    // As in openPalette: a click before the app hydrates does nothing.
+    await expect(async () => {
+        await page.getByRole("button", { name: "Search" }).click({ timeout: 1_000 });
+        await expect(palette(page)).toBeVisible({ timeout: 1_000 });
+    }).toPass();
 
     await palette(page).getByRole("combobox").fill("Shop");
     await palette(page).getByRole("combobox").press("Enter");
