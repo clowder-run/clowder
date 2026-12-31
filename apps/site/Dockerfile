@@ -18,7 +18,8 @@ RUN --mount=type=cache,id=clowder-pnpm,target=/pnpm/store \
     pnpm install --prod=false --offline --frozen-lockfile --ignore-scripts --store-dir /pnpm/store \
     && NODE_ENV=production APP_SECRET=build-only-secret-that-is-not-used-at-runtime APP_URL=http://localhost:3001 DATABASE_URL=postgresql://build:build@localhost:5432/build \
         pnpm --filter @clowder/clowder exec svelte-kit sync \
-    && pnpm --filter @clowder/site build
+    && pnpm --filter @clowder/site build \
+    && node apps/site/scripts/precompress.mjs
 
 # Every page is prerendered, so the image is just a static file server.
 FROM caddy:2-alpine

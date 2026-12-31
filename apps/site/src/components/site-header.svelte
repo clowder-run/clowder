@@ -5,7 +5,6 @@
     import Menu from "$lib/lunicons/MenuIcon.svelte";
     import ArrowUpRight from "$lib/lunicons/ArrowUpRightIcon.svelte";
     import Search from "$lib/lunicons/SearchIcon.svelte";
-    import Monitor from "$lib/lunicons/MonitorIcon.svelte";
     import Moon from "$lib/lunicons/MoonIcon.svelte";
     import Sun from "$lib/lunicons/SunIcon.svelte";
     import { onMount, tick } from "svelte";
@@ -13,15 +12,6 @@
     import ClowderFavicon from "$lib/components/clowder-favicon.svelte";
     import ClowderLogo from "$lib/components/clowder-logo.svelte";
     import { buttonVariants } from "$lib/components/ui/button";
-    import {
-        Popover,
-        PopoverPopup,
-        PopoverTrigger,
-    } from "$lib/components/ui/popover";
-    import {
-        ToggleGroup,
-        ToggleGroupItem,
-    } from "$lib/components/ui/toggle-group";
     import ThemeHint from "./theme-hint.svelte";
     import {
         apiReferenceRoute,
@@ -104,12 +94,11 @@
 
     const loadSearch = () => import("./site-search.svelte");
 
-    // The web app's theme switcher (apps/web/src/lib/components/theme-switcher.svelte).
-    const themes = [
-        { value: "dark", label: "Dark", icon: Moon },
-        { value: "light", label: "Light", icon: Sun },
-        { value: "system", label: "System", icon: Monitor },
-    ] as const;
+    // The popover and toggles are as much code as the rest of the header, and few visitors open them.
+    const loadThemePopover = () =>
+        import("./site-theme-popover.svelte");
+
+    const loadAppearance = () => import("./site-appearance.svelte");
 
     // Same accents and swatches as apps/web/src/lib/theme.svelte.ts; Layout.astro lists the names too.
     const accents = [
@@ -153,6 +142,25 @@
 
     let themeOpen = $state(false);
 
+    let themeButton = $state<HTMLButtonElement>();
+
+    // Stays mounted once loaded, so closing animates and reopening is instant.
+    let themePopover =
+        $state<
+            Awaited<ReturnType<typeof loadThemePopover>>["default"]
+        >();
+
+    // The popover closes itself as its button is pressed, which the click that follows must not undo.
+    let openAtPress = false;
+
+    // Unset by Escape or a press elsewhere, which may come while the popover still loads.
+    let themeWanted = false;
+
+    let themeError = $state(false);
+
+    // Loaded again each time the menu opens, in case it failed.
+    let appearance = $state<ReturnType<typeof loadAppearance>>();
+
     // Points at the theme button until it's opened, dismissed, or an accent was already picked.
     let themeHint = $state(false);
 
@@ -174,8 +182,42 @@
         searchPromise ??= loadSearch();
     }
 
+    async function ensureThemePopover() {
+        themePopover ??= (await loadThemePopover()).default;
+    }
+
+    // Pressing the button reports a failure.
+    const preloadTheme = () =>
+        void ensureThemePopover().catch(() => {});
+
+    async function toggleTheme(event: MouseEvent) {
+        // The keyboard clicks without pressing the pointer.
+        if (event.detail === 0 ? themeOpen : openAtPress) {
+            themeOpen = false;
+
+            return;
+        }
+
+        dismissThemeHint();
+        themeError = false;
+        themeWanted = true;
+
+        try {
+            await ensureThemePopover();
+        } catch {
+            themeError = themeWanted;
+
+            return;
+        }
+
+        // Mounted closed first: one that starts open slides in from the page's corner.
+        await tick();
+        themeOpen = themeWanted;
+    }
+
     async function openMenu() {
         menuUsed = true;
+        appearance = loadAppearance();
         // The dialog focuses its first button as it opens.
         await tick();
         menu?.showModal();
@@ -262,8 +304,16 @@
 </script>
 
 <svelte:window
+    onpointerdowncapture={() => {
+        openAtPress = themeOpen;
+        themeWanted = false;
+        themeError = false;
+    }}
     onkeydown={(event) => {
-        if (event.key === "Escape") docsOpen = false;
+        if (event.key === "Escape") {
+            docsOpen = false;
+            themeWanted = false;
+        }
 
         if (
             (event.ctrlKey || event.metaKey) &&
@@ -319,63 +369,6 @@
     >
         <Search aria-hidden="true" />
     </button>
-{/snippet}
-
-<!-- Like the web app's user menu (theme) and Preferences (accent). The blur is for the phone menu's dither. -->
-{#snippet appearance()}
-    <div class="flex items-center justify-between gap-6">
-        <span class="text-sm">Theme</span>
-        <ToggleGroup
-            variant="outline"
-            size="sm"
-            aria-label="Theme"
-            class="rounded-lg max-lg:backdrop-blur-md"
-            value={[theme]}
-            onValueChange={(next) => {
-                // Pressing the active button would clear the group; keep the current theme then.
-                if (next[0]) setTheme(next[0]);
-            }}
-        >
-            {#each themes as option (option.value)}
-                {@const Icon = option.icon}
-                <ToggleGroupItem
-                    value={option.value}
-                    aria-label={option.label}
-                    title={option.label}
-                >
-                    <Icon aria-hidden="true" />
-                </ToggleGroupItem>
-            {/each}
-        </ToggleGroup>
-    </div>
-    <div
-        class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2"
-    >
-        <span class="text-sm">Accent</span>
-        <ToggleGroup
-            variant="outline"
-            size="sm"
-            aria-label="Accent color"
-            class="rounded-lg max-lg:backdrop-blur-md"
-            value={[accent]}
-            onValueChange={(next) => {
-                if (next[0]) setAccent(next[0]);
-            }}
-        >
-            {#each accents as option (option.value)}
-                <ToggleGroupItem
-                    value={option.value}
-                    aria-label={option.label}
-                    title={option.label}
-                >
-                    <span
-                        class="size-3.5 rounded-full border border-foreground/16"
-                        style:background={option.color}
-                    ></span>
-                </ToggleGroupItem>
-            {/each}
-        </ToggleGroup>
-    </div>
 {/snippet}
 
 <ClowderFavicon />
@@ -490,41 +483,54 @@
             <div class="contents max-lg:hidden">
                 {@render searchButton(iconButton)}
                 <div class="relative">
-                    <Popover
-                        bind:open={themeOpen}
-                        onOpenChange={(open) => {
-                            if (open) dismissThemeHint();
-                        }}
+                    <button
+                        bind:this={themeButton}
+                        type="button"
+                        aria-label="Theme"
+                        aria-haspopup="dialog"
+                        aria-expanded={themeOpen}
+                        class={[
+                            iconButton,
+                            "w-auto gap-1 px-2.5 sm:w-auto",
+                        ]}
+                        onpointerenter={preloadTheme}
+                        onfocus={preloadTheme}
+                        onclick={toggleTheme}
                     >
-                        <PopoverTrigger
-                            aria-label="Theme"
+                        <Sun class="dark:hidden" aria-hidden="true" />
+                        <Moon
+                            class="not-dark:hidden"
+                            aria-hidden="true"
+                        />
+                        <ChevronDown
                             class={[
-                                iconButton,
-                                "w-auto gap-1 px-2.5 sm:w-auto",
+                                "size-3 transition-transform",
+                                themeOpen && "rotate-180",
                             ]}
+                            aria-hidden="true"
+                        />
+                    </button>
+                    {#if themeError}
+                        <p
+                            role="alert"
+                            class="absolute top-full right-0 mt-2 w-64 rounded-xl border bg-popover px-4 py-3 text-sm shadow-lg"
                         >
-                            <Sun
-                                class="dark:hidden"
-                                aria-hidden="true"
-                            />
-                            <Moon
-                                class="not-dark:hidden"
-                                aria-hidden="true"
-                            />
-                            <ChevronDown
-                                class={[
-                                    "size-3 transition-transform",
-                                    themeOpen && "rotate-180",
-                                ]}
-                                aria-hidden="true"
-                            />
-                        </PopoverTrigger>
-                        <PopoverPopup align="end" class="w-80">
-                            <div class="flex flex-col gap-3">
-                                {@render appearance()}
-                            </div>
-                        </PopoverPopup>
-                    </Popover>
+                            Unable to load the theme options. Reload
+                            the page to try again.
+                        </p>
+                    {/if}
+                    {#if themePopover}
+                        {@const ThemePopover = themePopover}
+                        <ThemePopover
+                            bind:open={themeOpen}
+                            anchor={themeButton}
+                            {theme}
+                            {accent}
+                            {accents}
+                            ontheme={setTheme}
+                            onaccent={setAccent}
+                        />
+                    {/if}
                     <!-- It would cover the docs panel, and closes it when the pointer crosses over. -->
                     {#if themeHint && !docsOpen}
                         <ThemeHint
@@ -597,8 +603,22 @@
                 </li>
             {/each}
         </ul>
-        <div class="flex shrink-0 flex-col gap-3 px-6">
-            {@render appearance()}
+        <!-- As tall as its two rows, so the links don't move when they load. -->
+        <div class="flex min-h-19 shrink-0 flex-col gap-3 px-6">
+            {#await appearance then { default: Appearance }}
+                <Appearance
+                    {theme}
+                    {accent}
+                    {accents}
+                    ontheme={setTheme}
+                    onaccent={setAccent}
+                />
+            {:catch}
+                <p class="text-sm text-muted-foreground">
+                    Unable to load the theme options. Reload the page
+                    to try again.
+                </p>
+            {/await}
         </div>
         <div class="flex shrink-0 gap-2 p-6">
             <a
