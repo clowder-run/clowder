@@ -391,23 +391,39 @@ test.describe("deleting", () => {
     });
 });
 
-test("a newer image under the same tag is pulled from the card, once confirmed", async ({
-    page,
-}) => {
+test("a newer image under the same tag is staged from the card", async ({ page }) => {
     const target = await resource(page, "nginx:latest");
     await deploy(page, target.path);
 
-    await routeRpc(page, "resources/listImageUpdates", ({ fulfill }) =>
-        fulfill(200, {
-            json: [{ kind: "pull", resourceId: target.id, service: "web", from: "nginx:latest" }],
-        }),
+    // Nothing really is newer here, which the server would find out itself.
+    await routeRpc(
+        page,
+        ["resources/listImageUpdates", "resources/updateImage"],
+        async ({ fulfill }, path) => {
+            if (path === "resources/listImageUpdates") {
+                fulfill(200, {
+                    json: [
+                        {
+                            kind: "pull",
+                            resourceId: target.id,
+                            service: "web",
+                            from: "nginx:latest",
+                        },
+                    ],
+                });
+
+                return;
+            }
+
+            await sql("UPDATE resources SET draft_pulls = $2::jsonb WHERE id = $1", [
+                target.id,
+                JSON.stringify([{ service: "web", from: "nginx:latest" }]),
+            ]);
+            fulfill(200, { json: { id: target.id } });
+        },
     );
     await page.goto(`/projects/${target.projectId}/canvas`, { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "Pull the newest nginx:latest for web" }).click();
-
-    const dialog = page.getByRole("alertdialog");
-    await expect(dialog).toContainText("web restarts on it");
-    // Nothing really is newer here, which the server finds out itself.
-    await dialog.getByRole("button", { name: "Pull and deploy" }).click(hold);
-    await expect(dialog.getByRole("alert")).toContainText("already runs the newest image");
+    await page.getByRole("button", { name: "1 change", exact: true }).click();
+    await expect(page.getByRole("dialog")).toContainText("Pulls the newest image of web");
 });
