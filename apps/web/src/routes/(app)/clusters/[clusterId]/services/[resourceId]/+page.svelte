@@ -30,6 +30,7 @@
         streamErrorToast,
         subscribeToStream,
     } from "$lib/deployments/stream";
+    import { DEPLOYMENT_REFRESH_MS } from "$lib/deployments/live-list.svelte";
     import { Lazy } from "$lib/lazy.svelte";
     import { containerInfo } from "$lib/resources/container-info";
     import { createQuery } from "@tanstack/svelte-query";
@@ -361,6 +362,20 @@
             clock.now = Date.now();
         }, 30_000);
 
+        let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+        const refresh = () => {
+            refreshTimer = undefined;
+
+            for (const queryKey of [
+                orpc.resources.listResources.key(),
+                orpc.resources.getProjectGraph.key(),
+                orpc.resources.getProjectContainers.key(),
+                orpc.cluster.listAllDeployments.key(),
+            ])
+                void queryClient.invalidateQueries({ queryKey });
+        };
+
         const stop = subscribeToStream(
             (signal) =>
                 watchToast.connected(
@@ -370,19 +385,10 @@
                 ),
             () => {
                 watchToast.clear();
-                void queryClient.invalidateQueries({
-                    queryKey: orpc.resources.listResources.key(),
-                });
-                void queryClient.invalidateQueries({
-                    queryKey: orpc.resources.getProjectGraph.key(),
-                });
-                void queryClient.invalidateQueries({
-                    queryKey:
-                        orpc.resources.getProjectContainers.key(),
-                });
-                void queryClient.invalidateQueries({
-                    queryKey: orpc.cluster.listAllDeployments.key(),
-                });
+                refreshTimer ??= setTimeout(
+                    refresh,
+                    DEPLOYMENT_REFRESH_MS,
+                );
             },
             (streamError, reconnecting) =>
                 watchToast.show(streamError, reconnecting),
@@ -390,6 +396,7 @@
 
         return () => {
             clearInterval(timer);
+            clearTimeout(refreshTimer);
             stop();
             watchToast.clear();
         };

@@ -1,5 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
+import { newestDeploymentFirst } from "@clowder/db/deployments";
 import {
     clusters,
     deployments,
@@ -10,7 +11,7 @@ import {
     type DeploymentMetadata,
 } from "@clowder/db/schema/index";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { audit } from "../../audit";
@@ -71,7 +72,7 @@ async function latestAttempt(db: Pick<Database, "select">, resourceId: string) {
             eq(resourceDeploymentInputs.deploymentId, deployments.id),
         )
         .where(and(eq(deployments.resourceId, resourceId), eq(deployments.name, "DeployResource")))
-        .orderBy(desc(deployments.createdAt))
+        .orderBy(newestDeploymentFirst)
         .limit(1);
 
     return latest;

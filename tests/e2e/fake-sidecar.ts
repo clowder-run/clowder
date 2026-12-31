@@ -43,6 +43,7 @@ const composeSchema = v.object({
         v.string(),
         v.object({
             image: v.optional(v.string()),
+            "x-ports": v.optional(v.array(v.string()), []),
             environment: v.optional(
                 v.union([
                     v.array(v.string()),
@@ -64,7 +65,7 @@ function environmentList(
 }
 
 /** A running service as `docker inspect` would describe its one container. */
-function runningService(name: string, image: string, env: string[]): Service {
+function runningService(name: string, image: string, env: string[], ports: string[]): Service {
     const startedAt = new Date().toISOString();
 
     return {
@@ -86,7 +87,14 @@ function runningService(name: string, image: string, env: string[]): Service {
                         StartedAt: startedAt,
                         Health: { Status: "healthy" },
                     },
-                    Config: { Image: image, Env: env, Labels: { "uncloud.service.name": name } },
+                    Config: {
+                        Image: image,
+                        Env: env,
+                        Labels: {
+                            "uncloud.service.name": name,
+                            "uncloud.service.ports": ports.join(","),
+                        },
+                    },
                 },
             },
         ],
@@ -121,15 +129,34 @@ function json(response: ServerResponse, status: number, body: Reply) {
  * What GreptimeDB (reached through the sidecar's HTTP proxy) answers. Initialization only
  * needs to see this machine reporting metrics and at least one log line; every other query
  * finds no data, so monitoring pages show their empty states, unless `metered` names a service
- * to report steady metrics for.
+ * to report steady metrics for, and HTTP traffic for every hostname asked about.
  */
 function monitoringAnswer(path: string, form: Record<string, string>, metered: string | undefined) {
     const query = form.sql ?? "";
 
-    if (path.includes("/prometheus/"))
+    if (path.includes("/prometheus/")) {
+        const result = !metered
+            ? []
+            : /caddy_http|visitor_requests/u.test(form.query ?? "")
+              ? httpSeries(form)
+              : [steadySeries(form, metered)];
+
+        return { status: "success", data: { resultType: "matrix", result } };
+    }
+
+    // Every table asked for exists once metrics are reported.
+    if (metered && query.includes("information_schema.tables"))
         return {
-            status: "success",
-            data: { resultType: "matrix", result: metered ? [steadySeries(form, metered)] : [] },
+            code: 0,
+            output: [
+                {
+                    records: {
+                        rows: [...query.split(" IN ")[1]!.matchAll(/'([^']+)'/gu)].map(
+                            ([, table]) => [table],
+                        ),
+                    },
+                },
+            ],
         };
 
     const rows = query.includes("node_uname_info")
@@ -165,6 +192,41 @@ function steadySeries({ query = "", start, end, step }: Record<string, string>, 
         },
         values,
     };
+}
+
+/** Steady Caddy traffic for every hostname in the query: 10 requests/s, of which 1% fail, all answered within 0.1 s. */
+function httpSeries(form: Record<string, string>) {
+    const { query = "" } = form;
+    const hosts = /host=~"([^"]+)"/u.exec(query)?.[1]?.replaceAll("\\", "").split("|") ?? [];
+
+    const series: [labels: Record<string, string>, value: number][] = query.includes("country")
+        ? [
+              [{ country: "RO", client: "desktop", proto: "HTTP/2.0" }, 750],
+              [{ country: "DE", client: "bot", proto: "HTTP/1.1" }, 250],
+          ]
+        : query.includes("_bucket")
+          ? [
+                [{ le: "0.05" }, 5],
+                [{ le: "0.1" }, 10],
+                [{ le: "+Inf" }, 10],
+            ]
+          : query.includes("size_bytes")
+            ? [[{}, 1024]]
+            : [
+                  [{ status_class: "2xx" }, 9.9],
+                  [{ status_class: "5xx" }, 0.1],
+              ];
+
+    return hosts.flatMap((host) =>
+        series.map(([labels, value]) => {
+            const values: [number, string][] = [];
+
+            for (let time = Number(form.start); time <= Number(form.end); time += Number(form.step))
+                values.push([time, String(value)]);
+
+            return { metric: { host, ...labels }, values };
+        }),
+    );
 }
 
 /**
@@ -227,7 +289,15 @@ export async function startFakeSidecar() {
 
         for (const [name, service] of entries) {
             const image = service.image ?? "unknown";
-            services.set(name, runningService(name, image, environmentList(service.environment)));
+            services.set(
+                name,
+                runningService(
+                    name,
+                    image,
+                    environmentList(service.environment),
+                    service["x-ports"],
+                ),
+            );
             sendEvent(response, {
                 type: "progress",
                 id: name,

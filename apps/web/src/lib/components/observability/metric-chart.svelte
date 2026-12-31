@@ -1,6 +1,7 @@
 <script lang="ts">
     import {
         bandwidth,
+        barSpans,
         bridgeGaps,
         bytes,
         byteTicks,
@@ -23,6 +24,7 @@
         crosshair,
         defineChart,
         lineY,
+        rect,
         ruleX,
         ruleY,
         text,
@@ -35,7 +37,7 @@
     import { scaleLinear } from "@tanstack/charts/scales/linear";
     import { tooltip } from "@tanstack/charts/tooltip";
     import { portal } from "@tanstack/charts/tooltip/portal";
-    import { curveStepAfter } from "d3-shape";
+    import { curveMonotoneX } from "d3-shape";
 
     let {
         series,
@@ -52,7 +54,8 @@
         pickLines = true,
         onselecttime,
         class: compactClass = "h-10 w-full",
-        stacked = false,
+        stacked: stackedAreas = false,
+        bars = false,
         legend = false,
     }: {
         series: ChartSeries[];
@@ -73,14 +76,16 @@
         class?: string;
         /** Draw the series as stacked bands, in the given order from the bottom. */
         stacked?: boolean;
+        /** Draw the series as stacked bars, one per sample, for things that are counted. */
+        bars?: boolean;
         /** A row under the chart with each series' value at the shared cursor, or its latest. */
         legend?: boolean;
     } = $props();
 
     type Row = { time: number; value: number | null };
 
-    // A scraped sample holds until the next one, so lines step instead of sloping between samples.
-    const curve = d3Curve(curveStepAfter);
+    // Smooth, but still through every sample and never past one, so peaks keep their real height.
+    const curve = d3Curve(curveMonotoneX);
 
     const sync = metricChartSync();
 
@@ -170,6 +175,8 @@
         series.map((item) => bridgeGaps(item.points)),
     );
 
+    const stacked = $derived(stackedAreas || bars);
+
     // Stacked charts draw each series on top of the ones before it
     const bands = $derived(stacked ? stackPoints(bridged) : []);
 
@@ -196,6 +203,21 @@
         );
     }
 
+    // The longest value each series can show, which the legend keeps room for so hovering never moves it.
+    const longestValues = $derived(
+        legend
+            ? bridged.map((points) =>
+                  points.reduce((longest, point) => {
+                      const value = format(point.value);
+
+                      return value.length > longest.length
+                          ? value
+                          : longest;
+                  }, format(null)),
+              )
+            : [],
+    );
+
     // Each series is its own mark so it keeps its own color, dash and hover opacity.
     const lines = $derived(
         series.map((item, index) =>
@@ -208,7 +230,8 @@
                 z: () => item.key,
                 stroke: item.color,
                 strokeWidth: compact ? 1.5 : 2,
-                strokeOpacity: dimmed(item) ? 0.15 : 1,
+                // Bars keep an unseen line, which is what the pointer and tooltip focus.
+                strokeOpacity: bars ? 0 : dimmed(item) ? 0.15 : 1,
                 strokeDasharray: item.dashed ? "4 3" : undefined,
             }),
         ),
@@ -216,32 +239,49 @@
 
     // Decorative, so the fill under a line never adds a second tooltip row for it.
     const areas = $derived(
-        stacked
+        bars
             ? series.map((item, index) =>
                   decorative(
-                      areaY(bands[index] ?? [], {
-                          x: "time",
+                      rect(barSpans(bands[index] ?? []), {
+                          // An inset would trim the height too, and hide a thin band of errors.
+                          x1: (bar) =>
+                              bar.time - (bar.time - bar.from) * 0.88,
+                          x2: (bar) =>
+                              bar.time + (bar.to - bar.time) * 0.88,
                           y1: "low",
                           y2: "high",
-                          curve,
+                          inset: 0,
                           fill: item.color,
-                          fillOpacity: 0.35,
+                          fillOpacity: 0.8,
                       }),
                   ),
               )
-            : fill
+            : stacked
               ? series.map((item, index) =>
                     decorative(
-                        areaY<Row>(bridged[index] ?? [], {
+                        areaY(bands[index] ?? [], {
                             x: "time",
-                            y: "value",
+                            y1: "low",
+                            y2: "high",
                             curve,
                             fill: item.color,
-                            fillOpacity: 0.2,
+                            fillOpacity: 0.35,
                         }),
                     ),
                 )
-              : [],
+              : fill
+                ? series.map((item, index) =>
+                      decorative(
+                          areaY<Row>(bridged[index] ?? [], {
+                              x: "time",
+                              y: "value",
+                              curve,
+                              fill: item.color,
+                              fillOpacity: 0.2,
+                          }),
+                      ),
+                  )
+                : [],
     );
 
     const seriesByKey = $derived(
@@ -565,21 +605,34 @@
                         <span class="text-muted-foreground">
                             {item.label}
                         </span>
-                        <span class="font-medium tabular-nums">
-                            {format(
-                                hovered === null
-                                    ? latest(index)
-                                    : ownValue(index, hovered),
-                            )}
+                        <span
+                            class="grid font-medium tabular-nums *:[grid-area:1/1]"
+                        >
+                            <span
+                                aria-hidden="true"
+                                class="invisible"
+                            >
+                                {longestValues[index]}
+                            </span>
+                            <span>
+                                {format(
+                                    hovered === null
+                                        ? latest(index)
+                                        : ownValue(index, hovered),
+                                )}
+                            </span>
                         </span>
                     </span>
                 {/each}
                 <span
-                    class="ml-auto text-muted-foreground tabular-nums"
+                    class="ml-auto grid text-right text-muted-foreground tabular-nums *:[grid-area:1/1]"
                 >
-                    {hovered === null
-                        ? "Latest"
-                        : `Hovering ${time(hovered)}`}
+                    <span aria-hidden="true" class="invisible">
+                        {time(end * 1000)}
+                    </span>
+                    <span>
+                        {hovered === null ? "Latest" : time(hovered)}
+                    </span>
                 </span>
             </div>
         {/if}

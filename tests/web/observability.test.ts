@@ -35,6 +35,7 @@ import {
     averagePoints,
     valueAt,
     stackPoints,
+    barSpans,
     usageLevel,
     usedOfTotal,
     percent,
@@ -930,6 +931,21 @@ it("stacks series into bands, keeping a timestamp nobody reported as a gap", () 
     ]);
     // The top of the stack is the total, so it matches the CPU line.
     expect(system?.map((point) => point.high)).toEqual([5, 4, null]);
+});
+
+it("ends a bar halfway to its neighbours without covering missing samples", () => {
+    // A sample is missing at 30, and the newest one is off the grid.
+    const spans = barSpans([0, 10, 20, 40, 50, 54].map((time) => ({ time })));
+
+    expect(spans.map(({ from, to }) => [from, to])).toEqual([
+        [-5, 5],
+        [5, 15],
+        [15, 25],
+        [35, 45],
+        [45, 52],
+        [52, 59],
+    ]);
+    expect(barSpans([{ time: 5 }])).toEqual([{ time: 5, from: 5, to: 5 }]);
 });
 
 it("reads missing status classes as zero and counts only 5xx against the success rate", () => {
