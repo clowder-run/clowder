@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
-import { liveDeploymentFirst } from "@clowder/db/deployments";
+import { liveDeploymentFirst, newestDeploymentFirst } from "@clowder/db/deployments";
 import {
     clusters,
     deployments,
@@ -12,7 +12,7 @@ import {
 } from "@clowder/db/schema/index";
 import { organizationLogins, readableLogins } from "@clowder/db/registry-logins";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
-import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 
@@ -105,7 +105,7 @@ async function latestAttempt(db: Pick<Database, "select">, resourceId: string) {
             eq(resourceDeploymentInputs.deploymentId, deployments.id),
         )
         .where(and(eq(deployments.resourceId, resourceId), eq(deployments.name, "DeployResource")))
-        .orderBy(desc(deployments.createdAt))
+        .orderBy(newestDeploymentFirst)
         .limit(1);
 
     return latest;
@@ -138,7 +138,7 @@ async function changedVariables(tx: Pick<Database, "selectDistinctOn">, environm
             eq(resourceDeploymentInputs.deploymentId, deployments.id),
         )
         .where(eq(resources.environmentId, environmentId))
-        .orderBy(resources.id, desc(deployments.createdAt));
+        .orderBy(resources.id, newestDeploymentFirst);
 
     return changingVariables(
         rows.map(({ deploymentId, env, ...row }) => ({

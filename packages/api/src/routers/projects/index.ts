@@ -1,3 +1,4 @@
+import { newestDeploymentFirst } from "@clowder/db/deployments";
 import { ORPCError } from "@orpc/server";
 import {
     clusterMonitoring,
@@ -16,7 +17,7 @@ import {
     type S3BucketStatus,
     type SandboxStatus,
 } from "@clowder/db/schema/index";
-import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import { referencedResourceIds } from "@clowder/workflows/references";
@@ -292,11 +293,9 @@ export const projectsRouter = {
 
             const projectIds = rows.map((row) => row.id);
 
-            // Scoped to these projects' resources, so it reads a few index entries instead of
-            // every deployment of every organization.
+            // One index lookup per resource: `distinct on` would read every deployment it ever had.
             const latest = db
-                .selectDistinctOn([deployments.resourceId], {
-                    resourceId: deployments.resourceId,
+                .select({
                     status: deployments.status,
                     createdAt: deployments.createdAt,
                 })
@@ -311,16 +310,11 @@ export const projectsRouter = {
                                 eq(deployments.status, "ready"),
                             ),
                         ),
-                        inArray(
-                            deployments.resourceId,
-                            db
-                                .select({ id: resources.id })
-                                .from(resources)
-                                .where(inArray(resources.projectId, projectIds)),
-                        ),
+                        eq(deployments.resourceId, resources.id),
                     ),
                 )
-                .orderBy(deployments.resourceId, desc(deployments.createdAt))
+                .orderBy(newestDeploymentFirst)
+                .limit(1)
                 .as("latest");
 
             const resourceRows = await db
@@ -345,7 +339,7 @@ export const projectsRouter = {
                     sandboxStatus: sandboxes.status,
                 })
                 .from(resources)
-                .leftJoin(latest, eq(latest.resourceId, resources.id))
+                .leftJoinLateral(latest, sql`true`)
                 // Buckets and sandboxes have their own jobs, so their state lives here.
                 .leftJoin(s3Buckets, eq(s3Buckets.resourceId, resources.id))
                 .leftJoin(sandboxes, eq(sandboxes.resourceId, resources.id))

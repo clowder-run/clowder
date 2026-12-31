@@ -8,6 +8,7 @@ import {
     liveDeploymentFirst,
     watchDeployment,
     watchDeploymentChanges,
+    newestDeploymentFirst,
 } from "@clowder/db/deployments";
 import {
     clusters,
@@ -21,7 +22,7 @@ import { interpolateComposeVariables } from "@clowder/uncloud/ingress";
 import { cancelDeploymentJob } from "@clowder/workflows/runtime";
 import type { Grant } from "@clowder/db/member-grants";
 import { markSandboxFailed } from "@clowder/db/sandboxes";
-import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { parseEnv } from "@clowder/config/env-lines";
 import * as v from "valibot";
 import YAML from "yaml";
@@ -29,6 +30,7 @@ import { audit } from "../../audit";
 import type { Context } from "../../context";
 import { organizationProcedure } from "../..";
 import { liveGrants } from "../../grants";
+import { resourceIcon, resourceIconColumns } from "../../resources/icon";
 import {
     accessFor,
     allowedEnvironmentColumns,
@@ -322,6 +324,9 @@ export const deploymentsRouter = {
                 // A cluster never changes organization, so each one is checked once per stream.
                 const owned = new Map<string, boolean>();
 
+                // Nor does a deployment change project while it runs, and each sends many events.
+                const projectOf = new Map<string, string | null>();
+
                 const auth = recheckGrants({ apiKey, db, session }, organizationId, (grants) =>
                     hasScope(grants, { domain: "resources", action: "read", orgWideOnly: true }),
                 );
@@ -336,7 +341,7 @@ export const deploymentsRouter = {
                         if (auth.signal.aborted) return;
 
                         if (change.clusterId === null) {
-                            yield { deploymentId: null };
+                            yield { deploymentId: null, projectId: null };
                             continue;
                         }
 
@@ -357,8 +362,27 @@ export const deploymentsRouter = {
                             owned.set(change.clusterId, cluster !== undefined);
                         }
 
-                        if (owned.get(change.clusterId))
-                            yield { deploymentId: change.deploymentId };
+                        if (!owned.get(change.clusterId)) continue;
+
+                        const { deploymentId } = change;
+
+                        if (deploymentId && !projectOf.has(deploymentId)) {
+                            const [row] = await db
+                                .select({ projectId: resources.projectId })
+                                .from(deployments)
+                                .innerJoin(resources, eq(resources.id, deployments.resourceId))
+                                .where(eq(deployments.id, deploymentId));
+
+                            if (projectOf.size >= MAX_OWNED_CLUSTER_CACHE)
+                                projectOf.delete(projectOf.keys().next().value!);
+
+                            projectOf.set(deploymentId, row?.projectId ?? null);
+                        }
+
+                        // Null when it belongs to no project, or is gone.
+                        const projectId = (deploymentId && projectOf.get(deploymentId)) || null;
+
+                        yield { deploymentId, projectId };
                     }
                 } finally {
                     auth.stop();
@@ -563,19 +587,28 @@ export const deploymentsRouter = {
                 }),
             ),
         )
-        .handler(async ({ context: { access, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, apiKey, db, organizationId }, input }) => {
             const limit = input?.limit ?? 25;
             const offset = input?.offset ?? 0;
 
-            const where = and(
-                eq(clusters.organizationId, organizationId),
+            const filters = and(
                 allowedEnvironmentColumns(access, resources.projectId, resources.environmentId),
                 input?.status ? eq(deployments.status, input.status) : undefined,
                 input?.resourceId ? eq(deployments.resourceId, input.resourceId) : undefined,
                 input?.projectId ? eq(resources.projectId, input.projectId) : undefined,
             );
 
-            const items = await db
+            // Sorted by cluster first, so each one reads only its newest from `deployments_cluster_idx`.
+            const newest = db
+                .select({ id: deployments.id })
+                .from(deployments)
+                .leftJoin(resources, eq(deployments.resourceId, resources.id))
+                .where(and(eq(deployments.clusterId, clusters.id), filters))
+                .orderBy(newestDeploymentFirst)
+                .limit(offset + limit)
+                .as("newest");
+
+            const listing = db
                 .select({
                     id: deployments.id,
                     clusterId: deployments.clusterId,
@@ -590,39 +623,51 @@ export const deploymentsRouter = {
                     finishedAt: deployments.finishedAt,
                     resourceId: deployments.resourceId,
                     resourceName: resources.name,
-                    resourceIcon: resources.icon,
+                    ...resourceIconColumns,
+                    // API keys keep the inline value.
+                    ...(apiKey && { icon: resources.icon }),
                     projectId: projects.id,
                     projectName: projects.name,
                     environmentId: resources.environmentId,
                     env: resourceDeploymentInputs.env,
                 })
-                .from(deployments)
-                .innerJoin(clusters, eq(deployments.clusterId, clusters.id))
+                .from(clusters)
+                .innerJoinLateral(newest, sql`true`)
+                .innerJoin(deployments, eq(deployments.id, newest.id))
                 .leftJoin(resources, eq(deployments.resourceId, resources.id))
                 .leftJoin(projects, eq(resources.projectId, projects.id))
                 .leftJoin(
                     resourceDeploymentInputs,
                     eq(resourceDeploymentInputs.deploymentId, deployments.id),
                 )
-                .where(where)
-                .orderBy(desc(deployments.createdAt))
+                .where(eq(clusters.organizationId, organizationId))
+                .orderBy(newestDeploymentFirst)
                 .limit(limit)
                 .offset(offset);
 
-            const [row] = await db
+            const counting = db
                 .select({ count: sql<number>`count(*)::int` })
                 .from(deployments)
                 .innerJoin(clusters, eq(deployments.clusterId, clusters.id))
                 .leftJoin(resources, eq(deployments.resourceId, resources.id))
-                .where(where);
+                .where(and(eq(clusters.organizationId, organizationId), filters));
+
+            const [items, [row]] = await Promise.all([listing, counting]);
 
             // The Variables never leave the server; only the images they resolve do.
             return {
-                items: items.map(({ env, ...item }) => {
+                items: items.map(({ env, icon, iconVersion, ...row }) => {
+                    const item = {
+                        ...row,
+                        resourceIcon: resourceIcon({ id: row.resourceId ?? "", icon, iconVersion }),
+                    };
+
                     const visible = hideDeploymentValues(access, item, item);
 
                     return {
                         ...visible,
+                        // Only a resource's own history reads it, and it can be long. API keys keep it.
+                        spec: input?.resourceId || apiKey ? visible.spec : null,
                         images:
                             visible.metadata?.images ??
                             deployedImages(

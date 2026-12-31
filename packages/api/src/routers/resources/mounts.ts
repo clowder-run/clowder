@@ -1,7 +1,8 @@
+import { newestDeploymentFirst } from "@clowder/db/deployments";
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
 import { deployments, resourceDeploymentInputs, resources } from "@clowder/db/schema/index";
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 
@@ -368,7 +369,7 @@ export const resourceMountsRouter = {
                             ne(deployments.status, "cancelled"),
                         ),
                     )
-                    .orderBy(desc(deployments.createdAt))
+                    .orderBy(newestDeploymentFirst)
                     .limit(1);
 
                 const { [input.file]: _previous, ...rest } = locked.draftConfigFiles ?? {};

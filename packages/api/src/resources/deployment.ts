@@ -1,3 +1,4 @@
+import { newestDeploymentFirst } from "@clowder/db/deployments";
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
 import {
@@ -14,7 +15,7 @@ import { composeBuilds } from "@clowder/uncloud/build-spec";
 import { ComposeVariableError } from "@clowder/uncloud/compose";
 import { ManifestError, parseManifests } from "@clowder/kubernetes/manifests";
 import { checkManifestReferences, checkVariableReferences } from "@clowder/workflows/references";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 
@@ -122,7 +123,7 @@ export async function commitBeforeRollback(
         .select({ status: deployments.status, metadata: deployments.metadata })
         .from(deployments)
         .where(and(eq(deployments.resourceId, resource.id), eq(deployments.name, "DeployResource")))
-        .orderBy(desc(deployments.createdAt))
+        .orderBy(newestDeploymentFirst)
         .limit(1);
 
     const { git, replacedCommit } = last?.metadata ?? {};

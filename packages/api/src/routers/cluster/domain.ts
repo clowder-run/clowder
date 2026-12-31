@@ -1,9 +1,10 @@
 import { ORPCError } from "@orpc/server";
-import { UcApiError, unwrap, type UcClient } from "@clowder/uncloud";
+import { cache, swr } from "@clowder/cache";
+import { UcApiError, unwrap, type SidecarColumns, type UcClient } from "@clowder/uncloud";
 import { isClusterDomain } from "@clowder/uncloud/ingress";
 import * as v from "valibot";
 import { audit } from "../../audit";
-import { organizationProcedure, uncloudMiddleware } from "../..";
+import { clusterUc, organizationProcedure, uncloudMiddleware } from "../..";
 import { hasScope, scope } from "../../scopes";
 
 const clusterId = v.pipe(v.string(), v.uuid());
@@ -27,6 +28,28 @@ function currentDomain(uc: UcClient, signal?: AbortSignal) {
         if (error instanceof UcApiError && error.status === 404) return null;
 
         throw error;
+    });
+}
+
+const domainKey = (clusterId: string) => `cluster-domain:${clusterId}`;
+
+/**
+ * The cluster's domain as read within about a minute, so that pages needn't wait on the cluster.
+ * One that doesn't answer keeps the domain it had. Null without one, and on Kubernetes.
+ */
+export async function lastKnownDomain(cluster: SidecarColumns & { id: string }) {
+    const uc = clusterUc(cluster);
+
+    if (!uc) return null;
+
+    const key = domainKey(cluster.id);
+
+    return swr(key, Math.floor(Date.now() / 60_000), async () => {
+        try {
+            return (await currentDomain(uc, AbortSignal.timeout(5_000)))?.domain ?? null;
+        } catch {
+            return (await cache.getItem<{ value: string | null }>(key))?.value ?? null;
+        }
     });
 }
 
@@ -87,6 +110,7 @@ export const domainRouter = {
             await sidecarRequest(
                 uc.PUT("/api/v1/cluster/domain", { body: { name: input.domain } }),
             );
+            await cache.removeItem(domainKey(input.clusterId));
         }),
 
     clearDomain: organizationProcedure
@@ -98,5 +122,6 @@ export const domainRouter = {
             const current = await currentDomain(uc);
 
             if (current) await clearDomain(uc, current, input.release);
+            await cache.removeItem(domainKey(input.clusterId));
         }),
 };

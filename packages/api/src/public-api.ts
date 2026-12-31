@@ -2,7 +2,7 @@ import { openapi } from "@orpc/openapi";
 import { call, ORPCError } from "@orpc/server";
 import { parseEnvLines } from "@clowder/config/env-lines";
 import type { Database } from "@clowder/db";
-import { liveDeploymentFirst } from "@clowder/db/deployments";
+import { liveDeploymentFirst, newestDeploymentFirst } from "@clowder/db/deployments";
 import {
     clusters,
     deployments,
@@ -30,7 +30,7 @@ import {
     resolveReferences,
     type ReferenceTarget,
 } from "@clowder/workflows/references";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { setTimeout as delay } from "node:timers/promises";
 import * as v from "valibot";
 import { s3ConnectionInput, s3ExistingBucketName } from "@clowder/s3";
@@ -544,52 +544,65 @@ function visibleValues(row: Resource, access: Access) {
 }
 
 async function publicResources(db: Database, rows: Resource[], access: Access) {
-    const latest = rows.length
+    const ids = rows.map((row) => row.id);
+
+    // One index lookup per resource, here and below: `distinct on` reads its whole history.
+    const newest = db
+        .select({
+            id: deployments.id,
+            status: sql<DeploymentStatus>`${deployments.status}`.as("status"),
+        })
+        .from(deployments)
+        .where(
+            and(eq(deployments.resourceId, resources.id), eq(deployments.name, "DeployResource")),
+        )
+        .orderBy(newestDeploymentFirst)
+        .limit(1)
+        .as("newest");
+
+    const latest = ids.length
         ? await db
-              .selectDistinctOn([deployments.resourceId], {
-                  resourceId: deployments.resourceId,
-                  id: deployments.id,
-                  status: sql<DeploymentStatus>`${deployments.status}`,
-              })
-              .from(deployments)
-              .where(
-                  and(
-                      inArray(
-                          deployments.resourceId,
-                          rows.map((row) => row.id),
-                      ),
-                      eq(deployments.name, "DeployResource"),
-                  ),
-              )
-              .orderBy(deployments.resourceId, desc(deployments.createdAt))
+              .select({ resourceId: resources.id, id: newest.id, status: newest.status })
+              .from(resources)
+              .innerJoinLateral(newest, sql`true`)
+              .where(inArray(resources.id, ids))
         : [];
 
     const deployment = new Map(latest.map(({ resourceId, ...row }) => [resourceId, row]));
 
-    const lastReady = rows.length
+    const live = db
+        .select({
+            spec: deployments.spec,
+            env: resourceDeploymentInputs.env,
+            prefix: resourceDeploymentInputs.prefix,
+        })
+        .from(deployments)
+        .innerJoin(
+            resourceDeploymentInputs,
+            eq(resourceDeploymentInputs.deploymentId, deployments.id),
+        )
+        .where(
+            and(
+                eq(deployments.resourceId, resources.id),
+                eq(deployments.name, "DeployResource"),
+                eq(deployments.status, "ready"),
+            ),
+        )
+        .orderBy(...liveDeploymentFirst)
+        .limit(1)
+        .as("live");
+
+    const lastReady = ids.length
         ? await db
-              .selectDistinctOn([deployments.resourceId], {
-                  resourceId: deployments.resourceId,
-                  spec: deployments.spec,
-                  env: resourceDeploymentInputs.env,
-                  prefix: resourceDeploymentInputs.prefix,
+              .select({
+                  resourceId: resources.id,
+                  spec: live.spec,
+                  env: live.env,
+                  prefix: live.prefix,
               })
-              .from(deployments)
-              .innerJoin(
-                  resourceDeploymentInputs,
-                  eq(resourceDeploymentInputs.deploymentId, deployments.id),
-              )
-              .where(
-                  and(
-                      inArray(
-                          deployments.resourceId,
-                          rows.map((row) => row.id),
-                      ),
-                      eq(deployments.name, "DeployResource"),
-                      eq(deployments.status, "ready"),
-                  ),
-              )
-              .orderBy(deployments.resourceId, ...liveDeploymentFirst)
+              .from(resources)
+              .innerJoinLateral(live, sql`true`)
+              .where(inArray(resources.id, ids))
         : [];
 
     const deployedInputs = new Map(lastReady.map(({ resourceId, ...row }) => [resourceId, row]));

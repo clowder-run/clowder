@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import { liveDeploymentFirst } from "@clowder/db/deployments";
+import { liveDeploymentFirst, newestDeploymentFirst } from "@clowder/db/deployments";
 import {
     clusterMonitoring,
     clusters,
@@ -13,10 +13,11 @@ import {
 } from "@clowder/db/schema/index";
 import { composeSystemVariables } from "@clowder/uncloud/compose";
 import { referenceTargets, referenceKeys } from "@clowder/workflows/references";
-import { and, asc, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, ne, or, sql } from "drizzle-orm";
 import * as v from "valibot";
 
-import { clusterUc, organizationProcedure, resourceReadMiddleware } from "../..";
+import { organizationProcedure, resourceReadMiddleware } from "../..";
+import { lastKnownDomain } from "../cluster/domain";
 import { assertEnvironmentAccess, canListReferenceTarget, hasScopeIn, scope } from "../../scopes";
 import { resourceComposePrefix, resourceEnv, resourceEnvOrEmpty } from "@clowder/uncloud/compose";
 import {
@@ -73,6 +74,7 @@ export const resourceGraphRouter = {
 
             const [cluster] = await db
                 .select({
+                    id: clusters.id,
                     sidecarUrl: clusters.sidecarUrl,
                     sidecarToken: clusters.sidecarToken,
                     sidecarCertificate: clusters.sidecarCertificate,
@@ -82,21 +84,13 @@ export const resourceGraphRouter = {
                 .where(eq(projects.id, input.projectId))
                 .limit(1);
 
-            // Hostless `x-ports` live on the cluster domain, left out while the sidecar is unreachable.
-            // Kubernetes clusters have none.
-            const uc = cluster ? clusterUc(cluster) : null;
-
-            const domain = uc
-                ? await uc
-                      .GET("/api/v1/cluster/domain", { signal: AbortSignal.timeout(5_000) })
-                      .then(({ data }) => data?.domain)
-                      .catch(() => undefined)
-                : undefined;
+            // Hostless `x-ports` live on the cluster domain. Awaited below, beside the queries.
+            const reading = cluster && lastKnownDomain(cluster);
 
             // What each resource last deployed with, to tell which saved edits are not live yet.
+            // One index lookup per resource, here and below: `distinct on` reads its whole history.
             const lastDeploy = db
-                .selectDistinctOn([deployments.resourceId], {
-                    resourceId: deployments.resourceId,
+                .select({
                     env: resourceDeploymentInputs.env,
                     prefix: resourceDeploymentInputs.prefix,
                 })
@@ -109,20 +103,17 @@ export const resourceGraphRouter = {
                     and(
                         eq(deployments.name, "DeployResource"),
                         eq(deployments.status, "ready"),
-                        inArray(
-                            deployments.resourceId,
-                            db.select({ id: resources.id }).from(resources).where(inEnvironment),
-                        ),
+                        eq(deployments.resourceId, resources.id),
                     ),
                 )
-                .orderBy(deployments.resourceId, ...liveDeploymentFirst)
+                .orderBy(...liveDeploymentFirst)
+                .limit(1)
                 .as("last_deploy");
 
             // What each resource last shipped, live or not; a cancelled deploy shipped nothing.
             // Queued and running deploys have no finishedAt, so this orders by creation.
             const lastAttempt = db
-                .selectDistinctOn([deployments.resourceId], {
-                    resourceId: deployments.resourceId,
+                .select({
                     spec: deployments.spec,
                     env: resourceDeploymentInputs.env,
                     prefix: resourceDeploymentInputs.prefix,
@@ -139,13 +130,11 @@ export const resourceGraphRouter = {
                     and(
                         eq(deployments.name, "DeployResource"),
                         ne(deployments.status, "cancelled"),
-                        inArray(
-                            deployments.resourceId,
-                            db.select({ id: resources.id }).from(resources).where(inEnvironment),
-                        ),
+                        eq(deployments.resourceId, resources.id),
                     ),
                 )
-                .orderBy(deployments.resourceId, desc(deployments.createdAt))
+                .orderBy(newestDeploymentFirst)
+                .limit(1)
                 .as("last_attempt");
 
             const rows = await db
@@ -176,8 +165,8 @@ export const resourceGraphRouter = {
                 .from(resources)
                 .innerJoin(environments, eq(environments.id, resources.environmentId))
                 .leftJoin(clusterMonitoring, eq(clusterMonitoring.resourceId, resources.id))
-                .leftJoin(lastDeploy, eq(lastDeploy.resourceId, resources.id))
-                .leftJoin(lastAttempt, eq(lastAttempt.resourceId, resources.id))
+                .leftJoinLateral(lastDeploy, sql`true`)
+                .leftJoinLateral(lastAttempt, sql`true`)
                 .where(inEnvironment)
                 .orderBy(asc(resources.createdAt));
 
@@ -301,6 +290,7 @@ export const resourceGraphRouter = {
 
             // Every open canvas asks again on each deployment event, mostly for the same rows. The rows
             // say which values this caller may see, so callers who see less never share an entry.
+            const domain = (await reading) ?? undefined;
             const digest = digestKey({ rows: drawnRows, domain });
             const cacheKey = `${place.environmentId}:${readable}`;
 
@@ -462,6 +452,7 @@ export const resourceGraphRouter = {
 
             const [project] = await db
                 .select({
+                    id: clusters.id,
                     name: projects.name,
                     sidecarUrl: clusters.sidecarUrl,
                     sidecarToken: clusters.sidecarToken,
@@ -475,10 +466,7 @@ export const resourceGraphRouter = {
             if (!project) throw new ORPCError("NOT_FOUND", { message: "Project not found." });
 
             // CLOWDER_DOMAIN is simply left out while the sidecar is unreachable, and on Kubernetes.
-            const data = await clusterUc(project)
-                ?.GET("/api/v1/cluster/domain", { signal: AbortSignal.timeout(5_000) })
-                .then(({ data }) => data)
-                .catch(() => undefined);
+            const domain = await lastKnownDomain(project);
 
             const identity = {
                 projectId: resource.projectId,
@@ -492,7 +480,7 @@ export const resourceGraphRouter = {
                     compose,
                     envText,
                     resourceComposePrefix(resource),
-                    data?.domain,
+                    domain ?? undefined,
                     identity,
                 );
 
