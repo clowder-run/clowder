@@ -2,7 +2,7 @@
 @import "@fontsource/maple-mono/400.css";
 @import "@fontsource/maple-mono/500.css";
 
-/* Latin subsets at half the size (scripts/subset-fonts.sh). A later face wins for the characters in its
+/* Latin subsets, much smaller (scripts/subset-fonts.sh). A later face wins for the characters in its
    range, so browsers only download the full fonts above for a page that needs other characters. */
 @font-face {
     font-family: "Allo";
@@ -12,7 +12,7 @@
     font-display: swap;
     unicode-range:
         U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC,
-        U+2122, U+2190-2193, U+2212, U+2318, U+FEFF, U+FFFD;
+        U+2122, U+2190-2193, U+2212, U+22EF, U+2318, U+FEFF, U+FFFD;
 }
 
 @font-face {
@@ -23,7 +23,7 @@
     font-display: swap;
     unicode-range:
         U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC,
-        U+2122, U+2190-2193, U+2212, U+2588, U+FEFF, U+FFFD;
+        U+2122, U+2190-2193, U+2212, U+2500, U+2502, U+2514, U+251C, U+2588, U+FEFF, U+FFFD;
 }
 
 @font-face {
@@ -34,7 +34,7 @@
     font-display: swap;
     unicode-range:
         U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC,
-        U+2122, U+2190-2193, U+2212, U+2588, U+FEFF, U+FFFD;
+        U+2122, U+2190-2193, U+2212, U+2500, U+2502, U+2514, U+251C, U+2588, U+FEFF, U+FFFD;
 }
 
 /* Shown until Allo arrives: Arial (or its twin on Linux) at Allo's average width, so the text barely moves
