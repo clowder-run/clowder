@@ -1,47 +1,34 @@
 <script lang="ts">
-    import ArcGauge from "./arc-gauge.svelte";
-    import Gauge from "./gauge.svelte";
     import MetricChart from "./metric-chart.svelte";
-    import TopList from "./top-list.svelte";
     import { Frame, FramePanel } from "$lib/components/ui/frame";
     import {
-        bandwidth as byteRate,
+        Tabs,
+        TabsList,
+        TabsPanel,
+        TabsTab,
+    } from "$lib/components/ui/tabs";
+    import {
         bytes,
         count,
-        current,
         duration,
         partPoints,
         percent,
-        perSecond,
-        requests as requestRate,
-        spanText,
-        splitUnit,
-        successPoints,
+        ratioPoints,
         sumPoints,
-        valueAt,
         type ChartSeries,
         type MetricUnit,
     } from "$lib/observability";
-    import { metricChartSync } from "./chart-sync";
-    import type { MetricPoint } from "@clowder/api/observability";
+    import { parseAsStringLiteral, useQueryState } from "nuqs-svelte";
 
     let {
-        requests,
-        latency,
         bandwidth,
         status,
         percentiles,
         start,
         end,
-        step,
         loading,
         totals,
-        hovered = $bindable(""),
     }: {
-        /** Requests per second, one series per service. */
-        requests: ChartSeries[];
-        /** P95 latency, one series per service. */
-        latency: ChartSeries[];
         /** Bytes served per second, one series per service. */
         bandwidth: ChartSeries[];
         /** Responses per second, one series per status class, keyed by it ("2xx"). */
@@ -50,304 +37,178 @@
         percentiles: ChartSeries[];
         start: number;
         end: number;
-        /** The largest step of the charted windows; an older newest sample is stale. */
-        step: number;
         loading: boolean;
-        /** Range totals from the summary; null while it loads. */
+        /** Over the whole range; null while they load. */
         totals: {
             requests: number | null;
             errors: number | null;
             bytes: number | null;
+            latency: number | null;
         };
-        hovered?: string;
     } = $props();
 
-    const span = $derived(spanText(end - start));
+    const metrics = [
+        "requests",
+        "errors",
+        "latency",
+        "bandwidth",
+    ] as const;
 
-    const sync = metricChartSync();
+    type Metric = (typeof metrics)[number];
 
-    const time = $derived(sync?.time ?? null);
+    const metric = useQueryState(
+        "metric",
+        parseAsStringLiteral(metrics)
+            .withDefault("requests")
+            .withOptions({ shallow: true, scroll: false }),
+    );
 
-    /** The value at the hovered time, or the current sample when nothing is hovered. */
-    function shown(points: MetricPoint[]) {
-        return time === null
-            ? current(points, end, step)
-            : valueAt(points, time);
-    }
+    const errorRate = $derived(
+        totals.requests && totals.errors !== null
+            ? (100 * totals.errors) / totals.requests
+            : null,
+    );
 
-    /** Rates have no natural maximum, so their dials read against the highest value in the range. */
-    function peak(points: MetricPoint[]) {
-        return points.reduce(
-            (top, point) => Math.max(top, point.value ?? 0),
-            0,
+    const tiles: { id: Metric; title: string; value: string }[] =
+        $derived([
+            {
+                id: "requests",
+                title: "Requests",
+                value: count(totals.requests),
+            },
+            {
+                id: "errors",
+                title: "Server errors",
+                value: percent(errorRate),
+            },
+            {
+                id: "latency",
+                title: "P95 latency",
+                value: duration(totals.latency),
+            },
+            {
+                id: "bandwidth",
+                title: "Data served",
+                value: bytes(totals.bytes),
+            },
+        ]);
+
+    const errorRates = $derived.by(() => {
+        const responses = sumPoints(
+            status.map((item) => item.points),
         );
-    }
 
-    function total(series: ChartSeries[]) {
-        return sumPoints(series.map((item) => item.points));
-    }
-
-    function points(series: ChartSeries[], key: string) {
-        return series.find((item) => item.key === key)?.points;
-    }
-
-    const responses = $derived(total(status));
-
-    const serverErrors = $derived(
-        partPoints(points(status, "5xx"), responses),
-    );
-
-    const clientErrors = $derived(
-        partPoints(points(status, "4xx"), responses),
-    );
-
-    const success = $derived({
-        key: "success",
-        label: "Success rate",
-        color: "var(--success)",
-        points: successPoints(points(status, "5xx"), responses),
+        return [
+            ["5xx", "var(--destructive)"],
+            ["4xx", "var(--warning)"],
+        ].map(([key, color]) => ({
+            key,
+            label: key,
+            color,
+            points: ratioPoints(
+                partPoints(
+                    status.find((item) => item.key === key)?.points,
+                    responses,
+                ),
+                responses,
+                100,
+            ),
+        }));
     });
 
-    const p95 = $derived({
-        key: "p95",
-        label: "P95 latency",
-        color: "var(--chart-3)",
-        points: points(percentiles, "p95") ?? [],
+    // Without errors there is no peak to scale to, and a rounding error shouldn't fill the chart.
+    const quiet = $derived(
+        errorRates.every((item) =>
+            item.points.every((point) => (point.value ?? 0) < 1),
+        ),
+    );
+
+    const chart: {
+        series: ChartSeries[];
+        unit: MetricUnit;
+        style?: "bars" | "fill";
+        max?: number;
+    } = $derived.by(() => {
+        switch (metric.current) {
+            case "requests":
+                return {
+                    series: status,
+                    unit: "requests",
+                    style: "bars",
+                };
+            case "errors":
+                return {
+                    series: errorRates,
+                    unit: "percent",
+                    max: quiet ? 1 : undefined,
+                };
+            case "latency":
+                return { series: percentiles, unit: "duration" };
+            case "bandwidth":
+                return {
+                    series: [
+                        {
+                            key: "bandwidth",
+                            label: "Data served",
+                            color: "var(--info)",
+                            points: sumPoints(
+                                bandwidth.map((item) => item.points),
+                            ),
+                        },
+                    ],
+                    unit: "rate",
+                    style: "fill",
+                };
+        }
     });
-
-    function top(series: ChartSeries[]) {
-        return series
-            .flatMap((item) => {
-                const value = shown(item.points);
-
-                return value === null
-                    ? []
-                    : [
-                          {
-                              key: item.machineKey ?? item.key,
-                              label: item.label,
-                              value,
-                              color: item.color,
-                          },
-                      ];
-            })
-            .toSorted((a, b) => b.value - a.value)
-            .slice(0, 6);
-    }
-
-    const topRequests = $derived(top(requests));
-
-    const topLatency = $derived(top(latency));
-
-    function errorShare() {
-        const rate = shown(success.points);
-
-        return percent(rate === null ? null : 100 - rate);
-    }
 </script>
 
-{#snippet header(title: string)}
-    <span class="block truncate text-sm text-muted-foreground">
-        {title}
-    </span>
-{/snippet}
+<Frame class="min-w-0">
+    <Tabs
+        class="gap-1"
+        value={metric.current}
+        onValueChange={(value) => {
+            const next = metrics.find((item) => item === value);
 
-{#snippet rate(
-    title: string,
-    series: MetricPoint[],
-    format: (value: number | null) => string,
-    color: string,
-    detail: string,
-)}
-    {@const value = shown(series)}
-    <FramePanel class="flex min-w-0 flex-col p-4">
-        {@render header(title)}
-        <div class="flex flex-1 items-center justify-center py-3">
-            <Gauge
-                label={title}
-                {value}
-                max={peak(series)}
-                text={format(value)}
-                {color}
-                {loading}
-            />
-        </div>
-        <p
-            class="text-center text-xs text-muted-foreground tabular-nums"
-        >
-            {detail}
-        </p>
-    </FramePanel>
-{/snippet}
-
-{#snippet arc(
-    title: string,
-    trend: ChartSeries,
-    max: number | undefined,
-    format: ((value: number) => string) | undefined,
-)}
-    <FramePanel class="flex min-w-0 flex-col p-4">
-        {@render header(title)}
-        <div class="flex flex-1 items-center justify-center">
-            <ArcGauge
-                label={title}
-                value={shown(trend.points)}
-                {trend}
-                {span}
-                color={trend.color}
-                {start}
-                {end}
-                {max}
-                {format}
-                {loading}
-            />
-        </div>
-    </FramePanel>
-{/snippet}
-
-{#snippet ranking(
-    title: string,
-    rows: ReturnType<typeof top>,
-    format: (value: number) => string,
-)}
-    <FramePanel class="min-w-0 p-4">
-        {@render header(title)}
-        <div class="mt-4">
-            <TopList
-                {rows}
-                max={rows[0]?.value}
-                {format}
-                empty="No services with traffic"
-                bind:hoveredMachine={hovered}
-            />
-        </div>
-    </FramePanel>
-{/snippet}
-
-{#snippet stall(
-    title: string,
-    text: string,
-    detail: string,
-    series: ChartSeries[],
-    unit: MetricUnit,
-    style: "stacked" | "fill" | "lines",
-)}
-    {@const parts = splitUnit(text)}
-    <FramePanel class="flex min-w-0 flex-col overflow-hidden p-0">
-        <div class="p-4 pb-2">
-            {@render header(title)}
-            <p class="mt-1 truncate text-4xl font-light tabular-nums">
-                {parts.number}
-                <span class="text-sm text-muted-foreground">
-                    {parts.unit}
-                </span>
-            </p>
-            <p
-                class="truncate text-xs text-muted-foreground tabular-nums"
-            >
-                {detail}
-            </p>
-        </div>
-        <MetricChart
-            compact
-            fill={style === "fill"}
-            stacked={style === "stacked"}
-            class="min-h-28 w-[102.5%] flex-1 -m-1"
-            {series}
-            {unit}
-            {start}
-            {end}
-            {loading}
-            hoveredMachine={hovered}
-        />
-    </FramePanel>
-{/snippet}
-
-<Frame>
-    <div
-        class="grid gap-1 sm:grid-cols-2 xl:grid-cols-[1fr_2fr_2fr_1fr]"
+            if (next) metric.current = next;
+        }}
     >
-        {@render rate(
-            "Requests",
-            total(requests),
-            requestRate,
-            "var(--chart-1)",
-            `${count(totals.requests)} in ${span}`,
-        )}
-        {@render arc("Success rate", success, undefined, undefined)}
-        {@render arc("P95 latency", p95, peak(p95.points), duration)}
-        {@render rate(
-            "Data served",
-            total(bandwidth),
-            byteRate,
-            "var(--chart-5)",
-            `${bytes(totals.bytes)} in ${span}`,
-        )}
-        {@render rate(
-            "Server errors",
-            serverErrors,
-            perSecond,
-            "var(--destructive)",
-            `${count(totals.errors)} in ${span}`,
-        )}
-        {@render ranking(
-            "Top services by requests",
-            topRequests,
-            requestRate,
-        )}
-        {@render ranking("Top services by P95", topLatency, duration)}
-        {@render rate(
-            "Client errors",
-            clientErrors,
-            perSecond,
-            "var(--warning)",
-            "4xx responses",
-        )}
-    </div>
-    <div class="mt-1 grid gap-1 sm:grid-cols-2 xl:grid-cols-4">
-        {@render stall(
-            "Requests by service",
-            requestRate(shown(total(requests))),
-            `${requests.length} services`,
-            requests,
-            "requests",
-            "stacked",
-        )}
-        {@render stall(
-            "Server errors",
-            perSecond(shown(serverErrors)),
-            `${errorShare()} of responses`,
-            [
-                {
-                    key: "5xx",
-                    label: "5xx",
-                    color: "var(--destructive)",
-                    points: serverErrors,
-                },
-            ],
-            "perSecond",
-            "fill",
-        )}
-        {@render stall(
-            "Latency",
-            duration(shown(p95.points)),
-            `p50 ${duration(shown(points(percentiles, "p50") ?? []))} · p99 ${duration(shown(points(percentiles, "p99") ?? []))}`,
-            percentiles,
-            "duration",
-            "lines",
-        )}
-        {@render stall(
-            "Responses by status",
-            perSecond(shown(responses)),
-            status
-                .map(
-                    (item) =>
-                        `${item.label} ${perSecond(shown(item.points))}`,
-                )
-                .join(" · "),
-            status,
-            "perSecond",
-            "stacked",
-        )}
-    </div>
+        <TabsList
+            class="grid w-full grid-cols-2 gap-1 bg-transparent p-0 lg:grid-cols-4 *:data-[slot=tab-indicator]:rounded-xl"
+        >
+            {#each tiles as tile (tile.id)}
+                <TabsTab
+                    value={tile.id}
+                    class="h-auto min-w-0 flex-col items-start gap-1 rounded-xl px-4 py-3 sm:h-auto"
+                >
+                    <span
+                        class="text-xs font-normal text-muted-foreground"
+                    >
+                        {tile.title}
+                    </span>
+                    <span
+                        class="max-w-full truncate text-2xl font-light text-foreground tabular-nums"
+                    >
+                        {tile.value}
+                    </span>
+                </TabsTab>
+            {/each}
+        </TabsList>
+        <TabsPanel value={metric.current}>
+            <FramePanel class="min-w-0 p-4">
+                <MetricChart
+                    series={chart.series}
+                    unit={chart.unit}
+                    max={chart.max}
+                    bars={chart.style === "bars"}
+                    fill={chart.style === "fill"}
+                    legend
+                    pickLines={false}
+                    {start}
+                    {end}
+                    {loading}
+                />
+            </FramePanel>
+        </TabsPanel>
+    </Tabs>
 </Frame>

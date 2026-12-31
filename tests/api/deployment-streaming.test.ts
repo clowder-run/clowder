@@ -436,7 +436,7 @@ describe("deployment streaming (PostgreSQL LISTEN/NOTIFY)", () => {
         });
 
         try {
-            expect((await changes.next()).value).toEqual({ deploymentId: null });
+            expect((await changes.next()).value).toEqual({ deploymentId: null, projectId: null });
             // Write after LISTEN is ready, but before the consumer starts waiting again.
             await setDeploymentStatus(writer, foreign.id, "running");
 
@@ -446,18 +446,45 @@ describe("deployment streaming (PostgreSQL LISTEN/NOTIFY)", () => {
                 jobId: randomUUID(),
             });
 
-            expect((await changes.next()).value).toEqual({ deploymentId: own.id });
+            expect((await changes.next()).value).toEqual({
+                deploymentId: own.id,
+                projectId: null,
+            });
 
             const statusChange = changes.next();
             await appendDeploymentLog(writer, own.id, "progress must not invalidate the list");
             await setDeploymentStatus(writer, statusDeployment.id, "running");
             // Different IDs make this deterministic without a sleep: a log wakeup would
             // precede the status notification and incorrectly yield own.id instead.
-            expect((await statusChange).value).toEqual({ deploymentId: statusDeployment.id });
+            expect((await statusChange).value).toEqual({
+                deploymentId: statusDeployment.id,
+                projectId: null,
+            });
 
             const deleted = changes.next();
             await writer.delete(deployments).where(eq(deployments.id, own.id));
-            expect((await deleted).value).toEqual({ deploymentId: own.id });
+            expect((await deleted).value).toEqual({ deploymentId: own.id, projectId: null });
+
+            // Says whose canvas it changes.
+            const inProject = changes.next();
+
+            const deploy = await createDeployment(writer, {
+                clusterId,
+                resourceId,
+                name: "DeployResource",
+                jobId: randomUUID(),
+            });
+
+            const [owner] = await db
+                .select({ projectId: resources.projectId })
+                .from(resources)
+                .where(eq(resources.id, resourceId));
+
+            expect((await inProject).value).toEqual({
+                deploymentId: deploy.id,
+                projectId: owner?.projectId,
+            });
+            await writer.delete(deployments).where(eq(deployments.id, deploy.id));
         } finally {
             controller.abort();
             await changes.return(undefined);

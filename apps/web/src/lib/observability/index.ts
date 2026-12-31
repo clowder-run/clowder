@@ -219,7 +219,22 @@ export function stackPoints(series: MetricPoint[][]) {
     });
 }
 
-/** The sample in effect at `time` (the last one at or before it, as the stepped lines draw it). */
+/**
+ * Where each band's bar starts and ends: halfway to the samples beside it, but never wider than the
+ * usual step, so bars don't stretch over missing samples or overlap the newest one, which is off the grid.
+ */
+export function barSpans<T extends { time: number }>(points: T[]) {
+    const gaps = points.slice(1).map((point, index) => point.time - (points[index]?.time ?? 0));
+    const step = gaps.toSorted((a, b) => a - b)[Math.floor(gaps.length / 2)] ?? 0;
+
+    return points.map((point, index) => ({
+        ...point,
+        from: point.time - Math.min(step, gaps[index - 1] ?? step) / 2,
+        to: point.time + Math.min(step, gaps[index] ?? step) / 2,
+    }));
+}
+
+/** The sample in effect at `time` (the last one at or before it). */
 export function valueAt(points: MetricPoint[], time: number) {
     return points.findLast((point) => point.time <= time)?.value ?? null;
 }
@@ -433,7 +448,7 @@ export function sumPoints(series: (MetricPoint[] | undefined)[]): MetricPoint[] 
 
 /**
  * Carry the last sample across short interior runs of missing samples so sparse series (p95
- * latency, error rate on bursty traffic) still draw a stepped line through the samples that
+ * latency, error rate on bursty traffic) still draw a line through the samples that
  * exist. Leading and trailing gaps stay gaps, and longer outages are preserved instead of papered over.
  */
 export function bridgeGaps(points: MetricPoint[], maxGapMs = 5 * 60 * 1000): MetricPoint[] {
@@ -535,24 +550,6 @@ export function machineList(clusters: ClusterData[]): MachineData[] {
         ...machine,
         color: colors.get(machine.name) ?? seriesColor(machine.name),
     }));
-}
-
-// Unknown values ("") and the folded long tail ("more") are not categories of their own.
-const neutralBreakdownColors = new Map([
-    ["", "color-mix(in srgb, var(--muted-foreground) 55%, transparent)"],
-    ["more", "color-mix(in srgb, var(--muted-foreground) 25%, transparent)"],
-]);
-
-/** Breakdown rows take the theme's chart colors in rank order; neutral rows stay grey. */
-export function breakdownColors(keys: string[]) {
-    let rank = 0;
-
-    return new Map(
-        keys.map((key) => [
-            key,
-            neutralBreakdownColors.get(key) ?? `var(--chart-${(rank++ % 5) + 1})`,
-        ]),
-    );
 }
 
 /** Distinct colors for a set of names: hues are spread by sorted position (golden angle), so input order doesn't matter. */

@@ -365,6 +365,30 @@ export function hideContainerValues<
     return { ...item, container: summary.success ? summary.output : {} };
 }
 
+const readableSummary = v.object({
+    ...containerSummary.entries,
+    Config: v.optional(v.object({ Image: inspected })),
+    State: v.optional(
+        v.object({ ...containerSummary.entries.State.wrapped.entries, Error: inspected }),
+    ),
+});
+
+/**
+ * A container as `hideContainerValues` leaves it, and for a `browser` that may read its values only
+ * what the canvas shows: Docker's whole answer is kilobytes for each container of every poll.
+ */
+export function shownContainer<Item extends Parameters<typeof hideContainerValues>[1]>(
+    readable: boolean,
+    browser: boolean,
+    item: Item,
+) {
+    if (!readable || !browser) return hideContainerValues(readable, item);
+
+    const summary = v.safeParse(readableSummary, item.container);
+
+    return summary.success ? { ...item, container: summary.output } : item;
+}
+
 const nullableText = v.nullable(v.string());
 
 // Its JSON columns aren't checked here: a row with odd ones still has values to hide.

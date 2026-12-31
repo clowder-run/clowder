@@ -53,17 +53,14 @@
         }
     });
 
-    // Start from the current icon unless it is an uploaded data URL.
+    // Start from the current icon unless it is an uploaded one, which is a data URL or a path here.
     watch(
         () => open,
         (isOpen) => {
             if (!isOpen) return;
             linkError = "";
             const current = currentIcon.trim();
-            linkDraft =
-                current && !current.startsWith("data:")
-                    ? current
-                    : "";
+            linkDraft = /^https?:/iu.test(current) ? current : "";
         },
     );
 

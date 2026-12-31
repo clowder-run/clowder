@@ -604,7 +604,8 @@ const handlers: Handlers<AppRouterClient> = {
                 return { deployment: run.deployment, logs, complete };
             }, signal);
         },
-        watchDeployments: (_input, signal) => changes(() => ({ deploymentId: null }), signal),
+        watchDeployments: (_input, signal) =>
+            changes(() => ({ deploymentId: null, projectId: null }), signal),
         ...observability(projectId, resources, runs),
     },
     environments: {

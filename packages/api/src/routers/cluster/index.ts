@@ -41,7 +41,7 @@ import { pinnedAddress } from "../../git";
 import { buildersRouter } from "./builders";
 import { caddyRouter } from "./caddy";
 import { deploymentsRouter } from "./deployments";
-import { domainRouter } from "./domain";
+import { domainRouter, forgetDomain } from "./domain";
 import { gatewaysRouter } from "./gateways";
 import { checkAccess, isShippedAccount, namespacesInput, namespacesRouter } from "./namespaces";
 import { initializationRouter, monitoringEditActions, monitoringRouter } from "./initialization";
@@ -715,6 +715,7 @@ export const clusterRouter = {
                 });
 
             listDiagnosticsCache.delete(cluster.id);
+            await forgetDomain(cluster.id);
 
             return updated!;
         }),

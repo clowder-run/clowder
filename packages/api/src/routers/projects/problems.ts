@@ -1,3 +1,4 @@
+import { newestDeploymentFirst } from "@clowder/db/deployments";
 import { RESOLVED_DAYS } from "@clowder/db/resolved-problems";
 import {
     clusters,
@@ -75,7 +76,7 @@ export const problemsRouter = {
                         inArray(deployments.name, attemptJobs),
                     ),
                 )
-                .orderBy(desc(deployments.createdAt))
+                .orderBy(newestDeploymentFirst)
                 .limit(1)
                 .as("latest");
 
