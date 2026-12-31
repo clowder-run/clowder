@@ -39,6 +39,7 @@ import {
     usedOfTotal,
     percent,
     containerHealth,
+    containerRows,
     serviceHealth,
     serviceRows,
     serviceSeries,
@@ -407,6 +408,13 @@ it("combines a service's containers across machines and keeps each container's o
     const [scoped] = serviceRows([cluster], "a:other");
     expect(scoped).toMatchObject({ cpu: 20, memory: 500, containers: [{ name: "web-2" }] });
     expect(serviceRows([cluster], "b:other")).toEqual([]);
+
+    // The machines page lists containers as rows of their own.
+    expect(containerRows([row!])).toMatchObject([
+        { name: "web-1", cpu: 30, memory: 400, running: 1, containers: [{ name: "web-1" }] },
+        { name: "web-2", cpu: 20, memory: 500, running: 0, containers: [{ name: "web-2" }] },
+    ]);
+    expect(containerRows([scoped!])).toHaveLength(1);
 
     const memory = serviceSeries([cluster], [scoped!], ["serviceMemory"], rankMemory)[0];
 
