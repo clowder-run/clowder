@@ -34,8 +34,11 @@
         rankTraffic,
         serviceRows,
         serviceSeries,
-        unpackMetric,
     } from "$lib/observability";
+    import {
+        metricQueryOptions,
+        useStoredMetrics,
+    } from "$lib/observability/metric-store.svelte";
     import { orpc } from "$lib/api/orpc";
     import {
         createQueries,
@@ -100,21 +103,22 @@
         ),
     ]);
 
-    const metrics = createQueries(() => ({
-        queries: names.map((name) =>
-            orpc.cluster.getObservabilityMetric.queryOptions({
-                input: {
-                    clusterId,
-                    name,
-                    range: range.value,
-                    serviceIds,
-                },
-                select: unpackMetric,
-                ...options,
-                enabled: options.enabled && serviceIds.length > 0,
+    const metricsQueries = createQueries(() => ({
+        queries: names.map((name) => ({
+            ...metricQueryOptions({
+                clusterId,
+                name,
+                range: range.value,
+                serviceIds,
             }),
-        ),
+            ...options,
+            enabled: options.enabled && serviceIds.length > 0,
+        })),
     }));
+
+    const storedMetrics = useStoredMetrics(() => metricsQueries);
+
+    const metrics = $derived(storedMetrics.current);
 
     const cluster = $derived(
         assembleCluster(

@@ -302,18 +302,10 @@
         name.replace(COMPOSE_PREFIX, "");
 
     // Several resources can run a service of the same name, so merged lines say whose it is.
-    const logResources = $derived(
+    const resourceNames = $derived(
         new Map(
             resourceIds.length > 1
-                ? resourceIds.flatMap((id) => {
-                      const name = resourceOptions.find(
-                          (option) => option.id === id,
-                      )?.name;
-
-                      return (sources.get(id)?.logs ?? []).map(
-                          (log) => [log, name] as const,
-                      );
-                  })
+                ? resourceOptions.map(({ id, name }) => [id, name])
                 : [],
         ),
     );
@@ -321,7 +313,7 @@
     function sourceName(log: (typeof logs)[number]) {
         const service = shortName(log.container ?? log.serviceName);
 
-        const resource = logResources.get(log);
+        const resource = resourceNames.get(log.resourceId);
 
         return resource ? `${resource} / ${service}` : service;
     }

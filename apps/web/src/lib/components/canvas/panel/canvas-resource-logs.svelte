@@ -178,6 +178,7 @@
     const historyLogs = $derived(
         decorateLogs(
             (history.data?.pages ?? []).flatMap((page) => page.logs),
+            resourceId,
         ).sort((a, b) => a.timestamp.localeCompare(b.timestamp)),
     );
 

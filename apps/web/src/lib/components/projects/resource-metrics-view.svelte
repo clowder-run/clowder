@@ -35,10 +35,13 @@
         serviceRows,
         serviceSeries,
         sumPoints,
-        unpackMetric,
         type ChartSeries,
         type MetricUnit,
     } from "$lib/observability";
+    import {
+        metricQueryOptions,
+        useStoredMetrics,
+    } from "$lib/observability/metric-store.svelte";
     import { orpc } from "$lib/api/orpc";
     import { getCanvasCluster } from "$lib/components/canvas/context";
     import {
@@ -244,56 +247,59 @@
             .map((service) => service.id),
     ]);
 
-    const metrics = createQueries(() => ({
-        queries: names.map((name) =>
-            orpc.cluster.getObservabilityMetric.queryOptions({
-                input: {
-                    clusterId,
-                    name,
-                    range: range.value,
-                    serviceIds,
-                },
-                select: unpackMetric,
-                ...options,
-                enabled: options.enabled && serviceIds.length > 0,
+    const metricsQueries = createQueries(() => ({
+        queries: names.map((name) => ({
+            ...metricQueryOptions({
+                clusterId,
+                name,
+                range: range.value,
+                serviceIds,
             }),
-        ),
+            ...options,
+            enabled: options.enabled && serviceIds.length > 0,
+        })),
     }));
 
-    const http = createQueries(() => ({
-        queries: httpMetricNames.map((name) =>
-            orpc.cluster.getObservabilityMetric.queryOptions({
-                input: {
-                    clusterId,
-                    name,
-                    range: range.value,
-                    serviceIds,
-                },
-                select: unpackMetric,
-                ...options,
-                enabled:
-                    options.enabled &&
-                    serviceIds.length > 0 &&
-                    !kubernetes,
+    const storedMetrics = useStoredMetrics(() => metricsQueries);
+
+    const metrics = $derived(storedMetrics.current);
+
+    const httpQueries = createQueries(() => ({
+        queries: httpMetricNames.map((name) => ({
+            ...metricQueryOptions({
+                clusterId,
+                name,
+                range: range.value,
+                serviceIds,
             }),
-        ),
+            ...options,
+            enabled:
+                options.enabled &&
+                serviceIds.length > 0 &&
+                !kubernetes,
+        })),
     }));
 
-    const database = createQueries(() => ({
-        queries: (engine?.names ?? []).map((name) =>
-            orpc.cluster.getObservabilityMetric.queryOptions({
-                input: {
-                    clusterId,
-                    name,
-                    range: range.value,
-                    serviceIds: databaseServiceIds,
-                },
-                select: unpackMetric,
-                ...options,
-                enabled: options.enabled && engine !== undefined,
+    const storedHttp = useStoredMetrics(() => httpQueries);
+
+    const http = $derived(storedHttp.current);
+
+    const databaseQueries = createQueries(() => ({
+        queries: (engine?.names ?? []).map((name) => ({
+            ...metricQueryOptions({
+                clusterId,
+                name,
+                range: range.value,
+                serviceIds: databaseServiceIds,
             }),
-        ),
+            ...options,
+            enabled: options.enabled && engine !== undefined,
+        })),
     }));
+
+    const storedDatabase = useStoredMetrics(() => databaseQueries);
+
+    const database = $derived(storedDatabase.current);
 
     const deployments = createQuery(() =>
         orpc.cluster.listAllDeployments.queryOptions({

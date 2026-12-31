@@ -308,3 +308,41 @@ export function useMetricSeries(windows: () => string[]) {
         },
     };
 }
+
+type MetricQuery = {
+    data: MetricWindowState | undefined;
+    error: Error | null;
+    isPending: boolean;
+    isError: boolean;
+    isSuccess: boolean;
+    isFetching: boolean;
+    refetch: () => Promise<object>;
+};
+
+/** What `metricQueryOptions` queries hold, with each one's series read from the store. */
+export function useStoredMetrics(queries: () => MetricQuery[]) {
+    const stored = useMetricSeries(() =>
+        queries().flatMap((query) => (query.data ? [query.data.window] : [])),
+    );
+
+    const results = $derived(
+        queries().map((query) => ({
+            data: query.data && {
+                ...query.data,
+                series: stored.current.get(query.data.window) ?? [],
+            },
+            error: query.error,
+            isPending: query.isPending,
+            isError: query.isError,
+            isSuccess: query.isSuccess,
+            isFetching: query.isFetching,
+            refetch: () => query.refetch(),
+        })),
+    );
+
+    return {
+        get current() {
+            return results;
+        },
+    };
+}
