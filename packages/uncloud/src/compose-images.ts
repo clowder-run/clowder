@@ -50,6 +50,23 @@ export function pullableImages(compose: string) {
     });
 }
 
+/** The services of `pulls` that `compose` still runs on the image they were staged for, and may pull. */
+export function stagedPulls(
+    compose: string | null,
+    pulls: { service: string; from: string }[] | null | undefined,
+) {
+    if (!compose || !pulls?.length) return [];
+
+    try {
+        return pullableImages(compose).flatMap(({ service, image }) =>
+            pulls.some((pull) => pull.service === service && pull.from === image) ? [service] : [],
+        );
+    } catch {
+        // The canvas already says that it can't be read.
+        return [];
+    }
+}
+
 /** `compose` with `services` pulling their image even when the machine has one under its tag. */
 export function withPulledImages(compose: string, services: string[]) {
     const doc = parseComposeDocument(compose);
