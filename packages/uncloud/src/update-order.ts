@@ -1,7 +1,7 @@
-import YAML, { isMap, isScalar } from "yaml";
+import YAML, { isAlias, isMap, isNode, isScalar } from "yaml";
 import { parseComposeDocument } from "./compose-document";
 
-// Edits to a service's Compose `deploy` block from the Deploy settings: update order and replicas.
+// Edits to a service's Compose from its settings: update order, replicas, CPU and memory limits.
 
 /** Uncloud's `deploy.update_config.order`; null leaves the choice to Uncloud. */
 export type UpdateOrder = "start-first" | "stop-first";
@@ -96,6 +96,71 @@ export function setServiceReplicas(composeText: string, service: string, replica
 
     if (replicas > 1) doc.setIn(path, replicas);
     else deleteDeployKey(doc, path);
+
+    return doc.toString();
+}
+
+/** CPU cores and memory a service may use, as written in Compose; empty without a limit. */
+export type ServiceLimits = { cpus: string; memory: string };
+
+/** Where Compose keeps each limit: Uncloud reads the one under `deploy` before the short one. */
+function limitPaths(
+    service: string,
+): { key: keyof ServiceLimits; long: string[]; short: string[] }[] {
+    const root = ["services", service];
+    const limits = [...root, "deploy", "resources", "limits"];
+
+    return [
+        { key: "cpus", long: [...limits, "cpus"], short: [...root, "cpus"] },
+        { key: "memory", long: [...limits, "memory"], short: [...root, "mem_limit"] },
+    ];
+}
+
+/**
+ * The service's CPU and memory limits. Null when Clowder can't edit them here: one is written as a
+ * variable, or an anchor, alias or merge key may share them with another service.
+ */
+export function serviceLimits(composeText: string, service: string): ServiceLimits | null {
+    const doc = openService(composeText, service);
+    const limits: ServiceLimits = { cpus: "", memory: "" };
+
+    for (const { key, long, short } of limitPaths(service)) {
+        // From the service down to the limit, plus its short form.
+        const nodes = [short, ...[2, 3, 4, 5, 6].map((depth) => long.slice(0, depth))];
+
+        for (const path of nodes) {
+            const node = doc.getIn(path, true);
+
+            if (isAlias(node) || (isNode(node) && node.anchor) || hasMergeKey(doc, path))
+                return null;
+        }
+
+        limits[key] = String(doc.getIn(long) ?? doc.getIn(short) ?? "");
+
+        if (limits[key].includes("$")) return null;
+    }
+
+    return limits;
+}
+
+/** Set the service's limits where they already are, else as `cpus` and `mem_limit`; empty drops one. */
+export function setServiceLimits(
+    composeText: string,
+    service: string,
+    limits: ServiceLimits,
+): string {
+    const doc = openService(composeText, service);
+
+    for (const { key, long, short } of limitPaths(service)) {
+        const value = key === "cpus" ? Number(limits.cpus) : limits.memory;
+        const inDeploy = doc.hasIn(long);
+
+        // Compose refuses a file whose two places disagree, so only one stays.
+        if (!value || inDeploy) doc.deleteIn(short);
+
+        if (value) doc.setIn(inDeploy ? long : short, value);
+        else if (inDeploy) deleteDeployKey(doc, long);
+    }
 
     return doc.toString();
 }

@@ -7,7 +7,7 @@ export const jobLabels = new Map([
     ["ProvisionCluster", "Cluster creation"],
     ["AddMachine", "New machine"],
     ["UpdateUncloud", "Uncloud update"],
-    ["ProvisionSandbox", "New sandbox"],
+    ["ProvisionSandbox", "Sandbox deployment"],
     ["DestroySandbox", "Sandbox removal"],
 ]);
 

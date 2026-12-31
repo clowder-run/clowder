@@ -80,7 +80,7 @@ function titles(name: string): [success: string, failure: string] {
                 "Setting up monitoring on {cluster} failed",
             ];
         case "ProvisionSandbox":
-            return ["Sandbox {resource} is running", "Creating sandbox {resource} failed"];
+            return ["Sandbox {resource} is running", "Deploying sandbox {resource} failed"];
         case "DestroySandbox":
             return ["Sandbox {resource} destroyed", "Destroying sandbox {resource} failed"];
         default:

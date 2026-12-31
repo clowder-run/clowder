@@ -25,7 +25,7 @@ volumes:
 
 Uncloud runs the file, so it follows [Uncloud's Compose support](https://uncloud.run/docs/compose-file-reference/support-matrix). In short:
 
-- **Supported:** `image`, `build` (see [Image builds](/docs/deploy/builds)), `command`, `entrypoint`, `environment`, `healthcheck`, `user`, `init`, `privileged`, `cap_add`, `cap_drop`, `sysctls`, `labels`, `logging`, `pull_policy`, `stop_grace_period`, `volumes`, `configs`, `depends_on`, `scale`, `deploy.mode` (`replicated` or `global`), `deploy.replicas`, `deploy.resources` and `deploy.update_config.order`.
+- **Supported:** `image`, `build` (see [Image builds](/docs/deploy/builds)), `command`, `entrypoint`, `environment`, `healthcheck`, `user`, `init`, `privileged`, `cap_add`, `cap_drop`, `sysctls`, `labels`, `logging`, `pull_policy`, `stop_grace_period`, `volumes`, `configs`, `depends_on`, `scale`, `cpus`, `mem_limit`, `deploy.mode` (`replicated` or `global`), `deploy.replicas`, `deploy.resources` and `deploy.update_config.order`.
 - **Ignored:** `container_name`, `links`, `dns`, `security_opt`, `deploy.placement` (use `x-machines`), `deploy.restart_policy` (always `unless-stopped`) and networks other than `default`.
 - **Rejected:** `ports` on a service that also has `x-ports`, port ranges, external configs and secrets, and env files other than `.env`.
 

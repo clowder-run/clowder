@@ -11,6 +11,7 @@
     import { GitSourceActions } from "$lib/resources/git-source-actions.svelte";
     import Code from "$lib/lunicons/CodeIcon.svelte";
     import Cube from "$lib/lunicons/CubeIcon.svelte";
+    import Cpu from "$lib/lunicons/CpuIcon.svelte";
     import Flame from "$lib/lunicons/FireIcon.svelte";
     import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
     import Network from "$lib/lunicons/HierarchyIcon.svelte";
@@ -28,10 +29,12 @@
     import SettingsDanger from "./settings/settings-danger.svelte";
     import SettingsDeploy from "./settings/settings-deploy.svelte";
     import SettingsGeneral from "./settings/settings-general.svelte";
+    import SettingsLimits from "./settings/settings-limits.svelte";
     import SettingsManifestNetworking from "./settings/settings-manifest-networking.svelte";
     import SettingsManifestVolumes from "./settings/settings-manifest-volumes.svelte";
     import SettingsNetworking from "./settings/settings-networking.svelte";
     import SettingsSandbox from "./settings/settings-sandbox.svelte";
+    import SettingsSandboxLimits from "./settings/settings-sandbox-limits.svelte";
     import SettingsSource from "./settings/settings-source.svelte";
     import SettingsStorage from "./settings/settings-storage.svelte";
 
@@ -265,6 +268,14 @@
                 ),
         },
         {
+            id: "limits",
+            title: "Limits",
+            icon: Cpu,
+            visible:
+                !isBucket &&
+                shows("limits", "cpu", "cores", "memory", "ram"),
+        },
+        {
             id: "general",
             title: "General",
             icon: SlidersHorizontal,
@@ -385,6 +396,17 @@
                 {readOnly}
             />
         {/if}
+    {:else if id === "limits" && isSandbox}
+        <SettingsSandboxLimits {resource} />
+    {:else if id === "limits"}
+        <SettingsLimits
+            {services}
+            {isManifests}
+            draft={draftCompose}
+            {readOnly}
+            {savingDraft}
+            {saveDraft}
+        />
     {:else if id === "general"}
         <SettingsGeneral {resource} {isBucket} {isInternal} {shows} />
     {:else if id === "storage"}

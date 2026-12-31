@@ -12,12 +12,14 @@ import {
     preferredServicePort,
     workloadServicePorts,
     manifestEnvironment,
+    manifestLimits,
     manifestRoutes,
     newRouteKind,
     removeManifestClaim,
     removeManifestMount,
     setClaimSize,
     setManifestEnvironment,
+    setManifestLimits,
     setRouteHostnames,
 } from "../../apps/web/src/lib/components/canvas/panel/manifest-edits";
 
@@ -633,5 +635,40 @@ spec:
         }
 
         expect(manifestVolumes(removeManifestClaim(claim("data", "1Gi"), "data"))).toEqual([]);
+    });
+});
+
+describe("setManifestLimits", () => {
+    const web = { kind: "Deployment", workload: "web", container: "web" };
+
+    it("sets a container's limits and removes them again", () => {
+        const limited = setManifestLimits(deployment, web, "500m", "512Mi");
+
+        expect(manifestLimits(manifestWorkloads(limited))[0]).toEqual({
+            ...web,
+            cpus: "500m",
+            memory: "512Mi",
+        });
+        expect(limited).toContain("# keep");
+
+        const cleared = setManifestLimits(limited, web, "", "");
+
+        expect(cleared).not.toContain("resources:");
+        expect(manifestLimits(manifestWorkloads(cleared))[0]).toMatchObject({
+            cpus: "",
+            memory: "",
+        });
+    });
+
+    it("keeps requests, and refuses limits shared through an anchor", () => {
+        const requested = deployment.replace(
+            "          image: nginx\n",
+            "          image: nginx\n          resources: {requests: {cpu: 100m}, limits: {cpu: 1}}\n",
+        );
+
+        expect(setManifestLimits(requested, web, "", "")).toMatch(/requests:.*cpu: 100m/u);
+        expect(() =>
+            setManifestLimits(requested.replace("limits: {", "limits: &shared {"), web, "2", ""),
+        ).toThrow("shares its limits");
     });
 });

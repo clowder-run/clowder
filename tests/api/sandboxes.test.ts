@@ -323,6 +323,41 @@ describe("sandboxes API", () => {
         expect((await attempts(id))[0]).toMatchObject({ name: "DestroySandbox" });
     });
 
+    it("changes the limits of a running sandbox by deploying it again", async () => {
+        const { id } = await create("wide-heron");
+
+        const setLimits = (cpus: number | null, memory: string | null, context = owner) =>
+            call(sandboxesRouter.setLimits, { ...sandboxInput(id), cpus, memory }, { context });
+
+        const move = (status: "running" | "stopped" | "failed") =>
+            db.update(sandboxes).set({ status }).where(eq(sandboxes.resourceId, id));
+
+        await expect(setLimits(1, "1g")).rejects.toThrow("This sandbox is provisioning.");
+        await move("stopped");
+        await expect(setLimits(1, "1g")).rejects.toThrow("This sandbox is stopped.");
+        await move("running");
+        await expect(setLimits(1, "1g", stranger)).rejects.toThrow("Sandbox not found.");
+        await expect(setLimits(0, "lots")).rejects.toThrow();
+
+        await setLimits(1.5, "1g");
+        expect(await call(sandboxesRouter.get, sandboxInput(id), { context: owner })).toMatchObject(
+            { status: "provisioning", cpus: 1.5, memory: "1g" },
+        );
+        expect(await attempts(id)).toHaveLength(2);
+
+        // Limits the machine can't give fail the deploy, so other ones have to be accepted.
+        await move("failed");
+        await setLimits(null, null);
+        expect(await call(sandboxesRouter.get, sandboxInput(id), { context: owner })).toMatchObject(
+            { cpus: null, memory: null },
+        );
+
+        // A failed destroy never comes back to life.
+        await call(sandboxesRouter.destroy, sandboxInput(id), { context: owner });
+        await move("failed");
+        await expect(setLimits(1, "1g")).rejects.toThrow("This sandbox is failed.");
+    });
+
     it("deletes the volume only while the latest destroy that said so asked for it", async () => {
         const { id } = await create("calm-otter");
 

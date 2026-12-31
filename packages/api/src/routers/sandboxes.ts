@@ -339,23 +339,18 @@ async function request(
     resourceId: string,
     from: SandboxStatus[],
     name: SandboxDeploymentName,
-    // Undefined keeps what the sandbox was created with, or what an earlier destroy asked for.
-    deleteVolume: boolean | undefined,
+    changes: Pick<Partial<typeof sandboxes.$inferInsert>, "cpus" | "memory" | "ephemeral">,
     access: Access,
 ) {
     const sandbox = await getSandbox(db, organizationId, projectId, resourceId, access);
 
     const deploymentId = await db.transaction(async (tx) => {
-        const values: Partial<typeof sandboxes.$inferInsert> = {
-            status: name === "ProvisionSandbox" ? "provisioning" : "destroying",
-        };
-
-        if (name === "DestroySandbox" && deleteVolume !== undefined)
-            values.ephemeral = deleteVolume;
-
         const [moved] = await tx
             .update(sandboxes)
-            .set(values)
+            .set({
+                ...changes,
+                status: name === "ProvisionSandbox" ? "provisioning" : "destroying",
+            })
             .where(and(eq(sandboxes.resourceId, resourceId), inArray(sandboxes.status, from)))
             .returning({ clusterId: sandboxes.clusterId });
 
@@ -377,6 +372,17 @@ async function request(
     await enqueueSandboxJob(deploymentId, name).catch(() => {});
 
     return { deploymentId };
+}
+
+async function latestAttempt(db: Database, resourceId: string) {
+    const [latest] = await db
+        .select({ name: deployments.name })
+        .from(deployments)
+        .where(eq(deployments.resourceId, resourceId))
+        .orderBy(desc(deployments.createdAt))
+        .limit(1);
+
+    return latest?.name;
 }
 
 const imagesRouter = {
@@ -891,6 +897,36 @@ export const sandboxesRouter = {
                 await lock.release();
             }
         }),
+    // Deploys the sandbox again. Uncloud changes the limits of the running container when it can, and
+    // replaces it otherwise, such as when a limit is removed: only its volume survives that.
+    setLimits: organizationProcedure
+        .meta(scope("sandboxes", "write"))
+        .meta(audit("sandbox.set_limits", "resource", ["cpus", "memory"]))
+        .input(
+            v.object({
+                ...resourceInput,
+                cpus: v.nullable(sandboxCpus),
+                memory: v.nullable(sandboxMemory),
+            }),
+        )
+        .handler(async ({ context: { access, db, organizationId }, input }) => {
+            // A failed deploy may need other limits; a failed destroy must not bring the sandbox back.
+            const from: SandboxStatus[] =
+                (await latestAttempt(db, input.resourceId)) === "DestroySandbox"
+                    ? ["running"]
+                    : ["running", "failed"];
+
+            return request(
+                db,
+                organizationId,
+                input.projectId,
+                input.resourceId,
+                from,
+                "ProvisionSandbox",
+                { cpus: input.cpus, memory: input.memory },
+                access,
+            );
+        }),
     // Applied from the canvas like a bucket's removal: the job removes the container, then the resource.
     destroy: organizationProcedure
         .meta(scope("sandboxes", "write"))
@@ -904,7 +940,8 @@ export const sandboxesRouter = {
                 input.resourceId,
                 ["provisioning", "running", "stopped", "failed"],
                 "DestroySandbox",
-                input.deleteVolume,
+                // Undefined keeps what the sandbox was created with, or what an earlier destroy asked for.
+                { ephemeral: input.deleteVolume },
                 access,
             ),
         ),
@@ -914,12 +951,7 @@ export const sandboxesRouter = {
         .meta(audit("sandbox.retry", "resource"))
         .input(v.object(resourceInput))
         .handler(async ({ context: { access, db, organizationId }, input }) => {
-            const [latest] = await db
-                .select({ name: deployments.name })
-                .from(deployments)
-                .where(eq(deployments.resourceId, input.resourceId))
-                .orderBy(desc(deployments.createdAt))
-                .limit(1);
+            const latest = await latestAttempt(db, input.resourceId);
 
             return request(
                 db,
@@ -927,8 +959,8 @@ export const sandboxesRouter = {
                 input.projectId,
                 input.resourceId,
                 ["failed"],
-                latest?.name === "DestroySandbox" ? "DestroySandbox" : "ProvisionSandbox",
-                undefined,
+                latest === "DestroySandbox" ? "DestroySandbox" : "ProvisionSandbox",
+                {},
                 access,
             );
         }),
