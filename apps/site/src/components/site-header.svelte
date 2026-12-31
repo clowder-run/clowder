@@ -153,6 +153,14 @@
     // The popover closes itself as its button is pressed, which the click that follows must not undo.
     let openAtPress = false;
 
+    // Unset by Escape or a press elsewhere, which may come while the popover still loads.
+    let themeWanted = false;
+
+    let themeError = $state(false);
+
+    // Loaded again each time the menu opens, in case it failed.
+    let appearance = $state<ReturnType<typeof loadAppearance>>();
+
     // Points at the theme button until it's opened, dismissed, or an accent was already picked.
     let themeHint = $state(false);
 
@@ -175,12 +183,12 @@
     }
 
     async function ensureThemePopover() {
-        try {
-            themePopover ??= (await loadThemePopover()).default;
-        } catch {
-            // Offline, or a new version replaced the chunk; the next press tries again.
-        }
+        themePopover ??= (await loadThemePopover()).default;
     }
+
+    // Pressing the button reports a failure.
+    const preloadTheme = () =>
+        void ensureThemePopover().catch(() => {});
 
     async function toggleTheme(event: MouseEvent) {
         // The keyboard clicks without pressing the pointer.
@@ -191,14 +199,25 @@
         }
 
         dismissThemeHint();
-        await ensureThemePopover();
+        themeError = false;
+        themeWanted = true;
+
+        try {
+            await ensureThemePopover();
+        } catch {
+            themeError = themeWanted;
+
+            return;
+        }
+
         // Mounted closed first: one that starts open slides in from the page's corner.
         await tick();
-        themeOpen = themePopover !== undefined;
+        themeOpen = themeWanted;
     }
 
     async function openMenu() {
         menuUsed = true;
+        appearance = loadAppearance();
         // The dialog focuses its first button as it opens.
         await tick();
         menu?.showModal();
@@ -285,9 +304,16 @@
 </script>
 
 <svelte:window
-    onpointerdowncapture={() => (openAtPress = themeOpen)}
+    onpointerdowncapture={() => {
+        openAtPress = themeOpen;
+        themeWanted = false;
+        themeError = false;
+    }}
     onkeydown={(event) => {
-        if (event.key === "Escape") docsOpen = false;
+        if (event.key === "Escape") {
+            docsOpen = false;
+            themeWanted = false;
+        }
 
         if (
             (event.ctrlKey || event.metaKey) &&
@@ -467,8 +493,8 @@
                             iconButton,
                             "w-auto gap-1 px-2.5 sm:w-auto",
                         ]}
-                        onpointerenter={ensureThemePopover}
-                        onfocus={ensureThemePopover}
+                        onpointerenter={preloadTheme}
+                        onfocus={preloadTheme}
                         onclick={toggleTheme}
                     >
                         <Sun class="dark:hidden" aria-hidden="true" />
@@ -484,6 +510,15 @@
                             aria-hidden="true"
                         />
                     </button>
+                    {#if themeError}
+                        <p
+                            role="alert"
+                            class="absolute top-full right-0 mt-2 w-64 rounded-xl border bg-popover px-4 py-3 text-sm shadow-lg"
+                        >
+                            Unable to load the theme options. Reload
+                            the page to try again.
+                        </p>
+                    {/if}
                     {#if themePopover}
                         {@const ThemePopover = themePopover}
                         <ThemePopover
@@ -570,7 +605,7 @@
         </ul>
         <!-- As tall as its two rows, so the links don't move when they load. -->
         <div class="flex min-h-19 shrink-0 flex-col gap-3 px-6">
-            {#await loadAppearance() then { default: Appearance }}
+            {#await appearance then { default: Appearance }}
                 <Appearance
                     {theme}
                     {accent}
@@ -580,7 +615,8 @@
                 />
             {:catch}
                 <p class="text-sm text-muted-foreground">
-                    Unable to load the theme options.
+                    Unable to load the theme options. Reload the page
+                    to try again.
                 </p>
             {/await}
         </div>
