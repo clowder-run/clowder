@@ -35,6 +35,7 @@
         serviceRows,
         serviceSeries,
         sumPoints,
+        unpackMetric,
         type ChartSeries,
         type MetricUnit,
     } from "$lib/observability";
@@ -264,25 +265,26 @@
 
     const metrics = $derived(storedMetrics.current);
 
-    const httpQueries = createQueries(() => ({
-        queries: httpMetricNames.map((name) => ({
-            ...metricQueryOptions({
-                clusterId,
-                name,
-                range: range.value,
-                serviceIds,
+    // The whole window each time, not the store: the server gives a host's traffic to the service that has it
+    // now, so samples kept from before a route moved would stay with its old one.
+    const http = createQueries(() => ({
+        queries: httpMetricNames.map((name) =>
+            orpc.cluster.getObservabilityMetric.queryOptions({
+                input: {
+                    clusterId,
+                    name,
+                    range: range.value,
+                    serviceIds,
+                },
+                select: unpackMetric,
+                ...options,
+                enabled:
+                    options.enabled &&
+                    serviceIds.length > 0 &&
+                    !kubernetes,
             }),
-            ...options,
-            enabled:
-                options.enabled &&
-                serviceIds.length > 0 &&
-                !kubernetes,
-        })),
+        ),
     }));
-
-    const storedHttp = useStoredMetrics(() => httpQueries);
-
-    const http = $derived(storedHttp.current);
 
     const databaseQueries = createQueries(() => ({
         queries: (engine?.names ?? []).map((name) => ({
