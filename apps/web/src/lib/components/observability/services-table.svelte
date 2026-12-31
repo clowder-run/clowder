@@ -665,10 +665,15 @@
                         </span>{/if}
                 {/if}
             </div>
-            <div class="flex flex-wrap items-center gap-3">
+            <div
+                class={[
+                    "flex w-full items-center gap-3",
+                    oneMachine ? "sm:max-w-96" : "max-w-64",
+                ]}
+            >
                 {#if oneMachine}
                     <label
-                        class="flex cursor-pointer items-center gap-2 text-sm"
+                        class="flex shrink-0 cursor-pointer items-center gap-2 text-sm sm:ml-auto"
                     >
                         Grouped
                         <Switch bind:checked={grouped} />
