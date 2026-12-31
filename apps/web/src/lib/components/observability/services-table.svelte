@@ -223,11 +223,14 @@
             id: "clusterName",
             accessorKey: "clusterName",
             header: "Cluster",
+            // Hidden there, and the same on every row.
+            enableGlobalFilter: !oneMachine,
         },
         {
             id: "machines",
             accessorFn: (row) => row.machines.join(", "),
             header: "Machine",
+            enableGlobalFilter: !oneMachine,
         },
         {
             id: "cpu",

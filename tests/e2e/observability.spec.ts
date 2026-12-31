@@ -250,6 +250,9 @@ test.describe("with monitoring", () => {
         await expect(
             rows.filter({ hasText: "clowder-monitoring-greptimedb-e2e" }).filter({ hasText: "1%" }),
         ).toHaveCount(1);
+        // The machine's own name would match every row.
+        await page.getByPlaceholder("Filter containers…").fill(MACHINE.name);
+        await expect(table.getByText("No containers match your search.")).toBeVisible();
         await page.getByPlaceholder("Filter containers…").fill("greptimedb");
         await expect(rows).toHaveCount(1);
         await expect(page).toHaveURL(/[?&]q=greptimedb/u);
