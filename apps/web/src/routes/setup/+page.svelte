@@ -7,6 +7,7 @@
         type ClusterSource,
     } from "$lib/components/clusters/cluster-source-picker.svelte";
     import ConnectionField from "$lib/components/clusters/connection-field.svelte";
+    import CreateOrganizationForm from "$lib/components/organization/create-organization-form.svelte";
     import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
     import {
         Alert,
@@ -180,18 +181,11 @@
         description="Projects, clusters and members all belong to an organization."
         {eyebrow}
     >
-        <LazyView
-            load={() =>
-                import("$lib/components/organization/create-organization-form.svelte")}
-        >
-            {#snippet children(CreateOrganizationForm)}
-                <CreateOrganizationForm
-                    formId="setup-organization-form"
-                    bind:pending
-                    oncreated={organizationCreated}
-                />
-            {/snippet}
-        </LazyView>
+        <CreateOrganizationForm
+            formId="setup-organization-form"
+            bind:pending
+            oncreated={organizationCreated}
+        />
         {#if data.isAdmin}
             <div class="flex items-center justify-between gap-4">
                 <div class="space-y-1">
@@ -315,6 +309,8 @@
                         ? "connect"
                         : selectedKind,
                 (next: ClusterSource) => {
+                    // Until the other form has loaded and says so itself.
+                    canSubmit = false;
                     void kind.set(
                         next === "connect" ? "uncloud" : next,
                     );
