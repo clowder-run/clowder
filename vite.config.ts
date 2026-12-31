@@ -12,6 +12,8 @@ export default defineConfig({
         setupFiles: ["./tests/setup.ts"],
         // Each file drops its own database in afterAll, slow when they all share one container.
         hookTimeout: 60_000,
+        // The CI runners take about a second for each command run in a container, where the default is 5 seconds.
+        testTimeout: 30_000,
     },
     lint: {
         ignorePatterns: [
