@@ -26,6 +26,14 @@
     import Broom from "$lib/lunicons/BroomIcon.svelte";
     import Check from "$lib/lunicons/CheckIcon.svelte";
     import Copy from "$lib/lunicons/CopyIcon.svelte";
+    import {
+        atLogBottom,
+        createLogFollower,
+    } from "$lib/resources/log-follow";
+    import {
+        logWrap,
+        setLogWrap,
+    } from "$lib/resources/log-wrap.svelte";
     import WrapText from "$lib/lunicons/WordWrapIcon.svelte";
     import { createVirtualizer } from "@tanstack/svelte-virtual";
     import { tick, untrack, type Snippet } from "svelte";
@@ -51,7 +59,6 @@
         children,
         level = $bindable(null),
         bucket = $bindable(null),
-        wrap = $bindable(false),
         clean = $bindable(true),
         following = $bindable(true),
         scroll = $bindable(0),
@@ -78,7 +85,6 @@
         children?: Snippet;
         level?: LogLevel | null;
         bucket?: LogBucket | null;
-        wrap?: boolean;
         clean?: boolean;
         following?: boolean;
         scroll?: number;
@@ -154,6 +160,8 @@
     $effect(() => {
         const count = visibleLogs.length;
         const stick = follow && following && !bucket;
+        // Wrapping changes every row's height, so find the end again.
+        void logWrap.current;
 
         if (!count || !viewport) return;
         // Restore the saved offset once; later scroll updates come from the user.
@@ -192,17 +200,16 @@
         if (next && viewport) viewport.scrollTop = 0;
     }
 
+    const stillFollowing = createLogFollower();
+
     function onViewportScroll() {
         if (!viewport) return;
 
-        const atBottom =
-            viewport.scrollHeight -
-                viewport.scrollTop -
-                viewport.clientHeight <
-            40;
+        const atBottom = atLogBottom(viewport);
+        const stick = stillFollowing(viewport, following);
 
-        if (follow && !bucket && following !== atBottom)
-            following = atBottom;
+        if (follow && !bucket && following !== stick)
+            following = stick;
 
         const next =
             follow && !bucket && atBottom
@@ -303,12 +310,12 @@
             </Button>{/if}
         {@render actions?.()}
         <Button
-            variant={wrap ? "secondary" : "ghost"}
+            variant={logWrap.current ? "secondary" : "ghost"}
             size="icon-xs"
             aria-label="Wrap log lines"
             title="Wrap lines"
-            aria-pressed={wrap}
-            onclick={() => (wrap = !wrap)}
+            aria-pressed={logWrap.current}
+            onclick={() => setLogWrap(!logWrap.current)}
         >
             <WrapText class="size-3.5" aria-hidden="true" />
         </Button>
@@ -328,7 +335,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex (The named scroll region must support keyboard scrolling.) -->
 <div
     bind:this={viewport}
-    class="min-h-0 min-w-0 flex-1 overflow-auto bg-code px-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:bg-black/20 {loading ||
+    class="@container min-h-0 min-w-0 flex-1 overflow-auto bg-code px-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:bg-black/20 {loading ||
     !visibleLogs.length
         ? 'py-1.5'
         : ''}"
@@ -388,7 +395,8 @@
                 {@const log = visibleLogs[row.index]}
                 {#if log}
                     <div
-                        class="absolute inset-x-0 top-0"
+                        class="absolute top-0 left-0 min-w-full"
+                        class:w-max={!logWrap.current}
                         style:transform={`translateY(${row.start}px)`}
                         data-index={row.index}
                         use:measure
@@ -433,7 +441,7 @@
                         {#if !details}
                             <div
                                 class="log-row rounded-sm px-1.5 py-px font-mono text-xs leading-[18px] hover:bg-muted/50 pointer-coarse:min-h-6"
-                                class:nowrap={!wrap}
+                                class:nowrap={!logWrap.current}
                                 class:text-muted-foreground={log.muted}
                             >
                                 {@render line()}
@@ -454,7 +462,7 @@
                                 <!-- Selecting text inside a row shouldn't toggle it. -->
                                 <summary
                                     class="log-row cursor-pointer list-none rounded-sm px-1.5 py-px font-mono text-xs leading-[18px] outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-6"
-                                    class:nowrap={!wrap}
+                                    class:nowrap={!logWrap.current}
                                     class:text-muted-foreground={log.muted}
                                     onclick={(event) => {
                                         if (
@@ -467,7 +475,7 @@
                                 </summary>
                                 {#if entry === log.key}
                                     <div
-                                        class="space-y-2 border-t border-border px-3 py-2"
+                                        class="sticky left-1.5 w-[100cqw] space-y-2 border-t border-border px-3 py-2"
                                     >
                                         <div
                                             class="flex flex-wrap items-start justify-between gap-2"
@@ -529,10 +537,7 @@
         grid-column: 1 / -1;
     }
     .nowrap .log-message {
-        max-height: 18px;
         white-space: pre;
-        overflow: hidden;
-        text-overflow: ellipsis;
     }
     summary::-webkit-details-marker {
         display: none;

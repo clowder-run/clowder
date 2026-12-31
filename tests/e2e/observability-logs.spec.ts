@@ -114,3 +114,60 @@ test("a stored search over a busy service stays responsive", async ({ page }) =>
     expect(await logs.evaluate((element) => element.scrollTop)).toBe(0);
     expect(await historyWrites(page), "URL writes after scrolling").toBeLessThan(settled + 5);
 });
+
+test("long log lines are never cut off, and the wrap setting is remembered", async ({ page }) => {
+    const end = Date.now();
+
+    await routeRpc(page, ["resources/listLogServices", "resources/searchLogs"], (route, path) => {
+        route.fulfill(200, {
+            json:
+                path === "resources/listLogServices"
+                    ? {
+                          services: [{ id: "svc-api", name: "api" }],
+                          historyAvailable: true,
+                          retentionDays: 7,
+                      }
+                    : { logs: searchPage(end), nextCursor: null },
+        });
+    });
+
+    const range = `logStart=${new Date(end - DAY).toISOString()}&logEnd=${new Date(end).toISOString()}`;
+    const wrap = page.getByRole("button", { name: "Wrap log lines" });
+
+    const sideways = (name: string) =>
+        page
+            .getByRole("region", { name, exact: true })
+            .evaluate((element) => element.scrollWidth - element.clientWidth);
+
+    await page.goto(`/projects/${ids.shop}/canvas?node=${ids.api}&${range}`);
+    await page.getByRole("tab", { name: "Logs", exact: true }).click();
+    await expect(page.getByText("request 0 payload")).toBeVisible();
+    await expect(wrap).toHaveAttribute("aria-pressed", "true");
+    expect(await sideways("Resource logs")).toBe(0);
+
+    await wrap.click();
+    await expect.poll(() => sideways("Resource logs")).toBeGreaterThan(1_000);
+
+    // The column header follows the rows sideways.
+    const data = page.getByRole("columnheader", { name: "Data" });
+    const before = await data.evaluate((element) => element.getBoundingClientRect().left);
+
+    await page
+        .getByRole("region", { name: "Resource logs", exact: true })
+        .evaluate((element) => (element.scrollLeft = 200));
+    await expect
+        .poll(() => data.evaluate((element) => element.getBoundingClientRect().left))
+        .toBe(before - 200);
+
+    // Another page's log view picks the setting up.
+    await page.goto(
+        `/observability/logs?clusters=${ids.mainCluster}&projects=${ids.shop}&resources=${ids.api}&${range}`,
+    );
+    await expect(page.getByText("request 0 payload")).toBeVisible();
+    await expect(wrap).toHaveAttribute("aria-pressed", "false");
+    await expect.poll(() => sideways("Resource logs")).toBeGreaterThan(1_000);
+
+    // An opened line's details stay within the view instead of growing with the row.
+    await page.getByText("request 12 payload").click();
+    await expect(page.getByRole("button", { name: "Copy", exact: true })).toBeInViewport();
+});

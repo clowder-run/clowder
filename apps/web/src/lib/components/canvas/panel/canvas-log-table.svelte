@@ -4,6 +4,11 @@
     import { type LogLevel, type LogRow } from "$lib/resources/logs";
     import ArrowDown from "$lib/lunicons/ArrowDownIcon.svelte";
     import ArrowUp from "$lib/lunicons/ArrowUpIcon.svelte";
+    import { createLogFollower } from "$lib/resources/log-follow";
+    import {
+        logWrap,
+        setLogWrap,
+    } from "$lib/resources/log-wrap.svelte";
     import WrapText from "$lib/lunicons/WordWrapIcon.svelte";
     import { createVirtualizer } from "@tanstack/svelte-virtual";
     import {
@@ -27,7 +32,6 @@
         source,
         empty,
         children,
-        wrap = $bindable(false),
         following = $bindable(true),
         viewport = $bindable(),
     }: {
@@ -44,7 +48,6 @@
         empty?: Snippet;
         /** Notices rendered between the column header and the rows. */
         children?: Snippet;
-        wrap?: boolean;
         /** Stick to the newest line while the viewport stays at the bottom. */
         following?: boolean;
         viewport?: HTMLDivElement;
@@ -59,6 +62,9 @@
     };
 
     let atTop = $state(true);
+
+    // The column header sits outside the viewport, so it follows long lines sideways by hand.
+    let scrollLeft = $state(0);
 
     // shortcut: assumes text-xs mono glyphs are 0.6em wide, measure the font if it ever changes.
     const charWidth = 7.2;
@@ -173,6 +179,8 @@
 
     $effect(() => {
         const count = logs.length;
+        // Wrapping changes every row's height, so find the end again.
+        void logWrap.current;
 
         if (!count || !viewport || !following) return;
         void tick().then(() =>
@@ -180,17 +188,16 @@
         );
     });
 
+    const stillFollowing = createLogFollower();
+
     function onScroll() {
         if (!viewport) return;
 
-        const atBottom =
-            viewport.scrollHeight -
-                viewport.scrollTop -
-                viewport.clientHeight <
-            40;
+        const next = stillFollowing(viewport, following);
 
-        if (following !== atBottom) following = atBottom;
+        if (following !== next) following = next;
         atTop = viewport.scrollTop < 1;
+        scrollLeft = viewport.scrollLeft;
     }
 
     function jumpToTop() {
@@ -219,35 +226,41 @@
     <div
         class="flex shrink-0 items-center border-b py-2 pr-2 text-xs font-medium"
     >
-        <div class="table-columns min-w-0 flex-1 pl-6" role="row">
-            {#each headers as header (header.id)}
-                <div
-                    class="relative min-w-0 truncate"
-                    class:source-column={header.id === "source"}
-                    role="columnheader"
-                >
-                    {header.column.columnDef.header}
-                    {#if header.column.getCanResize()}
-                        <!-- svelte-ignore a11y_no_static_element_interactions (Pointer-only drag handle; double-click resets the width.) -->
-                        <div
-                            class="absolute inset-y-0 -right-2.5 z-10 w-1 cursor-col-resize touch-none rounded-full hover:bg-border"
-                            class:bg-primary={header.column.getIsResizing()}
-                            onmousedown={header.getResizeHandler()}
-                            ontouchstart={header.getResizeHandler()}
-                            ondblclick={() =>
-                                header.column.resetSize()}
-                        ></div>
-                    {/if}
-                </div>
-            {/each}
+        <div class="min-w-0 flex-1 overflow-x-clip">
+            <div
+                class="table-columns pl-6"
+                role="row"
+                style:transform={`translateX(${-scrollLeft}px)`}
+            >
+                {#each headers as header (header.id)}
+                    <div
+                        class="relative min-w-0 truncate"
+                        class:source-column={header.id === "source"}
+                        role="columnheader"
+                    >
+                        {header.column.columnDef.header}
+                        {#if header.column.getCanResize()}
+                            <!-- svelte-ignore a11y_no_static_element_interactions (Pointer-only drag handle; double-click resets the width.) -->
+                            <div
+                                class="absolute inset-y-0 -right-2.5 z-10 w-1 cursor-col-resize touch-none rounded-full hover:bg-border"
+                                class:bg-primary={header.column.getIsResizing()}
+                                onmousedown={header.getResizeHandler()}
+                                ontouchstart={header.getResizeHandler()}
+                                ondblclick={() =>
+                                    header.column.resetSize()}
+                            ></div>
+                        {/if}
+                    </div>
+                {/each}
+            </div>
         </div>
         <Button
-            variant={wrap ? "secondary" : "ghost"}
+            variant={logWrap.current ? "secondary" : "ghost"}
             size="icon-xs"
             aria-label="Wrap log lines"
             title="Wrap lines"
-            aria-pressed={wrap}
-            onclick={() => (wrap = !wrap)}
+            aria-pressed={logWrap.current}
+            onclick={() => setLogWrap(!logWrap.current)}
         >
             <WrapText class="size-3.5" aria-hidden="true" />
         </Button>
@@ -278,7 +291,8 @@
                     {@const previous = logs[row.index - 1]}
                     {#if log}
                         <div
-                            class="absolute inset-x-0 top-0"
+                            class="absolute top-0 left-0 min-w-full"
+                            class:w-max={!logWrap.current}
                             style:transform={`translateY(${row.start}px)`}
                             data-index={row.index}
                             use:measure
@@ -290,7 +304,7 @@
                                 </p>{/if}
                             <div
                                 class="table-columns relative py-1 pr-3 pl-6 font-mono text-xs leading-[18px] hover:bg-muted/50"
-                                class:nowrap={!wrap}
+                                class:nowrap={!logWrap.current}
                                 class:text-muted-foreground={log.muted}
                             >
                                 <span
@@ -367,10 +381,7 @@
         display: none;
     }
     .nowrap .log-message {
-        max-height: 18px;
         white-space: pre;
-        overflow: hidden;
-        text-overflow: ellipsis;
     }
     @media (min-width: 768px) {
         .source-column {
