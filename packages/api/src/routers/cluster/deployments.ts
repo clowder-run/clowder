@@ -324,9 +324,6 @@ export const deploymentsRouter = {
                 // A cluster never changes organization, so each one is checked once per stream.
                 const owned = new Map<string, boolean>();
 
-                // Nor does a deployment change project while it runs, and each sends many events.
-                const projectOf = new Map<string, string | null>();
-
                 const auth = recheckGrants({ apiKey, db, session }, organizationId, (grants) =>
                     hasScope(grants, { domain: "resources", action: "read", orgWideOnly: true }),
                 );
@@ -366,23 +363,17 @@ export const deploymentsRouter = {
 
                         const { deploymentId } = change;
 
-                        if (deploymentId && !projectOf.has(deploymentId)) {
-                            const [row] = await db
-                                .select({ projectId: resources.projectId })
-                                .from(deployments)
-                                .innerJoin(resources, eq(resources.id, deployments.resourceId))
-                                .where(eq(deployments.id, deploymentId));
-
-                            if (projectOf.size >= MAX_OWNED_CLUSTER_CACHE)
-                                projectOf.delete(projectOf.keys().next().value!);
-
-                            projectOf.set(deploymentId, row?.projectId ?? null);
-                        }
+                        // Read each time: its resource may have moved to another project meanwhile.
+                        const [row] = deploymentId
+                            ? await db
+                                  .select({ projectId: resources.projectId })
+                                  .from(deployments)
+                                  .innerJoin(resources, eq(resources.id, deployments.resourceId))
+                                  .where(eq(deployments.id, deploymentId))
+                            : [];
 
                         // Null when it belongs to no project, or is gone.
-                        const projectId = (deploymentId && projectOf.get(deploymentId)) || null;
-
-                        yield { deploymentId, projectId };
+                        yield { deploymentId, projectId: row?.projectId ?? null };
                     }
                 } finally {
                     auth.stop();

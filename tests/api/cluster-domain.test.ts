@@ -1,6 +1,7 @@
 import { call } from "@orpc/server";
 import { createDb } from "@clowder/db";
 import { clusters } from "@clowder/db/schema/index";
+import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -9,6 +10,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import type { Context } from "../../packages/api/src/context";
 import { clusterRouter } from "../../packages/api/src/routers/cluster";
+import { lastKnownDomain } from "../../packages/api/src/routers/cluster/domain";
 import { insertUserWithOrganization } from "../users";
 
 describe("cluster domain API", () => {
@@ -234,6 +236,25 @@ describe("cluster domain API", () => {
         });
         await expect(read(outsider)).rejects.toThrow("Cluster not found");
         expect(domain).toEqual({ domain: "apps.example.com", reserved: false });
+    });
+
+    it("keeps the last known domain between reads, until it changes here", async () => {
+        const [cluster] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
+        const shown = () => lastKnownDomain(cluster!);
+
+        await call(
+            clusterRouter.setDomain,
+            { clusterId, domain: "apps.example.com" },
+            { context: owner },
+        );
+        requests = [];
+
+        expect(await shown()).toBe("apps.example.com");
+        expect(await shown()).toBe("apps.example.com");
+        expect(requests).toEqual(["GET"]);
+
+        await call(clusterRouter.clearDomain, { clusterId }, { context: owner });
+        expect(await shown()).toBeNull();
     });
 
     it("only says it can be managed to those with clusters:write", async () => {

@@ -31,6 +31,8 @@ function currentDomain(uc: UcClient, signal?: AbortSignal) {
     });
 }
 
+const READ_TIMEOUT_MS = 5_000;
+
 const domainKey = (clusterId: string) => `cluster-domain:${clusterId}`;
 
 /**
@@ -46,11 +48,19 @@ export async function lastKnownDomain(cluster: SidecarColumns & { id: string }) 
 
     return swr(key, Math.floor(Date.now() / 60_000), async () => {
         try {
-            return (await currentDomain(uc, AbortSignal.timeout(5_000)))?.domain ?? null;
+            return (await currentDomain(uc, AbortSignal.timeout(READ_TIMEOUT_MS)))?.domain ?? null;
         } catch {
             return (await cache.getItem<{ value: string | null }>(key))?.value ?? null;
         }
     });
+}
+
+/** After the domain, or the sidecar that names it, changed. */
+export async function forgetDomain(clusterId: string) {
+    await cache.removeItem(domainKey(clusterId));
+
+    // A read under way may still put the old one back.
+    setTimeout(() => void cache.removeItem(domainKey(clusterId)), READ_TIMEOUT_MS + 1_000).unref();
 }
 
 // Uncloud's own reasons, such as an invalid name, are worth showing as they are.
@@ -110,7 +120,7 @@ export const domainRouter = {
             await sidecarRequest(
                 uc.PUT("/api/v1/cluster/domain", { body: { name: input.domain } }),
             );
-            await cache.removeItem(domainKey(input.clusterId));
+            await forgetDomain(input.clusterId);
         }),
 
     clearDomain: organizationProcedure
@@ -122,6 +132,6 @@ export const domainRouter = {
             const current = await currentDomain(uc);
 
             if (current) await clearDomain(uc, current, input.release);
-            await cache.removeItem(domainKey(input.clusterId));
+            await forgetDomain(input.clusterId);
         }),
 };

@@ -547,11 +547,11 @@ export const resourcesRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             const description = input.description?.trim() ? input.description.trim() : null;
             const icon = input.icon?.trim() ? input.icon.trim() : null;
             // Lists send browsers an uploaded icon's URL, and a rename sends it back.
-            const unchanged = icon?.startsWith("/resource-icons/");
+            const unchanged = !apiKey && icon?.startsWith(`/resource-icons/${input.resourceId}?v=`);
 
             const [resource] = await db
                 .update(resources)
