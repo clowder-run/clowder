@@ -415,7 +415,10 @@ test("a newer image under the same tag is staged from the card", async ({ page }
                 return;
             }
 
-            await sql("UPDATE resources SET draft_pulls = '[\"web\"]' WHERE id = $1", [target.id]);
+            await sql("UPDATE resources SET draft_pulls = $2::jsonb WHERE id = $1", [
+                target.id,
+                JSON.stringify([{ service: "web", from: "nginx:latest" }]),
+            ]);
             fulfill(200, { json: { id: target.id } });
         },
     );

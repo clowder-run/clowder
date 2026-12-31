@@ -1,7 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import { organizationLogins, readableLogins } from "@clowder/db/registry-logins";
-import { resources } from "@clowder/db/schema/index";
-import { replaceImage } from "@clowder/uncloud/compose-images";
+import { deployments, resources } from "@clowder/db/schema/index";
+import { replaceImage, stagedPulls } from "@clowder/uncloud/compose-images";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
@@ -9,7 +9,7 @@ import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import { composeResourceTypes } from "../../databases";
 import { environmentIdInput } from "../../environments";
-import { imagePulls, projectCluster, pullCandidate } from "../../image-pulls";
+import { imagePulls, liveDeployments, projectCluster, pullCandidate } from "../../image-pulls";
 import { imageUpdates } from "../../image-updates";
 import { assertEnvironmentAccess, hasScopeIn, scope } from "../../scopes";
 import { editableProject, editableResource } from "./access";
@@ -83,18 +83,33 @@ export const resourceImagesRouter = {
             // A cluster that doesn't answer still leaves the new tags.
             const pulls =
                 rows.length > 0
-                    ? projectCluster(db, projectId)
-                          .then((uc) => imagePulls(uc, rows.map(pullCandidate), logins))
+                    ? Promise.all([
+                          projectCluster(db, projectId),
+                          liveDeployments(
+                              db,
+                              rows.map(({ id }) => id),
+                          ),
+                      ])
+                          .then(([uc, live]) =>
+                              imagePulls(
+                                  uc,
+                                  rows.map((row) => pullCandidate(row, live.get(row.id))),
+                                  logins,
+                              ),
+                          )
                           .catch(() => [])
                     : [];
 
-            const pulled = (await pulls).flatMap((found, index) =>
-                found.flatMap((pull) =>
-                    rows[index]!.draftPulls?.includes(pull.service)
+            const pulled = (await pulls).flatMap((found, index) => {
+                const row = rows[index]!;
+                const staged = stagedPulls(nextSpec(row), row.draftPulls);
+
+                return found.flatMap((pull) =>
+                    staged.includes(pull.service)
                         ? []
-                        : [{ kind: "pull" as const, resourceId: rows[index]!.id, ...pull }],
-                ),
-            );
+                        : [{ kind: "pull" as const, resourceId: row.id, ...pull }],
+                );
+            });
 
             return [...(await updates).flat(), ...pulled];
         }),
@@ -129,13 +144,16 @@ export const resourceImagesRouter = {
 
             assertEnvironmentAccess(access, seen.resource.projectId, seen.resource.environmentId);
 
+            // Read before the cluster is asked: a deploy may pull the image meanwhile.
+            const live = (await liveDeployments(db, [seen.resource.id])).get(seen.resource.id);
+
             // Asks the registry, so before the row is locked.
             const logins = readableLogins(await organizationLogins(db, organizationId));
 
             if (to === undefined) {
                 const [pulls = []] = await imagePulls(
                     await projectCluster(db, input.projectId),
-                    [{ ...pullCandidate(seen.resource), services: [service] }],
+                    [{ ...pullCandidate(seen.resource, live), services: [service] }],
                     logins,
                     { fresh: true },
                 ).catch((error) => {
@@ -182,11 +200,32 @@ export const resourceImagesRouter = {
                     // Edited while the registry was asked.
                     if (nextSpec(resource) !== nextSpec(seen.resource)) throw changed();
 
+                    const [active] = await tx
+                        .select({ id: deployments.id })
+                        .from(deployments)
+                        .where(
+                            and(
+                                eq(deployments.resourceId, resource.id),
+                                inArray(deployments.status, ["queued", "running"]),
+                            ),
+                        )
+                        .limit(1);
+
+                    const now = (await liveDeployments(tx, [resource.id])).get(resource.id);
+
+                    if (active || now?.id !== live?.id)
+                        throw new ORPCError("CONFLICT", {
+                            message:
+                                "This resource was just deployed. Check for a newer image again.",
+                        });
+
+                    const others = (resource.draftPulls ?? []).filter(
+                        (pull) => pull.service !== service,
+                    );
+
                     await tx
                         .update(resources)
-                        .set({
-                            draftPulls: [...new Set([...(resource.draftPulls ?? []), service])],
-                        })
+                        .set({ draftPulls: [...others, { service, from }] })
                         .where(eq(resources.id, resource.id));
 
                     return { id: resource.id };

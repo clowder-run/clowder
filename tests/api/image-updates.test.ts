@@ -518,7 +518,7 @@ describe("image updates of a project", () => {
             await expect(queued(id)).resolves.toEqual([]);
             await expect(saved(id)).resolves.toMatchObject({
                 draftSpec: latest,
-                draftPulls: ["web"],
+                draftPulls: [{ service: "web", from: "ghcr.io/acme/app" }],
             });
             await expect(list()).resolves.toEqual([]);
 
@@ -541,20 +541,70 @@ describe("image updates of a project", () => {
             await expect(saved(id)).resolves.toMatchObject({ draftPulls: null });
         });
 
-        it("doesn't pull a service that may not pull anymore", async () => {
+        it.each([
+            ["may not pull anymore", `${latest}    pull_policy: never\n`],
+            ["has another image", latest.replace("app", "app:edge")],
+            ["is gone", latest.replace("web", "api")],
+        ])("forgets the pull of a service that %s", async (_, draftSpec) => {
             const id = await deployed();
 
             await pull(id);
-            await db
-                .update(resources)
-                .set({ draftSpec: `${latest}    pull_policy: never\n` })
-                .where(eq(resources.id, id));
+            await db.update(resources).set({ draftSpec }).where(eq(resources.id, id));
+            await expect(
+                call(
+                    resourcesRouter.getPendingChanges,
+                    { projectId, resourceId: id },
+                    { context: owner },
+                ),
+            ).resolves.toMatchObject({ pulls: [] });
             await call(resourcesRouter.deploy, { projectId, resourceId: id }, { context: owner });
 
             const [deployment] = await queued(id);
 
             expect(deployment?.metadata).not.toHaveProperty("pull");
         });
+
+        it("finds what runs under the deployed prefix while another one is staged", async () => {
+            const id = await deployed({ settings: { prefixNames: false } });
+
+            await expect(list()).resolves.toHaveLength(1);
+            await expect(pull(id)).resolves.toEqual({ id });
+        });
+
+        it.each(["queued", "ready"] as const)(
+            "doesn't stage what a %s deploy pulls meanwhile",
+            async (status) => {
+                const id = await deployed();
+
+                request.mockImplementation(async () => {
+                    // Starts, or even finishes, while the registry is asked.
+                    const deploymentId = randomUUID();
+                    await db.insert(deployments).values({
+                        id: deploymentId,
+                        jobId: deploymentId,
+                        clusterId,
+                        resourceId: id,
+                        name: "DeployResource",
+                        status,
+                        finishedAt: status === "ready" ? new Date() : null,
+                        spec: latest,
+                    });
+                    await db
+                        .insert(resourceDeploymentInputs)
+                        .values({ deploymentId, prefix: slug });
+
+                    return {
+                        status: 200,
+                        headers: { "docker-content-digest": digest("b") },
+                        text: "",
+                    };
+                });
+                await expect(pull(id)).rejects.toMatchObject({
+                    message: expect.stringContaining("just deployed"),
+                });
+                await expect(saved(id)).resolves.toMatchObject({ draftPulls: null });
+            },
+        );
 
         it("offers nothing when it runs the newest, or that can't be told", async () => {
             const id = await deployed();
@@ -644,7 +694,10 @@ describe("image updates of a project", () => {
 
             await expect(list()).resolves.toHaveLength(1);
             await pull(id);
-            await expect(saved(id)).resolves.toMatchObject({ draftSpec, draftPulls: ["web"] });
+            await expect(saved(id)).resolves.toMatchObject({
+                draftSpec,
+                draftPulls: [{ service: "web", from: "ghcr.io/acme/app" }],
+            });
         });
 
         it("offers it to who may edit resources", async () => {

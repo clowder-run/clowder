@@ -1,6 +1,7 @@
 import type { deployments, resources } from "@clowder/db/schema/index";
 import { isDeepStrictEqual } from "node:util";
 import { deployedGitSource } from "./deployment";
+import { stagedPulls } from "@clowder/uncloud/compose-images";
 import { hasUnreadableEnv, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 
 type Current = Pick<
@@ -36,7 +37,7 @@ export function shipsWhatFailed(resource: Current, failed: Shipped) {
         !resource.pendingDelete &&
         // Deploying again wouldn't pull the newer image it was for.
         pull.length === 0 &&
-        !resource.draftPulls &&
+        stagedPulls(resource.draftSpec, resource.draftPulls).length === 0 &&
         failed.spec !== null &&
         failed.spec === resource.draftSpec &&
         !hasUnreadableEnv(resource) &&

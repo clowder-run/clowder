@@ -428,8 +428,9 @@ export const resources = t.pgTable(
         // Staged Git config files (`configs.*.file`, as written in Compose); the next deploy
         // ships them whether or not they are already committed to the branch.
         draftConfigFiles: t.jsonb("draft_config_files").$type<Record<string, string>>(),
-        // Services whose image the next deploy pulls again, since their tag names a newer one.
-        draftPulls: t.jsonb("draft_pulls").$type<string[]>(),
+        // Services the next deploy pulls `from` again for, since its tag names a newer image.
+        // `stagedPulls` leaves out those the draft changed since.
+        draftPulls: t.jsonb("draft_pulls").$type<{ service: string; from: string }[]>(),
         // Staged for deletion: removed when the staged changes are applied, cleared by discard.
         pendingDelete: t.boolean("pending_delete").notNull().default(false),
         // A workload Clowder didn't deploy, shown read-only: `spec` is a snapshot of it, and Clowder

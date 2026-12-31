@@ -5,14 +5,21 @@ import {
     type ImageReference,
 } from "@clowder/config/image-reference";
 import type { Database } from "@clowder/db";
-import { clusters, projects, resources } from "@clowder/db/schema/index";
+import { liveDeploymentFirst } from "@clowder/db/deployments";
+import {
+    clusters,
+    deployments,
+    projects,
+    resourceDeploymentInputs,
+    resources,
+} from "@clowder/db/schema/index";
 import type { RegistryLogin } from "@clowder/db/registry-logins";
 import { IMAGE_REGISTRY } from "@clowder/uncloud/build-spec";
 import { prefixName, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { pullableImages } from "@clowder/uncloud/compose-images";
 import { unwrap, type UcClient } from "@clowder/uncloud";
 import { ORPCError } from "@orpc/server";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import * as v from "valibot";
 import { uncloudClient } from ".";
 import { isDatabaseImage, isPostgresImage, registryAccount } from "./image-updates";
@@ -31,12 +38,44 @@ export type PullCandidate = {
 
 type Resource = typeof resources.$inferSelect;
 
-/** What `imagePulls` needs to know about a resource, from what its next deploy ships. */
+type LiveDeployment = { id: string; prefix: string };
+
+/** The deployment each resource runs, and the prefix its services were started with. */
+export async function liveDeployments(
+    db: Pick<Database, "selectDistinctOn">,
+    resourceIds: string[],
+): Promise<Map<string, LiveDeployment>> {
+    const rows = await db
+        .selectDistinctOn([deployments.resourceId], {
+            resourceId: resources.id,
+            id: deployments.id,
+            prefix: resourceDeploymentInputs.prefix,
+        })
+        .from(deployments)
+        .innerJoin(resources, eq(resources.id, deployments.resourceId))
+        .innerJoin(
+            resourceDeploymentInputs,
+            eq(resourceDeploymentInputs.deploymentId, deployments.id),
+        )
+        .where(
+            and(
+                inArray(deployments.resourceId, resourceIds),
+                eq(deployments.name, "DeployResource"),
+                eq(deployments.status, "ready"),
+            ),
+        )
+        .orderBy(deployments.resourceId, ...liveDeploymentFirst);
+
+    return new Map(rows.map(({ resourceId, ...live }) => [resourceId, live]));
+}
+
+/** What `imagePulls` needs to know about a resource: what its next deploy ships, and how `live` named it. */
 export const pullCandidate = (
     resource: Pick<Resource, "spec" | "draftSpec" | "slug" | "settings" | "type">,
+    live: LiveDeployment | undefined,
 ): PullCandidate => ({
     compose: resource.draftSpec ?? resource.spec ?? "",
-    prefix: resourceComposePrefix(resource),
+    prefix: live ? live.prefix || undefined : resourceComposePrefix(resource),
     database: resource.type === "database",
 });
 

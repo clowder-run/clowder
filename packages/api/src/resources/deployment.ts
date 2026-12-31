@@ -12,7 +12,7 @@ import {
 import { resourceBuilder } from "@clowder/db/builders";
 import { composeBuilds } from "@clowder/uncloud/build-spec";
 import { ComposeVariableError } from "@clowder/uncloud/compose";
-import { pullableImages } from "@clowder/uncloud/compose-images";
+import { stagedPulls } from "@clowder/uncloud/compose-images";
 import { ManifestError, parseManifests } from "@clowder/kubernetes/manifests";
 import { checkManifestReferences, checkVariableReferences } from "@clowder/workflows/references";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -270,16 +270,9 @@ export async function insertResourceDeployment(
             message: "This resource already has an active deployment.",
         });
 
-    const { draftPulls } = resource;
+    const pull = stagedPulls(spec, resource.draftPulls);
 
-    // Only services the Compose file still has, and that didn't become a build since.
-    const pull = draftPulls
-        ? pullableImages(spec).flatMap(({ service }) =>
-              draftPulls.includes(service) ? [service] : [],
-          )
-        : [];
-
-    if (draftPulls)
+    if (resource.draftPulls)
         await tx.update(resources).set({ draftPulls: null }).where(eq(resources.id, resource.id));
 
     const deploymentId = randomUUID();

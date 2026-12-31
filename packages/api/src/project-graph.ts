@@ -14,6 +14,7 @@ import {
     resourceEnv,
     resourceEnvOrEmpty,
 } from "@clowder/uncloud/compose";
+import { stagedPulls } from "@clowder/uncloud/compose-images";
 import { composeConfigs, type GraphConfig } from "@clowder/uncloud/compose-configs";
 import { NAMED_VOLUME, volumeMounts } from "@clowder/uncloud/compose-volumes";
 import { environmentNamespace, WORKLOAD_KINDS } from "@clowder/kubernetes/manifests";
@@ -127,7 +128,7 @@ export type GraphResourceInput = {
     /** Edited Git config files by `configs.*.file`, not committed yet (maybe deployed). */
     draftConfigFiles?: Record<string, string> | null;
     /** Services whose image the next deploy pulls again. */
-    draftPulls?: string[] | null;
+    draftPulls?: { service: string; from: string }[] | null;
     /** Branch config files, read only when a deployed override was removed from the draft. */
     branchConfigFiles?: Record<string, string> | null;
     /** Staged for deletion: the next apply removes the whole resource. */
@@ -681,7 +682,7 @@ export function buildProjectGraph(
 
         const changed =
             row.pendingDelete ||
-            Boolean(row.draftPulls) ||
+            stagedPulls(row.draftSpec, row.draftPulls).length > 0 ||
             configChanged ||
             (row.attempted
                 ? row.draftSpec !== row.attempted.spec ||

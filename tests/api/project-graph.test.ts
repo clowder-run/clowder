@@ -1,3 +1,4 @@
+import { literalImages } from "@clowder/uncloud/compose-images";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { hideSpecValues } from "../../packages/api/src/secrets";
 import { manifestVolumes } from "../../packages/kubernetes/src/documents";
@@ -540,14 +541,23 @@ describe("buildProjectGraph staged edits", () => {
             expect(graphOf({ ...row, settings: { env: "A=3" } })?.changed).toBe(true);
         });
 
+        it("stages a pull while the draft keeps the image it's for", () => {
+            const attempted = { spec, env: "", prefix: "api-k3f9x2", failed: false };
+            const { service, image: from } = literalImages(spec)[0]!;
+
+            const changed = (image: string) =>
+                graphOf(deployedRow("", { draftPulls: [{ service, from: image }], attempted }))
+                    ?.changed;
+
+            expect(changed(from)).toBe(true);
+            expect(changed("other")).toBe(false);
+        });
+
         it("stages an edited Git config file until a deploy ships it, committed or not", () => {
             const attempted = { spec, env: "", prefix: "api-k3f9x2", failed: false };
             const draftConfigFiles = { "./site.css": "edited\n" };
 
             expect(graphOf(deployedRow("", { draftConfigFiles, attempted }))?.changed).toBe(true);
-            expect(graphOf(deployedRow("", { draftPulls: ["web"], attempted }))?.changed).toBe(
-                true,
-            );
 
             // Deployed as an override: still uncommitted, but nothing left to apply.
             const shipped = deployedRow("", {
