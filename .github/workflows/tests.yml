@@ -45,6 +45,9 @@ jobs:
 
             - name: Check Types
               run: pnpm run check-types
+              env:
+                  # Node's default on an 8 GB machine is about 2 GB, which svelte-check can exceed.
+                  NODE_OPTIONS: --max-old-space-size=4096
 
     e2e:
         name: E2E Tests
