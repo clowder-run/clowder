@@ -1556,11 +1556,31 @@
 <style>
     /* Map Svelte Flow's theme variables onto Clowder tokens so both themes follow the app. */
     /* One colour for connection lines and their arrowheads, like Railway's #6C6B7B. */
+    /* All solid: a see-through line gets brighter where it overlaps another. */
     .project-canvas {
         --canvas-edge: color-mix(
-            in oklab,
+            in srgb,
             var(--muted-foreground) 80%,
-            transparent
+            var(--background)
+        );
+        --canvas-card: var(--card);
+        --canvas-card-border: color-mix(
+            in srgb,
+            var(--foreground) 14%,
+            var(--canvas-card)
+        );
+        --canvas-card-border-hover: color-mix(
+            in srgb,
+            var(--foreground) 24%,
+            var(--canvas-card)
+        );
+    }
+
+    :global(.dark) .project-canvas {
+        --canvas-card: color-mix(
+            in oklab,
+            var(--background) 85%,
+            var(--color-neutral-900)
         );
     }
 

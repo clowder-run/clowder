@@ -5,6 +5,7 @@ import {
     deployments,
     notificationChannels,
     projects,
+    resolvedProblems,
     resourceDeploymentInputs,
     resources,
 } from "@clowder/db/schema/index";
@@ -298,6 +299,7 @@ describe("watching a cluster", () => {
     let admin: ReturnType<typeof createDb>;
     let db: ReturnType<typeof createDb>;
     let restarts: number | null = 0;
+    let state = "restarting";
 
     const sidecar = createServer((request, response) => {
         if (request.url === "/api/v1/machines") {
@@ -319,7 +321,7 @@ describe("watching a cluster", () => {
                                 container: {
                                     Id: "c1",
                                     RestartCount: restarts,
-                                    State: { Status: "restarting" },
+                                    State: { Status: state },
                                 },
                             },
                         ],
@@ -416,6 +418,33 @@ describe("watching a cluster", () => {
         expect(rows).toEqual([
             { payload: expect.objectContaining({ resourceId, clusterId, crashing: true }) },
         ]);
+    });
+
+    it("keeps a loop that's over, once", async () => {
+        const { signal } = new AbortController();
+        const [before] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
+        const stored = before!.crashLoops!;
+        const loop = stored.looping["shop-web"]!;
+        const calmSince = new Date(Date.now() - 20 * minute).toISOString();
+
+        await db.update(clusters).set({
+            crashLoops: { ...stored, looping: { "shop-web": { ...loop, calmSince } } },
+        });
+        state = "running";
+        await Promise.all([watchCrashLoops(db, signal), watchCrashLoops(db, signal)]);
+
+        await expect(db.select().from(resolvedProblems)).resolves.toMatchObject([
+            {
+                clusterId,
+                resourceId,
+                problem: null,
+                startedAt: new Date(loop.since),
+                resolvedAt: new Date(calmSince),
+            },
+        ]);
+
+        state = "restarting";
+        await db.update(clusters).set({ crashLoops: stored });
     });
 
     it("drops a message about what changed since", async () => {

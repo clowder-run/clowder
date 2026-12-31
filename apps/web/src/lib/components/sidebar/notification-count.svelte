@@ -1,7 +1,7 @@
 <!-- How many notifications a sidebar item has; an icon alone, like on the collapsed rail, only has room for a dot. -->
 <script lang="ts">
     import { Badge } from "$lib/components/ui/badge";
-    import type { AppNotification } from "$lib/hooks/use-notifications.svelte";
+    import type { AppNotification } from "$lib/notifications";
 
     let {
         notifications,

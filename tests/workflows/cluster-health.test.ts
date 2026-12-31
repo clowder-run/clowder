@@ -6,6 +6,7 @@ import {
     kubernetesClusters,
     notificationChannels,
     projects,
+    resolvedProblems,
     resources,
 } from "@clowder/db/schema/index";
 import type { ClusterDiagnostics } from "@clowder/uncloud";
@@ -212,12 +213,41 @@ it("notifies about a new issue on a cluster that already has one", async () => {
         expect.objectContaining({ issues: [drift, "prod-2 is down"] }),
     ]);
 
-    const { at } = (await storedHealth())!;
+    const { at, since } = (await storedHealth())!;
 
     // One of them going away is no news, but coming back is.
     await expect(check([[drift]])).resolves.toEqual([]);
-    await expect(storedHealth()).resolves.toEqual({ problem: "degraded", issues: [drift], at });
+    await expect(storedHealth()).resolves.toEqual({
+        problem: "degraded",
+        issues: [drift],
+        at,
+        since,
+    });
     await expect(check([[drift, "prod-2 is down"]])).resolves.toHaveLength(1);
+});
+
+it("keeps a problem that's over, from when it started, once per spell", async () => {
+    await db.delete(resolvedProblems);
+    await check([["prod-2 is down"]]);
+    const { since } = (await storedHealth())!;
+
+    // A second issue is news, but the same spell.
+    await check([["prod-2 is down", "prod-3 is down"]]);
+    expect((await storedHealth())!.since).toBe(since);
+
+    // Unreachable says nothing about whether it's still degraded.
+    await check([null]);
+    await expect(db.select().from(resolvedProblems)).resolves.toEqual([]);
+
+    await check([["prod-2 is down"]]);
+    await check([[]], 2);
+
+    const kept = await db.select().from(resolvedProblems).orderBy(resolvedProblems.resolvedAt);
+    expect(kept).toMatchObject([
+        { clusterId, resourceId: null, problem: "unreachable" },
+        { clusterId, resourceId: null, problem: "degraded", issues: ["prod-2 is down"] },
+    ]);
+    expect(kept[1]!.startedAt).toEqual(kept[0]!.resolvedAt);
 });
 
 it("tells issues apart without their error text", async () => {

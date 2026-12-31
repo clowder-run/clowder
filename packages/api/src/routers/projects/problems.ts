@@ -1,0 +1,323 @@
+import { RESOLVED_DAYS } from "@clowder/db/resolved-problems";
+import {
+    clusters,
+    deployments,
+    projects,
+    resolvedProblems,
+    resourceDeploymentInputs,
+    resources,
+    s3Buckets,
+} from "@clowder/db/schema/index";
+import { hasUnreadableEnv, resourceEnv } from "@clowder/uncloud/compose";
+import { crashingResources } from "@clowder/workflows/crash-loops";
+import { DISK_FULL, explainFailure, isBuild, LAST_LINES } from "@clowder/workflows/explain-failure";
+import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { organizationProcedure } from "../..";
+import { resourceIcon, resourceIconColumns } from "../../resources/icon";
+import {
+    accessFor,
+    allowedEnvironmentColumns,
+    allowedProjectsCondition,
+    canAccessEnvironment,
+    hasScope,
+    hasScopeIn,
+    scope,
+} from "../../scopes";
+
+const attemptJobs = ["DeployResource", "ProvisionSandbox", "DestroySandbox"];
+
+const RESOLVED_LIMIT = 50;
+
+const resourceColumns = {
+    id: resources.id,
+    name: resources.name,
+    projectId: projects.id,
+    projectName: projects.name,
+    environmentId: resources.environmentId,
+    ...resourceIconColumns,
+};
+
+type Attempt = Pick<
+    typeof resources.$inferSelect,
+    "draftSpec" | "draftConfigFiles" | "gitSource" | "settings" | "pendingDelete" | "imported"
+> &
+    Pick<typeof deployments.$inferSelect, "spec" | "metadata"> & {
+        env: string | null;
+        configFiles: Record<string, string> | null;
+    };
+
+/** Whether deploying again ships exactly what failed, not edits made since. */
+function shipsWhatFailed(row: Attempt) {
+    return (
+        !row.imported &&
+        !row.pendingDelete &&
+        row.spec !== null &&
+        row.spec === row.draftSpec &&
+        !hasUnreadableEnv(row) &&
+        row.env === resourceEnv(row) &&
+        row.metadata?.git?.revision === row.gitSource?.revision &&
+        Object.entries(row.draftConfigFiles ?? {}).every(
+            ([file, content]) => row.configFiles?.[file] === content,
+        )
+    );
+}
+
+export const problemsRouter = {
+    // The sidebar's notifications: resources whose latest deployment or bucket reconcile failed.
+    listFailedResources: organizationProcedure
+        .meta(scope("projects", "read"))
+        .handler(async ({ context: { access, db, organizationId } }) => {
+            const latest = db
+                .select({
+                    id: deployments.id,
+                    name: deployments.name,
+                    status: deployments.status,
+                    error: deployments.error,
+                    spec: deployments.spec,
+                    metadata: deployments.metadata,
+                    createdAt: deployments.createdAt,
+                })
+                .from(deployments)
+                .where(
+                    and(
+                        eq(deployments.resourceId, resources.id),
+                        inArray(deployments.name, attemptJobs),
+                    ),
+                )
+                .orderBy(desc(deployments.createdAt))
+                .limit(1)
+                .as("latest");
+
+            const rows = await db
+                .select({
+                    ...resourceColumns,
+                    clusterId: projects.clusterId,
+                    /** The job that failed; null for a bucket. */
+                    job: latest.name,
+                    isBucket: sql<boolean>`${s3Buckets.resourceId} is not null`,
+                    // Buckets are reconciled, not deployed, so a failed one has no date.
+                    failedAt: latest.createdAt,
+                    deploymentId: latest.id,
+                    error: latest.error,
+                    attempt: {
+                        spec: latest.spec,
+                        metadata: latest.metadata,
+                        env: resourceDeploymentInputs.env,
+                        configFiles: resourceDeploymentInputs.configFiles,
+                        draftSpec: resources.draftSpec,
+                        draftConfigFiles: resources.draftConfigFiles,
+                        gitSource: resources.gitSource,
+                        settings: resources.settings,
+                        pendingDelete: resources.pendingDelete,
+                        imported: resources.imported,
+                    },
+                })
+                .from(resources)
+                .innerJoin(projects, eq(projects.id, resources.projectId))
+                .innerJoin(clusters, eq(clusters.id, projects.clusterId))
+                .leftJoin(s3Buckets, eq(s3Buckets.resourceId, resources.id))
+                .leftJoinLateral(latest, sql`true`)
+                .leftJoin(
+                    resourceDeploymentInputs,
+                    eq(resourceDeploymentInputs.deploymentId, latest.id),
+                )
+                .where(
+                    and(
+                        eq(clusters.organizationId, organizationId),
+                        sql`${projects.isInternal} is not true`,
+                        allowedProjectsCondition(access, projects.id),
+                        sql`coalesce(${s3Buckets.status}, ${latest.status}) = 'failed'`,
+                    ),
+                )
+                .orderBy(sql`${latest.createdAt} desc nulls last`);
+
+            const visible = rows.filter((row) =>
+                canAccessEnvironment(access, row.projectId, row.environmentId),
+            );
+
+            // A build's error only says which command failed; the end of its log says why.
+            const builds = visible.flatMap(({ deploymentId, error }) =>
+                deploymentId && error && isBuild(error) ? [deploymentId] : [],
+            );
+
+            const logs = new Map<string, string[]>();
+
+            if (builds.length) {
+                const { rows: lines } = await db.execute<{ id: string; text: string }>(sql`
+                    select build.id, line.text
+                    from ${deployments} build
+                    cross join lateral (
+                        select id, text from deployment_logs
+                        where deployment_id = build.id order by id desc limit ${LAST_LINES}
+                    ) line
+                    where ${inArray(sql`build.id`, builds)}
+                    order by line.id
+                `);
+
+                for (const { id, text } of lines) logs.set(id, [...(logs.get(id) ?? []), text]);
+            }
+
+            return visible.map(({ attempt, error, iconVersion, ...row }) => {
+                const cause =
+                    explainFailure(error, logs.get(row.deploymentId ?? ""))?.cause ?? null;
+
+                return {
+                    ...row,
+                    icon: resourceIcon({ ...row, iconVersion }),
+                    // The texts are fixed, unlike the error, which may quote a value.
+                    cause,
+                    diskFull: cause === DISK_FULL,
+                    canRetry:
+                        row.job === "DeployResource" &&
+                        hasScopeIn(access, { domain: "resources", action: "deploy" }, row) &&
+                        shipsWhatFailed(attempt),
+                };
+            });
+        }),
+
+    // The sidebar's notifications link to the logs, so reading resources is what they take.
+    listCrashingResources: organizationProcedure
+        .meta(scope("resources", "read"))
+        .handler(async ({ context: { access, db, organizationId } }) => {
+            const found = await db
+                .select({ crashLoops: clusters.crashLoops })
+                .from(clusters)
+                .where(eq(clusters.organizationId, organizationId));
+
+            const since = new Map(
+                found.flatMap(({ crashLoops }) => [...crashingResources(crashLoops)]),
+            );
+
+            if (since.size === 0) return [];
+
+            const rows = await db
+                .select(resourceColumns)
+                .from(resources)
+                .innerJoin(projects, eq(projects.id, resources.projectId))
+                .innerJoin(clusters, eq(clusters.id, projects.clusterId))
+                .where(
+                    and(
+                        inArray(resources.id, [...since.keys()]),
+                        eq(clusters.organizationId, organizationId),
+                        sql`${projects.isInternal} is not true`,
+                        allowedProjectsCondition(access, projects.id),
+                    ),
+                )
+                .orderBy(asc(resources.name));
+
+            return rows.flatMap(({ iconVersion, ...row }) =>
+                canAccessEnvironment(access, row.projectId, row.environmentId)
+                    ? [
+                          {
+                              ...row,
+                              icon: resourceIcon({ ...row, iconVersion }),
+                              since: new Date(since.get(row.id)!),
+                          },
+                      ]
+                    : [],
+            );
+        }),
+
+    // Failed deployments that a later one fixed, and crash loops that are over, newest first.
+    listResolvedProblems: organizationProcedure
+        .meta(scope("projects", "read"))
+        .handler(async ({ context: { access, db, organizationId } }) => {
+            const recent = sql`now() - make_interval(days => ${RESOLVED_DAYS})`;
+
+            const attempts = db
+                .select({
+                    resourceId: deployments.resourceId,
+                    name: deployments.name,
+                    status: deployments.status,
+                    finishedAt: deployments.finishedAt,
+                    // Attempts share a run up to the one that worked.
+                    run: sql<string>`count(*) filter (where ${deployments.status} = 'ready') over (
+                        partition by ${deployments.resourceId} order by ${deployments.createdAt}
+                        rows between unbounded preceding and 1 preceding
+                    )`.as("run"),
+                })
+                .from(deployments)
+                .innerJoin(clusters, eq(clusters.id, deployments.clusterId))
+                .where(
+                    and(
+                        eq(clusters.organizationId, organizationId),
+                        isNotNull(deployments.resourceId),
+                        inArray(deployments.name, attemptJobs),
+                        inArray(deployments.status, ["ready", "failed"]),
+                        isNotNull(deployments.finishedAt),
+                        sql`${deployments.createdAt} > ${recent}`,
+                    ),
+                )
+                .as("attempts");
+
+            const failed = sql`${attempts.status} = 'failed'`;
+
+            const startedAt = sql`min(${attempts.finishedAt}) filter (where ${failed})`.mapWith(
+                deployments.finishedAt,
+            );
+
+            const fixedAt =
+                sql`max(${attempts.finishedAt}) filter (where ${attempts.status} = 'ready')`.mapWith(
+                    deployments.finishedAt,
+                );
+
+            const fixed = await db
+                .select({
+                    ...resourceColumns,
+                    job: sql<string>`(array_agg(${attempts.name} order by ${attempts.finishedAt}) filter (where ${failed}))[1]`,
+                    startedAt,
+                    resolvedAt: fixedAt,
+                })
+                .from(attempts)
+                .innerJoin(resources, eq(resources.id, attempts.resourceId))
+                .innerJoin(projects, eq(projects.id, resources.projectId))
+                .where(
+                    and(
+                        sql`${projects.isInternal} is not true`,
+                        allowedEnvironmentColumns(access, projects.id, resources.environmentId),
+                    ),
+                )
+                .groupBy(resources.id, projects.id, attempts.run)
+                .having(sql`${startedAt} is not null and ${fixedAt} is not null`)
+                .orderBy(desc(fixedAt))
+                .limit(RESOLVED_LIMIT);
+
+            // Like `listCrashingResources`, these take reading resources.
+            const read = { domain: "resources", action: "read" } as const;
+
+            const crashed = hasScope(access.grants, read)
+                ? await db
+                      .select({
+                          ...resourceColumns,
+                          startedAt: resolvedProblems.startedAt,
+                          resolvedAt: resolvedProblems.resolvedAt,
+                      })
+                      .from(resolvedProblems)
+                      .innerJoin(resources, eq(resources.id, resolvedProblems.resourceId))
+                      .innerJoin(projects, eq(projects.id, resources.projectId))
+                      .innerJoin(clusters, eq(clusters.id, projects.clusterId))
+                      .where(
+                          and(
+                              eq(clusters.organizationId, organizationId),
+                              sql`${projects.isInternal} is not true`,
+                              sql`${resolvedProblems.resolvedAt} > ${recent}`,
+                              allowedEnvironmentColumns(
+                                  accessFor(access.grants, read),
+                                  projects.id,
+                                  resources.environmentId,
+                              ),
+                          ),
+                      )
+                      .orderBy(desc(resolvedProblems.resolvedAt))
+                      .limit(RESOLVED_LIMIT)
+                : [];
+
+            return [...fixed, ...crashed.map((row) => ({ ...row, job: null }))]
+                .toSorted((a, b) => b.resolvedAt.getTime() - a.resolvedAt.getTime())
+                .slice(0, RESOLVED_LIMIT)
+                .map(({ iconVersion, ...row }) => ({
+                    ...row,
+                    icon: resourceIcon({ ...row, iconVersion }),
+                }));
+        }),
+};

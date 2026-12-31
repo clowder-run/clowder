@@ -58,6 +58,8 @@ const unaudited = [
     "cluster.listUnhealthyClusters",
     "projects.listCrashingResources",
     "projects.listFailedResources",
+    "projects.listResolvedProblems",
+    "cluster.listResolvedProblems",
     "projects.listProjectOverviews",
     "projects.listProjects",
     "projects.setCanvasLayout",

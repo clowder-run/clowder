@@ -6,6 +6,7 @@ import {
     clusters,
     deployments,
     kubernetesClusters,
+    resolvedProblems,
 } from "@clowder/db/schema/index";
 import { kubernetesClient } from "@clowder/kubernetes/client";
 import {
@@ -16,6 +17,7 @@ import {
     unwrap,
 } from "@clowder/uncloud";
 import { and, eq, inArray, isNull, notExists, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isUsageIssue, usageIssues } from "./machine-usage";
 import { queueClusterNotification } from "./notifications/send";
@@ -251,11 +253,19 @@ async function saveHealth(
         found.problem !== (previous?.problem ?? null) ||
         newIssues(found.issues, previous?.issues ?? []).length > 0;
 
-    const health = {
+    const now = new Date().toISOString();
+    const isSame = found.problem === previous?.problem;
+
+    const health: ClusterHealth = {
         ...found,
         // Dates the last notification, so a late delivery of an older one can tell it's outdated.
-        at: notify || !previous ? new Date().toISOString() : previous.at,
+        at: notify || !previous ? now : previous.at,
+        ...(found.problem && { since: isSame ? (previous.since ?? previous.at) : now }),
     };
+
+    // An unreachable cluster may still be degraded, which only shows once it answers again.
+    // shortcut: an issue that ends while others remain isn't kept, date each issue if that's missed.
+    const resolved = previous?.problem && !isSame && found.problem !== "unreachable";
 
     // Together, so a failure to queue leaves the change for the next tick.
     await db.transaction(async (tx) => {
@@ -270,6 +280,16 @@ async function saveHealth(
                 ),
             )
             .returning({ organizationId: clusters.organizationId });
+
+        if (saved && resolved)
+            await tx.insert(resolvedProblems).values({
+                id: randomUUID(),
+                clusterId,
+                problem: previous.problem,
+                issues: previous.issues,
+                startedAt: new Date(previous.since ?? previous.at),
+                resolvedAt: new Date(now),
+            });
 
         if (saved && notify)
             await queueClusterNotification(tx, clusterId, saved.organizationId, health);

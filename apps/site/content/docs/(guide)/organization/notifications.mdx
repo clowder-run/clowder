@@ -4,7 +4,11 @@ icon: BellRing
 description: See what needs attention, and get told outside the dashboard
 ---
 
-The bell at the top of the sidebar lists what needs attention: clusters that are degraded or unreachable, resources that keep restarting, and resources whose latest deployment failed. A notification goes away once its problem is fixed.
+The bell at the top of the sidebar lists what needs attention: clusters that are degraded or unreachable, resources that keep restarting, and resources whose latest deployment failed. Each one says why it happened when Clowder knows, and a deployment that failed because a disk was full is listed under the cluster that is low on disk.
+
+**Deploy again** retries a failed deployment. It only shows while the resource is unchanged since, so it never ships edits you haven't deployed.
+
+Once a problem is fixed, it moves to the **Resolved** tab, which goes back 30 days and says how long it lasted. A crash loop you end by stopping the resource isn't listed.
 
 ## Crash loops
 

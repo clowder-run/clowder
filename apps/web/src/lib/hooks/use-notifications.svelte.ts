@@ -3,15 +3,8 @@ import { isForbidden } from "$lib/api/errors";
 import { orpc } from "$lib/api/orpc";
 import { createQuery } from "@tanstack/svelte-query";
 import { describeIssues } from "@clowder/workflows/issue-text";
-
-export type AppNotification = {
-    id: string;
-    severity: "warning" | "error";
-    title: string;
-    detail: string;
-    href: string;
-    at: Date | null;
-};
+import { type AppNotification, explainedBy, resolvedClusterTitle } from "$lib/notifications";
+import { formatDurationMs } from "$lib/format";
 
 /** The query's rows, but not the ones cached from before the member lost access. */
 function visible<Row>(query: { data: Row[] | undefined; error: Error | null }) {
@@ -25,6 +18,16 @@ function failureTitle(name: string, job: string | null) {
 
     return `${name} failed to deploy`;
 }
+
+const plain = {
+    cause: null,
+    place: null,
+    icon: null,
+    subject: "resource",
+    parentId: null,
+    retry: null,
+    link: null,
+} as const;
 
 const polling = {
     retry: false,
@@ -48,38 +51,51 @@ export function useNotifications() {
         visible(clustersQuery).map(({ id, name, problem, issues, at }): AppNotification => {
             const unreachable = problem === "unreachable";
             const { title, detail } = describeIssues(name, issues);
+            const href = `/clusters/${id}`;
 
             return {
+                ...plain,
                 id,
                 severity: unreachable ? "error" : "warning",
                 title: unreachable ? `${name} is unreachable` : title,
-                detail: unreachable
-                    ? "It didn't answer the health check"
-                    : // The only issue took the title, so this says where it is.
-                      issues.length === 1
-                      ? [name, detail].filter(Boolean).join(" · ")
-                      : detail,
-                href: `/clusters/${id}`,
+                cause: unreachable ? "It didn't answer the health check." : detail || null,
+                // The only issue took the title, so this says where it is.
+                place: !unreachable && issues.length === 1 ? name : null,
+                subject: "cluster",
+                href,
                 at: new Date(at),
+                link: { label: "Open cluster", href },
             };
         }),
     );
 
     const deployments = $derived(
-        visible(failedQuery).flatMap((resource): AppNotification[] =>
-            resource.isBucket
-                ? []
-                : [
-                      {
-                          id: resource.id,
-                          severity: "error",
-                          title: failureTitle(resource.name, resource.job),
-                          detail: resource.projectName,
-                          href: `${resourceHref(resource.projectId, resource.id, resource.environmentId)}&tab=deployments`,
-                          at: resource.failedAt,
-                      },
-                  ],
-        ),
+        visible(failedQuery).flatMap((resource): AppNotification[] => {
+            if (resource.isBucket) return [];
+
+            const href = `${resourceHref(resource.projectId, resource.id, resource.environmentId)}&tab=deployments`;
+
+            return [
+                {
+                    ...plain,
+                    id: resource.id,
+                    severity: "error",
+                    title: failureTitle(resource.name, resource.job),
+                    cause: resource.cause,
+                    place: resource.projectName,
+                    icon: resource.icon,
+                    href,
+                    at: resource.failedAt,
+                    parentId: explainedBy(resource, visible(clustersQuery)),
+                    retry: resource.canRetry
+                        ? { projectId: resource.projectId, resourceId: resource.id }
+                        : null,
+                    link: resource.deploymentId
+                        ? { label: "Logs", href: `${href}&deployment=${resource.deploymentId}` }
+                        : null,
+                },
+            ];
+        }),
     );
 
     const buckets = $derived(
@@ -87,10 +103,13 @@ export function useNotifications() {
             resource.isBucket
                 ? [
                       {
+                          ...plain,
                           id: resource.id,
                           severity: "error",
                           title: `Bucket ${resource.name} failed`,
-                          detail: resource.projectName,
+                          place: resource.projectName,
+                          icon: resource.icon,
+                          subject: "bucket",
                           href: resourceHref(
                               resource.projectId,
                               resource.id,
@@ -104,14 +123,21 @@ export function useNotifications() {
     );
 
     const crashing = $derived(
-        visible(crashingQuery).map((resource): AppNotification => ({
-            id: `${resource.id}:crashing`,
-            severity: "error",
-            title: `${resource.name} keeps restarting`,
-            detail: resource.projectName,
-            href: `${resourceHref(resource.projectId, resource.id, resource.environmentId)}&tab=logs`,
-            at: resource.since,
-        })),
+        visible(crashingQuery).map((resource): AppNotification => {
+            const href = `${resourceHref(resource.projectId, resource.id, resource.environmentId)}&tab=logs`;
+
+            return {
+                ...plain,
+                id: `${resource.id}:crashing`,
+                severity: "error",
+                title: `${resource.name} keeps restarting`,
+                place: resource.projectName,
+                icon: resource.icon,
+                href,
+                at: resource.since,
+                link: { label: "Logs", href },
+            };
+        }),
     );
 
     // Clusters lead because they often explain the rest.
@@ -143,6 +169,70 @@ export function useNotifications() {
         /** Some checks failed, so notifications may be missing. */
         get incomplete() {
             return incomplete;
+        },
+    };
+}
+
+/** Problems that are over, from the last 30 days; only asked for while `shown`. */
+export function useResolvedProblems(shown: () => boolean) {
+    const clustersQuery = createQuery(() => ({
+        ...orpc.cluster.listResolvedProblems.queryOptions(polling),
+        enabled: shown(),
+    }));
+
+    const resourcesQuery = createQuery(() => ({
+        ...orpc.projects.listResolvedProblems.queryOptions(polling),
+        enabled: shown(),
+    }));
+
+    const lasted = ({ startedAt, resolvedAt }: { startedAt: Date; resolvedAt: Date }) =>
+        formatDurationMs(resolvedAt.getTime() - startedAt.getTime());
+
+    const clusters = $derived(
+        visible(clustersQuery).map((row) => ({
+            id: row.id,
+            title: resolvedClusterTitle(row.name, row.problem, row.issues),
+            detail: `${row.problem === "unreachable" ? "Back" : `${row.name} · Resolved`} after ${lasted(row)}`,
+            icon: null,
+            subject: "cluster" as const,
+            href: `/clusters/${row.clusterId}`,
+            createdAt: row.resolvedAt,
+        })),
+    );
+
+    const resources = $derived(
+        visible(resourcesQuery).map((row) => {
+            const href = resourceHref(row.projectId, row.id, row.environmentId);
+
+            return {
+                id: `${row.id}:${row.job}:${row.resolvedAt.getTime()}`,
+                title: row.job ? failureTitle(row.name, row.job) : `${row.name} kept restarting`,
+                detail: `${row.projectName} · ${row.job ? "Fixed" : "Stopped"} after ${lasted(row)}`,
+                icon: row.icon,
+                subject: "resource" as const,
+                href: `${href}&tab=${row.job ? "deployments" : "logs"}`,
+                createdAt: row.resolvedAt,
+            };
+        }),
+    );
+
+    const all = $derived(
+        [...clusters, ...resources].toSorted(
+            (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+        ),
+    );
+
+    const queries = $derived([clustersQuery, resourcesQuery]);
+
+    return {
+        get all() {
+            return all;
+        },
+        get pending() {
+            return queries.some((query) => query.isPending);
+        },
+        get incomplete() {
+            return queries.some((query) => query.isError && !isForbidden(query.error));
         },
     };
 }

@@ -1,6 +1,13 @@
 import type { Database } from "@clowder/db";
 import { kubernetesCredentials } from "@clowder/db/clusters";
-import { clusters, type CrashLoops, environments, projects } from "@clowder/db/schema/index";
+import {
+    clusters,
+    type CrashLoops,
+    environments,
+    projects,
+    resolvedProblems,
+    resources,
+} from "@clowder/db/schema/index";
 import { kubernetesClient } from "@clowder/kubernetes/client";
 import { clusterPods, namespacePods } from "@clowder/kubernetes/inventory";
 import {
@@ -12,6 +19,7 @@ import type { Pod } from "@clowder/kubernetes/pods";
 import { hasSidecar, ucClient, unwrap } from "@clowder/uncloud";
 import { deployedServiceOwners } from "@clowder/uncloud/stale-services";
 import { and, eq, isNull, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import { queueCrashNotification } from "./notifications/send";
@@ -354,8 +362,21 @@ async function checkCluster(db: Database, id: string, signal: AbortSignal) {
 
         if (!saved) return;
 
-        for (const { resourceId, crashing, at } of changes)
+        const started = crashingResources(stored);
+
+        for (const { resourceId, crashing, at } of changes) {
+            const since = started.get(resourceId);
+
+            // Selected, so one whose resource was deleted meanwhile adds nothing.
+            if (!crashing && since)
+                await tx.execute(sql`
+                    insert into ${resolvedProblems} (id, cluster_id, resource_id, started_at, resolved_at)
+                    select ${randomUUID()}::uuid, ${id}::uuid, id, ${since}::timestamptz, ${at}::timestamptz
+                    from ${resources} where id = ${resourceId}
+                `);
+
             await queueCrashNotification(tx, id, resourceId, crashing, at);
+        }
     });
 }
 

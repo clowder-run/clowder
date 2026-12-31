@@ -16,10 +16,12 @@ import {
     member,
     memberGrants,
     projects,
+    resolvedProblems,
     resourceDeploymentInputs,
     resourceGroups,
     resources,
 } from "@clowder/db/schema/index";
+import { resourceEnv } from "@clowder/uncloud/compose";
 import { eq, inArray } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import * as v from "valibot";
@@ -952,6 +954,132 @@ describe("member grants", () => {
         await db
             .delete(deployments)
             .where(inArray(deployments.id, [retried, ...failed.map(({ id }) => id)]));
+    });
+
+    it("says why a deployment failed, and offers a retry only when it ships the same", async () => {
+        const id = randomUUID();
+        const spec = "services:\n  web:\n    image: nginx\n";
+        const [before] = await db.select().from(resources).where(eq(resources.id, shopStaging));
+
+        await db.update(resources).set({ draftSpec: spec }).where(eq(resources.id, shopStaging));
+        await db.insert(deployments).values({
+            id,
+            jobId: id,
+            clusterId,
+            resourceId: shopStaging,
+            name: "DeployResource",
+            status: "failed",
+            spec,
+            error: "failed to solve: process did not complete successfully: exit code: 1",
+        });
+        await db
+            .insert(resourceDeploymentInputs)
+            .values({ deploymentId: id, prefix: "", env: resourceEnv(before!) });
+        await db.insert(deploymentLogs).values([
+            { deploymentId: id, text: "write /app: no space left on device" },
+            { deploymentId: id, text: "exiting" },
+        ]);
+
+        const list = (by: Context) =>
+            call(appRouter.projects.listFailedResources, undefined, { context: by });
+
+        const [failure] = await list(owner);
+        expect(failure).toMatchObject({ deploymentId: id, diskFull: true, canRetry: true });
+        expect(JSON.stringify(failure)).not.toContain("nginx");
+
+        // Seeing it doesn't allow deploying it.
+        await grant({ projects: ["read"] }, shop, staging);
+        await expect(list(context)).resolves.toMatchObject([{ canRetry: false }]);
+
+        await db
+            .update(resources)
+            .set({ draftSpec: spec.replace("nginx", "caddy") })
+            .where(eq(resources.id, shopStaging));
+        await expect(list(owner)).resolves.toMatchObject([{ canRetry: false }]);
+
+        await db
+            .update(resources)
+            .set({ draftSpec: before!.draftSpec })
+            .where(eq(resources.id, shopStaging));
+        await db.delete(deployments).where(eq(deployments.id, id));
+    });
+
+    it("lists resolved problems only where a grant covers them", async () => {
+        const at = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+
+        const attempt = (resourceId: string, status: string, minutes: number) => ({
+            id: randomUUID(),
+            jobId: randomUUID(),
+            clusterId,
+            resourceId,
+            name: "DeployResource",
+            status,
+            createdAt: at(minutes),
+            finishedAt: at(minutes),
+        });
+
+        const attempts = [
+            // Two failures in a row are one problem, and one that nothing fixed isn't over.
+            ...(["ready", "failed", "failed", "ready", "ready", "failed"] as const).map(
+                (status, index) => attempt(shopStaging, status, 60 - index * 10),
+            ),
+            attempt(shopProduction, "failed", 30),
+            attempt(shopProduction, "ready", 20),
+        ];
+
+        await db.insert(deployments).values(attempts);
+        await db.insert(resolvedProblems).values([
+            {
+                id: randomUUID(),
+                clusterId,
+                resourceId: shopStaging,
+                startedAt: at(9),
+                resolvedAt: at(5),
+            },
+            {
+                id: randomUUID(),
+                clusterId,
+                problem: "unreachable",
+                startedAt: at(9),
+                resolvedAt: at(5),
+            },
+        ]);
+
+        const list = (by: Context) =>
+            call(appRouter.projects.listResolvedProblems, undefined, { context: by });
+
+        const listClusters = (by: Context) =>
+            call(appRouter.cluster.listResolvedProblems, undefined, { context: by });
+
+        await expect(list(owner)).resolves.toHaveLength(3);
+        await expect(listClusters(owner)).resolves.toMatchObject([{ problem: "unreachable" }]);
+
+        // Crash loops take reading resources, like the ones that go on.
+        await grant({ projects: ["read"] }, shop, staging);
+        await expect(list(context)).resolves.toMatchObject([
+            {
+                id: shopStaging,
+                job: "DeployResource",
+                startedAt: attempts[1]!.finishedAt,
+                resolvedAt: attempts[3]!.finishedAt,
+            },
+        ]);
+        await expect(listClusters(context)).rejects.toMatchObject(forbidden);
+
+        await db.delete(memberGrants);
+        await grant({ projects: ["read"], resources: ["read"] }, shop, staging);
+        await expect(list(context)).resolves.toMatchObject([
+            { id: shopStaging, job: null },
+            { id: shopStaging, job: "DeployResource" },
+        ]);
+
+        await db.delete(resolvedProblems);
+        await db.delete(deployments).where(
+            inArray(
+                deployments.id,
+                attempts.map(({ id }) => id),
+            ),
+        );
     });
 
     it("lets owners do everything without grants", async () => {

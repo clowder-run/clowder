@@ -4,6 +4,7 @@ import { forgetExpiredRunResources } from "@clowder/db/backups";
 import { readyBuckets, setBucketMetadata, setS3ConnectionTest } from "@clowder/db/buckets";
 import { kubernetesClusterCredentials, setKubernetesClusterCheck } from "@clowder/db/clusters";
 import { deleteExpiredDeployments } from "@clowder/db/deployments";
+import { deleteExpiredResolvedProblems } from "@clowder/db/resolved-problems";
 import { s3Connections } from "@clowder/db/schema/index";
 import { checkCluster } from "@clowder/kubernetes/check";
 import { kubernetesClient } from "@clowder/kubernetes/client";
@@ -33,6 +34,7 @@ export async function runHealthCheck(db: Database, signal: AbortSignal, clusterI
     // Run retention before slow network scans so it is never crowded out by the job timeout.
     if (!clusterId) {
         await deleteExpiredAuditLogs(db);
+        await deleteExpiredResolvedProblems(db);
         // Reclaiming space can wait for the next tick; the checks below can't.
         await deleteExpiredDeployments(db).catch((error) =>
             console.error("Deleting expired deployments failed:", error),
