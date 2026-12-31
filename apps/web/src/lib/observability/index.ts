@@ -967,6 +967,11 @@ export function serviceRows(clusters: ClusterData[], machineKey = ""): ServiceRo
     );
 }
 
+/** A container's name, or its short ID without one. */
+export function containerLabel({ id, name }: Pick<ContainerRow, "id" | "name">) {
+    return name || id.slice(0, 12);
+}
+
 /**
  * One row per container, in the shape the services table sorts, filters and draws. A service without
  * any keeps its own row, so the problem still shows.
@@ -977,7 +982,7 @@ export function containerRows(services: ServiceRow[]): ServiceRow[] {
             ? service.containers.map((container) => ({
                   ...service,
                   ...container,
-                  name: container.name || container.id.slice(0, 12),
+                  name: containerLabel(container),
                   containers: [container],
                   running: Number(container.running),
                   unhealthy: Number(container.health === "unhealthy"),

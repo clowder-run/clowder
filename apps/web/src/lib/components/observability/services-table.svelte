@@ -34,6 +34,7 @@
         bandwidth,
         bytes,
         containerHealth,
+        containerLabel,
         containerRows,
         cores,
         percent,
@@ -56,6 +57,7 @@
     import WarningCircle from "$lib/lunicons/AlertCircleIcon.svelte";
     import {
         createTable,
+        filterFns,
         functionalUpdate,
         getCoreRowModel,
         getFilteredRowModel,
@@ -293,7 +295,20 @@
             getSortedRowModel: getSortedRowModel(),
             getFilteredRowModel: getFilteredRowModel(),
             getRowId: (row) => row.key,
-            globalFilterFn: "includesString",
+            // A grouped service also matches by its containers' names, like the charts.
+            globalFilterFn: (row, columnId, value: string, addMeta) =>
+                filterFns.includesString(
+                    row,
+                    columnId,
+                    value,
+                    addMeta,
+                ) ||
+                (columnId === "name" &&
+                    row.original.containers.some((container) =>
+                        containerLabel(container)
+                            .toLowerCase()
+                            .includes(value.toLowerCase()),
+                    )),
         });
 
         const state = {
@@ -801,11 +816,9 @@
                                                     class="truncate font-mono text-xs leading-4"
                                                     title={container.name}
                                                 >
-                                                    {container.name ||
-                                                        container.id.slice(
-                                                            0,
-                                                            12,
-                                                        )}
+                                                    {containerLabel(
+                                                        container,
+                                                    )}
                                                 </div>
                                                 <div
                                                     class="mt-0.5 truncate text-xs leading-4 {reasonColors[

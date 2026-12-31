@@ -45,6 +45,7 @@
     } from "$lib/components/ui/toggle-group";
     import {
         assembleCluster,
+        containerLabel,
         machineList,
         rankCpu,
         rankMemory,
@@ -434,7 +435,7 @@
                       row.name,
                       row.clusterName,
                       ...row.machines,
-                      ...row.containers.map(({ name }) => name),
+                      ...row.containers.map(containerLabel),
                   ].some((field) =>
                       field.toLowerCase().includes(query),
                   ),

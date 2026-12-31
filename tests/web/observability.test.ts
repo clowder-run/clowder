@@ -39,6 +39,7 @@ import {
     usedOfTotal,
     percent,
     containerHealth,
+    containerLabel,
     containerRows,
     serviceHealth,
     serviceRows,
@@ -415,6 +416,8 @@ it("combines a service's containers across machines and keeps each container's o
         { name: "web-2", cpu: 20, memory: 500, running: 0, containers: [{ name: "web-2" }] },
     ]);
     expect(containerRows([scoped!])).toHaveLength(1);
+
+    expect(containerLabel({ id: "0123456789abcdef", name: "" })).toBe("0123456789ab");
 
     const stopped = { ...row!, containers: [], running: 0 };
     expect(containerRows([stopped])).toEqual([stopped]);

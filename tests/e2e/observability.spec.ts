@@ -230,8 +230,13 @@ test.describe("with monitoring", () => {
             await expect(rows.filter({ hasText: "table-" })).toHaveCount(names.length);
         }
 
+        // A container's name finds the service it belongs to.
+        await filter.fill("table-30-e2e");
+        await expect(rows).toHaveCount(1);
         await table.getByRole("button", { name: "Show containers of table-30" }).click();
         await expect(rows.filter({ hasText: "table-30-e2e" })).toBeVisible();
+
+        await filter.fill("");
 
         // Ungrouped, every container is a row of its own that still says its machine.
         await page.getByRole("switch", { name: "Grouped" }).click();
