@@ -1020,11 +1020,24 @@ describe("member grants", () => {
                 .set({ recreate })
                 .where(eq(resourceDeploymentInputs.deploymentId, id));
 
-            const retried = await call(
-                appRouter.resources.deploy,
-                { projectId: shop, resourceId: shopStaging, commit: false, retryOf: id },
-                { context: owner },
-            );
+            const retry = (input: { recreate: boolean }) =>
+                call(
+                    appRouter.resources.deploy,
+                    {
+                        projectId: shop,
+                        resourceId: shopStaging,
+                        commit: false,
+                        retryOf: id,
+                        ...input,
+                    },
+                    { context: owner },
+                );
+
+            await expect(list(owner)).resolves.toMatchObject([{ recreate }]);
+            await expect(retry({ recreate: !recreate })).rejects.toMatchObject({
+                code: "CONFLICT",
+            });
+            const retried = await retry({ recreate });
 
             const [inputs] = await db
                 .select()
@@ -1162,9 +1175,11 @@ describe("member grants", () => {
         await db.update(resources).set({ icon }).where(eq(resources.id, shopStaging));
         await db.delete(memberGrants);
         await grant({ resources: ["read"] }, shop, staging);
-        await expect(crashes(context)).resolves.toMatchObject([{ id: shopStaging, icon: null }]);
+        await expect(crashes(context)).resolves.toMatchObject([
+            { id: shopStaging, icon: null, canOpen: false },
+        ]);
         await expect(crashes(owner)).resolves.toMatchObject([
-            { icon: expect.stringContaining("/resource-icons/") },
+            { icon: expect.stringContaining("/resource-icons/"), canOpen: true },
         ]);
         await expect(list(context)).rejects.toMatchObject(forbidden);
         await db.update(resources).set({ icon: null }).where(eq(resources.id, shopStaging));

@@ -93,6 +93,7 @@ export function useNotifications() {
                                   projectId: resource.projectId,
                                   resourceId: resource.id,
                                   retryOf: resource.deploymentId,
+                                  recreate: resource.recreate,
                               }
                             : null,
                     link:
@@ -130,7 +131,9 @@ export function useNotifications() {
 
     const crashing = $derived(
         visible(crashingQuery).map((resource): AppNotification => {
-            const href = `${resourceHref(resource.projectId, resource.id, resource.environmentId)}&tab=logs`;
+            const href = resource.canOpen
+                ? `${resourceHref(resource.projectId, resource.id, resource.environmentId)}&tab=logs`
+                : null;
 
             return {
                 ...plain,
@@ -141,7 +144,7 @@ export function useNotifications() {
                 icon: resource.icon,
                 href,
                 at: resource.since,
-                link: { label: "Logs", href },
+                link: href ? { label: "Logs", href } : null,
             };
         }),
     );
@@ -230,7 +233,9 @@ export function useResolvedProblems(shown: () => boolean) {
             detail: `${row.projectName} · Stopped after ${lasted(row)}`,
             icon: row.icon,
             subject: "resource" as const,
-            href: `${resourceHref(row.projectId, row.id, row.environmentId)}&tab=logs`,
+            href: row.canOpen
+                ? `${resourceHref(row.projectId, row.id, row.environmentId)}&tab=logs`
+                : null,
             createdAt: row.resolvedAt,
         })),
     );

@@ -304,23 +304,20 @@ export const resourceDeployRouter = {
                         message: "This resource is staged for deletion. Undo the delete first.",
                     });
 
-                let { recreate } = input;
-
                 if (input.retryOf) {
                     const latest = await latestAttempt(tx, resource.id);
 
                     if (
                         latest?.id !== input.retryOf ||
                         latest.status !== "failed" ||
+                        // Healthy containers only restart if they would have the first time.
+                        (latest.recreate ?? false) !== input.recreate ||
                         !shipsWhatFailed(resource, latest)
                     )
                         throw new ORPCError("CONFLICT", {
                             message:
                                 "This resource changed since that deployment. Open it to review and deploy it.",
                         });
-
-                    // Healthy containers only restart if they would have the first time.
-                    recreate = latest.recreate ?? false;
                 }
 
                 if (pulling) {
@@ -405,7 +402,7 @@ export const resourceDeployRouter = {
                     tx,
                     resource,
                     clusterId,
-                    recreate,
+                    input.recreate,
                     metadata,
                     // Edited files ship as edited; the push below commits them when committing.
                     { ...configFiles, ...stagedFiles },

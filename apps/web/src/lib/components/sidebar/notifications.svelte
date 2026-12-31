@@ -109,7 +109,7 @@
 
 {#snippet row(notification: AppNotification, parent = false)}
     <div
-        class="relative flex gap-2.5 rounded-md p-2 text-sm hover:bg-accent"
+        class="relative flex gap-2.5 rounded-md p-2 text-sm has-[a[href]]:hover:bg-accent"
     >
         {#if parent}
             <!-- Starts at the icon; each problem below continues it. Solid, so overlaps don't show. -->
@@ -125,9 +125,10 @@
         />
         <div class="min-w-0 flex-1">
             <div class="flex gap-2">
+                <!-- Without an href it's plain text. -->
                 <a
                     href={notification.href}
-                    onclick={close}
+                    onclick={notification.href ? close : undefined}
                     class="min-w-0 flex-1 rounded-sm font-medium wrap-anywhere outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring"
                 >
                     {notification.title}
@@ -335,8 +336,10 @@
                                 <li>
                                     <a
                                         href={item.href}
-                                        onclick={close}
-                                        class="flex gap-2.5 rounded-md p-2 text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                                        onclick={item.href
+                                            ? close
+                                            : undefined}
+                                        class="flex gap-2.5 rounded-md p-2 text-sm outline-none focus-visible:ring-2 [&[href]]:hover:bg-accent focus-visible:ring-ring"
                                     >
                                         <NotificationIcon
                                             icon={item.icon}

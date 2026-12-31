@@ -37,9 +37,12 @@ const readProjects: ScopeMeta = { domain: "projects", action: "read" };
 
 type IconRow = Parameters<typeof resourceIcon>[0] & { projectId: string; environmentId: string };
 
-/** An uploaded icon's URL takes reading the project, which reading its resources doesn't include. */
-const visibleIcon = (access: Access, row: IconRow) =>
-    hasScopeIn(access, readProjects, row) ? resourceIcon(row) : null;
+/** Its canvas and an uploaded icon's URL take reading the project, which reading resources doesn't include. */
+function projectParts(access: Access, row: IconRow) {
+    const canOpen = hasScopeIn(access, readProjects, row);
+
+    return { canOpen, icon: canOpen ? resourceIcon(row) : null };
+}
 
 const resourceColumns = {
     id: resources.id,
@@ -93,6 +96,7 @@ export const problemsRouter = {
                         env: resourceDeploymentInputs.env,
                         prefix: resourceDeploymentInputs.prefix,
                         configFiles: resourceDeploymentInputs.configFiles,
+                        recreate: resourceDeploymentInputs.recreate,
                     },
                     current: {
                         slug: resources.slug,
@@ -160,6 +164,8 @@ export const problemsRouter = {
                     // The texts are fixed, unlike the error, which may quote a value.
                     cause,
                     diskFull: cause === DISK_FULL,
+                    /** What a retry has to send, so the audit log tells what it did. */
+                    recreate: failed.recreate ?? false,
                     canReadLogs: hasScopeIn(access, readResources, row),
                     canRetry:
                         row.job === "DeployResource" &&
@@ -204,7 +210,7 @@ export const problemsRouter = {
                     ? [
                           {
                               ...row,
-                              icon: visibleIcon(access, { ...row, iconVersion }),
+                              ...projectParts(access, { ...row, iconVersion }),
                               since: new Date(since.get(row.id)!),
                           },
                       ]
@@ -319,7 +325,7 @@ export const problemsRouter = {
 
             return rows.map(({ iconVersion, ...row }) => ({
                 ...row,
-                icon: visibleIcon(access, { ...row, iconVersion }),
+                ...projectParts(access, { ...row, iconVersion }),
             }));
         }),
 };

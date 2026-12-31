@@ -11,12 +11,13 @@ export type AppNotification = {
     /** The resource's own icon; null shows `subject`'s. */
     icon: string | null;
     subject: "cluster" | "resource" | "bucket";
-    href: string;
+    /** Null when whoever reads it can't open where it leads. */
+    href: string | null;
     at: Date | null;
     /** The notification of the cluster problem that explains this one. */
     parentId: string | null;
     /** The failed deployment, when deploying again ships the same. */
-    retry: { projectId: string; resourceId: string; retryOf: string } | null;
+    retry: { projectId: string; resourceId: string; retryOf: string; recreate: boolean } | null;
     /** Where the button beside it goes. */
     link: { label: string; href: string } | null;
 };
