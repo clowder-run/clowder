@@ -147,6 +147,12 @@ test("the sidebar's notifications list failed deployments and unreachable cluste
         [ids.lonelyCluster],
     );
 
+    await sql(
+        `INSERT INTO resolved_problems (id, cluster_id, problem, started_at, resolved_at)
+         VALUES (gen_random_uuid(), $1, 'unreachable', now() - interval '5 minutes', now() - interval '1 minute')`,
+        [ids.lonelyCluster],
+    );
+
     try {
         // Not Home: the notifications are on every page. Other specs may have left unhealthy
         // clusters behind, so only the deployments have a known count.
@@ -162,6 +168,9 @@ test("the sidebar's notifications list failed deployments and unreachable cluste
 
         await sidebar.getByRole("button", { name: /^Notifications, \d+$/u }).click();
         await expect(page.getByRole("link", { name: "Lonely is unreachable" })).toBeVisible();
+        await page.getByRole("tab", { name: "Resolved" }).click();
+        await expect(page.getByRole("link", { name: /Lonely was unreachable/u })).toBeVisible();
+        await page.getByRole("tab", { name: /^Now/u }).click();
         await page.getByRole("link", { name: "api failed to deploy" }).click();
         await expect(page).toHaveURL(new RegExp(`node=${ids.api}`, "u"));
         await expect(page.getByRole("link", { name: "api failed to deploy" })).toBeHidden();
@@ -170,6 +179,7 @@ test("the sidebar's notifications list failed deployments and unreachable cluste
             ids.lonelyCluster,
             lonely!.sidecar_url,
         ]);
+        await sql("DELETE FROM resolved_problems WHERE cluster_id = $1", [ids.lonelyCluster]);
         await resetData();
     }
 });

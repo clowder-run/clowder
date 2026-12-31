@@ -16,10 +16,12 @@ import {
     member,
     memberGrants,
     projects,
+    resolvedProblems,
     resourceDeploymentInputs,
     resourceGroups,
     resources,
 } from "@clowder/db/schema/index";
+import { resourceEnv } from "@clowder/uncloud/compose";
 import { eq, inArray } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import * as v from "valibot";
@@ -30,6 +32,7 @@ import * as webServices from "../../apps/web/src/services";
 import type { Context } from "../../packages/api/src/context";
 import { organizationProcedure } from "../../packages/api/src";
 import { requireGitOAuthMember } from "../../packages/api/src/git/oauth";
+import { deployedGitSource } from "../../packages/api/src/resources/deployment";
 import { publicRouter } from "../../packages/api/src/public-api";
 import { appRouter } from "../../packages/api/src/routers";
 import { summarizeVersion, templates } from "../../packages/api/src/templates";
@@ -952,6 +955,242 @@ describe("member grants", () => {
         await db
             .delete(deployments)
             .where(inArray(deployments.id, [retried, ...failed.map(({ id }) => id)]));
+    });
+
+    it("says why a deployment failed, and offers a retry only when it ships the same", async () => {
+        const id = randomUUID();
+        const spec = "services:\n  web:\n    image: nginx\n";
+        const [before] = await db.select().from(resources).where(eq(resources.id, shopStaging));
+
+        await db.update(resources).set({ draftSpec: spec }).where(eq(resources.id, shopStaging));
+        await db.insert(deployments).values({
+            id,
+            jobId: id,
+            clusterId,
+            resourceId: shopStaging,
+            name: "DeployResource",
+            status: "failed",
+            spec,
+            error: "failed to solve: process did not complete successfully: exit code: 1",
+        });
+        await db
+            .insert(resourceDeploymentInputs)
+            .values({ deploymentId: id, prefix: before!.slug, env: resourceEnv(before!) });
+        await db.insert(deploymentLogs).values([
+            { deploymentId: id, text: "write /app: no space left on device" },
+            { deploymentId: id, text: "exiting" },
+        ]);
+
+        const list = (by: Context) =>
+            call(appRouter.projects.listFailedResources, undefined, { context: by });
+
+        const [failure] = await list(owner);
+        expect(failure).toMatchObject({ deploymentId: id, diskFull: true, canRetry: true });
+        expect(JSON.stringify(failure)).not.toContain("nginx");
+
+        const canRetry = async () => (await list(owner))[0]!.canRetry;
+
+        // An image update would run without its pull, and a dropped override with Git's file.
+        for (const extra of [{ pull: ["web"] }, { configOverrides: ["app.conf"] }]) {
+            await db
+                .update(deployments)
+                .set({ metadata: { source: "docker", trigger: "manual", ...extra } })
+                .where(eq(deployments.id, id));
+            await expect(canRetry()).resolves.toBe(false);
+        }
+
+        await db.update(deployments).set({ metadata: null }).where(eq(deployments.id, id));
+
+        // Another prefix names other volumes.
+        await db
+            .update(resourceDeploymentInputs)
+            .set({ prefix: "" })
+            .where(eq(resourceDeploymentInputs.deploymentId, id));
+        await expect(canRetry()).resolves.toBe(false);
+        await db
+            .update(resourceDeploymentInputs)
+            .set({ prefix: before!.slug })
+            .where(eq(resourceDeploymentInputs.deploymentId, id));
+        await expect(canRetry()).resolves.toBe(true);
+
+        // It restarts what the failed one would have, no more and no less.
+        for (const recreate of [true, false]) {
+            await db
+                .update(resourceDeploymentInputs)
+                .set({ recreate })
+                .where(eq(resourceDeploymentInputs.deploymentId, id));
+
+            const retry = (input: { recreate: boolean }) =>
+                call(
+                    appRouter.resources.deploy,
+                    {
+                        projectId: shop,
+                        resourceId: shopStaging,
+                        commit: false,
+                        retryOf: id,
+                        ...input,
+                    },
+                    { context: owner },
+                );
+
+            await expect(list(owner)).resolves.toMatchObject([{ recreate }]);
+            await expect(retry({ recreate: !recreate })).rejects.toMatchObject({
+                code: "CONFLICT",
+            });
+            const retried = await retry({ recreate });
+
+            const [inputs] = await db
+                .select()
+                .from(resourceDeploymentInputs)
+                .where(eq(resourceDeploymentInputs.deploymentId, retried.id));
+
+            expect(inputs).toMatchObject({ recreate });
+            await db.delete(deployments).where(eq(deployments.id, retried.id));
+        }
+
+        // Seeing it doesn't allow deploying it.
+        await grant({ projects: ["read"] }, shop, staging);
+        await expect(list(context)).resolves.toMatchObject([
+            { canRetry: false, canReadLogs: false },
+        ]);
+
+        // The same commit, read from another path, may have other config files.
+        const source = {
+            repositoryUrl: "https://git.example/shop.git",
+            branch: "main",
+            path: "compose.yaml",
+            revision: "a".repeat(40),
+            message: "Add it",
+            blob: "",
+            tree: "",
+            autoDeploy: false,
+            watchPath: ".",
+        };
+
+        const git = deployedGitSource({ gitSource: source, gitConnectionId: null })!;
+        await db.update(resources).set({ gitSource: source }).where(eq(resources.id, shopStaging));
+
+        for (const path of [source.path, "other/compose.yaml"]) {
+            await db
+                .update(deployments)
+                .set({ metadata: { source: "git", trigger: "manual", git: { ...git, path } } })
+                .where(eq(deployments.id, id));
+            await expect(canRetry()).resolves.toBe(path === source.path);
+        }
+
+        await db.update(deployments).set({ metadata: null }).where(eq(deployments.id, id));
+        await db.update(resources).set({ gitSource: null }).where(eq(resources.id, shopStaging));
+
+        await db
+            .update(resources)
+            .set({ draftSpec: spec.replace("nginx", "caddy") })
+            .where(eq(resources.id, shopStaging));
+        await expect(list(owner)).resolves.toMatchObject([{ canRetry: false }]);
+
+        // A button from before the edit doesn't ship it.
+        await expect(
+            call(
+                appRouter.resources.deploy,
+                { projectId: shop, resourceId: shopStaging, commit: false, retryOf: id },
+                { context: owner },
+            ),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+
+        await db
+            .update(resources)
+            .set({ draftSpec: before!.draftSpec })
+            .where(eq(resources.id, shopStaging));
+        await db.delete(deployments).where(eq(deployments.id, id));
+    });
+
+    it("lists resolved problems only where a grant covers them", async () => {
+        const at = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+
+        const attempt = (resourceId: string, status: string, minutes: number) => ({
+            id: randomUUID(),
+            jobId: randomUUID(),
+            clusterId,
+            resourceId,
+            name: "DeployResource",
+            status,
+            createdAt: at(minutes),
+            finishedAt: at(minutes),
+        });
+
+        const attempts = [
+            // Two failures in a row are one problem, and one that nothing fixed isn't over.
+            ...(["ready", "failed", "failed", "ready", "ready", "failed"] as const).map(
+                (status, index) => attempt(shopStaging, status, 60 - index * 10),
+            ),
+            // Failing for longer than the list goes back.
+            attempt(shopProduction, "failed", 35 * 24 * 60),
+            attempt(shopProduction, "ready", 20),
+        ];
+
+        await db.insert(deployments).values(attempts);
+        await db.insert(resolvedProblems).values([
+            {
+                id: randomUUID(),
+                clusterId,
+                resourceId: shopStaging,
+                startedAt: at(9),
+                resolvedAt: at(5),
+            },
+            {
+                id: randomUUID(),
+                clusterId,
+                problem: "unreachable",
+                startedAt: at(9),
+                resolvedAt: at(5),
+            },
+        ]);
+
+        const list = (by: Context) =>
+            call(appRouter.projects.listFixedDeployments, undefined, { context: by });
+
+        const crashes = (by: Context) =>
+            call(appRouter.projects.listResolvedCrashes, undefined, { context: by });
+
+        const listClusters = (by: Context) =>
+            call(appRouter.cluster.listResolvedProblems, undefined, { context: by });
+
+        await expect(list(owner)).resolves.toHaveLength(2);
+        await expect(crashes(owner)).resolves.toHaveLength(1);
+        await expect(listClusters(owner)).resolves.toMatchObject([{ problem: "unreachable" }]);
+
+        await grant({ projects: ["read"] }, shop, staging);
+        await expect(list(context)).resolves.toMatchObject([
+            {
+                id: shopStaging,
+                job: "DeployResource",
+                startedAt: attempts[1]!.finishedAt,
+                resolvedAt: attempts[3]!.finishedAt,
+            },
+        ]);
+        await expect(crashes(context)).rejects.toMatchObject(forbidden);
+        await expect(listClusters(context)).rejects.toMatchObject(forbidden);
+
+        // Crash loops take only reading resources, but an uploaded icon's URL the project too.
+        const icon = "data:image/png;base64,AA==";
+        await db.update(resources).set({ icon }).where(eq(resources.id, shopStaging));
+        await db.delete(memberGrants);
+        await grant({ resources: ["read"] }, shop, staging);
+        await expect(crashes(context)).resolves.toMatchObject([
+            { id: shopStaging, icon: null, canOpen: false },
+        ]);
+        await expect(crashes(owner)).resolves.toMatchObject([
+            { icon: expect.stringContaining("/resource-icons/"), canOpen: true },
+        ]);
+        await expect(list(context)).rejects.toMatchObject(forbidden);
+        await db.update(resources).set({ icon: null }).where(eq(resources.id, shopStaging));
+
+        await db.delete(resolvedProblems);
+        await db.delete(deployments).where(
+            inArray(
+                deployments.id,
+                attempts.map(({ id }) => id),
+            ),
+        );
     });
 
     it("lets owners do everything without grants", async () => {

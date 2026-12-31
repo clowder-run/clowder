@@ -7,6 +7,9 @@ export type FailureExplanation = {
     fix: string;
 };
 
+/** Why a deployment failed when a disk was full, which a cluster's low disk explains. */
+export const DISK_FULL = "A machine ran out of disk space.";
+
 /**
  * What Docker, BuildKit, Uncloud and Kubernetes say, and what it means. The first match wins, so
  * the specific ones lead. The texts are fixed: they never repeat the error, which may be cut.
@@ -15,7 +18,7 @@ const failures: [pattern: RegExp, explanation: FailureExplanation][] = [
     [
         /no space left on device|\bENOSPC\b/iu,
         {
-            cause: "A machine ran out of disk space.",
+            cause: DISK_FULL,
             fix: "Free some space on it, then deploy again. Old images are often the biggest.",
         },
     ],

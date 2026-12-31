@@ -1,5 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
+import { RESOLVED_DAYS } from "@clowder/db/resolved-problems";
 import {
     kubernetesCredentials,
     latestProvisioningDeployments,
@@ -11,6 +12,7 @@ import {
     deployments,
     kubernetesClusters,
     projects,
+    resolvedProblems,
     resources,
     s3Buckets,
     sandboxes,
@@ -27,7 +29,7 @@ import { kubernetesClient } from "@clowder/kubernetes/client";
 import { renderComponents } from "@clowder/kubernetes/monitoring";
 import { appSecret } from "@clowder/config/env";
 import { decryptMonitoringPassword, encryptMonitoringPassword } from "@clowder/uncloud/secrets";
-import { and, asc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { randomBytes, randomUUID, X509Certificate } from "node:crypto";
 import * as v from "valibot";
 import { clusterDiagnostics, kubernetesDiagnostics } from "@clowder/workflows/cluster-health";
@@ -277,6 +279,33 @@ export const clusterRouter = {
                 health?.problem ? [{ id, name, ...health, problem: health.problem }] : [],
             );
         }),
+
+    // Problems of whole clusters that are over, newest first.
+    listResolvedProblems: organizationProcedure
+        .meta(scope("clusters", "read"))
+        .handler(({ context: { db, organizationId } }) =>
+            db
+                .select({
+                    id: resolvedProblems.id,
+                    clusterId: clusters.id,
+                    name: clusters.name,
+                    problem: resolvedProblems.problem,
+                    issues: resolvedProblems.issues,
+                    startedAt: resolvedProblems.startedAt,
+                    resolvedAt: resolvedProblems.resolvedAt,
+                })
+                .from(resolvedProblems)
+                .innerJoin(clusters, eq(clusters.id, resolvedProblems.clusterId))
+                .where(
+                    and(
+                        eq(clusters.organizationId, organizationId),
+                        isNull(resolvedProblems.resourceId),
+                        sql`${resolvedProblems.resolvedAt} > now() - make_interval(days => ${RESOLVED_DAYS})`,
+                    ),
+                )
+                .orderBy(desc(resolvedProblems.resolvedAt))
+                .limit(50),
+        ),
 
     listClusters: organizationProcedure
         .meta(scope("clusters", "read"))

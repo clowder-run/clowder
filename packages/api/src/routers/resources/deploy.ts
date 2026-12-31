@@ -28,6 +28,7 @@ import { editableResource } from "./access";
 import { assertPushable, committedSpec, unpushedGitSource } from "./git";
 import { getBoundGitRepository, getGitConnection, gitMessage } from "../connections";
 import { removeResources } from "../../resources/removal";
+import { shipsWhatFailed } from "../../resources/retry";
 import {
     configFilePath,
     deploymentSource,
@@ -83,6 +84,31 @@ async function liveDeployment(db: Pick<Database, "select">, resourceId: string) 
         .limit(1);
 
     return live;
+}
+
+/** What a resource's latest deployment shipped, whether or not it worked. */
+async function latestAttempt(db: Pick<Database, "select">, resourceId: string) {
+    const [latest] = await db
+        .select({
+            id: deployments.id,
+            status: deployments.status,
+            spec: deployments.spec,
+            metadata: deployments.metadata,
+            env: resourceDeploymentInputs.env,
+            prefix: resourceDeploymentInputs.prefix,
+            configFiles: resourceDeploymentInputs.configFiles,
+            recreate: resourceDeploymentInputs.recreate,
+        })
+        .from(deployments)
+        .leftJoin(
+            resourceDeploymentInputs,
+            eq(resourceDeploymentInputs.deploymentId, deployments.id),
+        )
+        .where(and(eq(deployments.resourceId, resourceId), eq(deployments.name, "DeployResource")))
+        .orderBy(desc(deployments.createdAt))
+        .limit(1);
+
+    return latest;
 }
 
 /** Each resource's Variables the next deploy changes, through other resources too, like on the canvas. */
@@ -170,6 +196,8 @@ export const resourceDeployRouter = {
                     v.pipe(v.array(v.pipe(v.string(), v.maxLength(255))), v.maxLength(100)),
                     [],
                 ),
+                // The failed deployment to repeat. Refused when it would ship anything else by now.
+                retryOf: v.optional(v.pipe(v.string(), v.uuid())),
             }),
         )
         .handler(async ({ context: { access, db, organizationId, session }, input }) => {
@@ -275,6 +303,22 @@ export const resourceDeployRouter = {
                     throw new ORPCError("CONFLICT", {
                         message: "This resource is staged for deletion. Undo the delete first.",
                     });
+
+                if (input.retryOf) {
+                    const latest = await latestAttempt(tx, resource.id);
+
+                    if (
+                        latest?.id !== input.retryOf ||
+                        latest.status !== "failed" ||
+                        // Healthy containers only restart if they would have the first time.
+                        (latest.recreate ?? false) !== input.recreate ||
+                        !shipsWhatFailed(resource, latest)
+                    )
+                        throw new ORPCError("CONFLICT", {
+                            message:
+                                "This resource changed since that deployment. Open it to review and deploy it.",
+                        });
+                }
 
                 if (pulling) {
                     if (!live || (await liveDeployment(tx, resource.id))?.id !== live.id)

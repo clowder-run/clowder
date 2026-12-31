@@ -149,6 +149,26 @@ export function isFromSource(source: ResourceGitSource | null, git: DeploymentMe
     );
 }
 
+/** The Git source a deployment records. */
+export function deployedGitSource({
+    gitConnectionId,
+    gitSource,
+}: Pick<
+    typeof resources.$inferSelect,
+    "gitConnectionId" | "gitSource"
+>): DeploymentMetadata["git"] {
+    if (!gitSource) return undefined;
+
+    return {
+        connectionId: gitConnectionId,
+        repositoryUrl: gitSource.repositoryUrl,
+        branch: gitSource.branch,
+        path: composePath(gitSource),
+        ...(gitSource.app && { app: gitSource.path }),
+        revision: gitSource.revision,
+    };
+}
+
 export async function insertResourceDeployment(
     tx: Transaction,
     resource: typeof resources.$inferSelect,
@@ -231,16 +251,7 @@ export async function insertResourceDeployment(
 
     // The source may change before the worker gets to it. Saved even when `builds` is false: the
     // worker decides after interpolation, where `pull_policy: ${POLICY}` may still turn on a build.
-    const git = resource.gitSource
-        ? {
-              connectionId: resource.gitConnectionId,
-              repositoryUrl: resource.gitSource.repositoryUrl,
-              branch: resource.gitSource.branch,
-              path: composePath(resource.gitSource),
-              ...(resource.gitSource.app && { app: resource.gitSource.path }),
-              revision: resource.gitSource.revision,
-          }
-        : undefined;
+    const git = deployedGitSource(resource);
 
     const [active] = await tx
         .select({ id: deployments.id })

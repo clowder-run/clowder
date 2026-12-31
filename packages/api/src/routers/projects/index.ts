@@ -19,9 +19,9 @@ import {
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
-import { crashingResources } from "@clowder/workflows/crash-loops";
 import { referencedResourceIds } from "@clowder/workflows/references";
 import { activityRouter } from "./activity";
+import { problemsRouter } from "./problems";
 import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import {
@@ -36,14 +36,10 @@ import { canReadSecrets, hideSpecValues } from "../../secrets";
 import { resourceEnv } from "@clowder/uncloud/compose";
 import { composeServices, templateMatcher } from "../../project-graph";
 import { remember } from "../../remember";
+import { resourceIcon, resourceIconColumns } from "../../resources/icon";
 import { templates } from "../../templates";
 import { databaseExporterEngine, databaseServerEngine } from "../../observability";
 import { assertNamespaceFree, namespaceInput, removeAllResources } from "../../environments";
-
-/** Served by apps/web/src/routes/resource-icons; the version changes with the icon. */
-function resourceIconUrl(resourceId: string, version: string) {
-    return `/resource-icons/${resourceId}?v=${version}`;
-}
 
 // Overviews refetch every minute per open tab and specs rarely change, so parse each one once.
 const serviceImageCache = new Map<string, (string | undefined)[]>();
@@ -224,6 +220,7 @@ export const projectsRouter = {
         }),
 
     ...activityRouter,
+    ...problemsRouter,
 
     setFavorite: organizationProcedure
         .meta(scope("projects", "read"))
@@ -265,107 +262,6 @@ export const projectsRouter = {
                     );
 
             return input;
-        }),
-
-    /** Buckets that failed and resources whose latest deployment did, newest first, for the sidebar's notifications. */
-    listFailedResources: organizationProcedure
-        .meta(scope("projects", "read"))
-        .handler(async ({ context: { access, db, organizationId } }) => {
-            const latest = db
-                .select({
-                    name: deployments.name,
-                    status: deployments.status,
-                    createdAt: deployments.createdAt,
-                })
-                .from(deployments)
-                .where(
-                    and(
-                        eq(deployments.resourceId, resources.id),
-                        inArray(deployments.name, [
-                            "DeployResource",
-                            "ProvisionSandbox",
-                            "DestroySandbox",
-                        ]),
-                    ),
-                )
-                .orderBy(desc(deployments.createdAt))
-                .limit(1)
-                .as("latest");
-
-            const rows = await db
-                .select({
-                    id: resources.id,
-                    name: resources.name,
-                    projectId: projects.id,
-                    projectName: projects.name,
-                    environmentId: resources.environmentId,
-                    /** The job that failed; null for a bucket. */
-                    job: latest.name,
-                    isBucket: sql<boolean>`${s3Buckets.resourceId} is not null`,
-                    // Buckets are reconciled, not deployed, so a failed one has no date.
-                    failedAt: latest.createdAt,
-                })
-                .from(resources)
-                .innerJoin(projects, eq(projects.id, resources.projectId))
-                .innerJoin(clusters, eq(clusters.id, projects.clusterId))
-                .leftJoin(s3Buckets, eq(s3Buckets.resourceId, resources.id))
-                .leftJoinLateral(latest, sql`true`)
-                .where(
-                    and(
-                        eq(clusters.organizationId, organizationId),
-                        sql`${projects.isInternal} is not true`,
-                        allowedProjectsCondition(access, projects.id),
-                        sql`coalesce(${s3Buckets.status}, ${latest.status}) = 'failed'`,
-                    ),
-                )
-                .orderBy(sql`${latest.createdAt} desc nulls last`);
-
-            return rows.filter((row) =>
-                canAccessEnvironment(access, row.projectId, row.environmentId),
-            );
-        }),
-
-    /** Resources with a service that keeps restarting, for the sidebar's notifications. */
-    listCrashingResources: organizationProcedure
-        .meta(scope("resources", "read"))
-        .handler(async ({ context: { access, db, organizationId } }) => {
-            const found = await db
-                .select({ crashLoops: clusters.crashLoops })
-                .from(clusters)
-                .where(eq(clusters.organizationId, organizationId));
-
-            const since = new Map(
-                found.flatMap(({ crashLoops }) => [...crashingResources(crashLoops)]),
-            );
-
-            if (since.size === 0) return [];
-
-            const rows = await db
-                .select({
-                    id: resources.id,
-                    name: resources.name,
-                    projectId: projects.id,
-                    projectName: projects.name,
-                    environmentId: resources.environmentId,
-                })
-                .from(resources)
-                .innerJoin(projects, eq(projects.id, resources.projectId))
-                .innerJoin(clusters, eq(clusters.id, projects.clusterId))
-                .where(
-                    and(
-                        inArray(resources.id, [...since.keys()]),
-                        eq(clusters.organizationId, organizationId),
-                        sql`${projects.isInternal} is not true`,
-                        allowedProjectsCondition(access, projects.id),
-                    ),
-                )
-                .orderBy(asc(resources.name));
-
-            return rows.flatMap((row) =>
-                canAccessEnvironment(access, row.projectId, row.environmentId)
-                    ? [{ ...row, since: new Date(since.get(row.id)!) }]
-                    : [],
-            );
         }),
 
     listProjectOverviews: organizationProcedure
@@ -433,16 +329,9 @@ export const projectsRouter = {
                     name: resources.name,
                     projectId: resources.projectId,
                     environmentId: resources.environmentId,
-                    // Uploaded icons are data URLs of up to a megabyte each. Browsers load them
-                    // from a cacheable URL instead; API keys keep the inline value.
-                    icon: apiKey
-                        ? resources.icon
-                        : sql<
-                              string | null
-                          >`case when ${resources.icon} like 'data:%' then null else ${resources.icon} end`,
-                    iconVersion: sql<
-                        string | null
-                    >`case when ${resources.icon} like 'data:%' then left(md5(${resources.icon}), 12) end`,
+                    ...resourceIconColumns,
+                    // API keys keep the inline value.
+                    ...(apiKey && { icon: resources.icon }),
                     type: resources.type,
                     imported: resources.imported,
                     spec: resources.spec,
@@ -513,11 +402,7 @@ export const projectsRouter = {
                         return {
                             id: item.id,
                             name: item.name,
-                            icon:
-                                item.icon ??
-                                (item.iconVersion
-                                    ? resourceIconUrl(item.id, item.iconVersion)
-                                    : null),
+                            icon: resourceIcon(item),
                             type: item.type,
                             imported: item.imported,
                             image,

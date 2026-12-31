@@ -3,7 +3,7 @@
         SidebarMenuButton,
         SidebarMenuItem,
     } from "$lib/components/ui/sidebar";
-    import type { AppNotification } from "$lib/hooks/use-notifications.svelte";
+    import type { AppNotification } from "$lib/notifications";
     import type { Component, Snippet } from "svelte";
     import NotificationCount from "./notification-count.svelte";
 

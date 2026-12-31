@@ -95,6 +95,12 @@ export type ClusterHealth = {
     issues: string[];
     /** When the organization was last notified about it, in ISO 8601. */
     at: string;
+    /**
+     * Everything that goes on, with when it started, in ISO 8601: each issue, and null for being
+     * unreachable. Issues stay while it's unreachable, as nothing tells whether they're over.
+     * Missing on one from before it was kept.
+     */
+    open?: { issue: string | null; since: string }[];
 };
 
 /** What the worker's checks saw of the cluster's containers restarting. */
@@ -1212,6 +1218,36 @@ export const notificationChannels = t.pgTable(
         t.check(
             "notification_channels_type_check",
             sql`${table.type} in ('discord', 'slack', 'telegram', 'ntfy', 'gchat', 'webhook')`,
+        ),
+    ],
+);
+
+/**
+ * Problems of clusters and crash loops that are over, for the bell's Resolved tab. Failed deployments
+ * that were fixed are read from `deployments`.
+ */
+export const resolvedProblems = t.pgTable(
+    "resolved_problems",
+    {
+        id: t.uuid("id").primaryKey(),
+        clusterId: t
+            .uuid("cluster_id")
+            .notNull()
+            .references(() => clusters.id, { onDelete: "cascade" }),
+        // The resource that kept restarting; null when it was about the cluster.
+        resourceId: t.uuid("resource_id").references(() => resources.id, { onDelete: "cascade" }),
+        // Null for a crash loop.
+        problem: t.text("problem").$type<ClusterHealthProblem>(),
+        issues: t.jsonb("issues").$type<string[]>().notNull().default([]),
+        startedAt: t.timestamp("started_at", { withTimezone: true }).notNull(),
+        resolvedAt: t.timestamp("resolved_at", { withTimezone: true }).notNull(),
+    },
+    (table) => [
+        t.index("resolved_problems_cluster_idx").on(table.clusterId, table.resolvedAt.desc()),
+        t.index("resolved_problems_resource_idx").on(table.resourceId),
+        t.check(
+            "resolved_problems_subject_check",
+            sql`(${table.resourceId} is null) <> (${table.problem} is null)`,
         ),
     ],
 );

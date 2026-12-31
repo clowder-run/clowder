@@ -54,14 +54,14 @@
 
     const frameClass = $derived(
         cn(
-            "border bg-card dark:bg-[color:color-mix(in_oklab,var(--color-background)_85%,var(--color-neutral-900))] transition-colors",
+            "border bg-(color:--canvas-card) transition-colors",
             // Selecting a card outlines only the card, so it closes its bottom edge over the trays. The padding replaces the missing border, so the content doesn't shift.
             trays.length > 0 &&
                 !selected &&
                 "border-b-0 rounded-b-none pb-[5px]",
             selected
                 ? "border-primary"
-                : "border-foreground/14 hover:border-foreground/24",
+                : "border-(color:--canvas-card-border) hover:border-(color:--canvas-card-border-hover)",
         ),
     );
 
@@ -273,7 +273,7 @@
         {#each trays as { kind, name }, index (`${kind}:${name}`)}
             <button
                 type="button"
-                class="group/volume absolute inset-x-0 flex cursor-pointer flex-col rounded-2xl border border-foreground/14 bg-card text-left transition-colors hover:border-foreground/24 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:bg-[color:color-mix(in_oklab,var(--color-background)_85%,var(--color-neutral-900))]"
+                class="group/volume absolute inset-x-0 flex cursor-pointer flex-col rounded-2xl border border-(color:--canvas-card-border) bg-(color:--canvas-card) text-left transition-colors hover:border-(color:--canvas-card-border-hover) focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 style:top="{CARD_HEIGHT -
                     VOLUME_OVERLAP +
                     index * (VOLUME_TRAY - VOLUME_OVERLAP)}px"

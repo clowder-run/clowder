@@ -5,6 +5,7 @@ import {
     deployments,
     notificationChannels,
     projects,
+    resolvedProblems,
     resourceDeploymentInputs,
     resources,
 } from "@clowder/db/schema/index";
@@ -249,6 +250,28 @@ describe("telling crash loops apart", () => {
         expect(told).toEqual([]);
     });
 
+    it("keeps when a resource started, after its first loop ends", async () => {
+        const at = (minutes: number) => new Date(minutes * minute).toISOString();
+        const loop = { resourceId: "resource", goneSince: null };
+
+        const { next } = await nextCrashLoops(
+            {
+                restarts: {},
+                looping: {
+                    web: { ...loop, since: at(0), calmSince: at(20) },
+                    api: { ...loop, since: at(10), calmSince: null },
+                },
+                changed: {},
+            },
+            [container(1), { ...container(1, "restarting", "c2"), service: "api" }],
+            40 * minute,
+            true,
+            owners,
+        );
+
+        expect(next.looping).toEqual({ api: expect.objectContaining({ since: at(0) }) });
+    });
+
     it("names a resource once, since its first loop", () => {
         const loop = (since: string) => ({
             resourceId: "r",
@@ -298,6 +321,7 @@ describe("watching a cluster", () => {
     let admin: ReturnType<typeof createDb>;
     let db: ReturnType<typeof createDb>;
     let restarts: number | null = 0;
+    let state = "restarting";
 
     const sidecar = createServer((request, response) => {
         if (request.url === "/api/v1/machines") {
@@ -319,7 +343,7 @@ describe("watching a cluster", () => {
                                 container: {
                                     Id: "c1",
                                     RestartCount: restarts,
-                                    State: { Status: "restarting" },
+                                    State: { Status: state },
                                 },
                             },
                         ],
@@ -416,6 +440,38 @@ describe("watching a cluster", () => {
         expect(rows).toEqual([
             { payload: expect.objectContaining({ resourceId, clusterId, crashing: true }) },
         ]);
+    });
+
+    it("keeps a loop that's over, once", async () => {
+        const { signal } = new AbortController();
+        const [before] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
+        const kept = { state, restarts };
+        const since = new Date(Date.now() - 60 * minute).toISOString();
+        const calmSince = new Date(Date.now() - 20 * minute).toISOString();
+
+        await db.update(clusters).set({
+            crashLoops: {
+                restarts: { c1: { count: 9, seen: [] } },
+                looping: { "shop-web": { resourceId, since, calmSince, goneSince: null } },
+                changed: {},
+            },
+        });
+        state = "running";
+        restarts = 9;
+        await Promise.all([watchCrashLoops(db, signal), watchCrashLoops(db, signal)]);
+
+        await expect(db.select().from(resolvedProblems)).resolves.toMatchObject([
+            {
+                clusterId,
+                resourceId,
+                problem: null,
+                startedAt: new Date(since),
+                resolvedAt: new Date(calmSince),
+            },
+        ]);
+
+        ({ state, restarts } = kept);
+        await db.update(clusters).set({ crashLoops: before!.crashLoops });
     });
 
     it("drops a message about what changed since", async () => {

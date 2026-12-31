@@ -9,6 +9,9 @@ function splitIssue(issue: string) {
     return { title: title ?? issue, detail: detail ?? "" };
 }
 
+/** Whether an issue is about a machine's disk filling up, like `machine-usage.ts` words it. */
+export const isLowDisk = (issue: string) => / is running low on disk\b/u.test(issue);
+
 /** What to call a degraded cluster's `issues`: the only one by itself, several by their number. */
 export function describeIssues(cluster: string, issues: readonly string[]) {
     const [only, ...others] = issues;

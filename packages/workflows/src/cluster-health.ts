@@ -6,6 +6,7 @@ import {
     clusters,
     deployments,
     kubernetesClusters,
+    resolvedProblems,
 } from "@clowder/db/schema/index";
 import { kubernetesClient } from "@clowder/kubernetes/client";
 import {
@@ -16,6 +17,7 @@ import {
     unwrap,
 } from "@clowder/uncloud";
 import { and, eq, inArray, isNull, notExists, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isUsageIssue, usageIssues } from "./machine-usage";
 import { queueClusterNotification } from "./notifications/send";
@@ -241,6 +243,17 @@ export async function watchClusterHealth(
     );
 }
 
+/** What went on when `health` was stored. */
+function openProblems(health: ClusterHealth | null): NonNullable<ClusterHealth["open"]> {
+    if (!health?.problem) return [];
+
+    if (health.open) return health.open;
+
+    const issues = [...health.issues, ...(health.problem === "unreachable" ? [null] : [])];
+
+    return issues.map((issue) => ({ issue, since: health.at }));
+}
+
 async function saveHealth(
     db: Database,
     clusterId: string,
@@ -251,10 +264,27 @@ async function saveHealth(
         found.problem !== (previous?.problem ?? null) ||
         newIssues(found.issues, previous?.issues ?? []).length > 0;
 
-    const health = {
+    const now = new Date().toISOString();
+    const open = openProblems(previous);
+    const unreachable = found.problem === "unreachable";
+
+    const ended = unreachable
+        ? []
+        : open.filter(({ issue }) => issue === null || newIssues([issue], found.issues).length > 0);
+
+    const known = open.flatMap(({ issue }) => (issue === null ? [] : [issue]));
+    const isNew = unreachable && !open.some(({ issue }) => issue === null);
+
+    const started = [...newIssues(found.issues, known), ...(isNew ? [null] : [])];
+
+    const health: ClusterHealth = {
         ...found,
         // Dates the last notification, so a late delivery of an older one can tell it's outdated.
-        at: notify || !previous ? new Date().toISOString() : previous.at,
+        at: notify || !previous ? now : previous.at,
+        open: [
+            ...open.filter((problem) => !ended.includes(problem)),
+            ...started.map((issue) => ({ issue, since: now })),
+        ],
     };
 
     // Together, so a failure to queue leaves the change for the next tick.
@@ -270,6 +300,18 @@ async function saveHealth(
                 ),
             )
             .returning({ organizationId: clusters.organizationId });
+
+        if (saved && ended.length)
+            await tx.insert(resolvedProblems).values(
+                ended.map(({ issue, since }) => ({
+                    id: randomUUID(),
+                    clusterId,
+                    problem: issue === null ? ("unreachable" as const) : ("degraded" as const),
+                    issues: issue === null ? [] : [issue],
+                    startedAt: new Date(since),
+                    resolvedAt: new Date(now),
+                })),
+            );
 
         if (saved && notify)
             await queueClusterNotification(tx, clusterId, saved.organizationId, health);
