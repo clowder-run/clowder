@@ -20,17 +20,24 @@ COPY . .
 # Shown in the sidebar footer. Without APP_VERSION this is a "-dev" build.
 ARG GIT_COMMIT
 ARG APP_VERSION
-# varlock has a native helper, so the runtime packages are the ones for the image's CPU.
-ARG TARGETARCH
 
 RUN --mount=type=secret,id=web_env,target=/app/apps/web/.env.local,required=false \
     --mount=type=cache,id=clowder-pnpm,target=/pnpm/store \
     export NODE_ENV=production APP_SECRET=build-only-secret-that-is-not-used-at-runtime APP_URL=http://localhost:3001 DATABASE_URL=postgresql://build:build@localhost:5432/build \
     && pnpm install --prod=false --offline --frozen-lockfile --store-dir /pnpm/store \
     && pnpm --filter @clowder/clowder build \
-    && pnpm --config.allow-unused-patches=true deploy --filter @clowder/clowder --prod --cpu=$([ "$TARGETARCH" = arm64 ] && echo arm64 || echo x64) /app/runtime --legacy \
     && find apps/web/build -name '*.map' -delete \
     && find packages/db/src/migrations -name snapshot.json -delete
+
+# Apart from the build, which is the same for every CPU: varlock has a native helper, so the runtime
+# packages are the ones for the image's.
+FROM build AS runtime-packages
+
+ARG TARGETARCH
+
+RUN --mount=type=cache,id=clowder-pnpm,target=/pnpm/store \
+    NODE_ENV=production APP_SECRET=build-only-secret-that-is-not-used-at-runtime APP_URL=http://localhost:3001 DATABASE_URL=postgresql://build:build@localhost:5432/build \
+    pnpm --config.allow-unused-patches=true deploy --filter @clowder/clowder --prod --cpu=$([ "$TARGETARCH" = arm64 ] && echo arm64 || echo x64) /app/runtime --legacy
 
 # The Uncloud CLI that ProvisionCluster uses to create clusters over SSH. Keep the version in sync
 # with github.com/psviderski/uncloud in apps/sidecar/go.mod, and the hashes with its checksums.txt.
@@ -71,8 +78,8 @@ ARG APP_VERSION
 ENV APP_VERSION=$APP_VERSION
 
 # The build bundles every package except the `dependencies` in package.json.
-COPY --from=build --chown=node:node /app/runtime/package.json /app/runtime/.env.schema ./
-COPY --from=build --chown=node:node /app/runtime/node_modules ./node_modules
+COPY --from=runtime-packages --chown=node:node /app/runtime/package.json /app/runtime/.env.schema ./
+COPY --from=runtime-packages --chown=node:node /app/runtime/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/apps/web/build ./build
 COPY --from=build --chown=node:node /app/apps/web/server.js ./server.js
 # varlock uses its generated environment types at startup.
