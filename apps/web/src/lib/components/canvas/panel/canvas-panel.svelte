@@ -48,6 +48,7 @@
         width,
         inset,
         full,
+        still,
         onclose,
     }: {
         clusterId: string;
@@ -66,6 +67,8 @@
         inset: boolean;
         /** The panel fills the canvas, so it rises to the top edge. */
         full: boolean;
+        /** Opened by the page's link rather than a click, so it's just there. */
+        still: boolean;
         onclose: () => void;
     } = $props();
 
@@ -257,7 +260,7 @@
     // Railway: the panel travels a fifth of its width while fading, settling slowly on open and leaving faster.
     const enter = $derived({
         x: width * 0.2,
-        duration: prefersReducedMotion.current ? 0 : 400,
+        duration: still || prefersReducedMotion.current ? 0 : 400,
         easing: expoOut,
     });
 

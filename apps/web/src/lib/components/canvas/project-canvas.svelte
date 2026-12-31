@@ -165,6 +165,13 @@
     // A link that opens a card lets CanvasFocus place the camera; fitting first would override it.
     const fitOnLoad = untrack(() => selected.current === null);
 
+    // The card the page's link opened, until another one is: its panel loads late and shouldn't slide in.
+    let linked = $state(untrack(() => selected.current));
+
+    $effect(() => {
+        if (selected.current !== linked) linked = null;
+    });
+
     // Stacked deployment logs and the open tab belong to the selected node; a new selection drops them.
     const deployment = useQueryState(
         "deployment",
@@ -1506,6 +1513,7 @@
                     width={panel.width}
                     inset={panel.narrow}
                     full={panel.full}
+                    still={selected.current === linked}
                     onclose={() => select(null)}
                 />
             {:else if canvasPanel.error}
