@@ -7,6 +7,7 @@ type Current = Pick<
     typeof resources.$inferSelect,
     | "draftSpec"
     | "draftConfigFiles"
+    | "draftPulls"
     | "gitSource"
     | "gitConnectionId"
     | "settings"
@@ -35,6 +36,7 @@ export function shipsWhatFailed(resource: Current, failed: Shipped) {
         !resource.pendingDelete &&
         // Deploying again wouldn't pull the newer image it was for.
         pull.length === 0 &&
+        !resource.draftPulls &&
         failed.spec !== null &&
         failed.spec === resource.draftSpec &&
         !hasUnreadableEnv(resource) &&

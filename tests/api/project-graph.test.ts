@@ -545,6 +545,9 @@ describe("buildProjectGraph staged edits", () => {
             const draftConfigFiles = { "./site.css": "edited\n" };
 
             expect(graphOf(deployedRow("", { draftConfigFiles, attempted }))?.changed).toBe(true);
+            expect(graphOf(deployedRow("", { draftPulls: ["web"], attempted }))?.changed).toBe(
+                true,
+            );
 
             // Deployed as an override: still uncommitted, but nothing left to apply.
             const shipped = deployedRow("", {

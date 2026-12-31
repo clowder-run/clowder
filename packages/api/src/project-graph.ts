@@ -126,6 +126,8 @@ export type GraphResourceInput = {
     draftSpec: string | null;
     /** Edited Git config files by `configs.*.file`, not committed yet (maybe deployed). */
     draftConfigFiles?: Record<string, string> | null;
+    /** Services whose image the next deploy pulls again. */
+    draftPulls?: string[] | null;
     /** Branch config files, read only when a deployed override was removed from the draft. */
     branchConfigFiles?: Record<string, string> | null;
     /** Staged for deletion: the next apply removes the whole resource. */
@@ -441,7 +443,7 @@ const noMask: ReturnType<typeof manifestMask> = { text: (text) => text, volume: 
  * shortcut: edited container env in manifests isn't followed to its readers, when Kubernetes
  * templates get companions.
  */
-export function changingVariables(
+function changingVariables(
     rows: (Pick<GraphResourceInput, "id" | "slug" | "type" | "spec" | "draftSpec" | "settings"> & {
         attempted: { env: string | null } | null;
     })[],
@@ -679,6 +681,7 @@ export function buildProjectGraph(
 
         const changed =
             row.pendingDelete ||
+            Boolean(row.draftPulls) ||
             configChanged ||
             (row.attempted
                 ? row.draftSpec !== row.attempted.spec ||

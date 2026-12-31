@@ -468,7 +468,22 @@ describe("image updates of a project", () => {
         }
 
         const pull = (resourceId: string, context = owner) =>
-            call(resourcesRouter.deploy, { projectId, resourceId, pull: ["web"] }, { context });
+            call(
+                resourcesRouter.updateImage,
+                { projectId, resourceId, service: "web", from: "ghcr.io/acme/app" },
+                { context },
+            );
+
+        const queued = (resourceId: string) =>
+            db
+                .select()
+                .from(deployments)
+                .where(
+                    and(eq(deployments.resourceId, resourceId), eq(deployments.status, "queued")),
+                );
+
+        const saved = async (id: string) =>
+            (await db.select().from(resources).where(eq(resources.id, id)))[0];
 
         beforeAll(async () => {
             await new Promise<void>((done) => sidecar.listen(0, "127.0.0.1", done));
@@ -493,20 +508,52 @@ describe("image updates of a project", () => {
             }));
         });
 
-        it("offers and deploys it, without touching the Compose file", async () => {
+        it("stages it, and the next deploy pulls, without touching the Compose file", async () => {
             const id = await deployed();
 
             await expect(list()).resolves.toEqual([
                 { kind: "pull", resourceId: id, service: "web", from: "ghcr.io/acme/app" },
             ]);
             await pull(id);
+            await expect(queued(id)).resolves.toEqual([]);
+            await expect(saved(id)).resolves.toMatchObject({
+                draftSpec: latest,
+                draftPulls: ["web"],
+            });
+            await expect(list()).resolves.toEqual([]);
 
-            const [deployment] = await db
-                .select()
-                .from(deployments)
-                .where(and(eq(deployments.resourceId, id), eq(deployments.status, "queued")));
+            await call(resourcesRouter.deploy, { projectId, resourceId: id }, { context: owner });
+            await expect(queued(id)).resolves.toMatchObject([
+                { spec: latest, metadata: { pull: ["web"] } },
+            ]);
+            await expect(saved(id)).resolves.toMatchObject({ draftPulls: null });
+        });
 
-            expect(deployment).toMatchObject({ spec: latest, metadata: { pull: ["web"] } });
+        it("is forgotten when discarded", async () => {
+            const id = await deployed();
+
+            await pull(id);
+            await call(
+                resourcesRouter.discardChanges,
+                { projectId, resourceIds: [id] },
+                { context: owner },
+            );
+            await expect(saved(id)).resolves.toMatchObject({ draftPulls: null });
+        });
+
+        it("doesn't pull a service that may not pull anymore", async () => {
+            const id = await deployed();
+
+            await pull(id);
+            await db
+                .update(resources)
+                .set({ draftSpec: `${latest}    pull_policy: never\n` })
+                .where(eq(resources.id, id));
+            await call(resourcesRouter.deploy, { projectId, resourceId: id }, { context: owner });
+
+            const [deployment] = await queued(id);
+
+            expect(deployment?.metadata).not.toHaveProperty("pull");
         });
 
         it("offers nothing when it runs the newest, or that can't be told", async () => {
@@ -568,46 +615,6 @@ describe("image updates of a project", () => {
             await expect(pull(id)).rejects.toMatchObject({ code: "BAD_GATEWAY" });
         });
 
-        it("never ships staged Variables or a changed prefix along", async () => {
-            const id = await deployed();
-
-            for (const settings of [{ env: "DATABASE_URL=new" }, { prefixNames: false }]) {
-                await db.update(resources).set({ settings }).where(eq(resources.id, id));
-                await expect(pull(id)).rejects.toMatchObject({ code: "CONFLICT" });
-            }
-        });
-
-        it("never ships what another resource's Variables changed", async () => {
-            const other = await resource({ settings: { env: "URL=old" } });
-            const env = `API_URL={{ ${other}.URL }}`;
-            const id = await deployed({ settings: { env } });
-
-            const ship = async (resourceId: string, shipped: string) => {
-                const deploymentId = randomUUID();
-
-                await db.insert(deployments).values({
-                    id: deploymentId,
-                    jobId: deploymentId,
-                    clusterId,
-                    resourceId,
-                    name: "DeployResource",
-                    status: "ready",
-                    finishedAt: new Date(),
-                    spec: latest,
-                });
-                await db
-                    .insert(resourceDeploymentInputs)
-                    .values({ deploymentId, prefix: slug, env: shipped });
-            };
-
-            await ship(id, env);
-            await ship(other, "URL=older");
-            await expect(pull(id)).rejects.toMatchObject({ code: "CONFLICT" });
-
-            await ship(other, "URL=old");
-            await expect(pull(id)).resolves.toMatchObject({ status: "queued" });
-        });
-
         it("only asks the registry of the service it pulls", async () => {
             const compose = `${latest}  worker:\n    image: down.test/worker\n`;
             const id = await deployed({ spec: compose, draftSpec: compose });
@@ -628,48 +635,25 @@ describe("image updates of a project", () => {
 
                 return { status: 200, headers: { "docker-content-digest": digest("b") }, text: "" };
             });
-            await expect(pull(id)).resolves.toMatchObject({ status: "queued" });
+            await expect(pull(id)).resolves.toEqual({ id });
         });
 
-        it("doesn't pull again what a deploy just pulled", async () => {
-            const id = await deployed();
+        it("stages next to other changes", async () => {
+            const draftSpec = `${latest}    restart: always\n`;
+            const id = await deployed({ draftSpec });
 
-            request.mockImplementation(async () => {
-                // Finishes while the registry is asked.
-                const deploymentId = randomUUID();
-                await db.insert(deployments).values({
-                    id: deploymentId,
-                    jobId: deploymentId,
-                    clusterId,
-                    resourceId: id,
-                    name: "DeployResource",
-                    status: "ready",
-                    finishedAt: new Date(),
-                    spec: latest,
-                });
-                await db.insert(resourceDeploymentInputs).values({ deploymentId, prefix: slug });
-
-                return { status: 200, headers: { "docker-content-digest": digest("b") }, text: "" };
-            });
-            await expect(pull(id)).rejects.toMatchObject({
-                message: expect.stringContaining("just deployed"),
-            });
+            await expect(list()).resolves.toHaveLength(1);
+            await pull(id);
+            await expect(saved(id)).resolves.toMatchObject({ draftSpec, draftPulls: ["web"] });
         });
 
-        it("never ships staged changes along", async () => {
-            const id = await deployed({ draftSpec: `${latest}    restart: always\n` });
-
-            await expect(list()).resolves.toEqual([]);
-            await expect(pull(id)).rejects.toMatchObject({ code: "CONFLICT" });
-        });
-
-        it("offers it to who may deploy", async () => {
+        it("offers it to who may edit resources", async () => {
             const id = await deployed();
 
             await expect(list(reader)).resolves.toEqual([]);
             await expect(pull(id, reader)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
-            await db.update(memberGrants).set({ permissions: { resources: ["read", "deploy"] } });
+            await db.update(memberGrants).set({ permissions: { resources: ["read", "write"] } });
             await expect(list(reader)).resolves.toHaveLength(1);
         });
     });

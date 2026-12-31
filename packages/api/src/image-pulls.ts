@@ -31,19 +31,11 @@ export type PullCandidate = {
 
 type Resource = typeof resources.$inferSelect;
 
-/** Whether a deploy would ship what already runs, so nothing but a newer image. */
-export const deploysAsIs = ({
-    spec,
-    draftSpec,
-    draftConfigFiles,
-}: Pick<Resource, "spec" | "draftSpec" | "draftConfigFiles">) =>
-    Boolean(spec) && draftSpec === spec && !draftConfigFiles;
-
-/** What `imagePulls` needs to know about a resource that runs its saved Compose file. */
+/** What `imagePulls` needs to know about a resource, from what its next deploy ships. */
 export const pullCandidate = (
-    resource: Pick<Resource, "spec" | "slug" | "settings" | "type">,
+    resource: Pick<Resource, "spec" | "draftSpec" | "slug" | "settings" | "type">,
 ): PullCandidate => ({
-    compose: resource.spec ?? "",
+    compose: resource.draftSpec ?? resource.spec ?? "",
     prefix: resourceComposePrefix(resource),
     database: resource.type === "database",
 });

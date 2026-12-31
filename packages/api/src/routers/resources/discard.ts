@@ -134,6 +134,7 @@ export const resourceDiscardRouter = {
                         .update(resources)
                         .set({
                             draftSpec: row.spec,
+                            draftPulls: null,
                             ...(commit && { gitSource: { ...row.gitSource!, ...commit } }),
                             // Deploys before inputs were recorded only know their Compose; keep the rest.
                             ...(last && env !== undefined

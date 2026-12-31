@@ -9,7 +9,7 @@ import { audit } from "../../audit";
 import { organizationProcedure } from "../..";
 import { composeResourceTypes } from "../../databases";
 import { environmentIdInput } from "../../environments";
-import { deploysAsIs, imagePulls, projectCluster, pullCandidate } from "../../image-pulls";
+import { imagePulls, projectCluster, pullCandidate } from "../../image-pulls";
 import { imageUpdates } from "../../image-updates";
 import { assertEnvironmentAccess, hasScopeIn, scope } from "../../scopes";
 import { editableProject, editableResource } from "./access";
@@ -26,8 +26,8 @@ const keepsDraft = ({ gitSource }: Pick<Resource, "gitSource">) => !gitSource ||
 
 export const resourceImagesRouter = {
     /**
-     * The services of an environment whose image has a newer release: another tag, for who may change
-     * the Compose file, or a newer image under the same tag, for who may deploy.
+     * The services of an environment whose image has a newer release: another tag, or a newer image
+     * under the same tag. For who may stage it with `updateImage`.
      */
     listImageUpdates: organizationProcedure
         .meta(scope("resources", "read"))
@@ -44,18 +44,14 @@ export const resourceImagesRouter = {
 
             const place = { projectId, environmentId };
 
-            const [writes, deploys] = (["write", "deploy"] as const).map((action) =>
-                hasScopeIn(access, { domain: "resources", action }, place),
-            );
-
-            if (!writes && !deploys) return [];
+            if (!hasScopeIn(access, { domain: "resources", action: "write" }, place)) return [];
 
             const rows = await db
                 .select({
                     id: resources.id,
                     slug: resources.slug,
                     settings: resources.settings,
-                    draftConfigFiles: resources.draftConfigFiles,
+                    draftPulls: resources.draftPulls,
                     type: resources.type,
                     spec: resources.spec,
                     draftSpec: resources.draftSpec,
@@ -74,11 +70,9 @@ export const resourceImagesRouter = {
 
             const logins = readableLogins(await organizationLogins(db, organizationId));
 
-            const pullable = deploys ? rows.filter(deploysAsIs) : [];
-
             const updates = Promise.all(
                 rows
-                    .filter((row) => writes && keepsDraft(row))
+                    .filter(keepsDraft)
                     .map(async (row) =>
                         (await imageUpdates(nextSpec(row), row.type === "database", logins)).map(
                             (update) => ({ kind: "tag" as const, resourceId: row.id, ...update }),
@@ -88,24 +82,27 @@ export const resourceImagesRouter = {
 
             // A cluster that doesn't answer still leaves the new tags.
             const pulls =
-                pullable.length > 0
+                rows.length > 0
                     ? projectCluster(db, projectId)
-                          .then((uc) => imagePulls(uc, pullable.map(pullCandidate), logins))
+                          .then((uc) => imagePulls(uc, rows.map(pullCandidate), logins))
                           .catch(() => [])
                     : [];
 
             const pulled = (await pulls).flatMap((found, index) =>
-                found.map((pull) => ({
-                    kind: "pull" as const,
-                    resourceId: pullable[index]!.id,
-                    ...pull,
-                })),
+                found.flatMap((pull) =>
+                    rows[index]!.draftPulls?.includes(pull.service)
+                        ? []
+                        : [{ kind: "pull" as const, resourceId: rows[index]!.id, ...pull }],
+                ),
             );
 
             return [...(await updates).flat(), ...pulled];
         }),
 
-    /** Changes one service's image in the draft to the newer release `listImageUpdates` offered. */
+    /**
+     * Stages the newer release `listImageUpdates` offered for one service's image: `to` in the draft,
+     * or without `to`, pulling `from` again on the next deploy.
+     */
     updateImage: organizationProcedure
         .meta(scope("resources", "write"))
         .meta(audit("resource.update_image", "resource", ["service", "from", "to"]))
@@ -115,7 +112,7 @@ export const resourceImagesRouter = {
                 resourceId: v.pipe(v.string(), v.uuid()),
                 service: v.pipe(v.string(), v.maxLength(255)),
                 from: v.pipe(v.string(), v.maxLength(1024)),
-                to: v.pipe(v.string(), v.maxLength(1024)),
+                to: v.optional(v.pipe(v.string(), v.maxLength(1024))),
             }),
         )
         .handler(async ({ context: { access, db, organizationId }, input }) => {
@@ -133,19 +130,42 @@ export const resourceImagesRouter = {
             assertEnvironmentAccess(access, seen.resource.projectId, seen.resource.environmentId);
 
             // Asks the registry, so before the row is locked.
-            const offered = await imageUpdates(
-                nextSpec(seen.resource),
-                seen.resource.type === "database",
-                readableLogins(await organizationLogins(db, organizationId)),
-            );
+            const logins = readableLogins(await organizationLogins(db, organizationId));
 
-            if (
-                !offered.some(
-                    (update) =>
-                        update.service === service && update.from === from && update.to === to,
+            if (to === undefined) {
+                const [pulls = []] = await imagePulls(
+                    await projectCluster(db, input.projectId),
+                    [{ ...pullCandidate(seen.resource), services: [service] }],
+                    logins,
+                    { fresh: true },
+                ).catch((error) => {
+                    if (error instanceof ORPCError) throw error;
+
+                    throw new ORPCError("BAD_GATEWAY", {
+                        message: "Couldn't check for a newer image. Try again.",
+                        cause: error,
+                    });
+                });
+
+                if (!pulls.some((pull) => pull.from === from))
+                    throw new ORPCError("CONFLICT", {
+                        message: "It already runs the newest image of its tag.",
+                    });
+            } else {
+                const offered = await imageUpdates(
+                    nextSpec(seen.resource),
+                    seen.resource.type === "database",
+                    logins,
+                );
+
+                if (
+                    !offered.some(
+                        (update) =>
+                            update.service === service && update.from === from && update.to === to,
+                    )
                 )
-            )
-                throw changed();
+                    throw changed();
+            }
 
             return db.transaction(async (tx) => {
                 const [row] = await deployTarget(tx, organizationId, input).for("update", {
@@ -157,6 +177,20 @@ export const resourceImagesRouter = {
                 const { resource } = row;
 
                 assertEnvironmentAccess(access, resource.projectId, resource.environmentId);
+
+                if (to === undefined) {
+                    // Edited while the registry was asked.
+                    if (nextSpec(resource) !== nextSpec(seen.resource)) throw changed();
+
+                    await tx
+                        .update(resources)
+                        .set({
+                            draftPulls: [...new Set([...(resource.draftPulls ?? []), service])],
+                        })
+                        .where(eq(resources.id, resource.id));
+
+                    return { id: resource.id };
+                }
 
                 const draftSpec = keepsDraft(resource)
                     ? replaceImage(nextSpec(resource), service, from, to)

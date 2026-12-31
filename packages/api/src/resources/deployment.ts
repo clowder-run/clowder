@@ -12,6 +12,7 @@ import {
 import { resourceBuilder } from "@clowder/db/builders";
 import { composeBuilds } from "@clowder/uncloud/build-spec";
 import { ComposeVariableError } from "@clowder/uncloud/compose";
+import { pullableImages } from "@clowder/uncloud/compose-images";
 import { ManifestError, parseManifests } from "@clowder/kubernetes/manifests";
 import { checkManifestReferences, checkVariableReferences } from "@clowder/workflows/references";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -27,7 +28,7 @@ import {
 import { composePath, readGitFiles, validateGitPath, type GitRepository } from "../git";
 import { settingsWithEnv } from "./variables";
 
-type Transaction = Pick<Database, "select" | "insert" | "execute">;
+type Transaction = Pick<Database, "select" | "insert" | "update" | "execute">;
 
 const maxComposeBytes = 4 * 1024 * 1024;
 
@@ -269,6 +270,18 @@ export async function insertResourceDeployment(
             message: "This resource already has an active deployment.",
         });
 
+    const { draftPulls } = resource;
+
+    // Only services the Compose file still has, and that didn't become a build since.
+    const pull = draftPulls
+        ? pullableImages(spec).flatMap(({ service }) =>
+              draftPulls.includes(service) ? [service] : [],
+          )
+        : [];
+
+    if (draftPulls)
+        await tx.update(resources).set({ draftPulls: null }).where(eq(resources.id, resource.id));
+
     const deploymentId = randomUUID();
     await tx.insert(deployments).values({
         id: deploymentId,
@@ -280,6 +293,7 @@ export async function insertResourceDeployment(
         spec,
         metadata: {
             ...metadata,
+            ...(pull.length && { pull }),
             environmentId: resource.environmentId,
             ...(git && { git }),
         },

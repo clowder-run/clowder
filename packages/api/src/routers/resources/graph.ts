@@ -158,6 +158,7 @@ export const resourceGraphRouter = {
                     spec: resources.spec,
                     draftSpec: resources.draftSpec,
                     draftConfigFiles: resources.draftConfigFiles,
+                    draftPulls: resources.draftPulls,
                     pendingDelete: resources.pendingDelete,
                     imported: resources.imported,
                     settings: resources.settings,
@@ -410,6 +411,7 @@ export const resourceGraphRouter = {
 
             return {
                 firstDeploy: !resource.spec?.trim(),
+                pulls: resource.draftPulls ?? [],
                 compose: {
                     live: readable ? liveSpec : hideSpecValues(liveSpec),
                     next: readable ? nextSpec : hideSpecChanges(liveSpec, nextSpec),
