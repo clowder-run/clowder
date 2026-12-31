@@ -245,9 +245,9 @@
                       rect(barSpans(bands[index] ?? []), {
                           // An inset would trim the height too, and hide a thin band of errors.
                           x1: (bar) =>
-                              bar.from + (bar.to - bar.from) * 0.06,
+                              bar.time - (bar.time - bar.from) * 0.88,
                           x2: (bar) =>
-                              bar.to - (bar.to - bar.from) * 0.06,
+                              bar.time + (bar.to - bar.time) * 0.88,
                           y1: "low",
                           y2: "high",
                           inset: 0,
