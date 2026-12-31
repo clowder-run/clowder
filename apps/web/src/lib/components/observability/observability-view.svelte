@@ -546,11 +546,27 @@
     );
 
     const chartsRefetching = $derived(
-        refetching ||
+        (view === "services" && refetching) ||
             chartQueries.some(
                 (query) => query.isFetching && !query.isPending,
             ),
     );
+
+    /** Whether a cluster's containers or their metrics are still loading, whatever the others do. */
+    function containersPending(clusterId: string) {
+        return (
+            monitoredSelection.some(
+                (cluster, index) =>
+                    cluster.id === clusterId &&
+                    serviceQueries[index]?.isPending,
+            ) ||
+            chartRequests.some(
+                (request, index) =>
+                    request.clusterId === clusterId &&
+                    chartQueries[index]?.isPending,
+            )
+        );
+    }
 
     let heldChartData: ClusterData[] = [];
 
@@ -783,6 +799,9 @@
                 {range}
                 bind:paused={filters.paused.current}
                 fetching={fetching ||
+                    serviceQueries.some(
+                        (query) => query.isFetching,
+                    ) ||
                     chartQueries.some((query) => query.isFetching)}
                 onrefresh={() => {
                     for (const query of [...queries, ...chartQueries])
@@ -942,8 +961,7 @@
                     "filesystemTotal",
                 ])}
                 containerData={chartData}
-                containersLoading={chartsPending ||
-                    serviceQueries.some((query) => query.isPending)}
+                {containersPending}
                 bind:search={
                     () => filters.q.current,
                     (value) => (filters.q.current = value)

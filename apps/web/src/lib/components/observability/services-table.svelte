@@ -63,7 +63,11 @@
         type ColumnDef,
         type SortingState,
     } from "@tanstack/table-core";
-    import { createParser, useQueryState } from "nuqs-svelte";
+    import {
+        createParser,
+        parseAsBoolean,
+        useQueryState,
+    } from "nuqs-svelte";
     import { onDestroy } from "svelte";
     import { SvelteSet } from "svelte/reactivity";
 
@@ -72,15 +76,15 @@
         loading = false,
         search = $bindable(""),
         expandAll = false,
-        grouped = $bindable(),
+        oneMachine = false,
         hovered = $bindable(""),
     }: {
         data: ServiceRow[];
         loading?: boolean;
         search?: string;
         expandAll?: boolean;
-        /** Set on a table of one machine's containers: whether they are nested under their service. */
-        grouped?: boolean;
+        /** Lists one machine's containers, with a switch to group them by service. */
+        oneMachine?: boolean;
         hovered?: string;
     } = $props();
 
@@ -159,6 +163,13 @@
         }).withOptions({ shallow: true, scroll: false }),
     );
 
+    const grouped = useQueryState(
+        "grouped",
+        parseAsBoolean
+            .withDefault(false)
+            .withOptions({ shallow: true, scroll: false }),
+    );
+
     // No param means the default, health-first order; an explicit "cpu.desc" sorts by CPU alone.
     const sorting = $derived(sortParam.current ?? defaultSort);
 
@@ -181,9 +192,7 @@
     // Keys whose expansion differs from the default, so `expandAll` needs no per-row setup.
     const toggled = new SvelteSet<string>();
 
-    const oneMachine = $derived(grouped !== undefined);
-
-    const containers = $derived(grouped === false);
+    const containers = $derived(oneMachine && !grouped.current);
 
     const rows = $derived(containers ? containerRows(data) : data);
 
@@ -355,13 +364,16 @@
     // When the page scrolls and the table fits, it is no scroll container of its own, so its
     // header sticks to the page.
     const pageScroll = $derived(
-        showCluster
-            ? "xl:[@media(height<56rem)]:@min-[64rem]:max-h-none xl:[@media(height<56rem)]:@min-[64rem]:overflow-visible"
-            : "xl:[@media(height<56rem)]:@min-[59rem]:max-h-none xl:[@media(height<56rem)]:@min-[59rem]:overflow-visible",
+        oneMachine
+            ? "xl:[@media(height<56rem)]:@min-[53rem]:max-h-none xl:[@media(height<56rem)]:@min-[53rem]:overflow-visible"
+            : showCluster
+              ? "xl:[@media(height<56rem)]:@min-[64rem]:max-h-none xl:[@media(height<56rem)]:@min-[64rem]:overflow-visible"
+              : "xl:[@media(height<56rem)]:@min-[59rem]:max-h-none xl:[@media(height<56rem)]:@min-[59rem]:overflow-visible",
     );
 
     const missingMetrics = $derived(
-        data.length > 0 &&
+        !loading &&
+            data.length > 0 &&
             data.every(
                 (row) => row.cpu === null && row.memory === null,
             ),
@@ -668,15 +680,20 @@
             <div
                 class={[
                     "flex w-full items-center gap-3",
-                    oneMachine ? "sm:max-w-96" : "max-w-64",
+                    oneMachine ? "sm:w-auto" : "max-w-64",
                 ]}
             >
                 {#if oneMachine}
                     <label
-                        class="flex shrink-0 cursor-pointer items-center gap-2 text-sm sm:ml-auto"
+                        class="flex shrink-0 cursor-pointer items-center gap-2 text-sm"
                     >
                         Grouped
-                        <Switch bind:checked={grouped} />
+                        <Switch
+                            bind:checked={
+                                () => grouped.current,
+                                (value) => (grouped.current = value)
+                            }
+                        />
                     </label>
                 {/if}
                 <Input
@@ -687,7 +704,9 @@
                         search = event.currentTarget.value;
                         scrollToFirstRow();
                     }}
-                    class="max-w-64"
+                    class={oneMachine
+                        ? "min-w-0 flex-1 sm:w-64 sm:flex-none"
+                        : "max-w-64"}
                 />
             </div>
         </FrameHeader>
@@ -792,16 +811,18 @@
                                         {#if showCluster}<TableCell
                                                 class="px-3.5 py-0"
                                             ></TableCell>{/if}
-                                        <TableCell
-                                            class="flex min-w-0 items-center px-3.5 py-0 text-muted-foreground"
-                                            title={container.machineName}
-                                        >
-                                            <span
-                                                class="truncate leading-5"
+                                        {#if !oneMachine}
+                                            <TableCell
+                                                class="flex min-w-0 items-center px-3.5 py-0 text-muted-foreground"
+                                                title={container.machineName}
                                             >
-                                                {container.machineName}
-                                            </span>
-                                        </TableCell>
+                                                <span
+                                                    class="truncate leading-5"
+                                                >
+                                                    {container.machineName}
+                                                </span>
+                                            </TableCell>
+                                        {/if}
                                         {@render usage(container)}
                                     </TableRow>
                                 {:else}

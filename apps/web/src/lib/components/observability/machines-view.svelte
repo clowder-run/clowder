@@ -25,7 +25,6 @@
     import { usageDisplay } from "$lib/observability/usage-display.svelte";
     import { revealInScroller } from "$lib/reveal-in-scroller";
     import type { MachineMetricName } from "@clowder/api/observability";
-    import { parseAsBoolean, useQueryState } from "nuqs-svelte";
 
     let {
         machines,
@@ -34,7 +33,7 @@
         filesystemsLoading,
         metricPending,
         containerData,
-        containersLoading,
+        containersPending,
         machine = $bindable(""),
         search = $bindable(""),
     }: {
@@ -45,7 +44,7 @@
         metricPending: (names: MachineMetricName[]) => boolean;
         /** Clusters with their services and latest container metrics. */
         containerData: ClusterData[];
-        containersLoading: boolean;
+        containersPending: (clusterId: string) => boolean;
         machine?: string;
         search?: string;
     } = $props();
@@ -74,13 +73,6 @@
             label: "Used",
             color: "var(--chart-3)",
         })),
-    );
-
-    const grouped = useQueryState(
-        "grouped",
-        parseAsBoolean
-            .withDefault(false)
-            .withOptions({ shallow: true, scroll: false }),
     );
 
     const services = $derived(
@@ -293,11 +285,8 @@
 
     <ServicesTable
         data={services}
-        bind:grouped={
-            () => grouped.current,
-            (value) => (grouped.current = value)
-        }
-        loading={containersLoading}
+        oneMachine
+        loading={containersPending(selected.cluster.id)}
         bind:search
     />
 {/if}

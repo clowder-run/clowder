@@ -263,6 +263,8 @@ test.describe("with monitoring", () => {
             .getByRole("button", { name: "Show containers of clowder-monitoring-greptimedb" })
             .click();
         await expect(container).toHaveCount(1);
+        // Every column's cell, or the values sit under the wrong headings.
+        await expect(container.locator("td")).toHaveCount(await table.locator("thead th").count());
 
         await page.getByRole("switch", { name: "Grouped" }).click();
         await expect(rows).toHaveCount(1);
