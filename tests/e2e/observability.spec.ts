@@ -291,6 +291,63 @@ test.describe("with monitoring", () => {
         await expect(container).toHaveCount(1);
     });
 
+    test("the HTTP page switches one chart between its totals and filters by service", async ({
+        page,
+    }) => {
+        const clusterId = await monitoredCluster(page);
+
+        const compose = [
+            "services:",
+            ...["shop", "blog"].flatMap((name) => [
+                `  ${name}:`,
+                "    image: nginx",
+                "    x-ports:",
+                `      - ${name}.example.com:80/https`,
+            ]),
+        ].join("\n");
+
+        const deployed = await fetch(
+            `${process.env.E2E_SIDECAR_URL}/api/v1/services/deploy/compose`,
+            {
+                method: "POST",
+                body: JSON.stringify({ compose: Buffer.from(compose).toString("base64") }),
+            },
+        );
+
+        await deployed.text();
+        await fetch(`${process.env.E2E_SIDECAR_URL}/__metrics`, { method: "POST", body: "shop" });
+        expect(
+            await problemsOn(page, `/observability/http?clusters=${clusterId}&paused=true`),
+        ).toEqual([]);
+
+        const errors = page.getByRole("tab", { name: "Server errors" });
+        const latency = page.getByRole("tab", { name: "P95 latency" });
+        const legend = page.getByRole("tabpanel");
+
+        await expect(errors).toContainText("1%");
+        // Half the requests are under 50 ms and the rest under 100.
+        await expect(latency).toContainText("95 ms");
+        await expect(legend).toContainText("2xx");
+        await errors.click();
+        await expect(page).toHaveURL(/[?&]metric=errors/u);
+        await expect(legend).toContainText("4xx");
+        await latency.click();
+        await expect(legend).toContainText("p99");
+
+        const countries = page.getByRole("list", { name: "Requests by country" });
+
+        await expect(countries.getByRole("listitem").first()).toContainText("Romania");
+        await expect(countries.getByRole("listitem").first()).toContainText("75%");
+
+        const requests = page.getByRole("tab", { name: "Requests" });
+        const all = await requests.textContent();
+
+        await page.getByRole("button", { name: "shop shop.example.com" }).click();
+        await expect(page).toHaveURL(/[?&]services=svc-shop/u);
+        await expect(page.getByRole("row", { name: /blog\.example\.com/u })).toHaveCount(0);
+        await expect(requests).not.toHaveText(all!);
+    });
+
     test("a stack that stops answering is reported without breaking the page", async ({ page }) => {
         const clusterId = await monitoredCluster(page);
         await sql("UPDATE clusters SET sidecar_url = 'http://127.0.0.1:9' WHERE id = $1", [
