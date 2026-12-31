@@ -131,12 +131,15 @@
             : logs,
     );
 
+    const follower = createLogFollower();
+
     const virtualizer = createVirtualizer<
         HTMLDivElement,
         HTMLDivElement
     >({
         count: 0,
         getScrollElement: () => viewport ?? null,
+        scrollToFn: follower.scrollToFn,
         estimateSize: () => 20,
         overscan: 20,
         paddingStart: 6,
@@ -200,13 +203,11 @@
         if (next && viewport) viewport.scrollTop = 0;
     }
 
-    const stillFollowing = createLogFollower();
-
     function onViewportScroll() {
         if (!viewport) return;
 
         const atBottom = atLogBottom(viewport);
-        const stick = stillFollowing(viewport, following);
+        const stick = follower.follows(viewport, following);
 
         if (follow && !bucket && following !== stick)
             following = stick;

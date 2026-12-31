@@ -153,12 +153,15 @@
     const width = (id: string) =>
         `${table.getColumn(id)?.getSize() ?? 0}px`;
 
+    const follower = createLogFollower();
+
     const virtualizer = createVirtualizer<
         HTMLDivElement,
         HTMLDivElement
     >({
         count: 0,
         getScrollElement: () => viewport ?? null,
+        scrollToFn: follower.scrollToFn,
         estimateSize: () => 26,
         overscan: 20,
     });
@@ -188,12 +191,10 @@
         );
     });
 
-    const stillFollowing = createLogFollower();
-
     function onScroll() {
         if (!viewport) return;
 
-        const next = stillFollowing(viewport, following);
+        const next = follower.follows(viewport, following);
 
         if (following !== next) following = next;
         atTop = viewport.scrollTop < 1;

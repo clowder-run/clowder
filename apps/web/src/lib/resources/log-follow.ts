@@ -1,3 +1,5 @@
+import { elementScroll, type Virtualizer } from "@tanstack/svelte-virtual";
+
 type Viewport = Pick<HTMLElement, "scrollTop" | "scrollHeight" | "clientHeight">;
 
 export const atLogBottom = (viewport: Viewport) =>
@@ -5,18 +7,26 @@ export const atLogBottom = (viewport: Viewport) =>
 
 /**
  * Tells on each scroll event whether a log view still follows its newest line. Only the reader moving
- * up stops it: rows settling to their measured heights scroll too, but change the height as they do.
+ * up stops it: the virtualizer also scrolls, both ways, while rows settle to their measured heights.
  */
 export function createLogFollower() {
     let top = 0;
-    let height = 0;
 
-    return (viewport: Viewport, following: boolean) => {
-        const movedUp = viewport.scrollTop < top && viewport.scrollHeight === height;
+    return {
+        /** The virtualizer's `scrollToFn`, noting where it left the view so that isn't taken for the reader. */
+        scrollToFn(
+            offset: number,
+            options: Parameters<typeof elementScroll>[1],
+            virtualizer: Virtualizer<HTMLDivElement, HTMLDivElement>,
+        ) {
+            elementScroll(offset, options, virtualizer);
+            top = virtualizer.scrollElement?.scrollTop ?? top;
+        },
+        follows(viewport: Viewport, following: boolean) {
+            const movedUp = viewport.scrollTop < top;
+            top = viewport.scrollTop;
 
-        top = viewport.scrollTop;
-        height = viewport.scrollHeight;
-
-        return atLogBottom(viewport) || (following && !movedUp);
+            return atLogBottom(viewport) || (following && !movedUp);
+        },
     };
 }

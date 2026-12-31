@@ -7,16 +7,29 @@ const at = (scrollTop: number, scrollHeight: number) => ({
     clientHeight: 400,
 });
 
-test("only the reader scrolling up stops following", () => {
-    const follows = createLogFollower();
+test("the reader scrolling up stops following until they reach the end", () => {
+    const { follows } = createLogFollower();
 
     expect(follows(at(600, 1000), true)).toBe(true);
-    // New rows turn out taller than estimated, then the view catches up.
-    expect(follows(at(500, 1400), true)).toBe(true);
+    expect(follows(at(500, 1000), true)).toBe(false);
+    expect(follows(at(550, 1000), false)).toBe(false);
+    expect(follows(at(600, 1000), false)).toBe(true);
+});
+
+test("rows turning out taller than estimated keep following", () => {
+    const { follows } = createLogFollower();
+
+    expect(follows(at(600, 1000), true)).toBe(true);
+    expect(follows(at(600, 1400), true)).toBe(true);
     expect(follows(at(800, 1400), true)).toBe(true);
-    expect(follows(at(1000, 1400), true)).toBe(true);
-    // The reader scrolls up, part of the way back down, then to the end.
-    expect(follows(at(700, 1400), true)).toBe(false);
-    expect(follows(at(800, 1400), false)).toBe(false);
-    expect(follows(at(1000, 1400), false)).toBe(true);
+});
+
+test.each([
+    ["grew", 1400],
+    ["shrank", 900],
+])("one scroll up counts even if the content %s since the last one", (_, height) => {
+    const { follows } = createLogFollower();
+
+    expect(follows(at(600, 1000), true)).toBe(true);
+    expect(follows(at(300, height), true)).toBe(false);
 });
