@@ -102,6 +102,7 @@ export const problemsRouter = {
                         slug: resources.slug,
                         draftSpec: resources.draftSpec,
                         draftConfigFiles: resources.draftConfigFiles,
+                        draftPulls: resources.draftPulls,
                         gitSource: resources.gitSource,
                         gitConnectionId: resources.gitConnectionId,
                         settings: resources.settings,
