@@ -37,6 +37,7 @@ import { digestKey, remember } from "../../remember";
 import { readBranchConfigFiles } from "./git";
 import { environmentIdInput } from "../../environments";
 import { isPreview } from "../../environment-kind";
+import { stagedPulls } from "@clowder/uncloud/compose-images";
 import { previewCompose } from "@clowder/uncloud/preview";
 
 // Only the latest graph per environment, since it holds the content of its configs.
@@ -147,6 +148,7 @@ export const resourceGraphRouter = {
                     spec: resources.spec,
                     draftSpec: resources.draftSpec,
                     draftConfigFiles: resources.draftConfigFiles,
+                    draftPulls: resources.draftPulls,
                     pendingDelete: resources.pendingDelete,
                     imported: resources.imported,
                     settings: resources.settings,
@@ -400,6 +402,7 @@ export const resourceGraphRouter = {
 
             return {
                 firstDeploy: !resource.spec?.trim(),
+                pulls: stagedPulls(resource.draftSpec, resource.draftPulls),
                 compose: {
                     live: readable ? liveSpec : hideSpecValues(liveSpec),
                     next: readable ? nextSpec : hideSpecChanges(liveSpec, nextSpec),

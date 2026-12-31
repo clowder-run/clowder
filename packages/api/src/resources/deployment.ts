@@ -13,6 +13,7 @@ import {
 import { resourceBuilder } from "@clowder/db/builders";
 import { composeBuilds } from "@clowder/uncloud/build-spec";
 import { ComposeVariableError } from "@clowder/uncloud/compose";
+import { stagedPulls } from "@clowder/uncloud/compose-images";
 import { ManifestError, parseManifests } from "@clowder/kubernetes/manifests";
 import { checkManifestReferences, checkVariableReferences } from "@clowder/workflows/references";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -28,7 +29,7 @@ import {
 import { composePath, readGitFiles, validateGitPath, type GitRepository } from "../git";
 import { settingsWithEnv } from "./variables";
 
-type Transaction = Pick<Database, "select" | "insert" | "execute">;
+type Transaction = Pick<Database, "select" | "insert" | "update" | "execute">;
 
 const maxComposeBytes = 4 * 1024 * 1024;
 
@@ -270,6 +271,11 @@ export async function insertResourceDeployment(
             message: "This resource already has an active deployment.",
         });
 
+    const pull = stagedPulls(spec, resource.draftPulls);
+
+    if (resource.draftPulls)
+        await tx.update(resources).set({ draftPulls: null }).where(eq(resources.id, resource.id));
+
     const deploymentId = randomUUID();
     await tx.insert(deployments).values({
         id: deploymentId,
@@ -281,6 +287,7 @@ export async function insertResourceDeployment(
         spec,
         metadata: {
             ...metadata,
+            ...(pull.length && { pull }),
             environmentId: resource.environmentId,
             ...(git && { git }),
         },

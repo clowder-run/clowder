@@ -355,6 +355,7 @@ export const resourceRollbackRouter = {
                     .update(resources)
                     .set({
                         draftSpec: spec,
+                        draftPulls: null,
                         ...shippedDraft(resource, { env, prefix, configFiles, metadata }),
                         gitSource: resource.gitSource &&
                             committed &&

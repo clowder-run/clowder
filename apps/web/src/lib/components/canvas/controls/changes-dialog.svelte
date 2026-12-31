@@ -175,7 +175,7 @@
                         {@const prefixChanged =
                             data.prefix.live !== null &&
                             data.prefix.live !== data.prefix.next}
-                        {#if !composeChanged && !envChanged && !prefixChanged && !data.configFiles.length && !removed.length}
+                        {#if !composeChanged && !envChanged && !prefixChanged && !data.configFiles.length && !data.pulls.length && !removed.length}
                             <p class="text-sm text-muted-foreground">
                                 Reads variables another resource
                                 changes.
@@ -197,6 +197,14 @@
                                 lineDiff(live, next),
                             )}
                         {/each}
+                        {#if data.pulls.length}
+                            <p class="text-sm text-muted-foreground">
+                                Pulls the newest image of {data.pulls.join(
+                                    ", ",
+                                )}. Rolling back can't bring the
+                                current one back.
+                            </p>
+                        {/if}
                         {#if prefixChanged}
                             <p class="text-sm text-muted-foreground">
                                 Every service is recreated under its

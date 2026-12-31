@@ -44,9 +44,9 @@ When an image has a newer release, its card on the canvas shows an arrow, **Upda
 - The tag needs at least two numbers, and keeps its ending, like `-alpine`. For tags such as `latest` and `18`, see below.
 - Only images written out in the Compose file without variables. Private ones need a [registry login](#private-registries). A [Git resource](/docs/deploy/git)'s Compose file is changed in Git instead.
 
-Tags like `latest` or `18` move to newer images by themselves. When a service runs an older one than its tag names now, its card shows the same arrow. Click it and hold **Pull and deploy** to restart the service on the newest image; the Compose file stays as it is.
+Tags like `latest` or `18` move to newer images by themselves. When a service runs an older one than its tag names now, its card shows the same arrow. Click it to stage the pull, then **Deploy** to restart the service on the newest image; the Compose file stays as it is.
 
-- It's offered while the resource has no staged changes, to members who may deploy. Clowder checks when you open the canvas, at most every 10 minutes.
+- It's offered to members who may edit resources. Clowder checks when you open the canvas, at most every 10 minutes.
 - [Rolling back](/docs/deploy/deployments) can't bring the previous image back, since the tag no longer names it.
 - For databases the tag has to name the release series, like `postgres:18` or `mysql:8.0`. `latest` could convert the data.
 

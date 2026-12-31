@@ -45,6 +45,7 @@
     } from "$lib/components/ui/toggle-group";
     import {
         assembleCluster,
+        containerLabel,
         machineList,
         rankCpu,
         rankMemory,
@@ -430,8 +431,13 @@
 
         return query
             ? services.filter((row) =>
-                  [row.name, row.clusterName, ...row.machines].some(
-                      (field) => field.toLowerCase().includes(query),
+                  [
+                      row.name,
+                      row.clusterName,
+                      ...row.machines,
+                      ...row.containers.map(containerLabel),
+                  ].some((field) =>
+                      field.toLowerCase().includes(query),
                   ),
               )
             : services;
