@@ -1,3 +1,4 @@
+import { newestDeploymentFirst } from "@clowder/db/deployments";
 import { ORPCError } from "@orpc/server";
 import { dbOnClient, type Database } from "@clowder/db";
 import { openAdvisoryLock } from "@clowder/db/advisory-lock";
@@ -379,7 +380,7 @@ async function latestAttempt(db: Database, resourceId: string) {
         .select({ name: deployments.name })
         .from(deployments)
         .where(eq(deployments.resourceId, resourceId))
-        .orderBy(desc(deployments.createdAt))
+        .orderBy(newestDeploymentFirst)
         .limit(1);
 
     return latest?.name;

@@ -1,9 +1,10 @@
 import { ORPCError } from "@orpc/server";
-import { UcApiError, unwrap, type UcClient } from "@clowder/uncloud";
+import { cache, swr } from "@clowder/cache";
+import { UcApiError, unwrap, type SidecarColumns, type UcClient } from "@clowder/uncloud";
 import { isClusterDomain } from "@clowder/uncloud/ingress";
 import * as v from "valibot";
 import { audit } from "../../audit";
-import { organizationProcedure, uncloudMiddleware } from "../..";
+import { clusterUc, organizationProcedure, uncloudMiddleware } from "../..";
 import { hasScope, scope } from "../../scopes";
 
 const clusterId = v.pipe(v.string(), v.uuid());
@@ -28,6 +29,38 @@ function currentDomain(uc: UcClient, signal?: AbortSignal) {
 
         throw error;
     });
+}
+
+const READ_TIMEOUT_MS = 5_000;
+
+const domainKey = (clusterId: string) => `cluster-domain:${clusterId}`;
+
+/**
+ * The cluster's domain as read within about a minute, so that pages needn't wait on the cluster.
+ * One that doesn't answer keeps the domain it had. Null without one, and on Kubernetes.
+ */
+export async function lastKnownDomain(cluster: SidecarColumns & { id: string }) {
+    const uc = clusterUc(cluster);
+
+    if (!uc) return null;
+
+    const key = domainKey(cluster.id);
+
+    return swr(key, Math.floor(Date.now() / 60_000), async () => {
+        try {
+            return (await currentDomain(uc, AbortSignal.timeout(READ_TIMEOUT_MS)))?.domain ?? null;
+        } catch {
+            return (await cache.getItem<{ value: string | null }>(key))?.value ?? null;
+        }
+    });
+}
+
+/** After the domain, or the sidecar that names it, changed. */
+export async function forgetDomain(clusterId: string) {
+    await cache.removeItem(domainKey(clusterId));
+
+    // A read under way may still put the old one back.
+    setTimeout(() => void cache.removeItem(domainKey(clusterId)), READ_TIMEOUT_MS + 1_000).unref();
 }
 
 // Uncloud's own reasons, such as an invalid name, are worth showing as they are.
@@ -87,6 +120,7 @@ export const domainRouter = {
             await sidecarRequest(
                 uc.PUT("/api/v1/cluster/domain", { body: { name: input.domain } }),
             );
+            await forgetDomain(input.clusterId);
         }),
 
     clearDomain: organizationProcedure
@@ -98,5 +132,6 @@ export const domainRouter = {
             const current = await currentDomain(uc);
 
             if (current) await clearDomain(uc, current, input.release);
+            await forgetDomain(input.clusterId);
         }),
 };

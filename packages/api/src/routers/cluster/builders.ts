@@ -1,3 +1,4 @@
+import { newestDeploymentFirst } from "@clowder/db/deployments";
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
 import { clusterBuilders } from "@clowder/db/builders";
@@ -8,7 +9,7 @@ import { unwrap } from "@clowder/uncloud";
 import { builderCompose, builderSettings, updateBuilderCompose } from "@clowder/uncloud/builder";
 import { prefixName, resourceComposePrefix } from "@clowder/uncloud/compose";
 import { queueResourceDeployment } from "@clowder/workflows/runtime";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 
@@ -91,7 +92,7 @@ export const buildersRouter = {
                         rows.map((row) => row.id),
                     ),
                 )
-                .orderBy(deployments.resourceId, desc(deployments.createdAt));
+                .orderBy(deployments.resourceId, newestDeploymentFirst);
 
             return rows.map(({ id, name, projectId, machine, draftSpec, ...saved }, index) => {
                 const deployment = latest.find((item) => item.resourceId === id);

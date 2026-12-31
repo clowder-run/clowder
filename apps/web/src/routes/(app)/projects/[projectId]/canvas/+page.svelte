@@ -12,6 +12,7 @@
         streamErrorToast,
         subscribeToStream,
     } from "$lib/deployments/stream";
+    import { DEPLOYMENT_REFRESH_MS } from "$lib/deployments/live-list.svelte";
     import { createQuery } from "@tanstack/svelte-query";
     import { onMount } from "svelte";
 
@@ -153,9 +154,6 @@
 
     const watchToast = streamErrorToast();
 
-    // A deploy anywhere in the organization sends an event per step, each reloading the canvas.
-    const REFRESH_INTERVAL_MS = 1000;
-
     onMount(() => {
         let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -191,11 +189,16 @@
                         signal,
                     }),
                 ),
-            () => {
+            (event) => {
                 watchToast.clear();
+
+                // Another project's deploy changes nothing here; one without a project may.
+                if (event.projectId && event.projectId !== projectId)
+                    return;
+
                 refreshTimer ??= setTimeout(
                     refresh,
-                    REFRESH_INTERVAL_MS,
+                    DEPLOYMENT_REFRESH_MS,
                 );
             },
             (streamError, reconnecting) =>

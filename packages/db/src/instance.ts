@@ -1,3 +1,4 @@
+import { newestDeploymentFirst } from "./deployments";
 import {
     and,
     count,
@@ -208,7 +209,7 @@ export function listTroubledDeployments(db: Database, limit: number) {
                 notExists(newerWith(and(isNull(deployments.resourceId), isNull(newer.resourceId)))),
             ),
         )
-        .orderBy(desc(deployments.createdAt))
+        .orderBy(newestDeploymentFirst)
         .limit(limit);
 }
 
