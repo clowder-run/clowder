@@ -1,3 +1,4 @@
+import { literalImages } from "@clowder/uncloud/compose-images";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { hideSpecValues } from "../../packages/api/src/secrets";
 import { manifestVolumes } from "../../packages/kubernetes/src/documents";
@@ -538,6 +539,18 @@ describe("buildProjectGraph staged edits", () => {
             // What runs is still the last ready deploy, so its services are still the ones removed.
             expect(graphOf(row)).toMatchObject({ changed: false, removed: ["web", "worker"] });
             expect(graphOf({ ...row, settings: { env: "A=3" } })?.changed).toBe(true);
+        });
+
+        it("stages a pull while the draft keeps the image it's for", () => {
+            const attempted = { spec, env: "", prefix: "api-k3f9x2", failed: false };
+            const { service, image: from } = literalImages(spec)[0]!;
+
+            const changed = (image: string) =>
+                graphOf(deployedRow("", { draftPulls: [{ service, from: image }], attempted }))
+                    ?.changed;
+
+            expect(changed(from)).toBe(true);
+            expect(changed("other")).toBe(false);
         });
 
         it("stages an edited Git config file until a deploy ships it, committed or not", () => {

@@ -1,11 +1,11 @@
 <!--
-    On a card whose image has a newer release. For another tag, a click puts it in the Compose file, to
-    deploy like any change. For a newer image under the same tag, it asks to deploy that right away.
+    On a card whose image has a newer release: another tag, or a newer image under the same one. A click
+    stages it, to deploy like any change.
 -->
 <script lang="ts">
     import { orpc, queryClient } from "$lib/api/orpc";
-    import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
     import { Spinner } from "$lib/components/ui/spinner";
+    import { toastManager } from "$lib/components/ui/toast";
     import {
         Tooltip,
         TooltipPopup,
@@ -23,7 +23,6 @@
         resource,
         service,
         image,
-        canPull,
     }: {
         resource: {
             id: string;
@@ -34,8 +33,6 @@
         service: string;
         /** What the card runs, as drawn now: an update for another image is outdated. */
         image: string | undefined;
-        /** Not with staged changes, which would ship along. */
-        canPull: boolean;
     } = $props();
 
     // Every card of the canvas asks the same, so it's fetched once.
@@ -67,7 +64,7 @@
     // A newer release says more than a newer build of this one.
     const update = $derived(
         offers?.find(({ kind }) => kind === "tag") ??
-            (canPull && !deploying ? offers?.[0] : undefined),
+            (!deploying ? offers?.[0] : undefined),
     );
 
     // Edited somewhere else, like in the Compose tab, or deployed.
@@ -95,15 +92,13 @@
     };
 
     const mutation = createMutation(() =>
-        orpc.resources.updateImage.mutationOptions({ onSettled }),
-    );
-
-    let pullOpen = $state(false);
-
-    const pullState = createMutation(() =>
-        orpc.resources.deploy.mutationOptions({
-            onSuccess: () => {
-                pullOpen = false;
+        orpc.resources.updateImage.mutationOptions({
+            onError: (error) => {
+                void toastManager.add({
+                    title: `Couldn't update ${service}`,
+                    description: error.message,
+                    type: "error",
+                });
             },
             onSettled,
         }),
@@ -122,19 +117,12 @@
                 // Not the card, which would open its panel.
                 event.stopPropagation();
 
-                if (update.kind === "pull") {
-                    pullState.reset();
-                    pullOpen = true;
-
-                    return;
-                }
-
                 mutation.mutate({
                     projectId: resource.projectId,
                     resourceId: resource.id,
                     service,
                     from: update.from,
-                    to: update.to,
+                    to: update.kind === "tag" ? update.to : undefined,
                 });
             }}
         >
@@ -147,18 +135,3 @@
         <TooltipPopup>Update available</TooltipPopup>
     </Tooltip>
 {/if}
-
-<ConfirmDialog
-    bind:open={pullOpen}
-    title={`Pull the newest ${image}?`}
-    description={`${service} restarts on it. Rolling back can't bring the image it runs now back.`}
-    confirmLabel="Pull and deploy"
-    pending={pullState.isPending}
-    error={pullState.error?.message ?? ""}
-    onconfirm={() =>
-        pullState.mutate({
-            projectId: resource.projectId,
-            resourceId: resource.id,
-            pull: [service],
-        })}
-/>

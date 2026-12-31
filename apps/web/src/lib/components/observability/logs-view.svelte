@@ -65,7 +65,6 @@
             projects: parseAsArrayOf(parseAsString),
             resources: parseAsArrayOf(parseAsString),
             logQuery: parseAsString.withDefault(""),
-            logWrap: parseAsBoolean.withDefault(false),
             logFollowing: parseAsBoolean.withDefault(true),
             logHideHealth: parseAsBoolean.withDefault(false),
             // Pushed so Back zooms out again after selecting a bar.
@@ -568,10 +567,6 @@
                     highlight={view.logQuery.current}
                     source={sourceName}
                     bind:bucket={() => bucket, selectBucket}
-                    bind:wrap={
-                        () => view.logWrap.current,
-                        (value) => (view.logWrap.current = value)
-                    }
                     bind:following={
                         () => view.logFollowing.current,
                         (value) => (view.logFollowing.current = value)

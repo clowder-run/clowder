@@ -59,7 +59,6 @@
     const view = useQueryStates(
         {
             logQuery: parseAsString.withDefault(""),
-            logWrap: parseAsBoolean.withDefault(false),
             logFollowing: parseAsBoolean.withDefault(true),
             logHideHealth: parseAsBoolean.withDefault(false),
             // Set by the metrics tab's "Logs for this range": stored logs instead of the live tail.
@@ -345,10 +344,6 @@
             source={(log) =>
                 log.container?.replace(COMPOSE_PREFIX, "") ??
                 log.serviceName}
-            bind:wrap={
-                () => view.logWrap.current,
-                (value) => (view.logWrap.current = value)
-            }
             bind:following={
                 () => view.logFollowing.current,
                 (value) => (view.logFollowing.current = value)
