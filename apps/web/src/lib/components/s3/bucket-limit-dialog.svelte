@@ -20,7 +20,7 @@
     } from "$lib/components/ui/field";
     import { Input } from "$lib/components/ui/input";
     import { Label } from "$lib/components/ui/label";
-    import { bytes } from "$lib/observability";
+    import { bytes } from "$lib/format";
     import { orpc, queryClient } from "$lib/api/orpc";
     import type { AppRouterClient } from "@clowder/api/routers/index";
     import { createMutation } from "@tanstack/svelte-query";

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-    import { tv, type VariantProps } from "tailwind-variants";
+    import { tv, type VariantProps } from "$lib/tv";
 
     export const sidebarMenuButtonVariants = tv({
         // The negative margin keeps 18px icons in the 16px slot the collapsed rail is sized for.

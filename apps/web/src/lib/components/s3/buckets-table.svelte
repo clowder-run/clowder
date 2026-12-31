@@ -35,11 +35,7 @@
         TableHeader,
         TableRow,
     } from "$lib/components/ui/table";
-    import {
-        bytes,
-        usageLevel,
-        usedOfTotal,
-    } from "$lib/observability";
+    import { bytes, usageLevel, usedOfTotal } from "$lib/format";
     import { s3BucketStatusVariant } from "$lib/s3";
     import Cube from "$lib/lunicons/CubeIcon.svelte";
     import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";

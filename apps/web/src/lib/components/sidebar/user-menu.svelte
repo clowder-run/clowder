@@ -3,7 +3,6 @@
     import { useSidebar } from "$lib/components/ui/sidebar/context.svelte";
     import { onMount } from "svelte";
     import { page } from "$app/state";
-    import { authClient } from "$lib/api/auth-client";
     import {
         Alert,
         AlertDescription,
@@ -73,6 +72,9 @@
         error = "";
 
         try {
+            const { authClient } =
+                await import("$lib/api/auth-client");
+
             const result = await authClient.signOut();
 
             if (result.error) {

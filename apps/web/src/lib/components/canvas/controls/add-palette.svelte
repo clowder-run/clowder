@@ -1,7 +1,3 @@
-<script lang="ts" module>
-    export { addPages, type AddPage } from "./add-palette-entries";
-</script>
-
 <script lang="ts">
     import { useEnvironment } from "$lib/components/canvas/environment.svelte";
     import { goto } from "$app/navigation";
@@ -48,7 +44,6 @@
     } from "nuqs-svelte";
     import { Debounced } from "runed";
     import {
-        addPages,
         bucketEntries,
         composeEntries,
         dockerEntries,
@@ -64,14 +59,13 @@
         templateInput,
         volumeEntries,
         volumeTargetKey,
-        type AddPage,
         type CreateInput,
         type Entry,
         type GitRepository,
     } from "./add-palette-entries";
+    import { addPages, type AddPage } from "./add-pages";
     import AddPaletteItem from "./add-palette-item.svelte";
-    import KubernetesImageDialog from "./kubernetes-image-dialog.svelte";
-    import SandboxDialog from "./sandbox-dialog.svelte";
+    import LazyView from "$lib/components/shared/lazy-view.svelte";
     import { getCanvasCluster } from "../context";
     import {
         configNodeId,
@@ -1020,24 +1014,33 @@
 {/if}
 
 {#if workload.current}
-    <KubernetesImageDialog
-        {projectId}
-        image={workload.current}
-        oncreated={(resourceId) => {
-            void workload.set(null);
-            void showCreated(resourceId);
-        }}
-        onclose={() => void workload.set(null)}
-    />
+    {@const image = workload.current}
+    <LazyView load={() => import("./kubernetes-image-dialog.svelte")}>
+        {#snippet children(KubernetesImageDialog)}
+            <KubernetesImageDialog
+                {projectId}
+                {image}
+                oncreated={(resourceId) => {
+                    void workload.set(null);
+                    void showCreated(resourceId);
+                }}
+                onclose={() => void workload.set(null)}
+            />
+        {/snippet}
+    </LazyView>
 {/if}
 
 {#if sandbox.current}
-    <SandboxDialog
-        {projectId}
-        oncreated={(resourceId) => {
-            void sandbox.set(null);
-            void showCreated(resourceId);
-        }}
-        onclose={() => void sandbox.set(null)}
-    />
+    <LazyView load={() => import("./sandbox-dialog.svelte")}>
+        {#snippet children(SandboxDialog)}
+            <SandboxDialog
+                {projectId}
+                oncreated={(resourceId) => {
+                    void sandbox.set(null);
+                    void showCreated(resourceId);
+                }}
+                onclose={() => void sandbox.set(null)}
+            />
+        {/snippet}
+    </LazyView>
 {/if}

@@ -7,11 +7,6 @@
         type ClusterSource,
     } from "$lib/components/clusters/cluster-source-picker.svelte";
     import ConnectionField from "$lib/components/clusters/connection-field.svelte";
-    import CreateClusterForm from "$lib/components/clusters/create-cluster-form.svelte";
-    import CreateKubernetesClusterForm from "$lib/components/clusters/create-kubernetes-cluster-form.svelte";
-    import InitializeClusterForm from "$lib/components/clusters/initialize-cluster-form.svelte";
-    import ProvisionClusterForm from "$lib/components/clusters/provision-cluster-form.svelte";
-    import CreateOrganizationForm from "$lib/components/organization/create-organization-form.svelte";
     import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
     import {
         Alert,
@@ -19,6 +14,7 @@
     } from "$lib/components/ui/alert";
     import { Button } from "$lib/components/ui/button";
     import { Label } from "$lib/components/ui/label";
+    import LazyView from "$lib/components/shared/lazy-view.svelte";
     import { Skeleton } from "$lib/components/ui/skeleton";
     import { Switch } from "$lib/components/ui/switch";
     import {
@@ -184,11 +180,18 @@
         description="Projects, clusters and members all belong to an organization."
         {eyebrow}
     >
-        <CreateOrganizationForm
-            formId="setup-organization-form"
-            bind:pending
-            oncreated={organizationCreated}
-        />
+        <LazyView
+            load={() =>
+                import("$lib/components/organization/create-organization-form.svelte")}
+        >
+            {#snippet children(CreateOrganizationForm)}
+                <CreateOrganizationForm
+                    formId="setup-organization-form"
+                    bind:pending
+                    oncreated={organizationCreated}
+                />
+            {/snippet}
+        </LazyView>
         {#if data.isAdmin}
             <div class="flex items-center justify-between gap-4">
                 <div class="space-y-1">
@@ -319,33 +322,54 @@
             }
         />
         {#if selectedKind === "server"}
-            <ProvisionClusterForm
-                formId="setup-cluster-form"
-                bind:pending
-                bind:canSubmit
-                oncreated={(id) => {
-                    void kind.set("server");
-                    void clusterId.set(id);
-                }}
-            />
+            <LazyView
+                load={() =>
+                    import("$lib/components/clusters/provision-cluster-form.svelte")}
+            >
+                {#snippet children(ProvisionClusterForm)}
+                    <ProvisionClusterForm
+                        formId="setup-cluster-form"
+                        bind:pending
+                        bind:canSubmit
+                        oncreated={(id) => {
+                            void kind.set("server");
+                            void clusterId.set(id);
+                        }}
+                    />
+                {/snippet}
+            </LazyView>
         {:else if selectedKind === "kubernetes"}
             <!-- Monitoring on Kubernetes installs from the cluster's page, so connecting finishes setup. -->
-            <CreateKubernetesClusterForm
-                formId="setup-cluster-form"
-                bind:pending
-                bind:canSubmit
-                oncreated={(id) => {
-                    void clusterId.set(id);
-                    void clusterStep.set("done");
-                }}
-            />
+            <LazyView
+                load={() =>
+                    import("$lib/components/clusters/create-kubernetes-cluster-form.svelte")}
+            >
+                {#snippet children(CreateKubernetesClusterForm)}
+                    <CreateKubernetesClusterForm
+                        formId="setup-cluster-form"
+                        bind:pending
+                        bind:canSubmit
+                        oncreated={(id) => {
+                            void clusterId.set(id);
+                            void clusterStep.set("done");
+                        }}
+                    />
+                {/snippet}
+            </LazyView>
         {:else}
-            <CreateClusterForm
-                formId="setup-cluster-form"
-                bind:pending
-                bind:canSubmit
-                oncreated={(id) => void clusterId.set(id)}
-            />
+            <LazyView
+                load={() =>
+                    import("$lib/components/clusters/create-cluster-form.svelte")}
+            >
+                {#snippet children(CreateClusterForm)}
+                    <CreateClusterForm
+                        formId="setup-cluster-form"
+                        bind:pending
+                        bind:canSubmit
+                        oncreated={(id) => void clusterId.set(id)}
+                    />
+                {/snippet}
+            </LazyView>
         {/if}
         <div class="flex justify-end gap-2">
             <Button
@@ -469,23 +493,31 @@
         onconfirm={() => startProvision(true)}
     />
 {:else}
+    {@const monitored = clusterId.current}
     <AuthShell
         title="Set up monitoring"
         description="Deploy the internal monitoring stack for metrics and logs. No public ports or ingress routes are created."
         {eyebrow}
         wide
     >
-        <InitializeClusterForm
-            formId="setup-monitoring-form"
-            clusterId={clusterId.current}
-            bind:pending
-            bind:ready
-            bind:canSubmit
-            oninitialized={(id) => {
-                void deploymentId.set(id);
-                void clusterStep.set("done");
-            }}
-        />
+        <LazyView
+            load={() =>
+                import("$lib/components/clusters/initialize-cluster-form.svelte")}
+        >
+            {#snippet children(InitializeClusterForm)}
+                <InitializeClusterForm
+                    formId="setup-monitoring-form"
+                    clusterId={monitored}
+                    bind:pending
+                    bind:ready
+                    bind:canSubmit
+                    oninitialized={(id) => {
+                        void deploymentId.set(id);
+                        void clusterStep.set("done");
+                    }}
+                />
+            {/snippet}
+        </LazyView>
         <div class="flex justify-end gap-2">
             <Button
                 variant="outline"

@@ -2,8 +2,7 @@
     import ClowderLogo from "$lib/components/clowder-logo.svelte";
     import DitherAvatar from "$lib/components/shared/dither-avatar.svelte";
     import { page } from "$app/state";
-    import { authClient } from "$lib/api/auth-client";
-    import CreateOrganizationDialog from "$lib/components/organization/create-organization-dialog.svelte";
+    import LazyView from "$lib/components/shared/lazy-view.svelte";
     import {
         Alert,
         AlertDescription,
@@ -86,6 +85,9 @@
         error = "";
 
         try {
+            const { authClient } =
+                await import("$lib/api/auth-client");
+
             const result = await authClient.organization.setActive({
                 organizationId,
             });
@@ -207,15 +209,26 @@
         <AlertDescription>{error}</AlertDescription>
     </Alert>
 {/if}
-<CreateOrganizationDialog
-    bind:open={
-        () =>
-            ready &&
-            !pending &&
-            dialog.current === "create-organization",
-        (open) => {
-            if (!open && dialog.current === "create-organization")
-                void dialog.set(null);
-        }
-    }
-/>
+<LazyView
+    when={dialog.current === "create-organization"}
+    load={() =>
+        import("$lib/components/organization/create-organization-dialog.svelte")}
+>
+    {#snippet children(CreateOrganizationDialog)}
+        <CreateOrganizationDialog
+            bind:open={
+                () =>
+                    ready &&
+                    !pending &&
+                    dialog.current === "create-organization",
+                (open) => {
+                    if (
+                        !open &&
+                        dialog.current === "create-organization"
+                    )
+                        void dialog.set(null);
+                }
+            }
+        />
+    {/snippet}
+</LazyView>

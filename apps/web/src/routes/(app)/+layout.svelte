@@ -2,6 +2,7 @@
     import { page } from "$app/state";
     import { Lazy } from "$lib/lazy.svelte";
     import LazyError from "$lib/components/shared/lazy-error.svelte";
+    import AppProviders from "$lib/components/app-providers.svelte";
     import AppShell from "$lib/components/sidebar/app-shell.svelte";
     import AppSidebar from "$lib/components/sidebar/sidebar.svelte";
     import { isProjectView } from "$lib/components/sidebar/nav-sections";
@@ -52,47 +53,50 @@
     );
 </script>
 
-<AppShell
-    {children}
-    bind:scroller
-    fullWidth={fullPage ||
-        page.url.pathname === "/" ||
-        page.url.pathname === "/deployments" ||
-        page.url.pathname === "/observability" ||
-        page.url.pathname.startsWith("/observability/") ||
-        page.route.id === "/(app)/projects/[projectId]/metrics"}
-    fullHeight={fullPage}
-    bleed={page.route.id === "/(app)/projects/[projectId]/canvas" ||
-        page.route.id ===
-            "/(app)/clusters/[clusterId]/services/[resourceId]"}
->
-    {#snippet sidebar()}
-        {#if isAdminRoute}
-            {#if adminSidebar.error}
-                <LazyError
-                    error={adminSidebar.error}
-                    onretry={() => adminSidebar.retry()}
+<AppProviders>
+    <AppShell
+        {children}
+        bind:scroller
+        fullWidth={fullPage ||
+            page.url.pathname === "/" ||
+            page.url.pathname === "/deployments" ||
+            page.url.pathname === "/observability" ||
+            page.url.pathname.startsWith("/observability/") ||
+            page.route.id === "/(app)/projects/[projectId]/metrics"}
+        fullHeight={fullPage}
+        bleed={page.route.id ===
+            "/(app)/projects/[projectId]/canvas" ||
+            page.route.id ===
+                "/(app)/clusters/[clusterId]/services/[resourceId]"}
+    >
+        {#snippet sidebar()}
+            {#if isAdminRoute}
+                {#if adminSidebar.error}
+                    <LazyError
+                        error={adminSidebar.error}
+                        onretry={() => adminSidebar.retry()}
+                    />
+                {:else if adminSidebar.current}
+                    <adminSidebar.current user={data.user} />
+                {/if}
+            {:else if isProjectRoute}
+                {#if projectSidebar.error}
+                    <LazyError
+                        error={projectSidebar.error}
+                        onretry={() => projectSidebar.retry()}
+                    />
+                {:else if projectSidebar.current}
+                    <projectSidebar.current user={data.user} />
+                {/if}
+            {:else}
+                <AppSidebar
+                    user={data.user}
+                    organizations={data.organizations}
+                    activeOrganizationId={data.activeOrganizationId}
                 />
-            {:else if adminSidebar.current}
-                <adminSidebar.current user={data.user} />
             {/if}
-        {:else if isProjectRoute}
-            {#if projectSidebar.error}
-                <LazyError
-                    error={projectSidebar.error}
-                    onretry={() => projectSidebar.retry()}
-                />
-            {:else if projectSidebar.current}
-                <projectSidebar.current user={data.user} />
-            {/if}
-        {:else}
-            <AppSidebar
-                user={data.user}
-                organizations={data.organizations}
-                activeOrganizationId={data.activeOrganizationId}
-            />
-        {/if}
-    {/snippet}
-</AppShell>
+        {/snippet}
+    </AppShell>
 
-<SearchPaletteHost />
+    <SearchPaletteHost />
+</AppProviders>

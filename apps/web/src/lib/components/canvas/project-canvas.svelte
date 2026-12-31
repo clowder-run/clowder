@@ -1,5 +1,6 @@
 <script lang="ts">
     import { Lazy } from "$lib/lazy.svelte";
+    import LazyError from "$lib/components/shared/lazy-error.svelte";
     import { client, orpc, queryClient } from "$lib/api/orpc";
     import { allExited } from "$lib/resources/container-info";
     import { useHeaderActions } from "$lib/components/sidebar/header-actions";
@@ -42,9 +43,8 @@
         setCanvasCluster,
         type GroupAction,
     } from "./context";
-    import AddPalette, {
-        addPages,
-    } from "./controls/add-palette.svelte";
+    import type AddPalette from "./controls/add-palette.svelte";
+    import { addPages } from "./controls/add-pages";
     import ApplyBar from "./controls/apply-bar.svelte";
     import CanvasContextMenu, {
         type MenuTarget,
@@ -87,10 +87,17 @@
     } from "./graph";
     import CardNode from "./nodes/card-node.svelte";
     import StackNode from "./nodes/stack-node.svelte";
-    import CanvasPanel from "./panel/canvas-panel.svelte";
     import type { DatabaseAccess } from "./panel/database/query";
     import PanelResizeHandle from "./panel/panel-resize-handle.svelte";
     import { PanelSize } from "./panel/panel-size.svelte";
+
+    const addPalette = new Lazy(
+        () => import("./controls/add-palette.svelte"),
+    );
+
+    const canvasPanel = new Lazy(
+        () => import("./panel/canvas-panel.svelte"),
+    );
 
     const canvasConfigPanel = new Lazy(
         () => import("./panel/canvas-config-panel.svelte"),
@@ -1097,6 +1104,31 @@
 
         if (selectedConfig) canvasConfigPanel.load();
         else if (selectedVolume) canvasVolumePanel.load();
+        else canvasPanel.load();
+    });
+
+    // Fetched once the canvas is up, so opening either is instant; an empty project shows the palette.
+    onMount(() => {
+        if (empty || add.current) addPalette.load();
+
+        const timer = setTimeout(() => {
+            addPalette.load();
+            canvasPanel.load();
+        }, 1000);
+
+        return () => clearTimeout(timer);
+    });
+
+    // The menu can ask for an empty resource before the palette has loaded.
+    let creatingEmpty = $state(false);
+
+    $effect(() => {
+        if (!creatingEmpty || !palette) return;
+
+        const ready = palette;
+
+        creatingEmpty = false;
+        untrack(() => ready.createEmpty());
     });
 
     $effect(() => {
@@ -1210,7 +1242,10 @@
             canAdd={!isInternal}
             canAddVolume={volumeTargetList.length > 0}
             onaddpage={(addPage) => void add.set(addPage)}
-            onaddempty={() => palette?.createEmpty()}
+            onaddempty={() => {
+                addPalette.load();
+                creatingEmpty = true;
+            }}
             onopen={openPanel}
         >
             <SvelteFlow
@@ -1402,13 +1437,20 @@
             class="pointer-events-none absolute inset-0 flex items-start justify-center px-4 pt-[max(4rem,15vh)]"
         >
             <div class="pointer-events-auto">
-                <AddPalette
-                    bind:this={palette}
-                    {projectId}
-                    inline
-                    volumeTargets={volumeTargetList}
-                    oncreated={select}
-                />
+                {#if addPalette.current}
+                    <addPalette.current
+                        bind:this={palette}
+                        {projectId}
+                        inline
+                        volumeTargets={volumeTargetList}
+                        oncreated={select}
+                    />
+                {:else if addPalette.error}
+                    <LazyError
+                        error={addPalette.error}
+                        onretry={() => addPalette.retry()}
+                    />
+                {/if}
             </div>
         </div>
     {/if}
@@ -1451,20 +1493,27 @@
         {/key}
     {:else if selectedResource}
         {#key selectedResource.id}
-            <CanvasPanel
-                {clusterId}
-                {databaseAccess}
-                resource={selectedResource}
-                services={selectedGraph?.services ?? []}
-                {selectedService}
-                icon={selectedIcon}
-                changed={selectedGraph?.changed ?? false}
-                workload={selectedGraph?.importedWorkload ?? null}
-                width={panel.width}
-                inset={panel.narrow}
-                full={panel.full}
-                onclose={() => select(null)}
-            />
+            {#if canvasPanel.current}
+                <canvasPanel.current
+                    {clusterId}
+                    {databaseAccess}
+                    resource={selectedResource}
+                    services={selectedGraph?.services ?? []}
+                    {selectedService}
+                    icon={selectedIcon}
+                    changed={selectedGraph?.changed ?? false}
+                    workload={selectedGraph?.importedWorkload ?? null}
+                    width={panel.width}
+                    inset={panel.narrow}
+                    full={panel.full}
+                    onclose={() => select(null)}
+                />
+            {:else if canvasPanel.error}
+                <LazyError
+                    error={canvasPanel.error}
+                    onretry={() => canvasPanel.retry()}
+                />
+            {/if}
         {/key}
     {/if}
 
@@ -1473,8 +1522,8 @@
     {/if}
 </div>
 
-{#if !empty && !isInternal}
-    <AddPalette
+{#if !empty && !isInternal && addPalette.current}
+    <addPalette.current
         bind:this={palette}
         {projectId}
         volumeTargets={volumeTargetList}

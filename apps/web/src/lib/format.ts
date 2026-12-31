@@ -96,3 +96,49 @@ export function formatImageSize(bytes: number) {
 
     return `${Number((rounded / 1000 ** index).toPrecision(3))}${units[index]}`;
 }
+
+export function bytes(value: number | null | undefined) {
+    if (value == null) return "—";
+    const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+
+    const index = Math.min(
+        4,
+        Math.max(0, Math.floor(Math.log2(Math.max(1, Math.abs(value))) / 10)),
+    );
+
+    return `${(Math.abs(value) / 1024 ** index).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${units[index]}`;
+}
+
+const usageLimits = {
+    cpu: [65, 90],
+    memory: [90, 97],
+    disk: [85, 95],
+} as const;
+
+export function usageLevel(kind: keyof typeof usageLimits, value: number | null) {
+    const [warning, critical] = usageLimits[kind];
+
+    if (value !== null && value >= critical) return "critical";
+
+    return value !== null && value >= warning ? "warning" : "normal";
+}
+
+/** Splits a formatted value like "11.1 MiB/s" or "20.8%" into its number and unit. */
+export function splitUnit(text: string) {
+    const [, number = text, unit = ""] = /^(.*?)\s*([^\d\s.,—-]*)$/.exec(text) ?? [];
+
+    return { number, unit };
+}
+
+/** What is used of the whole, with the unit once when both share it: `6.6 / 8 GiB`. */
+export function usedOfTotal(
+    used: number | null,
+    total: number | null,
+    format: (value: number | null) => string,
+    separator = "/",
+) {
+    const [part, whole] = [format(used), format(total)];
+    const { number, unit } = splitUnit(part);
+
+    return `${unit === splitUnit(whole).unit ? number : part} ${separator} ${whole}`;
+}

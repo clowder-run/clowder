@@ -1,31 +1,11 @@
 <script lang="ts">
     import { goto } from "$app/navigation";
     import { page } from "$app/state";
-    import AddMachineDialog from "$lib/components/clusters/add-machine-dialog.svelte";
-    import ClusterBackupsCard from "$lib/components/backups/cluster-backups-card.svelte";
-    import ClusterBuildersCard from "$lib/components/clusters/cluster-builders-card.svelte";
-    import ClusterCaddyCard from "$lib/components/clusters/cluster-caddy-card.svelte";
-    import ClusterConnectionCard from "$lib/components/clusters/cluster-connection-card.svelte";
-    import ClusterDomainCard from "$lib/components/clusters/cluster-domain-card.svelte";
-    import ClusterDomainDialog from "$lib/components/clusters/cluster-domain-dialog.svelte";
-    import ClusterMonitoringCard from "$lib/components/clusters/cluster-monitoring-card.svelte";
     import ClusterOverview from "$lib/components/clusters/cluster-overview.svelte";
     import ClusterProjectsTable from "$lib/components/clusters/cluster-projects-table.svelte";
-    import EditSidecarDialog from "$lib/components/clusters/edit-sidecar-dialog.svelte";
-    import InitializeClusterDialog from "$lib/components/clusters/initialize-cluster-dialog.svelte";
-    import ImportWorkloadsDialog from "$lib/components/clusters/import-workloads-dialog.svelte";
-    import KubernetesMonitoringDialog from "$lib/components/clusters/kubernetes-monitoring-dialog.svelte";
-    import KubernetesGatewayCard from "$lib/components/clusters/kubernetes-gateway-card.svelte";
-    import KubernetesNamespacesCard from "$lib/components/clusters/kubernetes-namespaces-card.svelte";
-    import KubernetesCapabilitiesAlert from "$lib/components/clusters/kubernetes-capabilities-alert.svelte";
     import KubernetesOverview from "$lib/components/clusters/kubernetes-overview.svelte";
-    import RemoveMachineDialog from "$lib/components/clusters/remove-machine-dialog.svelte";
-    import UpdateUncloudDialog from "$lib/components/clusters/update-uncloud-dialog.svelte";
-    import RetentionDialog from "$lib/components/clusters/retention-dialog.svelte";
-    import ScrapeIntervalDialog from "$lib/components/clusters/scrape-interval-dialog.svelte";
-    import StoredMetricsDialog from "$lib/components/clusters/stored-metrics-dialog.svelte";
-    import MonitoringConnectionDialog from "$lib/components/clusters/monitoring-connection-dialog.svelte";
     import ConfirmDialog from "$lib/components/settings/confirm-dialog.svelte";
+    import LazyView from "$lib/components/shared/lazy-view.svelte";
     import { useHeaderActions } from "$lib/components/sidebar/header-actions";
     import {
         Alert,
@@ -455,6 +435,16 @@
     </Alert>
 {/snippet}
 
+{#snippet tabSkeleton()}
+    <Skeleton loading label="Loading section">
+        <Card class="min-h-60">
+            <CardPanel class="p-5">
+                <h2 class="font-semibold">Section</h2>
+            </CardPanel>
+        </Card>
+    </Skeleton>
+{/snippet}
+
 <div class="w-full pt-4">
     {#if clusterQuery.isPending}
         <Skeleton loading label="Loading cluster">
@@ -557,84 +547,36 @@
         <!-- Each tab mounts only while visible; the overview polls metrics. -->
         <div role="tabpanel" class="space-y-4">
             {#if active === "backups"}
-                <ClusterBackupsCard
-                    clusterId={cluster.id}
-                    canManage={cluster.canInitialize}
-                />
-            {:else if active === "settings"}
-                {#if cluster.kubernetes}
-                    <KubernetesCapabilitiesAlert
-                        capabilities={cluster.kubernetes.capabilities}
-                        missingOptional={cluster.kubernetes
-                            .missingOptional}
-                        distribution={cluster.kubernetes.distribution}
-                        namespaces={cluster.kubernetes.namespaces}
-                    />
-                {/if}
-                <div
-                    class="grid gap-4 not-has-[>*]:hidden lg:grid-cols-2"
+                <LazyView
+                    load={() =>
+                        import("$lib/components/backups/cluster-backups-card.svelte")}
+                    pending={tabSkeleton}
                 >
-                    {#if cluster.kubernetes}
-                        {#if cluster.kubernetes.namespaces}
-                            <KubernetesNamespacesCard
-                                clusterId={cluster.id}
-                                bind:open={
-                                    () =>
-                                        dialog.current ===
-                                        "namespaces",
-                                    (open) =>
-                                        void dialog.set(
-                                            open
-                                                ? "namespaces"
-                                                : null,
-                                        )
-                                }
-                            />
-                        {/if}
-                        {#if cluster.kubernetes.capabilities.gateways}
-                            <KubernetesGatewayCard
-                                clusterId={cluster.id}
-                            />
-                        {/if}
-                    {:else if !kubernetes}
-                        {#if diagnostics}
-                            <ClusterDomainCard
-                                clusterId={cluster.id}
-                                onopendialog={openDialog}
-                            />
-                            <ClusterCaddyCard
-                                clusterId={cluster.id}
-                            />
-                        {/if}
-                        <ClusterMonitoringCard
+                    {#snippet children(ClusterBackupsCard)}
+                        <ClusterBackupsCard
+                            clusterId={cluster.id}
+                            canManage={cluster.canInitialize}
+                        />
+                    {/snippet}
+                </LazyView>
+            {:else if active === "settings"}
+                <LazyView
+                    load={() =>
+                        import("$lib/components/clusters/cluster-settings.svelte")}
+                    pending={tabSkeleton}
+                >
+                    {#snippet children(ClusterSettings)}
+                        <ClusterSettings
                             {cluster}
                             {canViewMonitoring}
+                            {canEditSidecar}
                             retryPending={retryMutationState.isPending}
                             retryError={retryErrorMessage}
                             onretry={retryInitialization}
                             onopendialog={openDialog}
                         />
-                        <ClusterConnectionCard
-                            sidecarUrl={cluster.sidecarUrl}
-                            through={machines.find(
-                                ({ connected }) => connected,
-                            )?.name}
-                            createdAt={cluster.createdAt}
-                            reachable={diagnostics !== null}
-                            onedit={canEditSidecar
-                                ? () => openDialog("sidecar")
-                                : undefined}
-                        />
-                    {/if}
-                </div>
-                {#if !kubernetes && diagnostics}
-                    <!-- TODO: builders for Kubernetes clusters. -->
-                    <ClusterBuildersCard
-                        clusterId={cluster.id}
-                        {machines}
-                        canManage={cluster.canInitialize}
-                    />
-                {/if}
+                    {/snippet}
+                </LazyView>
                 {#if cluster.canInitialize}
                     <Frame>
                         <FramePanel
@@ -690,120 +632,239 @@
     {/if}
 </div>
 
-<InitializeClusterDialog
-    bind:open={
-        () =>
-            (dialog.current === "initialize" && canInitialize) ||
-            (dialog.current === "reinitialize" && canReinitialize),
-        (open) => {
-            if (
-                mounted &&
-                !open &&
-                (dialog.current === "initialize" ||
-                    dialog.current === "reinitialize")
-            ) {
-                void dialog.set(null);
-            }
-        }
-    }
-    {clusterId}
-    mode={dialog.current === "reinitialize"
-        ? "reinitialize"
-        : "initialize"}
-    onInitialized={openDeployment}
-/>
-{#if kubernetes}
-    <ImportWorkloadsDialog
-        bind:open={
-            () => dialog.current === "import-workloads",
-            (open) => {
-                if (!open && dialog.current === "import-workloads")
-                    void dialog.set(null);
-            }
-        }
-        {clusterId}
-        namespaces={cluster?.kubernetes?.namespaces ?? null}
-    />
-    <KubernetesMonitoringDialog
-        bind:open={
-            () =>
-                dialog.current === "install-monitoring" &&
-                cluster?.canInitialize === true,
-            (open) => {
-                if (
-                    !open &&
-                    dialog.current === "install-monitoring"
-                ) {
-                    void dialog.set(null);
-                    // Checks the cluster again, so components applied meanwhile show up.
-                    void clusterQuery.refetch();
+<LazyView
+    when={dialog.current === "initialize" ||
+        dialog.current === "reinitialize"}
+    load={() =>
+        import("$lib/components/clusters/initialize-cluster-dialog.svelte")}
+>
+    {#snippet children(InitializeClusterDialog)}
+        <InitializeClusterDialog
+            bind:open={
+                () =>
+                    (dialog.current === "initialize" &&
+                        canInitialize) ||
+                    (dialog.current === "reinitialize" &&
+                        canReinitialize),
+                (open) => {
+                    if (
+                        mounted &&
+                        !open &&
+                        (dialog.current === "initialize" ||
+                            dialog.current === "reinitialize")
+                    ) {
+                        void dialog.set(null);
+                    }
                 }
             }
-        }
-        {clusterId}
-    />
+            {clusterId}
+            mode={dialog.current === "reinitialize"
+                ? "reinitialize"
+                : "initialize"}
+            onInitialized={openDeployment}
+        />
+    {/snippet}
+</LazyView>
+{#if kubernetes}
+    <LazyView
+        when={dialog.current === "import-workloads"}
+        load={() =>
+            import("$lib/components/clusters/import-workloads-dialog.svelte")}
+    >
+        {#snippet children(ImportWorkloadsDialog)}
+            <ImportWorkloadsDialog
+                bind:open={
+                    () => dialog.current === "import-workloads",
+                    (open) => {
+                        if (
+                            !open &&
+                            dialog.current === "import-workloads"
+                        )
+                            void dialog.set(null);
+                    }
+                }
+                {clusterId}
+                namespaces={cluster?.kubernetes?.namespaces ?? null}
+            />
+        {/snippet}
+    </LazyView>
+    <LazyView
+        when={dialog.current === "install-monitoring"}
+        load={() =>
+            import("$lib/components/clusters/kubernetes-monitoring-dialog.svelte")}
+    >
+        {#snippet children(KubernetesMonitoringDialog)}
+            <KubernetesMonitoringDialog
+                bind:open={
+                    () =>
+                        dialog.current === "install-monitoring" &&
+                        cluster?.canInitialize === true,
+                    (open) => {
+                        if (
+                            !open &&
+                            dialog.current === "install-monitoring"
+                        ) {
+                            void dialog.set(null);
+                            // Checks the cluster again, so components applied meanwhile show up.
+                            void clusterQuery.refetch();
+                        }
+                    }
+                }
+                {clusterId}
+            />
+        {/snippet}
+    </LazyView>
 {/if}
 {#if cluster?.canInitialize && !kubernetes}
-    <ClusterDomainDialog {clusterId} />
-    <AddMachineDialog {clusterId} />
-    <RemoveMachineDialog {clusterId} {machines} />
-    <UpdateUncloudDialog {clusterId} />
+    <LazyView
+        when={dialog.current === "domain" ||
+            dialog.current === "release-domain" ||
+            dialog.current === "remove-domain"}
+        load={() =>
+            import("$lib/components/clusters/cluster-domain-dialog.svelte")}
+    >
+        {#snippet children(ClusterDomainDialog)}
+            <ClusterDomainDialog {clusterId} />
+        {/snippet}
+    </LazyView>
+    <LazyView
+        when={dialog.current === "add-machine" ||
+            dialog.current === "discard-machine"}
+        load={() =>
+            import("$lib/components/clusters/add-machine-dialog.svelte")}
+    >
+        {#snippet children(AddMachineDialog)}
+            <AddMachineDialog {clusterId} />
+        {/snippet}
+    </LazyView>
+    <LazyView
+        when={dialog.current === "remove-machine"}
+        load={() =>
+            import("$lib/components/clusters/remove-machine-dialog.svelte")}
+    >
+        {#snippet children(RemoveMachineDialog)}
+            <RemoveMachineDialog {clusterId} {machines} />
+        {/snippet}
+    </LazyView>
+    <LazyView
+        when={dialog.current === "update-uncloud"}
+        load={() =>
+            import("$lib/components/clusters/update-uncloud-dialog.svelte")}
+    >
+        {#snippet children(UpdateUncloudDialog)}
+            <UpdateUncloudDialog {clusterId} />
+        {/snippet}
+    </LazyView>
 {/if}
 {#if cluster && canEditSidecar}
-    <EditSidecarDialog {clusterId} currentUrl={cluster.sidecarUrl} />
+    <LazyView
+        when={dialog.current === "sidecar"}
+        load={() =>
+            import("$lib/components/clusters/edit-sidecar-dialog.svelte")}
+    >
+        {#snippet children(EditSidecarDialog)}
+            <EditSidecarDialog
+                {clusterId}
+                currentUrl={cluster.sidecarUrl}
+            />
+        {/snippet}
+    </LazyView>
 {/if}
-<MonitoringConnectionDialog
-    bind:open={
-        () => dialog.current === "monitoring" && canViewMonitoring,
-        (open) => {
-            if (!open && dialog.current === "monitoring") {
-                void dialog.set(null);
-            }
-        }
-    }
-    {clusterId}
-/>
-{#if cluster?.canInitialize && cluster.retentionDays !== null}
-    <RetentionDialog
-        bind:open={
-            () => dialog.current === "retention",
-            (open) => {
-                if (!open && dialog.current === "retention") {
-                    void dialog.set(null);
+<LazyView
+    when={dialog.current === "monitoring"}
+    load={() =>
+        import("$lib/components/clusters/monitoring-connection-dialog.svelte")}
+>
+    {#snippet children(MonitoringConnectionDialog)}
+        <MonitoringConnectionDialog
+            bind:open={
+                () =>
+                    dialog.current === "monitoring" &&
+                    canViewMonitoring,
+                (open) => {
+                    if (!open && dialog.current === "monitoring") {
+                        void dialog.set(null);
+                    }
                 }
             }
-        }
-        {clusterId}
-        currentDays={cluster.retentionDays}
-    />
+            {clusterId}
+        />
+    {/snippet}
+</LazyView>
+{#if cluster?.canInitialize && cluster.retentionDays !== null}
+    {@const currentDays = cluster.retentionDays}
+    <LazyView
+        when={dialog.current === "retention"}
+        load={() =>
+            import("$lib/components/clusters/retention-dialog.svelte")}
+    >
+        {#snippet children(RetentionDialog)}
+            <RetentionDialog
+                bind:open={
+                    () => dialog.current === "retention",
+                    (open) => {
+                        if (!open && dialog.current === "retention") {
+                            void dialog.set(null);
+                        }
+                    }
+                }
+                {clusterId}
+                {currentDays}
+            />
+        {/snippet}
+    </LazyView>
 {/if}
 {#if cluster?.canInitialize && cluster.scrapeIntervalSeconds !== null}
-    <ScrapeIntervalDialog
-        bind:open={
-            () => dialog.current === "scrape-interval",
-            (open) => {
-                if (!open && dialog.current === "scrape-interval") {
-                    void dialog.set(null);
+    {@const current = cluster.scrapeIntervalSeconds}
+    <LazyView
+        when={dialog.current === "scrape-interval"}
+        load={() =>
+            import("$lib/components/clusters/scrape-interval-dialog.svelte")}
+    >
+        {#snippet children(ScrapeIntervalDialog)}
+            <ScrapeIntervalDialog
+                bind:open={
+                    () => dialog.current === "scrape-interval",
+                    (open) => {
+                        if (
+                            !open &&
+                            dialog.current === "scrape-interval"
+                        ) {
+                            void dialog.set(null);
+                        }
+                    }
                 }
-            }
-        }
-        {clusterId}
-        current={cluster.scrapeIntervalSeconds}
-    />
+                {clusterId}
+                {current}
+            />
+        {/snippet}
+    </LazyView>
 {/if}
 {#if cluster?.canInitialize && cluster.storedMetrics !== null}
-    <StoredMetricsDialog
-        bind:open={
-            () => dialog.current === "stored-metrics",
-            (open) => {
-                if (!open && dialog.current === "stored-metrics") {
-                    void dialog.set(null);
+    {@const current = cluster.storedMetrics}
+    <LazyView
+        when={dialog.current === "stored-metrics"}
+        load={() =>
+            import("$lib/components/clusters/stored-metrics-dialog.svelte")}
+    >
+        {#snippet children(StoredMetricsDialog)}
+            <StoredMetricsDialog
+                bind:open={
+                    () => dialog.current === "stored-metrics",
+                    (open) => {
+                        if (
+                            !open &&
+                            dialog.current === "stored-metrics"
+                        ) {
+                            void dialog.set(null);
+                        }
+                    }
                 }
-            }
-        }
-        {clusterId}
-        current={cluster.storedMetrics}
-    />
+                {clusterId}
+                {current}
+            />
+        {/snippet}
+    </LazyView>
 {/if}
 {#if cluster?.canInitialize}
     <ConfirmDialog

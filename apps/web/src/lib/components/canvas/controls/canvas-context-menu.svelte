@@ -69,7 +69,7 @@
         parseAsString,
         useQueryState,
     } from "nuqs-svelte";
-    import type { AddPage } from "./add-palette.svelte";
+    import type { AddPage } from "./add-pages";
     import { getCanvasActions, getCanvasCluster } from "../context";
     import { deploysFromSpec, parseNodeId } from "../graph";
     import Trash2 from "$lib/lunicons/TrashIcon.svelte";
