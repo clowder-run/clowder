@@ -8,12 +8,12 @@ import {
     resources,
     s3Buckets,
 } from "@clowder/db/schema/index";
-import { hasUnreadableEnv, resourceEnv } from "@clowder/uncloud/compose";
 import { crashingResources } from "@clowder/workflows/crash-loops";
 import { DISK_FULL, explainFailure, isBuild, LAST_LINES } from "@clowder/workflows/explain-failure";
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { organizationProcedure } from "../..";
 import { resourceIcon, resourceIconColumns } from "../../resources/icon";
+import { shipsWhatFailed } from "../../resources/retry";
 import {
     accessFor,
     allowedEnvironmentColumns,
@@ -36,31 +36,6 @@ const resourceColumns = {
     environmentId: resources.environmentId,
     ...resourceIconColumns,
 };
-
-type Attempt = Pick<
-    typeof resources.$inferSelect,
-    "draftSpec" | "draftConfigFiles" | "gitSource" | "settings" | "pendingDelete" | "imported"
-> &
-    Pick<typeof deployments.$inferSelect, "spec" | "metadata"> & {
-        env: string | null;
-        configFiles: Record<string, string> | null;
-    };
-
-/** Whether deploying again ships exactly what failed, not edits made since. */
-function shipsWhatFailed(row: Attempt) {
-    return (
-        !row.imported &&
-        !row.pendingDelete &&
-        row.spec !== null &&
-        row.spec === row.draftSpec &&
-        !hasUnreadableEnv(row) &&
-        row.env === resourceEnv(row) &&
-        row.metadata?.git?.revision === row.gitSource?.revision &&
-        Object.entries(row.draftConfigFiles ?? {}).every(
-            ([file, content]) => row.configFiles?.[file] === content,
-        )
-    );
-}
 
 export const problemsRouter = {
     // The sidebar's notifications: resources whose latest deployment or bucket reconcile failed.
@@ -99,11 +74,15 @@ export const problemsRouter = {
                     failedAt: latest.createdAt,
                     deploymentId: latest.id,
                     error: latest.error,
-                    attempt: {
+                    failed: {
                         spec: latest.spec,
                         metadata: latest.metadata,
                         env: resourceDeploymentInputs.env,
+                        prefix: resourceDeploymentInputs.prefix,
                         configFiles: resourceDeploymentInputs.configFiles,
+                    },
+                    current: {
+                        slug: resources.slug,
                         draftSpec: resources.draftSpec,
                         draftConfigFiles: resources.draftConfigFiles,
                         gitSource: resources.gitSource,
@@ -157,7 +136,7 @@ export const problemsRouter = {
                 for (const { id, text } of lines) logs.set(id, [...(logs.get(id) ?? []), text]);
             }
 
-            return visible.map(({ attempt, error, iconVersion, ...row }) => {
+            return visible.map(({ current, failed, error, iconVersion, ...row }) => {
                 const cause =
                     explainFailure(error, logs.get(row.deploymentId ?? ""))?.cause ?? null;
 
@@ -170,7 +149,7 @@ export const problemsRouter = {
                     canRetry:
                         row.job === "DeployResource" &&
                         hasScopeIn(access, { domain: "resources", action: "deploy" }, row) &&
-                        shipsWhatFailed(attempt),
+                        shipsWhatFailed(current, failed),
                 };
             });
         }),
@@ -224,6 +203,18 @@ export const problemsRouter = {
         .handler(async ({ context: { access, db, organizationId } }) => {
             const recent = sql`now() - make_interval(days => ${RESOLVED_DAYS})`;
 
+            const fixedLately = db
+                .select({ id: deployments.resourceId })
+                .from(deployments)
+                .innerJoin(clusters, eq(clusters.id, deployments.clusterId))
+                .where(
+                    and(
+                        eq(clusters.organizationId, organizationId),
+                        eq(deployments.status, "ready"),
+                        sql`${deployments.finishedAt} > ${recent}`,
+                    ),
+                );
+
             const attempts = db
                 .select({
                     resourceId: deployments.resourceId,
@@ -241,11 +232,11 @@ export const problemsRouter = {
                 .where(
                     and(
                         eq(clusters.organizationId, organizationId),
-                        isNotNull(deployments.resourceId),
+                        // All of their attempts: one may have been failing for longer than that.
+                        inArray(deployments.resourceId, fixedLately),
                         inArray(deployments.name, attemptJobs),
                         inArray(deployments.status, ["ready", "failed"]),
                         isNotNull(deployments.finishedAt),
-                        sql`${deployments.createdAt} > ${recent}`,
                     ),
                 )
                 .as("attempts");
@@ -278,7 +269,7 @@ export const problemsRouter = {
                     ),
                 )
                 .groupBy(resources.id, projects.id, attempts.run)
-                .having(sql`${startedAt} is not null and ${fixedAt} is not null`)
+                .having(sql`${startedAt} is not null and ${fixedAt} > ${recent}`)
                 .orderBy(desc(fixedAt))
                 .limit(RESOLVED_LIMIT);
 

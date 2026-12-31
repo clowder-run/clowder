@@ -974,7 +974,7 @@ describe("member grants", () => {
         });
         await db
             .insert(resourceDeploymentInputs)
-            .values({ deploymentId: id, prefix: "", env: resourceEnv(before!) });
+            .values({ deploymentId: id, prefix: before!.slug, env: resourceEnv(before!) });
         await db.insert(deploymentLogs).values([
             { deploymentId: id, text: "write /app: no space left on device" },
             { deploymentId: id, text: "exiting" },
@@ -987,6 +987,31 @@ describe("member grants", () => {
         expect(failure).toMatchObject({ deploymentId: id, diskFull: true, canRetry: true });
         expect(JSON.stringify(failure)).not.toContain("nginx");
 
+        const canRetry = async () => (await list(owner))[0]!.canRetry;
+
+        // An image update would run without its pull, and a dropped override with Git's file.
+        for (const extra of [{ pull: ["web"] }, { configOverrides: ["app.conf"] }]) {
+            await db
+                .update(deployments)
+                .set({ metadata: { source: "docker", trigger: "manual", ...extra } })
+                .where(eq(deployments.id, id));
+            await expect(canRetry()).resolves.toBe(false);
+        }
+
+        await db.update(deployments).set({ metadata: null }).where(eq(deployments.id, id));
+
+        // Another prefix names other volumes.
+        await db
+            .update(resourceDeploymentInputs)
+            .set({ prefix: "" })
+            .where(eq(resourceDeploymentInputs.deploymentId, id));
+        await expect(canRetry()).resolves.toBe(false);
+        await db
+            .update(resourceDeploymentInputs)
+            .set({ prefix: before!.slug })
+            .where(eq(resourceDeploymentInputs.deploymentId, id));
+        await expect(canRetry()).resolves.toBe(true);
+
         // Seeing it doesn't allow deploying it.
         await grant({ projects: ["read"] }, shop, staging);
         await expect(list(context)).resolves.toMatchObject([{ canRetry: false }]);
@@ -996,6 +1021,15 @@ describe("member grants", () => {
             .set({ draftSpec: spec.replace("nginx", "caddy") })
             .where(eq(resources.id, shopStaging));
         await expect(list(owner)).resolves.toMatchObject([{ canRetry: false }]);
+
+        // A button from before the edit doesn't ship it.
+        await expect(
+            call(
+                appRouter.resources.deploy,
+                { projectId: shop, resourceId: shopStaging, commit: false, retryOf: id },
+                { context: owner },
+            ),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
 
         await db
             .update(resources)
@@ -1023,7 +1057,8 @@ describe("member grants", () => {
             ...(["ready", "failed", "failed", "ready", "ready", "failed"] as const).map(
                 (status, index) => attempt(shopStaging, status, 60 - index * 10),
             ),
-            attempt(shopProduction, "failed", 30),
+            // Failing for longer than the list goes back.
+            attempt(shopProduction, "failed", 35 * 24 * 60),
             attempt(shopProduction, "ready", 20),
         ];
 

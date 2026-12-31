@@ -264,7 +264,8 @@ async function saveHealth(
     };
 
     // An unreachable cluster may still be degraded, which only shows once it answers again.
-    // shortcut: an issue that ends while others remain isn't kept, date each issue if that's missed.
+    // shortcut: an issue that ends while others remain, or while the cluster is unreachable, isn't
+    // kept, date each issue if that's missed.
     const resolved = previous?.problem && !isSame && found.problem !== "unreachable";
 
     // Together, so a failure to queue leaves the change for the next tick.

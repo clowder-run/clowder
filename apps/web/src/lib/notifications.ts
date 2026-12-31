@@ -16,7 +16,7 @@ export type AppNotification = {
     /** The notification of the cluster problem that explains this one. */
     parentId: string | null;
     /** The failed deployment, when deploying again ships the same. */
-    retry: { projectId: string; resourceId: string } | null;
+    retry: { projectId: string; resourceId: string; retryOf: string } | null;
     /** Where the button beside it goes. */
     link: { label: string; href: string } | null;
 };

@@ -76,6 +76,7 @@
                 await refresh();
             },
             onError: (error) => {
+                void refresh();
                 toastManager.add({
                     type: "error",
                     title: "Couldn't deploy again",
@@ -211,7 +212,7 @@
             now = Date.now();
             tab = "now";
 
-            // An edit made since the last check decides whether a deployment can be retried.
+            // An edit made since the last check hides the retry; the server refuses it anyway.
             if (next) void refresh();
         }
     }

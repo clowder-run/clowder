@@ -87,9 +87,14 @@ export function useNotifications() {
                     href,
                     at: resource.failedAt,
                     parentId: explainedBy(resource, visible(clustersQuery)),
-                    retry: resource.canRetry
-                        ? { projectId: resource.projectId, resourceId: resource.id }
-                        : null,
+                    retry:
+                        resource.canRetry && resource.deploymentId
+                            ? {
+                                  projectId: resource.projectId,
+                                  resourceId: resource.id,
+                                  retryOf: resource.deploymentId,
+                              }
+                            : null,
                     link: resource.deploymentId
                         ? { label: "Logs", href: `${href}&deployment=${resource.deploymentId}` }
                         : null,
