@@ -670,5 +670,45 @@ describe("setManifestLimits", () => {
         expect(() =>
             setManifestLimits(requested.replace("limits: {", "limits: &shared {"), web, "2", ""),
         ).toThrow("shares its limits");
+        expect(() =>
+            setManifestLimits(
+                requested
+                    .replace("limits: {cpu: 1}", "limits: {cpu: *cpu}")
+                    .replace("cpu: 100m", "cpu: &cpu 100m"),
+                web,
+                "2",
+                "",
+            ),
+        ).toThrow("shares its limits");
+        expect(() =>
+            setManifestLimits(
+                deployment.replace(
+                    "          image: nginx\n",
+                    "          image: nginx\n          resources: {limits: {cpu: &cpu 1}, requests: {cpu: *cpu}}\n",
+                ),
+                web,
+                "",
+                "",
+            ),
+        ).toThrow("shares its limits");
+    });
+
+    it("fills empty blocks, and reads a limit next to an empty one", () => {
+        const withResources = (resources: string) =>
+            deployment.replace(
+                "          image: nginx\n",
+                `          image: nginx\n          resources: ${resources}\n`,
+            );
+
+        for (const resources of ["", "{limits: }"])
+            expect(
+                manifestLimits(
+                    manifestWorkloads(setManifestLimits(withResources(resources), web, "1", "")),
+                )[0],
+            ).toMatchObject({ cpus: "1", memory: "" });
+
+        expect(
+            manifestLimits(manifestWorkloads(withResources("{limits: {cpu: , memory: 1Gi}}")))[0],
+        ).toMatchObject({ cpus: "", memory: "1Gi" });
     });
 });

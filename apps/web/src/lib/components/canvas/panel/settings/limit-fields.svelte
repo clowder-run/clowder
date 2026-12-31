@@ -36,7 +36,7 @@
             ? {
                   cpus: "(?=.*[1-9])\\d+(\\.\\d+)?m?",
                   cpusHint: "Cores, like 500m or 2",
-                  memory: "[1-9]\\d*[KMGT]i?",
+                  memory: "[1-9]\\d*([KMGT]i|[kMGT])",
                   memoryHint: "A size, like 512Mi or 2Gi",
               }
             : {

@@ -135,9 +135,12 @@ export function serviceLimits(composeText: string, service: string): ServiceLimi
                 return null;
         }
 
-        limits[key] = String(doc.getIn(long) ?? doc.getIn(short) ?? "");
+        const values = [doc.getIn(long), doc.getIn(short)];
 
-        if (limits[key].includes("$")) return null;
+        // Even the one that loses: saving would drop it.
+        if (values.some((value) => String(value).includes("$"))) return null;
+
+        limits[key] = String(values[0] ?? values[1] ?? "");
     }
 
     return limits;

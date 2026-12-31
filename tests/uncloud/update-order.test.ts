@@ -140,6 +140,7 @@ describe("setServiceLimits", () => {
     it("leaves variables and shared blocks to Compose", () => {
         for (const service of [
             "    mem_limit: ${MEMORY:-1g}\n",
+            "    mem_limit: ${M:-1g}\n    deploy:\n      resources:\n        limits:\n          memory: 1g\n",
             "    <<: *base\n",
             "    deploy: *base\n",
             "    deploy: &web\n      replicas: 2\n",

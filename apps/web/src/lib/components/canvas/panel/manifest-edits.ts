@@ -166,13 +166,25 @@ export function setManifestLimits(
     return editDocument(spec, kind, workload, (document) => {
         const node = containerNode(document, kind, container);
 
-        // Writing through an anchor would change every container that shares it.
-        for (const path of [["resources"], ["resources", "limits"]]) {
+        const blocks = [["resources"], ["resources", "limits"]];
+
+        // Writing through an anchor or a merge would change, or miss, what shares it.
+        for (const path of [
+            ...blocks,
+            ["resources", "<<"],
+            ["resources", "limits", "<<"],
+            ["resources", "limits", "cpu"],
+            ["resources", "limits", "memory"],
+        ]) {
             const block = node.getIn(path, true);
 
             if (isAlias(block) || (isNode(block) && block.anchor))
                 throw new Error(`${container} shares its limits. Edit them in the manifests.`);
         }
+
+        // An empty `resources:` or `limits:` is null, which can't hold a limit.
+        for (const path of blocks)
+            if (node.hasIn(path) && !isMap(node.getIn(path, true))) node.deleteIn(path);
 
         for (const [key, value] of [
             ["cpu", cpus],

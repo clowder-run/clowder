@@ -38,7 +38,7 @@ const containerSchema = v.looseObject({
     resources: v.fallback(
         v.looseObject({
             limits: v.optional(
-                v.looseObject({ cpu: v.optional(scalar), memory: v.optional(scalar) }),
+                v.looseObject({ cpu: v.nullish(scalar), memory: v.nullish(scalar) }),
             ),
         }),
         {},
