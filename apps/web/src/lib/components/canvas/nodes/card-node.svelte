@@ -231,9 +231,6 @@
                                     {resource}
                                     service={service.name}
                                     image={service.image}
-                                    canPull={actions.canRedeploy(
-                                        resource.id,
-                                    )}
                                 />
                             {/if}
                         </div>
