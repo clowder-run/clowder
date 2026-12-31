@@ -6,7 +6,7 @@
         max = 100,
         format = percent,
         empty = "No machines reporting",
-        hoveredMachine = $bindable(""),
+        hoveredMachine = $bindable(),
     }: {
         /** Already sorted, highest first; `value` is a percent unless `format` says otherwise. */
         rows: {
@@ -19,6 +19,7 @@
         max?: number;
         format?: (value: number) => string;
         empty?: string;
+        /** Rows only react to the pointer when this is bound. */
         hoveredMachine?: string;
     } = $props();
 </script>
@@ -32,8 +33,14 @@
                 hoveredMachine !== row.key
                     ? 0.4
                     : 1}
-                onpointerenter={() => (hoveredMachine = row.key)}
-                onpointerleave={() => (hoveredMachine = "")}
+                onpointerenter={() => {
+                    if (hoveredMachine !== undefined)
+                        hoveredMachine = row.key;
+                }}
+                onpointerleave={() => {
+                    if (hoveredMachine !== undefined)
+                        hoveredMachine = "";
+                }}
             >
                 <div class="flex items-center gap-2">
                     <span class="min-w-0 flex-1 truncate">

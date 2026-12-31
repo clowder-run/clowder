@@ -95,6 +95,7 @@ before:rounded-[calc(var(--radius-2xl)-1px)]
 before:rounded-[calc(var(--radius-lg)-1px)]
 before:rounded-[calc(var(--radius-xl)-1px)]
 before:shadow-[0_1px_--theme(--color-black/4%)]
+bg-(color:--canvas-card)
 bg-[radial-gradient(circle_at_1px_1px,currentColor_0.7px,transparent_1px)]
 bg-background
 bg-black/32
@@ -122,12 +123,12 @@ bg-transparent
 bg-transparent!
 block
 border
+border-(color:--canvas-card-border)
 border-0
 border-b
 border-b-0
 border-border
 border-e
-border-foreground/14
 border-input
 border-l
 border-primary
@@ -145,7 +146,6 @@ contents
 cursor-default
 cursor-pointer
 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]
-dark:bg-[color:color-mix(in_oklab,var(--color-background)_85%,var(--color-neutral-900))]
 dark:bg-info/16
 dark:bg-input/32
 dark:bg-success/16
@@ -332,7 +332,7 @@ hover:bg-accent/50
 hover:bg-foreground/4
 hover:bg-primary/90
 hover:bg-sidebar-accent
-hover:border-foreground/24
+hover:border-(color:--canvas-card-border-hover)
 hover:group-data-[collapsible=offcanvas]:bg-sidebar
 hover:text-accent-foreground
 hover:text-foreground
