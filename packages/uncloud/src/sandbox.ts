@@ -49,10 +49,16 @@ export function parseSandboxEnv(raw: string | null | undefined): Record<string, 
 /**
  * Starts SSH in a stock Debian or Ubuntu image. The install runs once per container: a restart
  * keeps its filesystem. `$$` is Compose's escape, so the shell reads the variables at start.
+ *
+ * Docker's DNS on 127.0.0.11 can't be reached from runtimes like Kata and gVisor, so the script uses
+ * the gateway, where Uncloud serves DNS. Stock images have no `ip`, and Kata can show a cut-off
+ * resolv.conf at boot, so the address comes from /proc/net/route, as hex in reverse byte order.
  */
 function startScript(slug: string) {
     // The slug is only lowercase letters, digits and hyphens, so it's safe inside quotes.
     return `set -e
+gateway=$$(awk '$$2 == "00000000" { for (i = 7; i > 0; i -= 2) printf "0x%s ", substr($$3, i, 2); exit }' /proc/net/route)
+printf 'nameserver %d.%d.%d.%d\\nsearch internal.\\n' $$gateway > /etc/resolv.conf
 command -v sshd >/dev/null || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server; }
 mkdir -p /run/sshd /root/.ssh /etc/ssh/sshd_config.d
 ssh-keygen -A

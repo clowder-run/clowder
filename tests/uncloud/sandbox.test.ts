@@ -255,6 +255,8 @@ describe("sandbox deployments", () => {
         expect(service["x-machines"]).toBeUndefined();
         expect(service.command[0]).toContain(`Welcome to ${sandbox.slug}, a Clowder sandbox.`);
         expect(service.command[0]).toContain("exec /usr/sbin/sshd -D -e");
+        // Kata and gVisor can't reach Docker's DNS, so it's replaced before anything is installed.
+        expect(service.command[0]).toMatch(/> \/etc\/resolv\.conf[\s\S]*apt-get update/u);
         // Every line, pull progress included, lands in the deployment's log for its timeline.
         expect(logs.map((log) => log.metadata.event)).toContain("progress");
         expect(logs.at(-1)?.text).toBe("SSH is open at 203.0.113.7:" + sandbox.sshPort + ".");
