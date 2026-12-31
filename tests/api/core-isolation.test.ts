@@ -1529,6 +1529,23 @@ describe("core project and resource isolation (PostgreSQL)", () => {
         expect(await storedResource(row.id)).toEqual(updated);
     });
 
+    it("lists an uploaded icon by its URL, which a rename sends back without losing the upload", async () => {
+        const icon = "data:image/png;base64,iVBORw0KGgo=";
+        const row = await resource({ icon });
+        const listed = (await client.listResources({ projectId })).find(({ id }) => id === row.id);
+
+        expect(listed?.icon).toMatch(new RegExp(`^/resource-icons/${row.id}\\?v=\\w+$`, "u"));
+
+        await client.updateDetails({
+            projectId,
+            resourceId: row.id,
+            name: "Renamed",
+            icon: listed?.icon ?? undefined,
+        });
+
+        expect(await storedResource(row.id)).toMatchObject({ name: "Renamed", icon });
+    });
+
     it.each([
         { description: " \t ", icon: " \n " },
         { description: undefined, icon: undefined },
@@ -1842,6 +1859,44 @@ describe("core project and resource isolation (PostgreSQL)", () => {
             client.getContainers({ clusterId, projectId, resourceId: row.id }),
         ).rejects.toMatchObject({ code });
         expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("lists only what the canvas shows of each container", async () => {
+        const web = await resource({
+            spec: "services:\n  web:\n    image: nginx\n",
+            settings: { prefixNames: false },
+        });
+
+        const shown = {
+            Id: "web-1",
+            Name: "/web",
+            Image: "sha256:abc",
+            State: { Status: "exited", Error: "no such file" },
+            Config: { Image: "nginx" },
+        };
+
+        fetch.mockImplementation(async () =>
+            Response.json({
+                items: [
+                    {
+                        name: "web",
+                        containers: [
+                            {
+                                container: {
+                                    ...shown,
+                                    Config: { ...shown.Config, Env: ["TOKEN=hunter2"] },
+                                    Mounts: [],
+                                },
+                            },
+                        ],
+                    },
+                ],
+            }),
+        );
+
+        const containers = await client.getProjectContainers({ clusterId, projectId });
+
+        expect(containers[web.id]).toEqual([{ container: shown, service: "web" }]);
     });
 
     it("lists every resource's containers from one sidecar call", async () => {

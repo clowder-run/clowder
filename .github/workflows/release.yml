@@ -131,13 +131,14 @@ jobs:
                   name: ${{ github.ref_name }}
                   generate_release_notes: true
 
-    # Each architecture builds in its own job (arm64 through QEMU) and is pushed by digest.
-    # publish-docker joins the digests into one multi-arch tag.
+    # One job builds an image for both architectures, so they share the stages that compile, which run on the
+    # builder's own CPU; only the runtime stages of arm64 go through QEMU. It's pushed by digest, and
+    # publish-docker tags them all once every image is there.
     build-docker:
-        name: Build ${{ matrix.package.app }} (${{ matrix.platform.arch }})
+        name: Build ${{ matrix.package.app }}
         needs: prepare
         if: needs.prepare.outputs.has_releases == 'true'
-        runs-on: ${{ matrix.platform.runner }}
+        runs-on: fc-4vcpu-8gb
         permissions:
             contents: read
             packages: write
@@ -147,9 +148,6 @@ jobs:
             max-parallel: 3
             matrix:
                 package: ${{ fromJson(needs.prepare.outputs.packages) }}
-                platform:
-                    - { name: linux/amd64, arch: amd64, runner: fc-4vcpu-8gb }
-                    - { name: linux/arm64, arch: arm64, runner: fc-4vcpu-8gb }
         steps:
             - name: Checkout
               uses: actions/checkout@v4
@@ -163,7 +161,6 @@ jobs:
                   images: ${{ matrix.package.image }}
 
             - name: Set up QEMU
-              if: matrix.platform.arch == 'arm64'
               uses: docker/setup-qemu-action@v3
               with:
                   platforms: arm64
@@ -184,7 +181,7 @@ jobs:
               with:
                   context: ${{ matrix.package.context }}
                   file: ${{ matrix.package.dir }}/Dockerfile
-                  platforms: ${{ matrix.platform.name }}
+                  platforms: linux/amd64,linux/arm64
                   labels: ${{ steps.meta.outputs.labels }}
                   tags: ${{ matrix.package.image }}
                   outputs: type=image,push-by-digest=true,name-canonical=true,push=true
@@ -200,7 +197,7 @@ jobs:
             - name: Upload Digest
               uses: actions/upload-artifact@v4
               with:
-                  name: digests-${{ matrix.package.app }}-${{ matrix.platform.arch }}
+                  name: digest-${{ matrix.package.app }}
                   path: ${{ runner.temp }}/digests/*
                   if-no-files-found: error
                   retention-days: 1
@@ -217,12 +214,11 @@ jobs:
             matrix:
                 package: ${{ fromJson(needs.prepare.outputs.packages) }}
         steps:
-            - name: Download Digests
+            - name: Download Digest
               uses: actions/download-artifact@v4
               with:
                   path: ${{ runner.temp }}/digests
-                  pattern: digests-${{ matrix.package.app }}-*
-                  merge-multiple: true
+                  name: digest-${{ matrix.package.app }}
 
             - name: Docker meta
               id: meta
@@ -245,7 +241,7 @@ jobs:
                   username: ${{ github.actor }}
                   password: ${{ secrets.GITHUB_TOKEN }}
 
-            - name: Publish Multi-Arch Manifest
+            - name: Tag the Image
               working-directory: ${{ runner.temp }}/digests
               run: |
                   docker buildx imagetools create \

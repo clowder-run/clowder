@@ -1,3 +1,4 @@
+import { newestDeploymentFirst } from "@clowder/db/deployments";
 import { appSecret } from "@clowder/config/env";
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
@@ -242,7 +243,7 @@ async function deployedServices(
             ))`,
                 ),
             )
-            .orderBy(desc(deployments.createdAt), desc(deployments.id))
+            .orderBy(newestDeploymentFirst, desc(deployments.id))
             .limit(limit)
             .catch((error) => {
                 if (

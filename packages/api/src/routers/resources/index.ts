@@ -2,7 +2,7 @@ import { appSecret } from "@clowder/config/env";
 import { ORPCError } from "@orpc/server";
 import type { Database } from "@clowder/db";
 import { clusterBuilders } from "@clowder/db/builders";
-import { liveDeploymentFirst } from "@clowder/db/deployments";
+import { liveDeploymentFirst, newestDeploymentFirst } from "@clowder/db/deployments";
 import {
     clusterMonitoring,
     clusters,
@@ -16,7 +16,7 @@ import {
     type DeploymentMetadata,
     type DeploymentStatus,
 } from "@clowder/db/schema/index";
-import { unwrap } from "@clowder/uncloud";
+import { unwrap, type UcClient } from "@clowder/uncloud";
 import {
     GREPTIME_SERVICE,
     ALLOY_SERVICE,
@@ -26,7 +26,7 @@ import {
 import { decryptMonitoringPassword } from "@clowder/uncloud/secrets";
 import { scrapeIntervalOf } from "@clowder/uncloud/scrape-interval";
 import { storedMetricsOf, storedMetricsPattern } from "@clowder/uncloud/stored-metrics";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 
 import { audit } from "../../audit";
@@ -52,6 +52,7 @@ import {
     HIDDEN_VALUE,
     hideContainerValues,
     hideSpecValues,
+    shownContainer,
     patchHiddenEnv,
     readsEveryValue,
     restoreComments,
@@ -70,6 +71,7 @@ import {
     resourceEnvOrEmpty,
 } from "@clowder/uncloud/compose";
 import { composeResourceTypes } from "../../databases";
+import { resourceIcon, resourceIconColumns } from "../../resources/icon";
 import { serviceReader } from "../../service-values";
 import { imageKey } from "@clowder/config/image-reference";
 import { registryImageSize } from "../../registry";
@@ -137,11 +139,27 @@ function createdAt<Container>(container: Container) {
     return parsed.success ? parsed.output.Created : null;
 }
 
+const servicesInFlight = new Map<string, ReturnType<typeof readServices>>();
+
+const readServices = (uc: UcClient) =>
+    unwrap(uc.GET("/api/v1/services", { signal: AbortSignal.timeout(15_000) }));
+
+/** Every service of a cluster with its containers, asked for once by the canvases that poll together. */
+function clusterServices(clusterId: string, uc: UcClient) {
+    const reading =
+        servicesInFlight.get(clusterId) ??
+        readServices(uc).finally(() => servicesInFlight.delete(clusterId));
+
+    servicesInFlight.set(clusterId, reading);
+
+    return reading;
+}
+
 /** The latest successful deploy of each resource, which says what actually runs. */
 async function deployedSnapshots(db: Database, resourceIds: string[]) {
-    const rows = await db
-        .selectDistinctOn([deployments.resourceId], {
-            resourceId: deployments.resourceId,
+    // One index lookup per resource: `distinct on` would read every deployment it ever had.
+    const latest = db
+        .select({
             spec: deployments.spec,
             prefix: resourceDeploymentInputs.prefix,
         })
@@ -152,15 +170,23 @@ async function deployedSnapshots(db: Database, resourceIds: string[]) {
         )
         .where(
             and(
-                inArray(deployments.resourceId, resourceIds),
+                eq(deployments.resourceId, resources.id),
                 eq(deployments.name, "DeployResource"),
                 eq(deployments.status, "ready"),
             ),
         )
-        .orderBy(deployments.resourceId, ...liveDeploymentFirst);
+        .orderBy(...liveDeploymentFirst)
+        .limit(1)
+        .as("latest");
+
+    const rows = await db
+        .select({ resourceId: resources.id, spec: latest.spec, prefix: latest.prefix })
+        .from(resources)
+        .innerJoinLateral(latest, sql`true`)
+        .where(inArray(resources.id, resourceIds));
 
     return new Map<string, DeployedSnapshot>(
-        rows.map(({ resourceId, ...row }) => [resourceId!, row]),
+        rows.map(({ resourceId, ...row }) => [resourceId, row]),
     );
 }
 
@@ -521,16 +547,18 @@ export const resourcesRouter = {
             }),
         )
         .use(resourceMiddleware)
-        .handler(async ({ context: { db, organizationId }, input }) => {
+        .handler(async ({ context: { apiKey, db, organizationId }, input }) => {
             const description = input.description?.trim() ? input.description.trim() : null;
             const icon = input.icon?.trim() ? input.icon.trim() : null;
+            // Lists send browsers an uploaded icon's URL, and a rename sends it back.
+            const unchanged = !apiKey && icon?.startsWith(`/resource-icons/${input.resourceId}?v=`);
 
             const [resource] = await db
                 .update(resources)
                 .set({
                     name: input.name.trim(),
                     description,
-                    icon,
+                    ...(!unchanged && { icon }),
                 })
                 .where(
                     and(
@@ -558,7 +586,7 @@ export const resourcesRouter = {
                 environmentId: environmentIdInput,
             }),
         )
-        .handler(async ({ context: { access, db, organizationId }, input }) => {
+        .handler(async ({ context: { access, apiKey, db, organizationId }, input }) => {
             await assertProjectVisible(db, organizationId, input.projectId);
             assertEnvironmentAccess(
                 access,
@@ -567,8 +595,7 @@ export const resourcesRouter = {
             );
 
             const latest = db
-                .selectDistinctOn([deployments.resourceId], {
-                    resourceId: deployments.resourceId,
+                .select({
                     id: deployments.id,
                     status: deployments.status,
                     progress: deployments.progress,
@@ -579,22 +606,24 @@ export const resourcesRouter = {
                     >`${deployments.metadata}->>'source'`.as("source"),
                 })
                 .from(deployments)
-                .innerJoin(resources, eq(deployments.resourceId, resources.id))
                 .where(
                     and(
                         eq(deployments.name, "DeployResource"),
-                        eq(resources.projectId, input.projectId),
+                        eq(deployments.resourceId, resources.id),
                     ),
                 )
-                .orderBy(deployments.resourceId, desc(deployments.createdAt))
+                .orderBy(newestDeploymentFirst)
+                .limit(1)
                 .as("latest");
 
-            return db
+            const rows = await db
                 .select({
                     id: resources.id,
                     name: resources.name,
                     description: resources.description,
-                    icon: resources.icon,
+                    ...resourceIconColumns,
+                    // API keys keep the inline value.
+                    ...(apiKey && { icon: resources.icon }),
                     type: resources.type,
                     engine: sql<string | null>`${resources.settings}->>'engine'`,
                     projectId: resources.projectId,
@@ -622,7 +651,7 @@ export const resourcesRouter = {
                 })
                 .from(resources)
                 .innerJoin(environments, eq(environments.id, resources.environmentId))
-                .leftJoin(latest, eq(latest.resourceId, resources.id))
+                .leftJoinLateral(latest, sql`true`)
                 .leftJoin(s3Buckets, eq(s3Buckets.resourceId, resources.id))
                 .leftJoin(sandboxes, eq(sandboxes.resourceId, resources.id))
                 .where(
@@ -632,6 +661,11 @@ export const resourcesRouter = {
                     ),
                 )
                 .orderBy(asc(resources.createdAt));
+
+            return rows.map(({ iconVersion, ...row }) => ({
+                ...row,
+                icon: resourceIcon({ ...row, iconVersion }),
+            }));
         }),
 
     getResource: organizationProcedure
@@ -844,7 +878,7 @@ export const resourcesRouter = {
             }),
         )
         .use(clusterMiddleware)
-        .handler(async ({ context: { access, db, organizationId, target }, input }) => {
+        .handler(async ({ context: { access, apiKey, db, organizationId, target }, input }) => {
             const project = await assertProjectVisible(db, organizationId, input.projectId);
             assertEnvironmentAccess(
                 access,
@@ -914,7 +948,7 @@ export const resourcesRouter = {
                 return Object.fromEntries(
                     [...containers, ...shown].map(([id, items]) => [
                         id,
-                        items.map((item) => hideContainerValues(readable, item)),
+                        items.map((item) => shownContainer(readable, !apiKey, item)),
                     ]),
                 );
             }
@@ -942,7 +976,7 @@ export const resourcesRouter = {
                     .select({ id: clusterMonitoring.resourceId })
                     .from(clusterMonitoring)
                     .where(inArray(clusterMonitoring.resourceId, ids)),
-                unwrap(uc.GET("/api/v1/services")),
+                clusterServices(input.clusterId, uc),
             ]);
 
             const monitoring = new Set(monitoringRows.map((row) => row.id));
@@ -976,8 +1010,9 @@ export const resourcesRouter = {
                         resource.id,
                         names.flatMap((name) => {
                             return (byName.get(name)?.containers ?? []).map((item) => ({
-                                ...hideContainerValues(
+                                ...shownContainer(
                                     reads(name, createdAt(item.container)),
+                                    !apiKey,
                                     item,
                                 ),
                                 service:

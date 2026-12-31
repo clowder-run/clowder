@@ -36,3 +36,7 @@ local.db-*
 .data
 **/.evlog
 **/*.tsbuildinfo
+
+# Local test output and reference material, only in the way of the build cache.
+test-results
+ignored

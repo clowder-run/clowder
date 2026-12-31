@@ -2,8 +2,7 @@
     import { browser } from "$app/environment";
     import { orpc } from "$lib/api/orpc";
     import { syncMetricCharts } from "$lib/components/observability/chart-sync";
-    import HttpBreakdownBar from "$lib/components/observability/http-breakdown-bar.svelte";
-    import HttpBreakdownPie from "$lib/components/observability/http-breakdown-pie.svelte";
+    import HttpBreakdown from "$lib/components/observability/http-breakdown.svelte";
     import HttpOverview from "$lib/components/observability/http-overview.svelte";
     import MetricChart from "$lib/components/observability/metric-chart.svelte";
     import { useObservabilityRange } from "$lib/components/observability/range";
@@ -290,9 +289,9 @@
     };
 
     const quantiles = [
-        ["p50", 0.5, "var(--chart-1)"],
-        ["p95", 0.95, "var(--chart-3)"],
-        ["p99", 0.99, "var(--chart-5)"],
+        ["p50", 0.5, "var(--chart-2)"],
+        ["p95", 0.95, "var(--info)"],
+        ["p99", 0.99, "var(--muted-foreground)"],
     ] as const;
 
     // A service filter only scopes the clusters it has services in; the others are left out.
@@ -399,25 +398,10 @@
         sharedSeries("bandwidth", (scope) => scope.bytes),
     );
 
-    const latencyCharts = $derived(
-        scopes.flatMap((scope) =>
-            serviceSeries(
-                scope,
-                "latency",
-                new Map(
-                    [...scope.buckets].map(([serviceId, buckets]) => [
-                        serviceId,
-                        quantilePoints(buckets, [0.95])[0] ?? [],
-                    ]),
-                ),
-            ),
-        ),
-    );
-
     const statusColors = new Map([
-        ["1xx", "var(--muted-foreground)"],
-        ["2xx", "var(--success)"],
-        ["3xx", "var(--info)"],
+        ["1xx", "var(--chart-2)"],
+        ["2xx", "var(--info)"],
+        ["3xx", "var(--muted-foreground)"],
         ["4xx", "var(--warning)"],
         ["5xx", "var(--destructive)"],
     ]);
@@ -475,10 +459,6 @@
 
     const end = $derived(
         Math.max(...loadedCharts.map((item) => item.end), 0),
-    );
-
-    const step = $derived(
-        Math.max(...loadedCharts.map((item) => item.step), 0),
     );
 
     const statuses = $derived(
@@ -578,9 +558,30 @@
             ),
     );
 
+    // Like the percentiles, across clusters the slowest one's figure.
+    const rangeLatency = $derived(
+        scopes.reduce<number | null>((slowest, scope) => {
+            const value = rangeQuantile(
+                [...scope.buckets.values()].flat(),
+                0.95,
+                scope.start,
+                scope.step,
+            );
+
+            return value === null
+                ? slowest
+                : Math.max(slowest ?? 0, value);
+        }, null),
+    );
+
     const totals = $derived(
         chartsLoading
-            ? { requests: null, errors: null, bytes: null }
+            ? {
+                  requests: null,
+                  errors: null,
+                  bytes: null,
+                  latency: null,
+              }
             : {
                   requests: rows.reduce(
                       (sum, row) => sum + row.requests,
@@ -594,6 +595,7 @@
                       (sum, row) => sum + row.bytes,
                       0,
                   ),
+                  latency: rangeLatency,
               },
     );
 
@@ -670,8 +672,6 @@
                 "Unknown",
         ),
     );
-
-    let hovered = $state("");
 
     const filteredOut = $derived(
         serviceFilter.length > 0 && !scopes.length,
@@ -818,24 +818,20 @@
     </div>
 {/snippet}
 
-{#snippet breakdown(
-    rows: ReturnType<typeof merge>,
-    label: string,
-    Chart: typeof HttpBreakdownBar,
-)}
+{#snippet breakdown(rows: ReturnType<typeof merge>, label: string)}
     {#if visitorsLoading && !recordingVisitors}
         <Skeleton loading label="Loading visitors">
             <div skullet-block class="h-40">Loading visitors</div>
         </Skeleton>
     {:else if !recordingVisitors}
-        <p class="text-sm text-muted-foreground">
+        <p class="p-3 text-sm text-muted-foreground">
             Reinitialize monitoring on this cluster to record where
             requests come from.
         </p>
     {:else if rows.length}
-        <Chart {label} {rows} />
+        <HttpBreakdown {label} {rows} />
     {:else}
-        <p class="text-sm text-muted-foreground">
+        <p class="p-3 text-sm text-muted-foreground">
             No requests in this range.
         </p>
     {/if}
@@ -910,23 +906,11 @@
     {#if pending}
         <Skeleton loading label="Loading HTTP traffic">
             <div class="space-y-4 sm:space-y-6">
-                <div
-                    class="grid gap-1 sm:grid-cols-2 xl:grid-cols-[1fr_2fr_2fr_1fr]"
-                >
-                    {#each { length: 8 }, index (index)}<div
-                            skullet-block
-                            class="h-64 rounded-2xl"
-                        >
-                            Loading gauge
-                        </div>{/each}
+                <div skullet-block class="h-96 rounded-2xl lg:h-80">
+                    Loading requests
                 </div>
-                <div class="grid gap-1 sm:grid-cols-2 xl:grid-cols-4">
-                    {#each { length: 4 }, index (index)}<div
-                            skullet-block
-                            class="h-48 rounded-2xl"
-                        >
-                            Loading chart
-                        </div>{/each}
+                <div skullet-block class="h-72 rounded-2xl">
+                    Loading services
                 </div>
                 <div class="grid gap-4 lg:grid-cols-3">
                     {#each ["countries", "clients", "HTTP versions"] as item (item)}<div
@@ -935,9 +919,6 @@
                         >
                             Loading {item}
                         </div>{/each}
-                </div>
-                <div skullet-block class="h-72 rounded-2xl">
-                    Loading services
                 </div>
             </div>
         </Skeleton>
@@ -978,67 +959,14 @@
         </Empty>
     {:else if charting}
         <HttpOverview
-            requests={requestCharts}
-            latency={latencyCharts}
             bandwidth={bandwidthCharts}
             status={statusChart}
             {percentiles}
             {start}
             {end}
-            {step}
             loading={chartsLoading}
             {totals}
-            bind:hovered
         />
-
-        <div class="grid gap-4 lg:grid-cols-3">
-            <Frame class="min-w-0">
-                <FrameHeader>
-                    <FrameTitle>Countries</FrameTitle>
-                </FrameHeader>
-                <FramePanel class="@container min-w-0 flex-1">
-                    {@render breakdown(
-                        countries,
-                        "Requests by country",
-                        HttpBreakdownPie,
-                    )}
-                </FramePanel>
-                <p class="px-5 py-3 text-xs text-muted-foreground">
-                    IP geolocation by <a
-                        class="underline underline-offset-2"
-                        href="https://db-ip.com"
-                        target="_blank"
-                        rel="noreferrer"
-                    >
-                        DB-IP
-                    </a>
-                </p>
-            </Frame>
-            <Frame class="min-w-0">
-                <FrameHeader>
-                    <FrameTitle>Clients</FrameTitle>
-                </FrameHeader>
-                <FramePanel class="min-w-0 flex-1">
-                    {@render breakdown(
-                        clients,
-                        "Requests by client type",
-                        HttpBreakdownBar,
-                    )}
-                </FramePanel>
-            </Frame>
-            <Frame class="min-w-0">
-                <FrameHeader>
-                    <FrameTitle>HTTP version</FrameTitle>
-                </FrameHeader>
-                <FramePanel class="min-w-0 flex-1">
-                    {@render breakdown(
-                        protocols,
-                        "Requests by HTTP version",
-                        HttpBreakdownBar,
-                    )}
-                </FramePanel>
-            </Frame>
-        </div>
 
         <Frame class="min-w-0">
             <FrameHeader>
@@ -1127,16 +1055,22 @@
                             {@const active = serviceFilter.includes(
                                 row.serviceId,
                             )}
+                            {@const share = totals.requests
+                                ? (100 * row.requests) /
+                                  totals.requests
+                                : 0}
                             <TableRow
                                 data-state={active
                                     ? "selected"
                                     : undefined}
-                                style={`opacity: ${hovered && hovered !== row.key ? 0.5 : 1}`}
-                                onpointerenter={() =>
-                                    (hovered = row.key)}
-                                onpointerleave={() => (hovered = "")}
                             >
                                 <TableCell class="max-w-80">
+                                    <!-- Positioned against the row, so it runs behind every column. -->
+                                    <span
+                                        class="pointer-events-none absolute inset-y-1 left-1 rounded-md bg-foreground/4"
+                                        style:width={`calc(${share}% - var(--spacing) * 2)`}
+                                        aria-hidden="true"
+                                    ></span>
                                     <button
                                         type="button"
                                         class="flex min-w-0 items-center gap-2 text-left"
@@ -1156,7 +1090,7 @@
                                         ></span>
                                         <span class="min-w-0">
                                             <span
-                                                class="block truncate font-medium"
+                                                class="block truncate leading-4 font-medium"
                                             >
                                                 {multiCluster
                                                     ? `${row.cluster.name} / ${row.name}`
@@ -1218,5 +1152,51 @@
                 </Table>
             {/if}
         </Frame>
+
+        <div class="grid gap-4 lg:grid-cols-3">
+            <Frame class="min-w-0">
+                <FrameHeader>
+                    <FrameTitle>Countries</FrameTitle>
+                </FrameHeader>
+                <FramePanel class="min-w-0 flex-1 p-2">
+                    {@render breakdown(
+                        countries,
+                        "Requests by country",
+                    )}
+                </FramePanel>
+                <p class="px-5 py-3 text-xs text-muted-foreground">
+                    IP geolocation by <a
+                        class="underline underline-offset-2"
+                        href="https://db-ip.com"
+                        target="_blank"
+                        rel="noreferrer"
+                    >
+                        DB-IP
+                    </a>
+                </p>
+            </Frame>
+            <Frame class="min-w-0">
+                <FrameHeader>
+                    <FrameTitle>Clients</FrameTitle>
+                </FrameHeader>
+                <FramePanel class="min-w-0 flex-1 p-2">
+                    {@render breakdown(
+                        clients,
+                        "Requests by client type",
+                    )}
+                </FramePanel>
+            </Frame>
+            <Frame class="min-w-0">
+                <FrameHeader>
+                    <FrameTitle>HTTP version</FrameTitle>
+                </FrameHeader>
+                <FramePanel class="min-w-0 flex-1 p-2">
+                    {@render breakdown(
+                        protocols,
+                        "Requests by HTTP version",
+                    )}
+                </FramePanel>
+            </Frame>
+        </div>
     {/if}
 </div>

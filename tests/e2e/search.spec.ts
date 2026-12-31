@@ -28,9 +28,11 @@ test("the sidebar's Search button opens it, and Enter picks the highlighted proj
     page,
 }) => {
     await page.goto("/");
-    // Like the shortcut, a click before the app hydrates does nothing.
+    // Like the shortcut, a click before the app hydrates does nothing. A palette that opened late
+    // covers the button, so it isn't clicked again.
     await expect(async () => {
-        await page.getByRole("button", { name: "Search" }).click({ timeout: 1_000 });
+        if (!(await palette(page).isVisible()))
+            await page.getByRole("button", { name: "Search" }).click({ timeout: 1_000 });
         await expect(palette(page)).toBeVisible({ timeout: 1_000 });
     }).toPass();
 
