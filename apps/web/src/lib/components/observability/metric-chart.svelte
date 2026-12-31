@@ -243,11 +243,14 @@
             ? series.map((item, index) =>
                   decorative(
                       rect(barSpans(bands[index] ?? []), {
-                          x1: "from",
-                          x2: "to",
+                          // An inset would trim the height too, and hide a thin band of errors.
+                          x1: (bar) =>
+                              bar.from + (bar.to - bar.from) * 0.06,
+                          x2: (bar) =>
+                              bar.to - (bar.to - bar.from) * 0.06,
                           y1: "low",
                           y2: "high",
-                          inset: 0.5,
+                          inset: 0,
                           fill: item.color,
                           fillOpacity: 0.8,
                       }),
