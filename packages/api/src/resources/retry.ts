@@ -1,4 +1,6 @@
 import type { deployments, resources } from "@clowder/db/schema/index";
+import { isDeepStrictEqual } from "node:util";
+import { deployedGitSource } from "./deployment";
 import { hasUnreadableEnv, resourceComposePrefix, resourceEnv } from "@clowder/uncloud/compose";
 
 type Current = Pick<
@@ -6,6 +8,7 @@ type Current = Pick<
     | "draftSpec"
     | "draftConfigFiles"
     | "gitSource"
+    | "gitConnectionId"
     | "settings"
     | "slug"
     | "pendingDelete"
@@ -38,7 +41,8 @@ export function shipsWhatFailed(resource: Current, failed: Shipped) {
         failed.env === resourceEnv(resource) &&
         // It names the volumes too, so another one would start with empty ones.
         failed.prefix === (resourceComposePrefix(resource) ?? "") &&
-        git?.revision === resource.gitSource?.revision &&
+        // Config files are read from there again.
+        isDeepStrictEqual(git, deployedGitSource(resource)) &&
         configOverrides.every((file) => drafts[file] !== undefined) &&
         Object.entries(drafts).every(([file, content]) => failed.configFiles?.[file] === content)
     );

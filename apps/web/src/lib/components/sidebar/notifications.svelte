@@ -168,7 +168,6 @@
                             onclick={() =>
                                 retry.mutate({
                                     ...target,
-                                    recreate: true,
                                     // A redeploy never commits edits to Git.
                                     commit: false,
                                 })}

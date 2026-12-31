@@ -38,7 +38,8 @@ export function explainedBy(
 export function resolvedClusterTitle(name: string, problem: string | null, issues: string[]) {
     if (problem === "unreachable") return `${name} was unreachable`;
 
-    return describeIssues(name, issues)
-        .title.replace(/ is (?=running low|down|degraded)/u, " was ")
-        .replace(/ has (?=\d+ problems$)/u, " had ");
+    return describeIssues(name, issues).title.replace(
+        / is (?=running low|down|degraded)/u,
+        " was ",
+    );
 }

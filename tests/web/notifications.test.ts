@@ -21,7 +21,4 @@ it("words a cluster's problem as over", () => {
     expect(resolvedClusterTitle("hel", "degraded", [low])).toBe(
         "web-2 was running low on disk on /",
     );
-    expect(resolvedClusterTitle("hel", "degraded", [low, "web-1 is down"])).toBe(
-        "hel had 2 problems",
-    );
 });

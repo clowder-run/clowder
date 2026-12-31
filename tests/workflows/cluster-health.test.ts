@@ -213,7 +213,7 @@ it("notifies about a new issue on a cluster that already has one", async () => {
         expect.objectContaining({ issues: [drift, "prod-2 is down"] }),
     ]);
 
-    const { at, since } = (await storedHealth())!;
+    const { at, open } = (await storedHealth())!;
 
     // One of them going away is no news, but coming back is.
     await expect(check([[drift]])).resolves.toEqual([]);
@@ -221,33 +221,52 @@ it("notifies about a new issue on a cluster that already has one", async () => {
         problem: "degraded",
         issues: [drift],
         at,
-        since,
+        open: [open![0]],
     });
     await expect(check([[drift, "prod-2 is down"]])).resolves.toHaveLength(1);
 });
 
-it("keeps a problem that's over, from when it started, once per spell", async () => {
+it("keeps each problem that's over, from when it started", async () => {
     await db.delete(resolvedProblems);
-    await check([["prod-2 is down"]]);
-    const { since } = (await storedHealth())!;
+    const kept = () => db.select().from(resolvedProblems).orderBy(resolvedProblems.resolvedAt);
 
-    // A second issue is news, but the same spell.
+    const since = async (issue: string | null) =>
+        (await storedHealth())!.open!.find((problem) => problem.issue === issue)!.since;
+
+    await check([["prod-2 is down"]]);
+    const first = await since("prod-2 is down");
     await check([["prod-2 is down", "prod-3 is down"]]);
-    expect((await storedHealth())!.since).toBe(since);
+    const second = await since("prod-3 is down");
+    expect(second > first).toBe(true);
 
-    // Unreachable says nothing about whether it's still degraded.
-    await check([null]);
-    await expect(db.select().from(resolvedProblems)).resolves.toEqual([]);
-
-    await check([["prod-2 is down"]]);
-    await check([[]], 2);
-
-    const kept = await db.select().from(resolvedProblems).orderBy(resolvedProblems.resolvedAt);
-    expect(kept).toMatchObject([
-        { clusterId, resourceId: null, problem: "unreachable" },
-        { clusterId, resourceId: null, problem: "degraded", issues: ["prod-2 is down"] },
+    // One ends while the other goes on.
+    await check([["prod-3 is down"]], 2);
+    await expect(kept()).resolves.toMatchObject([
+        { clusterId, problem: "degraded", issues: ["prod-2 is down"], startedAt: new Date(first) },
     ]);
-    expect(kept[1]!.startedAt).toEqual(kept[0]!.resolvedAt);
+
+    // Unreachable doesn't tell whether the other is over, so both end once it answers.
+    await check([null]);
+    const lost = await since(null);
+    await expect(kept()).resolves.toHaveLength(1);
+    await check([[]], 2);
+    const [, ...rest] = await kept();
+    expect(rest).toHaveLength(2);
+    expect(rest).toEqual(
+        expect.arrayContaining([
+            expect.objectContaining({ issues: ["prod-3 is down"], startedAt: new Date(second) }),
+            expect.objectContaining({ problem: "unreachable", startedAt: new Date(lost) }),
+        ]),
+    );
+
+    // One stored before the starts were kept counts from its last notification.
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.delete(resolvedProblems);
+    await db
+        .update(clusters)
+        .set({ health: { problem: "degraded", issues: ["prod-2 is down"], at } });
+    await check([[]]);
+    await expect(kept()).resolves.toMatchObject([{ startedAt: new Date(at) }]);
 });
 
 it("tells issues apart without their error text", async () => {

@@ -14,19 +14,32 @@ import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { organizationProcedure } from "../..";
 import { resourceIcon, resourceIconColumns } from "../../resources/icon";
 import { shipsWhatFailed } from "../../resources/retry";
+
 import {
-    accessFor,
+    type Access,
     allowedEnvironmentColumns,
     allowedProjectsCondition,
     canAccessEnvironment,
-    hasScope,
     hasScopeIn,
     scope,
+    type ScopeMeta,
 } from "../../scopes";
 
 const attemptJobs = ["DeployResource", "ProvisionSandbox", "DestroySandbox"];
 
 const RESOLVED_LIMIT = 50;
+
+const recent = sql`now() - make_interval(days => ${RESOLVED_DAYS})`;
+
+const readResources: ScopeMeta = { domain: "resources", action: "read" };
+
+const readProjects: ScopeMeta = { domain: "projects", action: "read" };
+
+type IconRow = Parameters<typeof resourceIcon>[0] & { projectId: string; environmentId: string };
+
+/** An uploaded icon's URL takes reading the project, which reading its resources doesn't include. */
+const visibleIcon = (access: Access, row: IconRow) =>
+    hasScopeIn(access, readProjects, row) ? resourceIcon(row) : null;
 
 const resourceColumns = {
     id: resources.id,
@@ -86,6 +99,7 @@ export const problemsRouter = {
                         draftSpec: resources.draftSpec,
                         draftConfigFiles: resources.draftConfigFiles,
                         gitSource: resources.gitSource,
+                        gitConnectionId: resources.gitConnectionId,
                         settings: resources.settings,
                         pendingDelete: resources.pendingDelete,
                         imported: resources.imported,
@@ -146,6 +160,7 @@ export const problemsRouter = {
                     // The texts are fixed, unlike the error, which may quote a value.
                     cause,
                     diskFull: cause === DISK_FULL,
+                    canReadLogs: hasScopeIn(access, readResources, row),
                     canRetry:
                         row.job === "DeployResource" &&
                         hasScopeIn(access, { domain: "resources", action: "deploy" }, row) &&
@@ -189,7 +204,7 @@ export const problemsRouter = {
                     ? [
                           {
                               ...row,
-                              icon: resourceIcon({ ...row, iconVersion }),
+                              icon: visibleIcon(access, { ...row, iconVersion }),
                               since: new Date(since.get(row.id)!),
                           },
                       ]
@@ -197,12 +212,10 @@ export const problemsRouter = {
             );
         }),
 
-    // Failed deployments that a later one fixed, and crash loops that are over, newest first.
-    listResolvedProblems: organizationProcedure
+    // Failed deployments that a later one fixed, newest first.
+    listFixedDeployments: organizationProcedure
         .meta(scope("projects", "read"))
         .handler(async ({ context: { access, db, organizationId } }) => {
-            const recent = sql`now() - make_interval(days => ${RESOLVED_DAYS})`;
-
             const fixedLately = db
                 .select({ id: deployments.resourceId })
                 .from(deployments)
@@ -252,7 +265,7 @@ export const problemsRouter = {
                     deployments.finishedAt,
                 );
 
-            const fixed = await db
+            const rows = await db
                 .select({
                     ...resourceColumns,
                     job: sql<string>`(array_agg(${attempts.name} order by ${attempts.finishedAt}) filter (where ${failed}))[1]`,
@@ -273,42 +286,40 @@ export const problemsRouter = {
                 .orderBy(desc(fixedAt))
                 .limit(RESOLVED_LIMIT);
 
-            // Like `listCrashingResources`, these take reading resources.
-            const read = { domain: "resources", action: "read" } as const;
+            return rows.map(({ iconVersion, ...row }) => ({
+                ...row,
+                icon: resourceIcon({ ...row, iconVersion }),
+            }));
+        }),
 
-            const crashed = hasScope(access.grants, read)
-                ? await db
-                      .select({
-                          ...resourceColumns,
-                          startedAt: resolvedProblems.startedAt,
-                          resolvedAt: resolvedProblems.resolvedAt,
-                      })
-                      .from(resolvedProblems)
-                      .innerJoin(resources, eq(resources.id, resolvedProblems.resourceId))
-                      .innerJoin(projects, eq(projects.id, resources.projectId))
-                      .innerJoin(clusters, eq(clusters.id, projects.clusterId))
-                      .where(
-                          and(
-                              eq(clusters.organizationId, organizationId),
-                              sql`${projects.isInternal} is not true`,
-                              sql`${resolvedProblems.resolvedAt} > ${recent}`,
-                              allowedEnvironmentColumns(
-                                  accessFor(access.grants, read),
-                                  projects.id,
-                                  resources.environmentId,
-                              ),
-                          ),
-                      )
-                      .orderBy(desc(resolvedProblems.resolvedAt))
-                      .limit(RESOLVED_LIMIT)
-                : [];
+    // Crash loops that are over, newest first. Takes what `listCrashingResources` does.
+    listResolvedCrashes: organizationProcedure
+        .meta(scope("resources", "read"))
+        .handler(async ({ context: { access, db, organizationId } }) => {
+            const rows = await db
+                .select({
+                    ...resourceColumns,
+                    startedAt: resolvedProblems.startedAt,
+                    resolvedAt: resolvedProblems.resolvedAt,
+                })
+                .from(resolvedProblems)
+                .innerJoin(resources, eq(resources.id, resolvedProblems.resourceId))
+                .innerJoin(projects, eq(projects.id, resources.projectId))
+                .innerJoin(clusters, eq(clusters.id, projects.clusterId))
+                .where(
+                    and(
+                        eq(clusters.organizationId, organizationId),
+                        sql`${projects.isInternal} is not true`,
+                        sql`${resolvedProblems.resolvedAt} > ${recent}`,
+                        allowedEnvironmentColumns(access, projects.id, resources.environmentId),
+                    ),
+                )
+                .orderBy(desc(resolvedProblems.resolvedAt))
+                .limit(RESOLVED_LIMIT);
 
-            return [...fixed, ...crashed.map((row) => ({ ...row, job: null }))]
-                .toSorted((a, b) => b.resolvedAt.getTime() - a.resolvedAt.getTime())
-                .slice(0, RESOLVED_LIMIT)
-                .map(({ iconVersion, ...row }) => ({
-                    ...row,
-                    icon: resourceIcon({ ...row, iconVersion }),
-                }));
+            return rows.map(({ iconVersion, ...row }) => ({
+                ...row,
+                icon: visibleIcon(access, { ...row, iconVersion }),
+            }));
         }),
 };

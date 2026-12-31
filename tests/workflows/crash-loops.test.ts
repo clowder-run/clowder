@@ -250,6 +250,28 @@ describe("telling crash loops apart", () => {
         expect(told).toEqual([]);
     });
 
+    it("keeps when a resource started, after its first loop ends", async () => {
+        const at = (minutes: number) => new Date(minutes * minute).toISOString();
+        const loop = { resourceId: "resource", goneSince: null };
+
+        const { next } = await nextCrashLoops(
+            {
+                restarts: {},
+                looping: {
+                    web: { ...loop, since: at(0), calmSince: at(20) },
+                    api: { ...loop, since: at(10), calmSince: null },
+                },
+                changed: {},
+            },
+            [container(1), { ...container(1, "restarting", "c2"), service: "api" }],
+            40 * minute,
+            true,
+            owners,
+        );
+
+        expect(next.looping).toEqual({ api: expect.objectContaining({ since: at(0) }) });
+    });
+
     it("names a resource once, since its first loop", () => {
         const loop = (since: string) => ({
             resourceId: "r",
@@ -423,14 +445,19 @@ describe("watching a cluster", () => {
     it("keeps a loop that's over, once", async () => {
         const { signal } = new AbortController();
         const [before] = await db.select().from(clusters).where(eq(clusters.id, clusterId));
-        const stored = before!.crashLoops!;
-        const loop = stored.looping["shop-web"]!;
+        const kept = { state, restarts };
+        const since = new Date(Date.now() - 60 * minute).toISOString();
         const calmSince = new Date(Date.now() - 20 * minute).toISOString();
 
         await db.update(clusters).set({
-            crashLoops: { ...stored, looping: { "shop-web": { ...loop, calmSince } } },
+            crashLoops: {
+                restarts: { c1: { count: 9, seen: [] } },
+                looping: { "shop-web": { resourceId, since, calmSince, goneSince: null } },
+                changed: {},
+            },
         });
         state = "running";
+        restarts = 9;
         await Promise.all([watchCrashLoops(db, signal), watchCrashLoops(db, signal)]);
 
         await expect(db.select().from(resolvedProblems)).resolves.toMatchObject([
@@ -438,13 +465,13 @@ describe("watching a cluster", () => {
                 clusterId,
                 resourceId,
                 problem: null,
-                startedAt: new Date(loop.since),
+                startedAt: new Date(since),
                 resolvedAt: new Date(calmSince),
             },
         ]);
 
-        state = "restarting";
-        await db.update(clusters).set({ crashLoops: stored });
+        ({ state, restarts } = kept);
+        await db.update(clusters).set({ crashLoops: before!.crashLoops });
     });
 
     it("drops a message about what changed since", async () => {

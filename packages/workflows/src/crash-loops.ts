@@ -130,6 +130,15 @@ export async function nextCrashLoops(
             };
     }
 
+    // A resource's first loop may end before its others, which then keep when it started.
+    const first = crashingResources(stored);
+
+    for (const [service, loop] of Object.entries(looping)) {
+        const since = first.get(loop.resourceId);
+
+        if (since && since < loop.since) looping[service] = { ...loop, since };
+    }
+
     const changed = Object.fromEntries(
         Object.entries(stored.changed).filter(([, time]) => now - Date.parse(time) < REMEMBERED_MS),
     );

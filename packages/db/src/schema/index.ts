@@ -95,8 +95,12 @@ export type ClusterHealth = {
     issues: string[];
     /** When the organization was last notified about it, in ISO 8601. */
     at: string;
-    /** When `problem` started, in ISO 8601; missing on one from before it was kept. */
-    since?: string;
+    /**
+     * Everything that goes on, with when it started, in ISO 8601: each issue, and null for being
+     * unreachable. Issues stay while it's unreachable, as nothing tells whether they're over.
+     * Missing on one from before it was kept.
+     */
+    open?: { issue: string | null; since: string }[];
 };
 
 /** What the worker's checks saw of the cluster's containers restarting. */

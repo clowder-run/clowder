@@ -32,6 +32,7 @@ import * as webServices from "../../apps/web/src/services";
 import type { Context } from "../../packages/api/src/context";
 import { organizationProcedure } from "../../packages/api/src";
 import { requireGitOAuthMember } from "../../packages/api/src/git/oauth";
+import { deployedGitSource } from "../../packages/api/src/resources/deployment";
 import { publicRouter } from "../../packages/api/src/public-api";
 import { appRouter } from "../../packages/api/src/routers";
 import { summarizeVersion, templates } from "../../packages/api/src/templates";
@@ -1012,9 +1013,60 @@ describe("member grants", () => {
             .where(eq(resourceDeploymentInputs.deploymentId, id));
         await expect(canRetry()).resolves.toBe(true);
 
+        // It restarts what the failed one would have, no more and no less.
+        for (const recreate of [true, false]) {
+            await db
+                .update(resourceDeploymentInputs)
+                .set({ recreate })
+                .where(eq(resourceDeploymentInputs.deploymentId, id));
+
+            const retried = await call(
+                appRouter.resources.deploy,
+                { projectId: shop, resourceId: shopStaging, commit: false, retryOf: id },
+                { context: owner },
+            );
+
+            const [inputs] = await db
+                .select()
+                .from(resourceDeploymentInputs)
+                .where(eq(resourceDeploymentInputs.deploymentId, retried.id));
+
+            expect(inputs).toMatchObject({ recreate });
+            await db.delete(deployments).where(eq(deployments.id, retried.id));
+        }
+
         // Seeing it doesn't allow deploying it.
         await grant({ projects: ["read"] }, shop, staging);
-        await expect(list(context)).resolves.toMatchObject([{ canRetry: false }]);
+        await expect(list(context)).resolves.toMatchObject([
+            { canRetry: false, canReadLogs: false },
+        ]);
+
+        // The same commit, read from another path, may have other config files.
+        const source = {
+            repositoryUrl: "https://git.example/shop.git",
+            branch: "main",
+            path: "compose.yaml",
+            revision: "a".repeat(40),
+            message: "Add it",
+            blob: "",
+            tree: "",
+            autoDeploy: false,
+            watchPath: ".",
+        };
+
+        const git = deployedGitSource({ gitSource: source, gitConnectionId: null })!;
+        await db.update(resources).set({ gitSource: source }).where(eq(resources.id, shopStaging));
+
+        for (const path of [source.path, "other/compose.yaml"]) {
+            await db
+                .update(deployments)
+                .set({ metadata: { source: "git", trigger: "manual", git: { ...git, path } } })
+                .where(eq(deployments.id, id));
+            await expect(canRetry()).resolves.toBe(path === source.path);
+        }
+
+        await db.update(deployments).set({ metadata: null }).where(eq(deployments.id, id));
+        await db.update(resources).set({ gitSource: null }).where(eq(resources.id, shopStaging));
 
         await db
             .update(resources)
@@ -1081,15 +1133,18 @@ describe("member grants", () => {
         ]);
 
         const list = (by: Context) =>
-            call(appRouter.projects.listResolvedProblems, undefined, { context: by });
+            call(appRouter.projects.listFixedDeployments, undefined, { context: by });
+
+        const crashes = (by: Context) =>
+            call(appRouter.projects.listResolvedCrashes, undefined, { context: by });
 
         const listClusters = (by: Context) =>
             call(appRouter.cluster.listResolvedProblems, undefined, { context: by });
 
-        await expect(list(owner)).resolves.toHaveLength(3);
+        await expect(list(owner)).resolves.toHaveLength(2);
+        await expect(crashes(owner)).resolves.toHaveLength(1);
         await expect(listClusters(owner)).resolves.toMatchObject([{ problem: "unreachable" }]);
 
-        // Crash loops take reading resources, like the ones that go on.
         await grant({ projects: ["read"] }, shop, staging);
         await expect(list(context)).resolves.toMatchObject([
             {
@@ -1099,14 +1154,20 @@ describe("member grants", () => {
                 resolvedAt: attempts[3]!.finishedAt,
             },
         ]);
+        await expect(crashes(context)).rejects.toMatchObject(forbidden);
         await expect(listClusters(context)).rejects.toMatchObject(forbidden);
 
+        // Crash loops take only reading resources, but an uploaded icon's URL the project too.
+        const icon = "data:image/png;base64,AA==";
+        await db.update(resources).set({ icon }).where(eq(resources.id, shopStaging));
         await db.delete(memberGrants);
-        await grant({ projects: ["read"], resources: ["read"] }, shop, staging);
-        await expect(list(context)).resolves.toMatchObject([
-            { id: shopStaging, job: null },
-            { id: shopStaging, job: "DeployResource" },
+        await grant({ resources: ["read"] }, shop, staging);
+        await expect(crashes(context)).resolves.toMatchObject([{ id: shopStaging, icon: null }]);
+        await expect(crashes(owner)).resolves.toMatchObject([
+            { icon: expect.stringContaining("/resource-icons/") },
         ]);
+        await expect(list(context)).rejects.toMatchObject(forbidden);
+        await db.update(resources).set({ icon: null }).where(eq(resources.id, shopStaging));
 
         await db.delete(resolvedProblems);
         await db.delete(deployments).where(

@@ -97,6 +97,7 @@ async function latestAttempt(db: Pick<Database, "select">, resourceId: string) {
             env: resourceDeploymentInputs.env,
             prefix: resourceDeploymentInputs.prefix,
             configFiles: resourceDeploymentInputs.configFiles,
+            recreate: resourceDeploymentInputs.recreate,
         })
         .from(deployments)
         .leftJoin(
@@ -303,6 +304,8 @@ export const resourceDeployRouter = {
                         message: "This resource is staged for deletion. Undo the delete first.",
                     });
 
+                let { recreate } = input;
+
                 if (input.retryOf) {
                     const latest = await latestAttempt(tx, resource.id);
 
@@ -315,6 +318,9 @@ export const resourceDeployRouter = {
                             message:
                                 "This resource changed since that deployment. Open it to review and deploy it.",
                         });
+
+                    // Healthy containers only restart if they would have the first time.
+                    recreate = latest.recreate ?? false;
                 }
 
                 if (pulling) {
@@ -399,7 +405,7 @@ export const resourceDeployRouter = {
                     tx,
                     resource,
                     clusterId,
-                    input.recreate,
+                    recreate,
                     metadata,
                     // Edited files ship as edited; the push below commits them when committing.
                     { ...configFiles, ...stagedFiles },

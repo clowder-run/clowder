@@ -243,6 +243,17 @@ export async function watchClusterHealth(
     );
 }
 
+/** What went on when `health` was stored. */
+function openProblems(health: ClusterHealth | null): NonNullable<ClusterHealth["open"]> {
+    if (!health?.problem) return [];
+
+    if (health.open) return health.open;
+
+    const issues = [...health.issues, ...(health.problem === "unreachable" ? [null] : [])];
+
+    return issues.map((issue) => ({ issue, since: health.at }));
+}
+
 async function saveHealth(
     db: Database,
     clusterId: string,
@@ -254,19 +265,27 @@ async function saveHealth(
         newIssues(found.issues, previous?.issues ?? []).length > 0;
 
     const now = new Date().toISOString();
-    const isSame = found.problem === previous?.problem;
+    const open = openProblems(previous);
+    const unreachable = found.problem === "unreachable";
+
+    const ended = unreachable
+        ? []
+        : open.filter(({ issue }) => issue === null || newIssues([issue], found.issues).length > 0);
+
+    const known = open.flatMap(({ issue }) => (issue === null ? [] : [issue]));
+    const isNew = unreachable && !open.some(({ issue }) => issue === null);
+
+    const started = [...newIssues(found.issues, known), ...(isNew ? [null] : [])];
 
     const health: ClusterHealth = {
         ...found,
         // Dates the last notification, so a late delivery of an older one can tell it's outdated.
         at: notify || !previous ? now : previous.at,
-        ...(found.problem && { since: isSame ? (previous.since ?? previous.at) : now }),
+        open: [
+            ...open.filter((problem) => !ended.includes(problem)),
+            ...started.map((issue) => ({ issue, since: now })),
+        ],
     };
-
-    // An unreachable cluster may still be degraded, which only shows once it answers again.
-    // shortcut: an issue that ends while others remain, or while the cluster is unreachable, isn't
-    // kept, date each issue if that's missed.
-    const resolved = previous?.problem && !isSame && found.problem !== "unreachable";
 
     // Together, so a failure to queue leaves the change for the next tick.
     await db.transaction(async (tx) => {
@@ -282,15 +301,17 @@ async function saveHealth(
             )
             .returning({ organizationId: clusters.organizationId });
 
-        if (saved && resolved)
-            await tx.insert(resolvedProblems).values({
-                id: randomUUID(),
-                clusterId,
-                problem: previous.problem,
-                issues: previous.issues,
-                startedAt: new Date(previous.since ?? previous.at),
-                resolvedAt: new Date(now),
-            });
+        if (saved && ended.length)
+            await tx.insert(resolvedProblems).values(
+                ended.map(({ issue, since }) => ({
+                    id: randomUUID(),
+                    clusterId,
+                    problem: issue === null ? ("unreachable" as const) : ("degraded" as const),
+                    issues: issue === null ? [] : [issue],
+                    startedAt: new Date(since),
+                    resolvedAt: new Date(now),
+                })),
+            );
 
         if (saved && notify)
             await queueClusterNotification(tx, clusterId, saved.organizationId, health);

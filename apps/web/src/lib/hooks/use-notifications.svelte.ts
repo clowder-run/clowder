@@ -95,9 +95,10 @@ export function useNotifications() {
                                   retryOf: resource.deploymentId,
                               }
                             : null,
-                    link: resource.deploymentId
-                        ? { label: "Logs", href: `${href}&deployment=${resource.deploymentId}` }
-                        : null,
+                    link:
+                        resource.deploymentId && resource.canReadLogs
+                            ? { label: "Logs", href: `${href}&deployment=${resource.deploymentId}` }
+                            : null,
                 },
             ];
         }),
@@ -185,8 +186,13 @@ export function useResolvedProblems(shown: () => boolean) {
         enabled: shown(),
     }));
 
-    const resourcesQuery = createQuery(() => ({
-        ...orpc.projects.listResolvedProblems.queryOptions(polling),
+    const fixedQuery = createQuery(() => ({
+        ...orpc.projects.listFixedDeployments.queryOptions(polling),
+        enabled: shown(),
+    }));
+
+    const crashesQuery = createQuery(() => ({
+        ...orpc.projects.listResolvedCrashes.queryOptions(polling),
         enabled: shown(),
     }));
 
@@ -205,29 +211,37 @@ export function useResolvedProblems(shown: () => boolean) {
         })),
     );
 
-    const resources = $derived(
-        visible(resourcesQuery).map((row) => {
-            const href = resourceHref(row.projectId, row.id, row.environmentId);
+    const deployments = $derived(
+        visible(fixedQuery).map((row) => ({
+            id: `${row.id}:${row.resolvedAt.getTime()}`,
+            title: failureTitle(row.name, row.job),
+            detail: `${row.projectName} · Fixed after ${lasted(row)}`,
+            icon: row.icon,
+            subject: "resource" as const,
+            href: `${resourceHref(row.projectId, row.id, row.environmentId)}&tab=deployments`,
+            createdAt: row.resolvedAt,
+        })),
+    );
 
-            return {
-                id: `${row.id}:${row.job}:${row.resolvedAt.getTime()}`,
-                title: row.job ? failureTitle(row.name, row.job) : `${row.name} kept restarting`,
-                detail: `${row.projectName} · ${row.job ? "Fixed" : "Stopped"} after ${lasted(row)}`,
-                icon: row.icon,
-                subject: "resource" as const,
-                href: `${href}&tab=${row.job ? "deployments" : "logs"}`,
-                createdAt: row.resolvedAt,
-            };
-        }),
+    const crashes = $derived(
+        visible(crashesQuery).map((row) => ({
+            id: `${row.id}:crashing:${row.resolvedAt.getTime()}`,
+            title: `${row.name} kept restarting`,
+            detail: `${row.projectName} · Stopped after ${lasted(row)}`,
+            icon: row.icon,
+            subject: "resource" as const,
+            href: `${resourceHref(row.projectId, row.id, row.environmentId)}&tab=logs`,
+            createdAt: row.resolvedAt,
+        })),
     );
 
     const all = $derived(
-        [...clusters, ...resources].toSorted(
+        [...clusters, ...deployments, ...crashes].toSorted(
             (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
         ),
     );
 
-    const queries = $derived([clustersQuery, resourcesQuery]);
+    const queries = $derived([clustersQuery, fixedQuery, crashesQuery]);
 
     return {
         get all() {
