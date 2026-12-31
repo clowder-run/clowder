@@ -27,16 +27,16 @@
         finalFocus={() => anchor}
         aria-label="Theme"
     >
-        <!-- Tabbing out closes it and returns to the button: without a trigger of its own, the popover
-             doesn't know what comes next on the page. -->
+        <!-- Tabbing out closes it and returns to the button. -->
         <div
             class="flex flex-col gap-3"
-            onfocusout={({ currentTarget, relatedTarget }) => {
+            onfocusout={({ relatedTarget }) => {
+                // Tab lands on the popover's guards, which only know where to go next from a trigger.
                 if (
-                    !(relatedTarget instanceof Node) ||
-                    currentTarget.contains(relatedTarget) ||
-                    // The popup itself, pressed beside the options.
-                    relatedTarget.contains(currentTarget)
+                    !(relatedTarget instanceof Element) ||
+                    !relatedTarget.hasAttribute(
+                        "data-shards-ui-focus-guard",
+                    )
                 )
                     return;
 
