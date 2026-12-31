@@ -12,7 +12,7 @@ function visible<Row>(query: { data: Row[] | undefined; error: Error | null }) {
 }
 
 function failureTitle(name: string, job: string | null) {
-    if (job === "ProvisionSandbox") return `Creating sandbox ${name} failed`;
+    if (job === "ProvisionSandbox") return `Deploying sandbox ${name} failed`;
 
     if (job === "DestroySandbox") return `Destroying sandbox ${name} failed`;
 

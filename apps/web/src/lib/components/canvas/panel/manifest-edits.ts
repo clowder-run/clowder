@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { isMap, isNode, isSeq, stringify, visit, type Document } from "yaml";
+import { isAlias, isMap, isNode, isSeq, stringify, visit, type Document } from "yaml";
 import {
     manifestDocuments,
     podSpecPath,
@@ -7,7 +7,7 @@ import {
     type ManifestWorkload,
 } from "@clowder/kubernetes/documents";
 
-// Guided edits of Kubernetes manifests: container env, HTTPRoutes and Ingresses and their
+// Guided edits of Kubernetes manifests: container env and limits, HTTPRoutes and Ingresses and their
 // hostnames, and PVC mounts and sizes. Each edit rewrites only the document it touches, so other
 // documents keep their text and comments.
 
@@ -140,6 +140,67 @@ export function setManifestEnvironment(
             entry.set("value", value);
         } else if (isSeq(env)) env.add(document.createNode({ name: key, value }));
         else node.set("env", document.createNode([{ name: key, value }]));
+    });
+}
+
+/** Every container's CPU and memory limits as Kubernetes quantities; empty without one. */
+export function manifestLimits(workloads: ManifestWorkload[]) {
+    return workloads.flatMap(({ kind, name, pod }) =>
+        pod.containers.map((container) => ({
+            kind,
+            workload: name,
+            container: container.name,
+            cpus: container.resources.limits?.cpu ?? "",
+            memory: container.resources.limits?.memory ?? "",
+        })),
+    );
+}
+
+/** Sets a container's CPU and memory limits; an empty one is removed. Its requests stay. */
+export function setManifestLimits(
+    spec: string,
+    { kind, workload, container }: ManifestContainer,
+    cpus: string,
+    memory: string,
+) {
+    return editDocument(spec, kind, workload, (document) => {
+        const node = containerNode(document, kind, container);
+
+        const blocks = [["resources"], ["resources", "limits"]];
+
+        // Writing through an anchor or a merge would change, or miss, what shares it.
+        for (const path of [
+            ...blocks,
+            ["resources", "<<"],
+            ["resources", "limits", "<<"],
+            ["resources", "limits", "cpu"],
+            ["resources", "limits", "memory"],
+        ]) {
+            const block = node.getIn(path, true);
+
+            if (isAlias(block) || (isNode(block) && block.anchor))
+                throw new Error(`${container} shares its limits. Edit them in the manifests.`);
+        }
+
+        // An empty `resources:` or `limits:` is null, which can't hold a limit.
+        for (const path of blocks)
+            if (node.hasIn(path) && !isMap(node.getIn(path, true))) node.deleteIn(path);
+
+        for (const [key, value] of [
+            ["cpu", cpus],
+            ["memory", memory],
+        ]) {
+            const path = ["resources", "limits", key];
+
+            if (value) node.setIn(path, value);
+            else if (node.hasIn(path)) node.deleteIn(path);
+        }
+
+        for (const path of [["resources", "limits"], ["resources"]]) {
+            const block = node.getIn(path, true);
+
+            if (isMap(block) && block.items.length === 0) node.deleteIn(path);
+        }
     });
 }
 

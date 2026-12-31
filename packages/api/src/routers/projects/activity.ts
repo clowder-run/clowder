@@ -78,6 +78,7 @@ const actionKinds: Partial<Record<AuditAction, Exclude<ActivityKind, "deployment
     "resource.update_spec": "changed",
     "resource.update_variables": "changed",
     "resource.update_volume": "changed",
+    "sandbox.set_limits": "changed",
     "sandbox.set_running": "changed",
 };
 

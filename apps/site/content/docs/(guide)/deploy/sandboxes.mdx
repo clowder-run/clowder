@@ -29,6 +29,10 @@ The dashboard's **Terminal** tab works for sandboxes with a password. Clowder do
 
 Every organization gets `debian:stable-slim`. Add your own under **Settings → Sandbox images**: any public Debian or Ubuntu image works, as does any image that already has `sshd`. SSH is installed once per container, so a restart starts right away.
 
+## CPU and memory limits
+
+Set them under **Settings → Limits** while the sandbox runs: cores like `0.5` or `2`, memory like `512m` or `2g`, or nothing for no limit. The running container usually keeps going with the new limits. Clowder replaces it when it can't change them in place, such as when you remove a limit, and then only the files in `/root` are kept.
+
 ## Runtime
 
 By default a sandbox runs with the machine's Docker runtime. To isolate it in a microVM, install one such as [Kata Containers](https://katacontainers.io) on the machine, register it with Docker as described in [alternative runtimes](https://docs.docker.com/engine/daemon/alternative-runtimes/), and enter its name (for example `kata`) when you create the sandbox.

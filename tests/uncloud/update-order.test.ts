@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+    serviceLimits,
     serviceReplicas,
     serviceUpdateOrder,
+    setServiceLimits,
     setServiceReplicas,
     setServiceUpdateOrder,
 } from "../../packages/uncloud/src/update-order";
@@ -102,5 +104,52 @@ describe("setServiceReplicas", () => {
         expect(
             serviceReplicas("services:\n  web:\n    deploy:\n      replicas: ${N:-2}\n", "web"),
         ).toBeNull();
+    });
+});
+
+describe("setServiceLimits", () => {
+    it("writes cpus and mem_limit, keeping comments, and drops them again", () => {
+        const limited = setServiceLimits(compose, "db", { cpus: "0.5", memory: "512m" });
+
+        expect(limited).toContain("    cpus: 0.5\n    mem_limit: 512m\n");
+        expect(limited).toContain("# keep one replica");
+        expect(serviceLimits(limited, "db")).toEqual({ cpus: "0.5", memory: "512m" });
+        expect(setServiceLimits(limited, "db", { cpus: "", memory: "" })).toBe(compose);
+        expect(serviceLimits(bare, "cache")).toEqual({ cpus: "", memory: "" });
+        expect(setServiceLimits(bare, "cache", { cpus: "", memory: "" })).toBe(bare);
+    });
+
+    it("edits limits under deploy in place, without a second copy that disagrees", () => {
+        const deployed = `${bare}    mem_limit: 1g
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1g
+`;
+
+        const next = setServiceLimits(deployed, "cache", { cpus: "", memory: "2g" });
+
+        expect(serviceLimits(deployed, "cache")).toEqual({ cpus: "2", memory: "1g" });
+        expect(next).toBe(
+            `${bare}    deploy:\n      resources:\n        limits:\n          memory: 2g\n`,
+        );
+        expect(setServiceLimits(next, "cache", { cpus: "", memory: "" })).toBe(bare);
+    });
+
+    it("leaves variables and shared blocks to Compose", () => {
+        for (const service of [
+            "    mem_limit: ${MEMORY:-1g}\n",
+            "    mem_limit: ${M:-1g}\n    deploy:\n      resources:\n        limits:\n          memory: 1g\n",
+            "    <<: *base\n",
+            "    deploy: *base\n",
+            "    deploy: &web\n      replicas: 2\n",
+        ])
+            expect(
+                serviceLimits(
+                    `x-base: &base\n  cpus: 1\nservices:\n  web:\n    image: nginx\n${service}`,
+                    "web",
+                ),
+            ).toBeNull();
     });
 });

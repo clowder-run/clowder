@@ -35,6 +35,14 @@ const containerSchema = v.looseObject({
         v.array(v.looseObject({ name: v.string(), mountPath: v.string() })),
         [],
     ),
+    resources: v.fallback(
+        v.looseObject({
+            limits: v.optional(
+                v.looseObject({ cpu: v.nullish(scalar), memory: v.nullish(scalar) }),
+            ),
+        }),
+        {},
+    ),
 });
 
 const podSpecSchema = v.looseObject({
