@@ -1,6 +1,8 @@
 // Image repository name (last path segment, without registry, tag, or digest) to icon.
 // Add an entry here and drop the SVG in `static/icons` to support another image.
 const ICONS = new Map([
+    // From dashboard-icons.
+    ["caddy", "/icons/caddy.svg"],
     ["postgres", "/icons/postgresql.svg"],
     // PgDog publishes no SVG; this is the logo from its docs repository.
     ["pgdog", "/icons/pgdog.png"],

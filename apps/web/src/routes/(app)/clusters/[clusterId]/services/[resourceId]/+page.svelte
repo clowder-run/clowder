@@ -33,6 +33,7 @@
     import { DEPLOYMENT_REFRESH_MS } from "$lib/deployments/live-list.svelte";
     import { Lazy } from "$lib/lazy.svelte";
     import { containerInfo } from "$lib/resources/container-info";
+    import { imageIcon } from "$lib/resources/image-icons";
     import { createQuery } from "@tanstack/svelte-query";
     import {
         parseAsString,
@@ -43,7 +44,6 @@
     import Box from "$lib/lunicons/CubeIcon.svelte";
     import Hammer from "$lib/lunicons/HammerIcon.svelte";
     import Pulse from "$lib/lunicons/ActivityIcon.svelte";
-    import Shuffle from "$lib/lunicons/ShuffleIcon.svelte";
     import { onMount } from "svelte";
 
     useHeaderActions(serviceActions);
@@ -130,6 +130,8 @@
             cluster.caddyResourceId === resourceId,
         ),
     );
+
+    const icon = $derived(isCaddy ? imageIcon("caddy") : null);
 
     const allTabs = [
         "compose",
@@ -282,6 +284,11 @@
     const deploymentLogs = new Lazy(
         () =>
             import("$lib/components/canvas/panel/canvas-deployment-logs.svelte"),
+    );
+
+    // An open deployment brings its own header and tabs, so it replaces the service's.
+    const deploymentOpen = $derived(
+        Boolean(deployment.current && deploymentLogs.current),
     );
 
     const resourceLogs = new Lazy(
@@ -468,73 +475,80 @@
         </Empty>
     {:else}
         <Frame class="min-h-0 flex-1">
-            <header
-                class="flex flex-wrap items-center justify-between gap-4 px-4 pt-5 pb-4 sm:px-8 sm:pt-6"
-            >
-                <div class="flex min-w-0 items-center gap-3">
-                    {#if isMonitoring}
-                        <Pulse
-                            class="size-7 shrink-0 text-muted-foreground"
-                            aria-hidden="true"
-                        />
-                    {:else if isCaddy}
-                        <Shuffle
-                            class="size-7 shrink-0 text-muted-foreground"
-                            aria-hidden="true"
-                        />
-                    {:else}
-                        <Hammer
-                            class="size-7 shrink-0 text-muted-foreground"
-                            aria-hidden="true"
-                        />
-                    {/if}
-                    <h1
-                        class="min-w-0 truncate text-2xl font-semibold"
-                    >
-                        {resource.name}
-                    </h1>
-                    {#if containerStatus}
-                        <Badge variant={containerStatus.variant}>
-                            {containerStatus.label}
-                        </Badge>
-                    {/if}
-                </div>
-                <Button
-                    variant="outline"
-                    size="sm"
-                    href={`/clusters/${clusterId}`}
+            {#if !deploymentOpen}
+                <header
+                    class="flex flex-wrap items-center justify-between gap-4 px-4 pt-5 pb-4 sm:px-8 sm:pt-6"
                 >
-                    <ArrowLeft class="size-4" aria-hidden="true" />
-                    Back to cluster
-                </Button>
-            </header>
-
-            <div
-                class="no-scrollbar flex shrink-0 gap-8 overflow-x-auto px-4 sm:px-8"
-                role="tablist"
-                aria-label="{resource.name} sections"
-            >
-                {#each visibleTabs as name (name)}
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={active === name}
-                        class={[
-                            "relative shrink-0 pb-3 text-base transition-colors",
-                            active === name
-                                ? "text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-foreground"
-                                : "text-muted-foreground hover:text-foreground",
-                        ]}
-                        onclick={() => {
-                            // An open deployment covers every tab.
-                            void deployment.set(null);
-                            void tab.set(name);
-                        }}
+                    <div class="flex min-w-0 items-center gap-3">
+                        {#if isMonitoring}
+                            <Pulse
+                                class="size-7 shrink-0 text-muted-foreground"
+                                aria-hidden="true"
+                            />
+                        {:else if icon}
+                            <img
+                                src={icon}
+                                alt=""
+                                aria-hidden="true"
+                                class="size-7 shrink-0 object-contain"
+                            />
+                        {:else}
+                            <Hammer
+                                class="size-7 shrink-0 text-muted-foreground"
+                                aria-hidden="true"
+                            />
+                        {/if}
+                        <h1
+                            class="min-w-0 truncate text-2xl font-semibold"
+                        >
+                            {resource.name}
+                        </h1>
+                        {#if containerStatus}
+                            <Badge variant={containerStatus.variant}>
+                                {containerStatus.label}
+                            </Badge>
+                        {/if}
+                    </div>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        href={`/clusters/${clusterId}`}
                     >
-                        {tabLabels[name]}
-                    </button>
-                {/each}
-            </div>
+                        <ArrowLeft
+                            class="size-4"
+                            aria-hidden="true"
+                        />
+                        Back to cluster
+                    </Button>
+                </header>
+
+                <div
+                    class="no-scrollbar flex shrink-0 gap-8 overflow-x-auto px-4 sm:px-8"
+                    role="tablist"
+                    aria-label="{resource.name} sections"
+                >
+                    {#each visibleTabs as name (name)}
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={active === name}
+                            class={[
+                                "relative shrink-0 pb-3 text-base transition-colors",
+                                active === name
+                                    ? "text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-foreground"
+                                    : "text-muted-foreground hover:text-foreground",
+                            ]}
+                            onclick={() => {
+                                // An open deployment covers every tab.
+                                void deployment.set(null);
+                                void tab.set(name);
+                            }}
+                        >
+                            {tabLabels[name]}
+                        </button>
+                    {/each}
+                </div>
+            {/if}
 
             <FramePanel
                 class={[
@@ -562,7 +576,7 @@
                             <deploymentLogs.current
                                 deploymentId={deployment.current}
                                 name={resource.name}
-                                icon={null}
+                                {icon}
                                 redeploy={!isMonitoring &&
                                 !graphEntry?.changed &&
                                 deploysFromSpec(resource.type)
@@ -591,7 +605,7 @@
                             {resource}
                             services={graphEntry?.services ?? []}
                             selectedService={undefined}
-                            icon={null}
+                            {icon}
                             changed={graphEntry?.changed ?? false}
                             internal
                         />

@@ -449,13 +449,18 @@ test("switching a builder's tab closes the open deployment", async ({ page }) =>
     await page.goto(service);
     await page.getByRole("button", { name: /^View logs for /u }).click();
     await expect(close).toBeVisible();
+    // The deployment's own header and tabs replace the service's.
+    await expect(sections).toHaveCount(0);
 
-    await sections.getByRole("tab", { name: "Compose" }).click();
+    await close.click();
     await expect(close).toHaveCount(0);
+    await sections.getByRole("tab", { name: "Compose" }).click();
     await expect(page.locator(".cm-content")).toContainText("moby/buildkit");
     await expect(page).toHaveURL(`${service}?tab=compose`);
 
-    // One step back returns to the deployment.
+    // Closing and changing tab are one step back each.
+    await page.goBack();
+    await expect(sections).toBeVisible();
     await page.goBack();
     await expect(close).toBeVisible();
 });
