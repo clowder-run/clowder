@@ -235,6 +235,40 @@ test.describe("with monitoring", () => {
         expect(errors).toEqual([]);
     });
 
+    test("the machines page lists the machine's containers", async ({ page }) => {
+        const clusterId = await monitoredCluster(page);
+
+        await fetch(`${process.env.E2E_SIDECAR_URL}/__metrics`, {
+            method: "POST",
+            body: "clowder-monitoring-greptimedb",
+        });
+        await page.goto(`/observability/machines?clusters=${clusterId}`);
+
+        const table = page.getByRole("region", { name: "Containers usage table" });
+        const rows = table.locator("tbody tr");
+
+        await expect(
+            rows.filter({ hasText: "clowder-monitoring-greptimedb-e2e" }).filter({ hasText: "1%" }),
+        ).toHaveCount(1);
+        await page.getByPlaceholder("Filter containers…").fill("greptimedb");
+        await expect(rows).toHaveCount(1);
+        await expect(page).toHaveURL(/[?&]q=greptimedb/u);
+
+        const container = rows.filter({ hasText: "clowder-monitoring-greptimedb-e2e" });
+
+        await page.getByRole("switch", { name: "Grouped" }).click();
+        await expect(page).toHaveURL(/[?&]grouped=true/u);
+        await expect(container).toHaveCount(0);
+        await table
+            .getByRole("button", { name: "Show containers of clowder-monitoring-greptimedb" })
+            .click();
+        await expect(container).toHaveCount(1);
+
+        await page.getByRole("switch", { name: "Grouped" }).click();
+        await expect(rows).toHaveCount(1);
+        await expect(container).toHaveCount(1);
+    });
+
     test("a stack that stops answering is reported without breaking the page", async ({ page }) => {
         const clusterId = await monitoredCluster(page);
         await sql("UPDATE clusters SET sidecar_url = 'http://127.0.0.1:9' WHERE id = $1", [

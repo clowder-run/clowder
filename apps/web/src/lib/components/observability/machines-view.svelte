@@ -1,4 +1,5 @@
 <script lang="ts">
+    import ServicesTable from "./services-table.svelte";
     import MetricChart from "./metric-chart.svelte";
     import { metricChartSync } from "./chart-sync";
     import {
@@ -16,12 +17,15 @@
         filesystemRows,
         machineValue,
         percent,
+        serviceRows,
         valueAt,
+        type ClusterData,
         type MachineData,
     } from "$lib/observability";
     import { usageDisplay } from "$lib/observability/usage-display.svelte";
     import { revealInScroller } from "$lib/reveal-in-scroller";
     import type { MachineMetricName } from "@clowder/api/observability";
+    import { parseAsBoolean, useQueryState } from "nuqs-svelte";
 
     let {
         machines,
@@ -29,14 +33,21 @@
         end,
         filesystemsLoading,
         metricPending,
+        containerData,
+        containersLoading,
         machine = $bindable(""),
+        search = $bindable(""),
     }: {
         machines: MachineData[];
         start: number;
         end: number;
         filesystemsLoading: boolean;
         metricPending: (names: MachineMetricName[]) => boolean;
+        /** Clusters with their services and latest container metrics. */
+        containerData: ClusterData[];
+        containersLoading: boolean;
         machine?: string;
+        search?: string;
     } = $props();
 
     const selected = $derived(
@@ -63,6 +74,17 @@
             label: "Used",
             color: "var(--chart-3)",
         })),
+    );
+
+    const grouped = useQueryState(
+        "grouped",
+        parseAsBoolean
+            .withDefault(false)
+            .withOptions({ shallow: true, scroll: false }),
+    );
+
+    const services = $derived(
+        selected ? serviceRows(containerData, selected.key) : [],
     );
 
     const filesystems = $derived(filesystemRows(shown));
@@ -268,4 +290,14 @@
             </div>
         </Frame>
     {/if}
+
+    <ServicesTable
+        data={services}
+        bind:grouped={
+            () => grouped.current,
+            (value) => (grouped.current = value)
+        }
+        loading={containersLoading}
+        bind:search
+    />
 {/if}

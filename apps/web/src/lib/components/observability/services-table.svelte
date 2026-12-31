@@ -16,6 +16,7 @@
         MeterTrack,
     } from "$lib/components/ui/meter";
     import { Skeleton } from "$lib/components/ui/skeleton";
+    import { Switch } from "$lib/components/ui/switch";
     import {
         TableBody,
         TableCell,
@@ -33,6 +34,7 @@
         bandwidth,
         bytes,
         containerHealth,
+        containerRows,
         cores,
         percent,
         serviceHealth,
@@ -70,12 +72,15 @@
         loading = false,
         search = $bindable(""),
         expandAll = false,
+        grouped = $bindable(),
         hovered = $bindable(""),
     }: {
         data: ServiceRow[];
         loading?: boolean;
         search?: string;
         expandAll?: boolean;
+        /** Set on a table of one machine's containers: whether they are nested under their service. */
+        grouped?: boolean;
         hovered?: string;
     } = $props();
 
@@ -176,13 +181,30 @@
     // Keys whose expansion differs from the default, so `expandAll` needs no per-row setup.
     const toggled = new SvelteSet<string>();
 
-    const healthOf = (row: ServiceRow) =>
-        serviceHealth(row, Date.now());
+    const oneMachine = $derived(grouped !== undefined);
+
+    const containers = $derived(grouped === false);
+
+    const rows = $derived(containers ? containerRows(data) : data);
+
+    const noun = $derived(containers ? "container" : "service");
+
+    function healthOf(row: ServiceRow) {
+        const [container] = row.containers;
+
+        return containers && container
+            ? containerHealth(container, Date.now())
+            : serviceHealth(row, Date.now());
+    }
 
     const levelRank = { error: 0, warning: 1, ok: 2 };
 
-    const columns: ColumnDef<ServiceRow>[] = [
-        { id: "name", accessorKey: "name", header: "Service" },
+    const columns: ColumnDef<ServiceRow>[] = $derived([
+        {
+            id: "name",
+            accessorKey: "name",
+            header: containers ? "Container" : "Service",
+        },
         {
             id: "status",
             accessorFn: (row) => levelRank[healthOf(row).level],
@@ -222,7 +244,7 @@
             header: "Net out",
             sortUndefined: "last",
         },
-    ];
+    ]);
 
     const columnIcons = new Map<string, typeof Cube>([
         ["name", Cube],
@@ -241,7 +263,7 @@
 
     const table = $derived.by(() => {
         const instance = createTable<ServiceRow>({
-            data,
+            data: rows,
             columns,
             state: {},
             onStateChange: () => {},
@@ -261,7 +283,10 @@
             ...instance.initialState,
             sorting,
             globalFilter: search,
-            columnVisibility: { clusterName: showCluster },
+            columnVisibility: {
+                clusterName: showCluster,
+                machines: !oneMachine,
+            },
         };
 
         instance.setOptions((options) => ({ ...options, state }));
@@ -311,14 +336,20 @@
 
     // Share flexible tracks across the header and rows, preserving readable minimums.
     const tableGrid = $derived(
-        showCluster
-            ? "grid-cols-[minmax(12rem,3fr)_minmax(6.5rem,0.8fr)_minmax(6rem,1fr)_minmax(6rem,1fr)_minmax(9rem,1fr)_minmax(10.5rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]"
-            : "grid-cols-[minmax(13rem,3fr)_minmax(6.5rem,0.8fr)_minmax(6rem,1fr)_minmax(9rem,1fr)_minmax(10.5rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]",
+        oneMachine
+            ? "grid-cols-[minmax(13rem,3fr)_minmax(6.5rem,0.8fr)_minmax(9rem,1fr)_minmax(10.5rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]"
+            : showCluster
+              ? "grid-cols-[minmax(12rem,3fr)_minmax(6.5rem,0.8fr)_minmax(6rem,1fr)_minmax(6rem,1fr)_minmax(9rem,1fr)_minmax(10.5rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]"
+              : "grid-cols-[minmax(13rem,3fr)_minmax(6.5rem,0.8fr)_minmax(6rem,1fr)_minmax(9rem,1fr)_minmax(10.5rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)]",
     );
 
     // The sum of the tracks' minimums.
     const tableWidth = $derived(
-        showCluster ? "min-w-[64rem]" : "min-w-[59rem]",
+        oneMachine
+            ? "min-w-[53rem]"
+            : showCluster
+              ? "min-w-[64rem]"
+              : "min-w-[59rem]",
     );
 
     // When the page scrolls and the table fits, it is no scroll container of its own, so its
@@ -531,15 +562,17 @@
         <TableCell
             class="flex min-w-0 items-center gap-2.5 px-3.5 py-0"
         >
-            <Button
-                variant="ghost"
-                size="icon-sm"
-                class="-ml-2 shrink-0"
-                tabindex={-1}
-                aria-hidden="true"
-            >
-                <ChevronRight class="size-4" />
-            </Button>
+            {#if !containers}
+                <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    class="-ml-2 shrink-0"
+                    tabindex={-1}
+                    aria-hidden="true"
+                >
+                    <ChevronRight class="size-4" />
+                </Button>
+            {/if}
             {@render entityIcon(null)}
             <div class="min-w-0">
                 <div class="truncate font-medium leading-5">
@@ -563,11 +596,13 @@
                 <span class="truncate leading-5">cluster</span>
             </TableCell>
         {/if}
-        <TableCell
-            class="flex min-w-0 items-center px-3.5 py-0 text-muted-foreground"
-        >
-            <span class="truncate leading-5">machine</span>
-        </TableCell>
+        {#if !oneMachine}
+            <TableCell
+                class="flex min-w-0 items-center px-3.5 py-0 text-muted-foreground"
+            >
+                <span class="truncate leading-5">machine</span>
+            </TableCell>
+        {/if}
         <TableCell
             class="flex items-center justify-end gap-3 px-3.5 py-0 tabular-nums"
         >
@@ -602,7 +637,9 @@
             class="flex-row flex-wrap items-center justify-between gap-3"
         >
             <div class="flex items-center gap-3">
-                <FrameTitle>Services</FrameTitle>
+                <FrameTitle>
+                    {oneMachine ? "Containers" : "Services"}
+                </FrameTitle>
                 {#if loading}
                     <span
                         class="flex items-center gap-3"
@@ -617,7 +654,8 @@
                     </span>
                 {:else}
                     <span class="text-xs text-muted-foreground">
-                        {services.length} services
+                        {services.length}
+                        {services.length === 1 ? noun : `${noun}s`}
                     </span>
                     {#if needAttention}<span
                             class="text-xs text-warning-foreground"
@@ -627,16 +665,26 @@
                         </span>{/if}
                 {/if}
             </div>
-            <Input
-                aria-label="Filter services"
-                placeholder="Filter services…"
-                value={search}
-                oninput={(event) => {
-                    search = event.currentTarget.value;
-                    scrollToFirstRow();
-                }}
-                class="max-w-64"
-            />
+            <div class="flex flex-wrap items-center gap-3">
+                {#if oneMachine}
+                    <label
+                        class="flex cursor-pointer items-center gap-2 text-sm"
+                    >
+                        Grouped
+                        <Switch bind:checked={grouped} />
+                    </label>
+                {/if}
+                <Input
+                    aria-label={`Filter ${noun}s`}
+                    placeholder={`Filter ${noun}s…`}
+                    value={search}
+                    oninput={(event) => {
+                        search = event.currentTarget.value;
+                        scrollToFirstRow();
+                    }}
+                    class="max-w-64"
+                />
+            </div>
         </FrameHeader>
         <FramePanel
             class="@container overflow-clip bg-card p-0 xl:flex xl:flex-col xl:[@media(min-height:56rem)]:min-h-0 xl:[@media(min-height:56rem)]:flex-1"
@@ -644,14 +692,14 @@
             {#if missingMetrics}<p
                     class="border-b px-4 py-3 text-sm text-muted-foreground"
                 >
-                    No per-service samples are available. Check the
-                    cluster's cAdvisor collector and service-label
-                    collection. Host charts remain available.
+                    No per-{noun} samples are available. Check the cluster's
+                    cAdvisor collector and service-label collection. Host
+                    charts remain available.
                 </p>{/if}
             {#if loading}
                 <Skeleton
                     loading
-                    label="Loading services"
+                    label={`Loading ${noun}s`}
                     class={tableWidth}
                 >
                     <table class="grid w-full text-sm">
@@ -670,13 +718,16 @@
                     class="{pageScroll} max-h-[60vh] overflow-auto xl:[@media(min-height:56rem)]:max-h-none xl:[@media(min-height:56rem)]:min-h-0 xl:[@media(min-height:56rem)]:flex-1"
                     tabindex="0"
                     role="region"
-                    aria-label="Services usage table"
+                    aria-label={oneMachine
+                        ? "Containers usage table"
+                        : "Services usage table"}
                 >
                     <table class="grid w-full {tableWidth} text-sm">
                         <caption class="sr-only">
-                            Current usage per service, problems first,
-                            expandable to its containers. CPU 100%
-                            equals one core.
+                            Current usage per {noun}, problems first{containers
+                                ? ""
+                                : ", expandable to its containers"}.
+                            CPU 100% equals one core.
                         </caption>
                         {@render tableHeader()}
                         <TableBody class="block">
@@ -754,7 +805,8 @@
                                     <TableRow
                                         aria-level={1}
                                         class="grid h-14 {tableGrid} {row
-                                            .containers.length
+                                            .containers.length &&
+                                        !containers
                                             ? 'cursor-pointer'
                                             : ''}"
                                         onpointerenter={() =>
@@ -762,39 +814,46 @@
                                         onpointerleave={() =>
                                             hover("")}
                                         onclick={() => {
-                                            if (row.containers.length)
+                                            if (
+                                                !containers &&
+                                                row.containers.length
+                                            )
                                                 toggle(row.key);
                                         }}
                                     >
                                         <TableCell
                                             class="flex min-w-0 items-center gap-2.5 px-3.5 py-0"
                                         >
-                                            <Button
-                                                variant="ghost"
-                                                size="icon-sm"
-                                                class="-ml-2 shrink-0"
-                                                aria-label={`${expanded(row.key) ? "Hide" : "Show"} containers of ${row.name}`}
-                                                aria-expanded={expanded(
-                                                    row.key,
-                                                )}
-                                                disabled={!row
-                                                    .containers
-                                                    .length}
-                                                onclick={(
-                                                    event: MouseEvent,
-                                                ) => {
-                                                    event.stopPropagation();
-                                                    toggle(row.key);
-                                                }}
-                                            >
-                                                <ChevronRight
-                                                    class="size-4 transition-transform {expanded(
+                                            {#if !containers}
+                                                <Button
+                                                    variant="ghost"
+                                                    size="icon-sm"
+                                                    class="-ml-2 shrink-0"
+                                                    aria-label={`${expanded(row.key) ? "Hide" : "Show"} containers of ${row.name}`}
+                                                    aria-expanded={expanded(
                                                         row.key,
-                                                    )
-                                                        ? 'rotate-90'
-                                                        : ''}"
-                                                />
-                                            </Button>
+                                                    )}
+                                                    disabled={!row
+                                                        .containers
+                                                        .length}
+                                                    onclick={(
+                                                        event: MouseEvent,
+                                                    ) => {
+                                                        event.stopPropagation();
+                                                        toggle(
+                                                            row.key,
+                                                        );
+                                                    }}
+                                                >
+                                                    <ChevronRight
+                                                        class="size-4 transition-transform {expanded(
+                                                            row.key,
+                                                        )
+                                                            ? 'rotate-90'
+                                                            : ''}"
+                                                    />
+                                                </Button>
+                                            {/if}
                                             {@render entityIcon(
                                                 row.icon ??
                                                     imageIcon(
@@ -869,23 +928,25 @@
                                                     {row.clusterName}
                                                 </span>
                                             </TableCell>{/if}
-                                        <TableCell
-                                            class="flex min-w-0 items-center px-3.5 py-0 text-muted-foreground"
-                                            title={row.machines.join(
-                                                ", ",
-                                            )}
-                                        >
-                                            <span
-                                                class="truncate leading-5"
+                                        {#if !oneMachine}
+                                            <TableCell
+                                                class="flex min-w-0 items-center px-3.5 py-0 text-muted-foreground"
+                                                title={row.machines.join(
+                                                    ", ",
+                                                )}
                                             >
-                                                {row.machines.length >
-                                                1
-                                                    ? `${row.machines.length} machines`
-                                                    : (row
-                                                          .machines[0] ??
-                                                      "Unscheduled")}
-                                            </span>
-                                        </TableCell>
+                                                <span
+                                                    class="truncate leading-5"
+                                                >
+                                                    {row.machines
+                                                        .length > 1
+                                                        ? `${row.machines.length} machines`
+                                                        : (row
+                                                              .machines[0] ??
+                                                          "Unscheduled")}
+                                                </span>
+                                            </TableCell>
+                                        {/if}
                                         {@render usage(row)}
                                     </TableRow>
                                 {/if}
@@ -897,8 +958,10 @@
                                         class="col-span-full flex items-center justify-center text-center text-muted-foreground"
                                     >
                                         {search
-                                            ? "No services match your search."
-                                            : "No services for the selected clusters and machines."}
+                                            ? `No ${noun}s match your search.`
+                                            : oneMachine
+                                              ? "No containers on this machine."
+                                              : "No services for the selected clusters and machines."}
                                     </TableCell>
                                 </TableRow>{/each}
                         </TableBody>

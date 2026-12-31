@@ -245,7 +245,9 @@
             orpc.cluster.getObservabilityServices.queryOptions({
                 input: { clusterId: cluster.id },
                 ...options,
-                enabled: options.enabled && view === "services",
+                enabled:
+                    options.enabled &&
+                    (view === "services" || view === "machines"),
             }),
         ),
     }));
@@ -478,25 +480,42 @@
         }),
     );
 
-    const chartRequests = $derived(
-        (view === "services" ? monitoredSelection : []).flatMap(
-            (cluster, index) =>
-                serviceNames.map((name): MetricRequest => ({
+    // The machines page lists containers with their latest values, kept apart from its charts so
+    // zooming doesn't refetch them and a slow answer doesn't hold the charts back.
+    const chartNames = $derived(
+        view === "machines"
+            ? observabilityMetrics("services")
+            : serviceNames,
+    );
+
+    const chartRequests = $derived.by((): MetricRequest[] => {
+        if (view === "machines")
+            return monitoredSelection.flatMap((cluster) =>
+                chartNames.map((name) => ({
                     clusterId: cluster.id,
                     name,
-                    range: range.value,
-                    serviceIds: chartedIds[index]?.[name] ?? [],
+                    range: "1h" as const,
                 })),
-        ),
-    );
+            );
+
+        if (view !== "services") return [];
+
+        return monitoredSelection.flatMap((cluster, index) =>
+            serviceNames.map((name) => ({
+                clusterId: cluster.id,
+                name,
+                range: range.value,
+                serviceIds: chartedIds[index]?.[name] ?? [],
+            })),
+        );
+    });
 
     const chartQueries = createQueries(() => ({
         queries: chartRequests.map((request) => ({
             ...metricQueryOptions(request),
             ...options,
             enabled:
-                options.enabled &&
-                Boolean(request.serviceIds?.length),
+                options.enabled && request.serviceIds?.length !== 0,
         })),
     }));
 
@@ -521,7 +540,7 @@
     const chartsPending = $derived(
         chartQueries.some(
             (query, index) =>
-                Boolean(chartRequests[index]?.serviceIds?.length) &&
+                chartRequests[index]?.serviceIds?.length !== 0 &&
                 query.isPending,
         ),
     );
@@ -551,10 +570,10 @@
                               machines,
                               services,
                               chartResults.slice(
-                                  index * serviceNames.length,
-                                  (index + 1) * serviceNames.length,
+                                  index * chartNames.length,
+                                  (index + 1) * chartNames.length,
                               ),
-                              serviceNames,
+                              chartNames,
                           ),
                       ]
                     : [];
@@ -768,6 +787,11 @@
                 onrefresh={() => {
                     for (const query of [...queries, ...chartQueries])
                         void query.refetch();
+
+                    // Not among the machines page's `queries`, which hold its charts.
+                    if (view === "machines")
+                        for (const query of serviceQueries)
+                            void query.refetch();
                 }}
             />
         {/if}
@@ -917,6 +941,13 @@
                     "filesystemUsed",
                     "filesystemTotal",
                 ])}
+                containerData={chartData}
+                containersLoading={chartsPending ||
+                    serviceQueries.some((query) => query.isPending)}
+                bind:search={
+                    () => filters.q.current,
+                    (value) => (filters.q.current = value)
+                }
                 bind:machine={
                     () => filters.machine.current,
                     (value) => (filters.machine.current = value)

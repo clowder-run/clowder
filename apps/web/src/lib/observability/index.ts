@@ -967,6 +967,21 @@ export function serviceRows(clusters: ClusterData[], machineKey = ""): ServiceRo
     );
 }
 
+/** One row per container, in the shape the services table sorts, filters and draws. */
+export function containerRows(services: ServiceRow[]): ServiceRow[] {
+    return services.flatMap((service) =>
+        service.containers.map((container) => ({
+            ...service,
+            ...container,
+            name: container.name || container.id.slice(0, 12),
+            containers: [container],
+            running: Number(container.running),
+            unhealthy: Number(container.health === "unhealthy"),
+            machines: [container.machineName],
+        })),
+    );
+}
+
 export type Health = { level: "ok" | "warning" | "error"; reason: string };
 
 const recentRestartMs = 60 * 60 * 1000;
