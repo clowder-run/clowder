@@ -19,18 +19,43 @@ const MAX_LIVE_LINES = 10_000;
 
 const MAX_LIVE_BYTES = 16 * 1024 * 1024;
 
-export type ViewLog = DisplayLog & { key: string };
+export type ViewLog = DisplayLog & { key: string; resourceId: string };
 
 let nextId = 0;
 
-export function decorateLogs(entries: ResourceLog[]): ViewLog[] {
+export function decorateLogs(entries: ResourceLog[], resourceId: string): ViewLog[] {
     return entries.map((entry) => ({
         ...entry,
         id: nextId++,
+        resourceId,
         key: logEntryKey(entry),
         time: Date.parse(entry.timestamp),
         level: classifyLog(entry.message),
     }));
+}
+
+const FLUSH_INTERVAL_MS = 100;
+
+const flushes = new Set<() => void>();
+
+let flushTimer: ReturnType<typeof setInterval> | undefined;
+
+/** Runs `flush` with every other stream's, so a page merging several of them does it once a tick, not once for each. */
+function onFlushTick(flush: () => void) {
+    flushes.add(flush);
+
+    flushTimer ??= setInterval(() => {
+        for (const run of flushes) run();
+    }, FLUSH_INTERVAL_MS);
+
+    return () => {
+        flushes.delete(flush);
+
+        if (flushes.size) return;
+
+        clearInterval(flushTimer);
+        flushTimer = undefined;
+    };
 }
 
 /**
@@ -134,9 +159,10 @@ export class LogStream {
 
             // Timestamps are fixed-width ISO strings, so a plain comparison orders them; both
             // halves are already mostly sorted, which the engine's merge sort handles in linear time.
-            const combined = [...(replaceTail ? [] : this.logs), ...decorateLogs(incoming)].sort(
-                (a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0),
-            );
+            const combined = [
+                ...(replaceTail ? [] : this.logs),
+                ...decorateLogs(incoming, scope.resourceId),
+            ].sort((a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0));
 
             if (replaceTail) this.discarded = 0;
             replaceTail = false;
@@ -149,7 +175,7 @@ export class LogStream {
             this.logs = kept;
         };
 
-        const timer = setInterval(flush, 100);
+        const stopFlushing = onFlushTick(flush);
         this.flush = flush;
         stop = untrack(() =>
             subscribeToStream(
@@ -237,10 +263,14 @@ export class LogStream {
 
                         if (incoming.length > 2000 || incomingBytes > 4 * 1024 * 1024) {
                             flush();
+
+                            // Browsers slow a hidden tab's timers, so a modest log piles up between two flushes.
+                            if (document.hidden) return;
+
                             overflow = true;
                             this.error =
                                 "Log volume exceeded the live buffer. Reconnect or search a time range.";
-                            clearInterval(timer);
+                            stopFlushing();
                             stop();
                         }
                     }
@@ -254,7 +284,7 @@ export class LogStream {
                     if (retrying) this.toast.show(error, true);
                     else {
                         this.toast.clear();
-                        clearInterval(timer);
+                        stopFlushing();
                     }
                 },
                 () => {
@@ -265,7 +295,7 @@ export class LogStream {
 
                     if (ended) {
                         flush();
-                        clearInterval(timer);
+                        stopFlushing();
                     }
 
                     return ended;
@@ -275,7 +305,7 @@ export class LogStream {
         );
 
         return () => {
-            clearInterval(timer);
+            stopFlushing();
             stop();
             this.toast.clear();
             this.flush = () => {};

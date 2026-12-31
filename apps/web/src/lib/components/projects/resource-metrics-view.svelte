@@ -39,6 +39,10 @@
         type ChartSeries,
         type MetricUnit,
     } from "$lib/observability";
+    import {
+        metricQueryOptions,
+        useStoredMetrics,
+    } from "$lib/observability/metric-store.svelte";
     import { orpc } from "$lib/api/orpc";
     import { getCanvasCluster } from "$lib/components/canvas/context";
     import {
@@ -244,22 +248,25 @@
             .map((service) => service.id),
     ]);
 
-    const metrics = createQueries(() => ({
-        queries: names.map((name) =>
-            orpc.cluster.getObservabilityMetric.queryOptions({
-                input: {
-                    clusterId,
-                    name,
-                    range: range.value,
-                    serviceIds,
-                },
-                select: unpackMetric,
-                ...options,
-                enabled: options.enabled && serviceIds.length > 0,
+    const metricsQueries = createQueries(() => ({
+        queries: names.map((name) => ({
+            ...metricQueryOptions({
+                clusterId,
+                name,
+                range: range.value,
+                serviceIds,
             }),
-        ),
+            ...options,
+            enabled: options.enabled && serviceIds.length > 0,
+        })),
     }));
 
+    const storedMetrics = useStoredMetrics(() => metricsQueries);
+
+    const metrics = $derived(storedMetrics.current);
+
+    // The whole window each time, not the store: the server gives a host's traffic to the service that has it
+    // now, so samples kept from before a route moved would stay with its old one.
     const http = createQueries(() => ({
         queries: httpMetricNames.map((name) =>
             orpc.cluster.getObservabilityMetric.queryOptions({
@@ -279,21 +286,22 @@
         ),
     }));
 
-    const database = createQueries(() => ({
-        queries: (engine?.names ?? []).map((name) =>
-            orpc.cluster.getObservabilityMetric.queryOptions({
-                input: {
-                    clusterId,
-                    name,
-                    range: range.value,
-                    serviceIds: databaseServiceIds,
-                },
-                select: unpackMetric,
-                ...options,
-                enabled: options.enabled && engine !== undefined,
+    const databaseQueries = createQueries(() => ({
+        queries: (engine?.names ?? []).map((name) => ({
+            ...metricQueryOptions({
+                clusterId,
+                name,
+                range: range.value,
+                serviceIds: databaseServiceIds,
             }),
-        ),
+            ...options,
+            enabled: options.enabled && engine !== undefined,
+        })),
     }));
+
+    const storedDatabase = useStoredMetrics(() => databaseQueries);
+
+    const database = $derived(storedDatabase.current);
 
     const deployments = createQuery(() =>
         orpc.cluster.listAllDeployments.queryOptions({
