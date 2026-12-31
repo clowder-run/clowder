@@ -119,8 +119,6 @@
                 ? "This backup no longer exists."
                 : null),
     );
-
-    let wrap = $state(true);
 </script>
 
 <div class="flex h-full min-h-0 flex-col">
@@ -218,7 +216,6 @@
                 label="Backup log"
                 timeChars={13}
                 formatTime={logTime}
-                bind:wrap
             />
         {:else if !error}
             <div class="p-6">

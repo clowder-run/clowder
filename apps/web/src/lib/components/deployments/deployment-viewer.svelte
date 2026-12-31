@@ -74,7 +74,6 @@
         {
             deploymentQuery: parseAsString.withDefault(""),
             deploymentDebug: parseAsBoolean.withDefault(false),
-            deploymentWrap: parseAsBoolean.withDefault(true),
             deploymentFollowing: parseAsBoolean.withDefault(true),
             dialog: parseAsStringLiteral([
                 "spec",
@@ -500,11 +499,6 @@
                     end={deployment?.finishedAt
                         ? new Date(deployment.finishedAt).getTime()
                         : undefined}
-                    bind:wrap={
-                        () => view.deploymentWrap.current,
-                        (value) =>
-                            (view.deploymentWrap.current = value)
-                    }
                     bind:following={
                         () => view.deploymentFollowing.current,
                         (value) =>

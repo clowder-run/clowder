@@ -39,8 +39,6 @@
         metricPending: (names: MachineMetricName[]) => boolean;
     } = $props();
 
-    let hoveredMachine = $state("");
-
     const usage = $derived(machinesUsage(visibleMachines));
 
     const step = $derived(
@@ -277,7 +275,7 @@
     <FramePanel class="min-w-0 p-4">
         {@render header(title)}
         <div class="mt-4">
-            <TopList rows={topMachines(kind)} bind:hoveredMachine />
+            <TopList rows={topMachines(kind)} />
         </div>
     </FramePanel>
 {/snippet}
