@@ -7,10 +7,10 @@ import IdentificationCard from '$lib/lunicons/IdCardIcon.svelte';
 import Key from '$lib/lunicons/KeyIcon.svelte';
 import LockOpen from '$lib/lunicons/LockOpenIcon.svelte';
 import PlugsConnected from '$lib/lunicons/PlugIcon.svelte';
-import Star from '$lib/lunicons/StarIcon.svelte';
 import { Button } from '$lib/components/ui/button';
 import Layout from '@/layouts/Layout.astro';
 import '@/styles/landing.css';
+import GithubStars from '@/components/github-stars.svelte';
 import SiteHeader from '@/components/site-header.svelte';
 import AlchemyIcon from '@/components/alchemy-icon.astro';
 import KubernetesIcon from '$lib/lunicons/BrandKubernetesIcon.svelte';
@@ -99,16 +99,7 @@ const faqs = [
           </p>
           <div class="mt-6 flex flex-wrap gap-3">
             <Button href="/docs/quickstart" size="lg">Get started</Button>
-            <Button href="https://github.com/clowder-run/clowder" target="_blank" rel="noreferrer noopener" variant="outline" size="lg">
-              View on GitHub
-              {repoStats && (
-                <span class="flex items-center gap-1 text-muted-foreground tabular-nums">
-                  <Star solid class="size-3.5" aria-hidden="true" />
-                  {repoStats.stars.toLocaleString('en', { notation: 'compact' })}
-                  <span class="sr-only">stars</span>
-                </span>
-              )}
-            </Button>
+            <GithubStars client:load href="https://github.com/clowder-run/clowder" stars={repoStats?.stars} label="View on GitHub" />
           </div>
         </div>
         <!-- Above the dither, so its blur has something to blur. -->

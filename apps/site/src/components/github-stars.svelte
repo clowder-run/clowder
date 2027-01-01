@@ -31,8 +31,14 @@
      * SOFTWARE.
      */
 
-    /** `stars` is missing when GitHub refused to tell at build time. */
-    let { href, stars }: { href: string; stars?: number } = $props();
+    /** A pill, or an outline button with a `label`. `stars` is missing when GitHub refused to tell at build time. */
+    let {
+        href,
+        stars,
+        label,
+    }: { href: string; stars?: number; label?: string } = $props();
+
+    const name = $derived(label ?? "GitHub");
 
     const id = $props.id();
 
@@ -282,11 +288,13 @@
     {href}
     target="_blank"
     rel="noreferrer noopener"
-    aria-label={count ? `GitHub, ${count} stars` : "GitHub"}
-    class={cn(
-        buttonVariants({ variant: "ghost", size: "lg" }),
-        "gap-1.5 rounded-full bg-foreground/5 px-3.5 font-semibold tabular-nums hover:bg-foreground/10",
-    )}
+    aria-label={count ? `${name}, ${count} stars` : name}
+    class={label
+        ? buttonVariants({ variant: "outline", size: "lg" })
+        : cn(
+              buttonVariants({ variant: "ghost", size: "lg" }),
+              "gap-1.5 rounded-full bg-foreground/5 px-3.5 font-semibold hover:bg-foreground/10",
+          )}
     onpointerenter={({ pointerType }) => {
         if (pointerType === "touch") return;
 
@@ -308,7 +316,11 @@
     onblur={update}
 >
     <svg
-        class="mx-0! size-5.5 overflow-visible opacity-100"
+        class={[
+            "mx-0! size-5.5 overflow-visible opacity-100",
+            // Beside "Get started", a phone has no room for it.
+            label && "max-sm:hidden",
+        ]}
         viewBox="0 0 32 32"
         fill="currentColor"
         aria-hidden="true"
@@ -354,6 +366,7 @@
             />
         </g>
     </svg>
+    {label}
     {#if count}
         <svg
             class="mx-0! size-4.5 overflow-visible opacity-100"
@@ -399,6 +412,6 @@
                 {/each}
             </g>
         </svg>
-        {count}
+        <span class="tabular-nums">{count}</span>
     {/if}
 </a>
