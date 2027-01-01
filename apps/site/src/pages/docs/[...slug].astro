@@ -71,7 +71,7 @@ const structuredData = [
   code
   structuredData={structuredData}
 >
-    <SiteHeader client:load />
+    <SiteHeader client:load stars={repoStats?.stars} />
     {Content && (
         <div class="">
             <Docs

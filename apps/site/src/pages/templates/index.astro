@@ -3,6 +3,7 @@ import { Button } from '$lib/components/ui/button';
 import Layout from '@/layouts/Layout.astro';
 import '@/styles/landing.css';
 import SiteHeader from '@/components/site-header.svelte';
+import { repoStats } from '@/lib/github';
 import SiteFooter from '@/components/site-footer.astro';
 import TemplateCatalog from '@/components/templates/template-catalog.svelte';
 import { breadcrumbSchema, itemListSchema, organizationSchema } from '@/lib/seo';
@@ -38,7 +39,7 @@ const structuredData = [
   imageAlt="Clowder Self-Hosted Template Catalog"
   structuredData={structuredData}
 >
-  <SiteHeader client:load />
+  <SiteHeader client:load stars={repoStats?.stars} />
   <main class="mx-auto w-full max-w-6xl px-6 pt-16 pb-24 lg:pt-24">
     <section class="grid gap-x-16 gap-y-8 md:grid-cols-[1.25fr_1fr] md:items-end">
       <h1 class="text-5xl leading-[0.95] font-semibold tracking-[-0.035em] text-balance sm:text-7xl">

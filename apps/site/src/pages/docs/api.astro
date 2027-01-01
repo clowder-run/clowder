@@ -53,7 +53,7 @@ const structuredData = [
   code
   structuredData={structuredData}
 >
-  <SiteHeader client:load />
+  <SiteHeader client:load stars={repoStats?.stars} />
   <ApiReference client:load pathname={Astro.url.pathname} params={Astro.params} tree={tree} toc={toc} repoStats={repoStats}>
     <h1 id="introduction" class="text-3xl font-semibold tracking-tight">API reference</h1>
     <div class="mt-4 max-w-2xl space-y-3 text-pretty text-fd-muted-foreground [&_a]:text-fd-foreground [&_a]:underline [&_a]:decoration-fd-primary [&_a]:underline-offset-4 [&_code]:text-[13px] [&_code]:text-fd-foreground">

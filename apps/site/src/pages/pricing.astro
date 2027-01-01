@@ -5,6 +5,7 @@ import { Frame, FramePanel } from '$lib/components/ui/frame';
 import Layout from '@/layouts/Layout.astro';
 import '@/styles/landing.css';
 import SiteHeader from '@/components/site-header.svelte';
+import { repoStats } from '@/lib/github';
 import SiteFooter from '@/components/site-footer.astro';
 import { breadcrumbSchema, organizationSchema, softwareApplicationSchema } from '@/lib/seo';
 import { contactEmail, gitConfig } from '@/lib/shared';
@@ -40,7 +41,7 @@ const structuredData = [
   imageAlt="Clowder Pricing - All of Clowder, for nothing."
   structuredData={structuredData}
 >
-  <SiteHeader client:load />
+  <SiteHeader client:load stars={repoStats?.stars} />
   <main class="mx-auto w-full max-w-6xl px-6 pt-16 pb-24 lg:pt-24">
     <section class="grid items-center gap-x-20 gap-y-12 md:grid-cols-[21rem_1fr]">
       <dither-field pattern="free"></dither-field>
