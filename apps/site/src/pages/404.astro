@@ -3,10 +3,11 @@ import { Button } from '$lib/components/ui/button';
 import Layout from '@/layouts/Layout.astro';
 import '@/styles/landing.css';
 import SiteHeader from '@/components/site-header.svelte';
+import { repoStats } from '@/lib/github';
 ---
 
 <Layout title="Page not found - Clowder" noindex={true}>
-  <SiteHeader client:load />
+  <SiteHeader client:load stars={repoStats?.stars} />
   <main class="flex flex-1 flex-col items-center justify-center gap-8 px-6 py-20 text-center">
     <dither-field pattern="404"></dither-field>
     <h1 class="text-2xl font-semibold">This page doesn't exist.</h1>

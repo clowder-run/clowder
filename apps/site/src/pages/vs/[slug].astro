@@ -5,6 +5,7 @@ import { Button } from '$lib/components/ui/button';
 import Layout from '@/layouts/Layout.astro';
 import '@/styles/landing.css';
 import SiteHeader from '@/components/site-header.svelte';
+import { repoStats } from '@/lib/github';
 import SiteFooter from '@/components/site-footer.astro';
 import FaqList from '@/components/faq-list.astro';
 import { comparisons } from '@/lib/comparisons';
@@ -57,7 +58,7 @@ const structuredData = [
   type="article"
   structuredData={structuredData}
 >
-  <SiteHeader client:load />
+  <SiteHeader client:load stars={repoStats?.stars} />
   <main class="pb-24">
     <section class="relative isolate">
       <div class="absolute inset-y-0 right-0 left-1/2 -z-20 bg-muted"></div>

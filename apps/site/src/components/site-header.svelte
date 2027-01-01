@@ -1,7 +1,6 @@
 <script lang="ts">
     import ChevronDown from "$lib/lunicons/ChevronDownIcon.svelte";
     import Close from "$lib/lunicons/XIcon.svelte";
-    import Github from "$lib/lunicons/BrandGithubIcon.svelte";
     import Menu from "$lib/lunicons/MenuIcon.svelte";
     import ArrowUpRight from "$lib/lunicons/ArrowUpRightIcon.svelte";
     import Search from "$lib/lunicons/SearchIcon.svelte";
@@ -12,6 +11,7 @@
     import ClowderFavicon from "$lib/components/clowder-favicon.svelte";
     import ClowderLogo from "$lib/components/clowder-logo.svelte";
     import { buttonVariants } from "$lib/components/ui/button";
+    import GithubStars from "./github-stars.svelte";
     import ThemeHint from "./theme-hint.svelte";
     import {
         apiReferenceRoute,
@@ -21,6 +21,8 @@
     } from "@/lib/shared";
 
     // The header of every page. Outside the docs its bottom edge dissolves into the page in squares once you scroll.
+
+    let { stars }: { stars?: number } = $props();
 
     const github = `https://github.com/${gitConfig.user}/${gitConfig.repo}`;
 
@@ -539,15 +541,7 @@
                         />
                     {/if}
                 </div>
-                <a
-                    href={github}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    aria-label="GitHub"
-                    class={iconButton}
-                >
-                    <Github aria-hidden="true" />
-                </a>
+                <GithubStars href={github} {stars} />
             </div>
             <a
                 href={quickstart}

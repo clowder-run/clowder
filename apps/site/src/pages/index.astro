@@ -84,7 +84,7 @@ const faqs = [
   image="/og/image.webp"
   structuredData={[faqSchema(faqs)]}
 >
-  <SiteHeader client:load />
+  <SiteHeader client:load stars={repoStats?.stars} />
   <div class="overflow-x-clip">
   <main class="mx-auto flex w-full max-w-6xl flex-col px-6">
     <section class="pt-16 pb-20 lg:pt-24">
