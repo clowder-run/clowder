@@ -43,7 +43,7 @@ it("applies a new retention to tables created with their own", async () => {
         "CREATE TABLE monitoring.greptime_physical_table (ts TIMESTAMP TIME INDEX, val DOUBLE) ENGINE = metric WITH ('physical_metric_table' = '', 'ttl' = '14d')",
     );
     await query(
-        "CREATE TABLE monitoring.up (ts TIMESTAMP TIME INDEX, val DOUBLE, host STRING PRIMARY KEY) ENGINE = metric WITH ('on_physical_table' = 'greptime_physical_table')",
+        "CREATE TABLE monitoring.up (ts TIMESTAMP TIME INDEX, val DOUBLE, host STRING PRIMARY KEY) ENGINE = metric WITH ('on_physical_table' = 'greptime_physical_table', 'ttl' = '14d')",
     );
     await query(
         "INSERT INTO monitoring.docker_logs (ts, \"line\") VALUES (now(), 'new'), (now() - INTERVAL '5 days', 'old')",

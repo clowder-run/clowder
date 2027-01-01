@@ -80,6 +80,7 @@ export async function sql(
 /**
  * Keeps metrics and logs for `days`; the next compactions delete what is older. Alloy used to
  * create its tables with a retention of their own, which wins over the database's, so that goes.
+ * Metrics' logical tables refuse the change, and keep their rows in a physical table that takes it.
  */
 export async function setRetention(
     greptime: GreptimeTransport,
@@ -97,7 +98,7 @@ export async function setRetention(
     const tables = await sql(
         greptime,
         password,
-        `SELECT table_name FROM information_schema.tables WHERE table_schema = '${MONITORING_DATABASE}' AND create_options LIKE '%ttl=%'`,
+        `SELECT table_name FROM information_schema.tables WHERE table_schema = '${MONITORING_DATABASE}' AND create_options LIKE '%ttl=%' AND create_options NOT LIKE '%on_physical_table=%'`,
         signal,
     );
 
