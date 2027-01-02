@@ -201,6 +201,23 @@ export const WatchClusters: Job.Job<
     },
 });
 
+// Counts this install on clowder.run. Runs once a day from a schedule.
+export const PingInstance: Job.Job<"PingInstance", typeof emptyPayload, Schema.Void, Schema.Never> =
+    Job.make("PingInstance", {
+        payload: emptyPayload,
+        success: Schema.Void,
+        queue: "instance-ping",
+        defaults: {
+            // A retry could count the install twice.
+            attempts: 1,
+            timeout: "1 minute",
+            keep: {
+                completed: { age: "1 hour" },
+                failed: { age: "7 days" },
+            },
+        },
+    });
+
 // The hourly schedule checks everything; a manual run from the cluster page passes its cluster, and
 // saving an S3 connection passes that.
 const healthCheckPayload = Schema.Struct({

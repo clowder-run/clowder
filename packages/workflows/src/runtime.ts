@@ -20,11 +20,13 @@ import { deployResource, RESOURCE_FAILURE_MESSAGE } from "./deploy-resource";
 import { watchClusterHealth } from "./cluster-health";
 import { watchCrashLoops } from "./crash-loops";
 import { runHealthCheck, testS3Connections } from "./health-check";
+import { instancePingCron, pingInstance } from "./instance-ping";
 import {
     AddMachine,
     DeployResource,
     HealthCheck,
     InitializeCluster,
+    PingInstance,
     ProvisionCluster,
     ReconcileBucket,
     DestroySandbox,
@@ -310,6 +312,7 @@ function jobHandlersLive(db: Database, { watchGitSources, checkout, syncBackups 
                 ),
             { concurrency: 1 },
         ),
+        PingInstance.toLayer(() => attempt(pingInstance, (error) => error), { concurrency: 1 }),
         WatchGitSources.toLayer(
             ({ connectionId }) =>
                 attempt(
@@ -378,6 +381,7 @@ export const SchedulesLive = JobSchedules.layer({
         JobSchedules.schedule(ReapSandboxes, "minutely", { cron: MINUTELY_CRON, payload: {} }),
         JobSchedules.schedule(WatchClusters, "minutely", { cron: MINUTELY_CRON, payload: {} }),
         JobSchedules.schedule(SyncBackups, "minutely", { cron: MINUTELY_CRON, payload: {} }),
+        JobSchedules.schedule(PingInstance, "daily", { cron: instancePingCron(), payload: {} }),
     ],
     // Schedules dropped from this list are removed after the grace window.
     removal: "group",

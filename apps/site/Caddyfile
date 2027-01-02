@@ -30,6 +30,26 @@
 		Cache-Control "public, max-age=300"
 	}
 
+	# Clowder installs ping once a day, which Umami counts. Nothing about the sender is passed on, and
+	# Umami drops clients that don't look like a browser.
+	@ping {
+		method POST
+		path /ping
+	}
+	handle @ping {
+		request_body {
+			set `{"type":"event","payload":{"website":"6b75f80f-80b1-46e1-acf3-02a8fed9fab3","hostname":"instances.clowder.run","url":"/","name":"instance-ping"}}`
+		}
+		rewrite /api/send
+		reverse_proxy https://rum.irazz.lol {
+			header_up Host {upstream_hostport}
+			header_up Content-Type application/json
+			header_up User-Agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+			header_up -X-*
+			header_up -Cf-*
+		}
+	}
+
 	# Both spellings of a page serve it, without a redirect.
 	try_files {path} {path}/index.html
 

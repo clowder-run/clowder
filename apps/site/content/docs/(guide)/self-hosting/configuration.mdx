@@ -65,6 +65,12 @@ uc deploy
             description:
                 "Run background jobs inside Clowder. Set to false only when the separate clowder-worker container runs, or deployments and monitoring jobs never run.",
         },
+        INSTANCE_PING: {
+            type: "boolean",
+            default: "true",
+            description:
+                "Send one anonymous request a day, so we can count how many installs are running. Set to false to turn it off.",
+        },
         ADDRESS_HEADER: {
             type: "string",
             default: "x-forwarded-for",
@@ -78,6 +84,12 @@ uc deploy
         },
     }}
 />
+
+#### Instance ping
+
+Once a day, Clowder sends an empty `POST` request to `https://clowder.run/ping`. It carries no ID, version, domain or anything else about your install, and we only count how many arrive. Your server's IP address reaches clowder.run, as with any request, but isn't passed on to our analytics.
+
+To turn it off, set `INSTANCE_PING=false` in the `.env` and redeploy.
 
 ### Sidecar
 

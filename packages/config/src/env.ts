@@ -38,3 +38,11 @@ export function backupAgentImage() {
         `ghcr.io/clowder-run/backup-agent:${process.env.APP_VERSION || clowder.version}`
     );
 }
+
+/**
+ * Whether this install counts itself once a day. Only released images set APP_VERSION, and anything
+ * but true in INSTANCE_PING turns it off.
+ */
+export function instancePingEnabled() {
+    return Boolean(process.env.APP_VERSION) && (process.env.INSTANCE_PING || "true") === "true";
+}
