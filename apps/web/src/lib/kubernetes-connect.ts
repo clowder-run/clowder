@@ -1,6 +1,9 @@
 // The API's rule too (`namespaceName`).
 const NAMESPACE = /^(?!kube-|clowder-)[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u;
 
+// The API's limit too (`namespacesInput`).
+export const MAX_NAMESPACES = 20;
+
 /** The namespaces in comma- or space-separated text, and which of them Clowder can't use. */
 export function parseNamespaces(text: string) {
     const names = [...new Set(text.split(/[\s,]+/u).filter(Boolean))];
@@ -110,7 +113,7 @@ export function kubernetesConnectPlan(
 
     const { names, invalid } = parseNamespaces(namespacesText);
 
-    if (names.length === 0 || invalid.length > 0) return null;
+    if (names.length === 0 || names.length > MAX_NAMESPACES || invalid.length > 0) return null;
 
     const yaml = limitServiceAccount(serviceAccount, names);
 

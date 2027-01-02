@@ -133,6 +133,14 @@ describe("connecting a Kubernetes cluster with one command", () => {
         expect(kubernetesConnectPlan(serviceAccount, "limited", "kube-system")).toBeNull();
         expect(kubernetesConnectPlan(serviceAccount, "limited", "prod, Bad_Name")).toBeNull();
 
+        // The API refuses more than 20, after the command would have created them.
+        const many = Array.from({ length: 21 }, (_, index) => `app-${index}`);
+
+        expect(kubernetesConnectPlan(serviceAccount, "limited", many.join(" "))).toBeNull();
+        expect(
+            kubernetesConnectPlan(serviceAccount, "limited", many.slice(1).join(" "))?.namespaces,
+        ).toHaveLength(20);
+
         const limited = kubernetesConnectPlan(serviceAccount, "limited", "prod, staging");
 
         expect(limited).not.toBeNull();
