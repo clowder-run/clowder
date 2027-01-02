@@ -93,6 +93,11 @@ export async function sql<Row extends Record<string, string | null>>(
 /** Puts every seeded resource back the way global setup left it. */
 export async function resetData() {
     await sql("DELETE FROM deployments");
+    // Other specs leave the projects they create in Main, where its resources can be referenced.
+    await sql(
+        "DELETE FROM projects WHERE cluster_id = $1 AND id NOT IN ($2, $3) AND NOT is_internal",
+        [ids.mainCluster, ids.shop, ids.jobs],
+    );
     // Other specs leave the resources they create in Shop.
     await sql(
         "DELETE FROM resources WHERE project_id = $1 AND name NOT IN ('api', 'postgres', 'assets')",
