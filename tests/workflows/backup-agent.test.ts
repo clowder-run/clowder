@@ -808,10 +808,11 @@ describe("the backup agent", () => {
             names.outside,
             "-v",
             `${volumes.files}:/data`,
+            "-e",
+            "POSTGRES_PASSWORD=secret",
             "postgres:18-alpine",
-            "sleep",
-            "600",
         );
+        await databaseReady(names.outside);
         await apply({ backups: [shared], restores: [] });
         expect(await finishedRun(shared.id, 1)).toMatchObject({
             status: "failed",
@@ -819,6 +820,18 @@ describe("the backup agent", () => {
         });
 
         await docker("rm", "-fv", names.outside);
+        // The same image, but nothing that writes a database's files.
+        await docker(
+            "run",
+            "-d",
+            "--name",
+            names.outside,
+            "-v",
+            `${volumes.files}:/data`,
+            "postgres:18-alpine",
+            "sleep",
+            "600",
+        );
         await apply({ backups: [{ ...shared, request: "again" }], restores: [] });
         expect(await finishedRun(shared.id, 2)).toMatchObject({ status: "completed" });
         await apply({ backups: [], restores: [] });

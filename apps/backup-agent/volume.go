@@ -25,8 +25,9 @@ func (a *agent) restic(ctx context.Context, id string, storage Storage, volumes 
 	}, storage.resticArgs(args...)...)
 }
 
-// databaseServer matches the images whose files can't be copied while they run.
-var databaseServer = regexp.MustCompile(`postgres|postgis|timescale|pgvector|paradedb|mysql|mariadb|percona|mongo|redis|valkey|dragonfly|clickhouse|elasticsearch|opensearch|influxdb|cassandra|cockroach|etcd`)
+// databaseServer matches the processes whose files can't be copied while they run, in lines like
+// `123 /usr/lib/postgresql/18/bin/postgres -D /data`. Images don't tell: many are only tools.
+var databaseServer = regexp.MustCompile(`(?m)^\s*\d+\s+(?:\S*/)?(?:(postgres|mysqld|mariadbd|mongod|redis-server|valkey-server|dragonfly|clickhouse-server|clickhouse|influxd|influxdb3|cockroach|etcd):?(?:\s|$)|java\s.*(elasticsearch|opensearch|cassandra))`)
 
 // refuseOutsideDatabase fails when a database Uncloud doesn't run uses the volume. Clowder only
 // sees Uncloud's services, and checks those itself.
@@ -41,7 +42,17 @@ func (a *agent) refuseOutsideDatabase(ctx context.Context, volume string) error 
 			// It stopped meanwhile.
 			continue
 		}
-		if _, ours := info.Config.Labels[labelUncloudService]; !ours && databaseServer.MatchString(info.Config.Image) {
+		if _, ours := info.Config.Labels[labelUncloudService]; ours {
+			continue
+		}
+		processes, err := a.docker.run(ctx, nil, "container", "top", id, "-eo", "pid,args")
+		if err != nil {
+			if info, gone := a.docker.inspect(ctx, id); gone != nil || !info.State.Running {
+				continue
+			}
+			return fmt.Errorf("couldn't tell whether %s, which uses this volume, runs a database: %w", info.Config.Image, err)
+		}
+		if databaseServer.MatchString(processes) {
 			return fmt.Errorf("a database outside Uncloud (%s) uses this volume, and copying its files while it runs isn't a backup. Deploy it with Uncloud, or stop it first", info.Config.Image)
 		}
 	}
