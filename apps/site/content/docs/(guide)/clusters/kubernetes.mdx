@@ -12,7 +12,9 @@ Every member of the organization can create projects, and pods they deploy can u
 
 ## Connect
 
-On the Clusters page, open `Add cluster` and pick `Kubernetes`. Copy the command it shows and run it in bash, zsh or sh, where `kubectl` reaches the cluster. It applies Clowder's ServiceAccount, waits for its token and prints three lines:
+On the Clusters page, open `Add cluster` and pick `Kubernetes`. By default, `Access` is set to `Specific namespaces`, so Clowder's token can't reach the rest of the cluster.
+
+Enter the namespaces Clowder may use in `Namespaces`, one per project environment. Once at least one valid namespace is listed, copy the command it shows and run it in bash, zsh or sh, where `kubectl` reaches the cluster. It creates any listed namespace that doesn't exist yet (without changing existing ones or their labels), applies Clowder's ServiceAccount with a RoleBinding in each listed namespace, removes any other namespaces an earlier run gave it, waits for its token and prints three lines:
 
 ```text
 server=https://…
@@ -24,11 +26,9 @@ Paste them into `Its output`, which fills in the API server, its CA and the toke
 
 The API server URL must be reachable from Clowder's worker. The command prints the one in your kubeconfig, which on k3s is `https://127.0.0.1:6443`: change it to `https://<server IP>:6443`.
 
-The role covers what Clowder deploys into project namespaces. Kubernetes can't limit a ClusterRole to a namespace prefix, so it applies cluster-wide. It can't delete namespaces: a deleted project leaves its namespace behind, which `kubectl delete namespace <namespace>` removes, along with everything else in it.
-
 ## Limit it to some namespaces
 
-To keep Clowder's token out of the rest of the cluster, create the namespaces it may use, then enter them in `Namespaces` before copying the command. It binds the role with a RoleBinding in each of them instead of cluster-wide, and Clowder checks its access only there. Running it again with other names takes away the namespaces that are no longer listed; applying `clowder.yaml` by hand doesn't, so delete their `clowder` RoleBinding yourself. Use the token this command prints: Clowder refuses another ServiceAccount's, since its later commands are for this one. Each project environment then picks one of them, so you need a namespace per environment.
+This is the default when connecting a cluster. Clowder binds its role with a RoleBinding in each listed namespace instead of cluster-wide, and checks its access only there. Running the generated command again with other names creates any missing ones and takes away the namespaces that are no longer listed; applying `clowder.yaml` by hand expects the namespaces to already exist and doesn't remove old bindings, so delete their `clowder` RoleBinding yourself. Use the token this command prints: Clowder refuses another ServiceAccount's, since its later commands are for this one. Each project environment then picks one of them, so you need a namespace per environment.
 
 `Edit` under `Namespaces` in the cluster's `Settings` tab adds and removes them later, with the `kubectl` commands that go with the change.
 
@@ -44,7 +44,13 @@ Volumes and domains start off on such a cluster: StorageClasses and IngressClass
 
 A cluster can have up to 20. With [Alchemy](/docs/iac/alchemy/projects#create-a-project), set `namespace` on each project and environment.
 
-A cluster that's already connected can't be limited afterwards. To connect it again with a limit, first delete it in Clowder and run `kubectl delete clusterrolebinding clowder`: Clowder refuses a token that can still read or change what it deploys in every namespace.
+### Access to every namespace
+
+To let Clowder create a namespace per project automatically instead of listing them up front, switch `Access` to `Every namespace`.
+
+Kubernetes can't limit a ClusterRole to a namespace prefix, so this binds the role cluster-wide: Clowder's token can create namespaces and manage workloads, Secrets and `pods/exec` in every namespace on the cluster. It can't delete namespaces: a deleted project leaves its namespace behind, which `kubectl delete namespace <namespace>` removes, along with everything else in it.
+
+A cluster connected with access to every namespace can't be limited afterwards. To connect it again with a limit, first delete it in Clowder and run `kubectl delete clusterrolebinding clowder`: Clowder refuses a token that can still read or change what it deploys in every namespace.
 
 ## Features
 

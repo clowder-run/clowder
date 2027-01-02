@@ -1,4 +1,4 @@
-<!-- The existing namespaces a Kubernetes cluster is limited to, as text. -->
+<!-- The namespaces a Kubernetes cluster is limited to, as text. -->
 <script lang="ts">
     import {
         Field,
@@ -12,7 +12,7 @@
     let {
         value = $bindable(),
         hint,
-        required = false,
+        required = true,
         disabled = false,
     }: {
         value: string;
@@ -31,7 +31,7 @@
     <Input
         {id}
         bind:value
-        placeholder={required ? "app-prod, app-staging" : "All"}
+        placeholder="app-prod, app-staging"
         {required}
         {disabled}
         autocomplete="off"
