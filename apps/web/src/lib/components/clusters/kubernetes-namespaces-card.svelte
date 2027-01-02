@@ -188,7 +188,6 @@
                 {:else}
                     <NamespacesInput
                         bind:value={text}
-                        required
                         disabled={update.isPending ||
                             query.data === undefined}
                         hint="Existing ones, separated by commas."

@@ -12,12 +12,10 @@
     let {
         value = $bindable(),
         hint,
-        required = true,
         disabled = false,
     }: {
         value: string;
         hint: string;
-        required?: boolean;
         disabled?: boolean;
     } = $props();
 
@@ -27,12 +25,12 @@
 </script>
 
 <Field invalid={invalid.length > 0}>
-    <Label for={id} {required}>Namespaces</Label>
+    <Label for={id} required>Namespaces</Label>
     <Input
         {id}
         bind:value
         placeholder="app-prod, app-staging"
-        {required}
+        required
         {disabled}
         autocomplete="off"
         autocapitalize="none"

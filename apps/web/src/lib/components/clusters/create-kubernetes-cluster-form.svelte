@@ -208,7 +208,6 @@
     {#if access === "limited"}
         <NamespacesInput
             bind:value={namespacesText}
-            required
             disabled={createMutationState.isPending}
             hint="Namespaces Clowder may use, separated by commas. The setup command appears once at least one is listed and creates missing ones without changing existing ones."
         />
