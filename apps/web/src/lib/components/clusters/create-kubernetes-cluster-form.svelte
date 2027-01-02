@@ -11,14 +11,17 @@
     import { Label } from "$lib/components/ui/label";
     import { Textarea } from "$lib/components/ui/textarea";
     import { toastManager } from "$lib/components/ui/toast";
+    import {
+        ToggleGroup,
+        ToggleGroupItem,
+    } from "$lib/components/ui/toggle-group";
     import { orpc, queryClient } from "$lib/api/orpc";
     import serviceAccount from "@clowder/kubernetes/service-account.yaml?raw";
     import {
-        connectCommand,
         isLoopbackServer,
-        limitServiceAccount,
+        kubernetesConnectPlan,
         parseConnectOutput,
-        parseNamespaces,
+        type ClusterAccess,
     } from "$lib/kubernetes-connect";
     import { createMutation } from "@tanstack/svelte-query";
     import { watch } from "runed";
@@ -47,23 +50,13 @@
 
     let token = $state("");
 
+    let access = $state<ClusterAccess>("limited");
+
     let namespacesText = $state("");
 
-    const namespaces = $derived(parseNamespaces(namespacesText));
-
-    // Never the cluster-wide role while there's a namespace typed, even an invalid one.
-    const yaml = $derived(
-        namespaces.invalid.length > 0
-            ? "# Fix the namespaces first.\n"
-            : namespaces.names.length > 0
-              ? limitServiceAccount(serviceAccount, namespaces.names)
-              : serviceAccount,
-    );
-
-    const command = $derived(
-        namespaces.invalid.length > 0
-            ? yaml
-            : connectCommand(yaml, namespaces.names),
+    // Limited by default: no cluster-wide command or YAML unless the user opts in.
+    const plan = $derived(
+        kubernetesConnectPlan(serviceAccount, access, namespacesText),
     );
 
     // What the last paste filled in, said under the box it went into.
@@ -112,6 +105,17 @@
         { lazy: true },
     );
 
+    watch(
+        () => access,
+        () => {
+            if (!token) return;
+            token = "";
+            pasted =
+                "Access changed. Run the command again and paste its output.";
+        },
+        { lazy: true },
+    );
+
     const createMutationState = createMutation(() =>
         orpc.cluster.createKubernetesCluster.mutationOptions({
             onSuccess: async (cluster) => {
@@ -141,7 +145,7 @@
             Boolean(name.trim()) &&
             Boolean(server.trim()) &&
             Boolean(token.trim()) &&
-            namespaces.invalid.length === 0 &&
+            plan !== null &&
             !createMutationState.isPending;
     });
 
@@ -155,16 +159,14 @@
     function createCluster(event: SubmitEvent) {
         event.preventDefault();
 
-        if (!canSubmit) return;
+        if (!canSubmit || !plan) return;
 
         createMutationState.mutate({
             name: name.trim(),
             server: server.trim(),
             token: token.trim(),
             certificate: certificate.trim() || undefined,
-            namespaces: namespaces.names.length
-                ? namespaces.names
-                : undefined,
+            namespaces: plan.namespaces,
         });
     }
 </script>
@@ -177,33 +179,75 @@
     </Alert>
 {/if}
 <div class="mb-6 space-y-4">
-    <NamespacesInput
-        bind:value={namespacesText}
-        disabled={createMutationState.isPending}
-        hint="Left empty, Clowder creates one per project. List existing ones and it reaches nothing else."
-    />
-    <!-- Stretched, so the command field takes the full width. -->
-    <Field class="items-stretch">
-        <ConnectionField
-            label="Run this where kubectl reaches the cluster"
-            value={command}
-        />
-        <FieldDescription>
-            In bash, zsh or sh, it applies Clowder's ServiceAccount
-            and prints what to paste below.
-            {#if namespacesText.trim() === ""}
-                Its role covers what Clowder deploys into its project
-                namespaces, but can't delete them: remove a deleted
-                project's namespace with kubectl.
-            {:else}
-                It also takes away any other namespaces it gave
-                Clowder before.
-            {/if}
-        </FieldDescription>
-        <div>
-            <CopyServiceAccountButton {yaml} />
-        </div>
+    <Field>
+        <span
+            id="kubernetes-cluster-access-label"
+            class="inline-flex items-center text-base/4.5 font-medium text-foreground sm:text-sm/4"
+        >
+            Access
+        </span>
+        <ToggleGroup
+            variant="outline"
+            size="sm"
+            aria-labelledby="kubernetes-cluster-access-label"
+            disabled={createMutationState.isPending}
+            value={[access]}
+            onValueChange={(next) => {
+                if (next[0] === "limited" || next[0] === "all")
+                    access = next[0];
+            }}
+        >
+            <ToggleGroupItem value="limited">
+                Specific namespaces
+            </ToggleGroupItem>
+            <ToggleGroupItem value="all">
+                Every namespace
+            </ToggleGroupItem>
+        </ToggleGroup>
     </Field>
+    {#if access === "limited"}
+        <NamespacesInput
+            bind:value={namespacesText}
+            disabled={createMutationState.isPending}
+            hint="Namespaces Clowder may use, separated by commas. The setup command appears once at least one is listed and creates missing ones without changing existing ones."
+        />
+    {:else}
+        <Alert variant="warning">
+            <AlertDescription>
+                Grants a cluster-wide role that can create namespaces
+                and manage workloads, Secrets and pod exec in every
+                namespace. The cluster can't be limited afterwards
+                without reconnecting.
+            </AlertDescription>
+        </Alert>
+    {/if}
+    {#if plan}
+        <!-- Stretched, so the command field takes the full width. -->
+        <Field class="items-stretch">
+            <ConnectionField
+                label="Run this where kubectl reaches the cluster"
+                value={plan.command}
+            />
+            <FieldDescription>
+                In bash, zsh or sh, it
+                {#if access === "all"}
+                    applies Clowder's ServiceAccount and prints what
+                    to paste below. Its role covers what Clowder
+                    deploys into its project namespaces, but can't
+                    delete them: remove a deleted project's namespace
+                    with kubectl.
+                {:else}
+                    creates any listed namespace that doesn't exist
+                    yet, applies Clowder's ServiceAccount, takes away
+                    any other namespaces it gave Clowder before, and
+                    prints what to paste below.
+                {/if}
+            </FieldDescription>
+            <div>
+                <CopyServiceAccountButton yaml={plan.yaml} />
+            </div>
+        </Field>
+    {/if}
     <Field>
         <Label for="kubernetes-cluster-output">Its output</Label>
         <Textarea

@@ -1,4 +1,4 @@
-<!-- The existing namespaces a Kubernetes cluster is limited to, as text. -->
+<!-- The namespaces a Kubernetes cluster is limited to, as text. -->
 <script lang="ts">
     import {
         Field,
@@ -7,32 +7,35 @@
     } from "$lib/components/ui/field";
     import { Input } from "$lib/components/ui/input";
     import { Label } from "$lib/components/ui/label";
-    import { parseNamespaces } from "$lib/kubernetes-connect";
+    import {
+        MAX_NAMESPACES,
+        parseNamespaces,
+    } from "$lib/kubernetes-connect";
 
     let {
         value = $bindable(),
         hint,
-        required = false,
         disabled = false,
     }: {
         value: string;
         hint: string;
-        required?: boolean;
         disabled?: boolean;
     } = $props();
 
     const id = $props.id();
 
-    const invalid = $derived(parseNamespaces(value).invalid);
+    const { names, invalid } = $derived(parseNamespaces(value));
+
+    const tooMany = $derived(names.length > MAX_NAMESPACES);
 </script>
 
-<Field invalid={invalid.length > 0}>
-    <Label for={id} {required}>Namespaces</Label>
+<Field invalid={invalid.length > 0 || tooMany}>
+    <Label for={id} required>Namespaces</Label>
     <Input
         {id}
         bind:value
-        placeholder={required ? "app-prod, app-staging" : "All"}
-        {required}
+        placeholder="app-prod, app-staging"
+        required
         {disabled}
         autocomplete="off"
         autocapitalize="none"
@@ -44,6 +47,10 @@
             Not a usable namespace: {invalid.join(", ")}. Use
             lowercase letters, digits and dashes; kube- and clowder-
             are reserved.
+        </FieldError>
+    {:else if tooMany}
+        <FieldError id="{id}-hint">
+            A cluster can have up to {MAX_NAMESPACES} namespaces.
         </FieldError>
     {:else}
         <FieldDescription id="{id}-hint">{hint}</FieldDescription>

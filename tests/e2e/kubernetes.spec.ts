@@ -45,10 +45,28 @@ test("a Kubernetes cluster is connected in a dialog, runs an image and streams i
     await page.getByRole("radio", { name: "Kubernetes" }).click();
 
     const connect = dialog(page);
+
+    // Limited access is the default: no command, YAML or submit while no namespaces are listed.
+    await expect(connect.getByLabel("Run this where kubectl reaches the cluster")).toHaveCount(0);
+    await expect(connect.getByRole("button", { name: "Copy clowder.yaml" })).toHaveCount(0);
     await connect.getByRole("textbox", { name: /^Name\b/u }).fill(name);
     await connect.getByLabel("API server URL").fill(server);
     await connect.getByLabel("CA certificate").fill(certificate);
-    await connect.getByRole("textbox", { name: "Token", exact: true }).fill(token);
+    const tokenField = connect.getByRole("textbox", { name: "Token", exact: true });
+    await tokenField.fill(token);
+    await expect(connect.getByRole("button", { name: "Connect cluster" })).toBeDisabled();
+
+    // Cluster-wide access is an explicit opt-in and clears any token entered before switching.
+    await connect.getByRole("button", { name: "Every namespace" }).click();
+    await expect(connect.getByText("Grants a cluster-wide role")).toBeVisible();
+    await expect(tokenField).toHaveValue("");
+    await expect(connect.getByText("Access changed.")).toBeVisible();
+    await expect(
+        connect.getByLabel("Run this where kubectl reaches the cluster", { exact: true }),
+    ).toHaveValue(/kind: ClusterRoleBinding/u);
+    await expect(connect.getByRole("button", { name: "Copy clowder.yaml" })).toBeVisible();
+
+    await tokenField.fill(token);
     await connect.getByRole("button", { name: "Connect cluster" }).click();
     await expect(connect).toHaveCount(0);
 
@@ -163,8 +181,11 @@ test("a Kubernetes cluster limited to some namespaces offers only those", async 
     const name = `Limited ${suffix}`;
     const [prod, staging, dev] = ["prod", "staging", "dev"].map((prefix) => `${prefix}-${suffix}`);
 
-    for (const namespace of [prod!, staging!, dev!])
-        await kubectl("create", "namespace", namespace);
+    // Pre-create `prod` with a Pod Security label (which must stay untouched) and `dev` for editing
+    // later; leave `staging` absent so the generated connect command creates it.
+    for (const namespace of [prod!, dev!]) await kubectl("create", "namespace", namespace);
+
+    await kubectl("label", "namespace", prod!, "pod-security.kubernetes.io/enforce=baseline");
 
     // What someone does with a command the dashboard shows.
     const run = async (label: string) => {
@@ -181,8 +202,12 @@ test("a Kubernetes cluster limited to some namespaces offers only those", async 
     await page.getByRole("radio", { name: "Kubernetes" }).click();
 
     const connect = dialog(page);
+    await expect(connect.getByLabel("Run this where kubectl reaches the cluster")).toHaveCount(0);
+    await expect(connect.getByRole("button", { name: "Copy clowder.yaml" })).toHaveCount(0);
     await connect.getByLabel("Namespaces").fill("kube-system");
     await expect(connect.getByText("Not a usable namespace: kube-system")).toBeVisible();
+    await expect(connect.getByLabel("Run this where kubectl reaches the cluster")).toHaveCount(0);
+    await expect(connect.getByRole("button", { name: "Copy clowder.yaml" })).toHaveCount(0);
 
     // A token from a command for other namespaces may reach more than those listed now.
     const tokenField = connect.getByRole("textbox", { name: "Token", exact: true });
@@ -194,6 +219,17 @@ test("a Kubernetes cluster limited to some namespaces offers only those", async 
     const output = await run("Run this where kubectl reaches the cluster");
 
     expect(output).toContain("token=");
+    // The command created `staging` and left `prod`'s existing Pod Security label intact.
+    expect(
+        await kubectl(
+            "get",
+            "namespace",
+            prod!,
+            "-o",
+            "jsonpath={.metadata.labels['pod-security\\.kubernetes\\.io/enforce']}",
+        ),
+    ).toBe("baseline");
+    expect(await kubectl("get", "namespace", staging!, "-o", "name")).toBe(`namespace/${staging}`);
 
     // The kubeconfig's server is k3s's own loopback address.
     await connect.getByLabel("Its output").evaluate((field, text) => {

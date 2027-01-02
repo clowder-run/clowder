@@ -1,6 +1,9 @@
 // The API's rule too (`namespaceName`).
 const NAMESPACE = /^(?!kube-|clowder-)[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u;
 
+// The API's limit too (`namespacesInput`).
+export const MAX_NAMESPACES = 20;
+
 /** The namespaces in comma- or space-separated text, and which of them Clowder can't use. */
 export function parseNamespaces(text: string) {
     const names = [...new Set(text.split(/[\s,]+/u).filter(Boolean))];
@@ -60,10 +63,17 @@ export function limitServiceAccount(serviceAccount: string, namespaces: string[]
  * Values stay base64 and Clowder decodes them, so the command needs no `base64 -d`. Each step
  * runs only if the one before it worked, so a failed apply doesn't leave the wait spinning.
  * POSIX shells only (bash, zsh, sh): fish and PowerShell have no heredoc.
- * With `namespaces`, it also takes away the others an earlier run gave, which applying leaves.
+ * With `namespaces`, it creates any listed namespace that doesn't exist yet (without touching
+ * existing ones or their labels) and takes away the others an earlier run gave.
  */
 export function connectCommand(serviceAccount: string, namespaces: string[] = []) {
     return [
+        // Grouped with `{ ...; }` so a failed create stops the `&&` chain instead of falling into
+        // the next namespace's `||` branch. Checking first leaves existing namespaces untouched.
+        ...namespaces.map(
+            (namespace) =>
+                `{ kubectl get namespace ${namespace} >/dev/null 2>&1 || kubectl create namespace ${namespace}; } &&`,
+        ),
         "kubectl apply -f - <<'CLOWDER_YAML' &&",
         serviceAccount.trimEnd(),
         "CLOWDER_YAML",
@@ -80,6 +90,38 @@ export function connectCommand(serviceAccount: string, namespaces: string[] = []
         `echo "ca=$(kubectl config view --minify --flatten -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')" &&`,
         `echo "token=$(kubectl -n clowder-system get secret clowder-token -o jsonpath='{.data.token}')"`,
     ].join("\n");
+}
+
+export type ClusterAccess = "limited" | "all";
+
+/**
+ * The YAML, kubectl command and namespaces for connecting a cluster, or `null` when limited access
+ * has no valid namespaces yet. Never returns the cluster-wide role unless `access` is `"all"`.
+ */
+export function kubernetesConnectPlan(
+    serviceAccount: string,
+    access: ClusterAccess,
+    namespacesText: string,
+) {
+    if (access === "all") {
+        return {
+            yaml: serviceAccount,
+            command: connectCommand(serviceAccount),
+            namespaces: undefined,
+        };
+    }
+
+    const { names, invalid } = parseNamespaces(namespacesText);
+
+    if (names.length === 0 || names.length > MAX_NAMESPACES || invalid.length > 0) return null;
+
+    const yaml = limitServiceAccount(serviceAccount, names);
+
+    return {
+        yaml,
+        command: connectCommand(yaml, names),
+        namespaces: names,
+    };
 }
 
 export type ConnectValues = { server?: string; certificate?: string; token?: string };

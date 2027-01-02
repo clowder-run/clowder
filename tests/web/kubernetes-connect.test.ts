@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
     connectCommand,
     isLoopbackServer,
+    kubernetesConnectPlan,
     limitServiceAccount,
     parseConnectOutput,
     parseNamespaces,
@@ -124,5 +125,111 @@ describe("connecting a Kubernetes cluster with one command", () => {
             ],
         );
         expect(bindings.every(({ subjects }) => subjects[0].name === "clowder")).toBe(true);
+    });
+
+    it("refuses to produce a command or YAML for limited access until valid namespaces are listed", () => {
+        expect(kubernetesConnectPlan(serviceAccount, "limited", "")).toBeNull();
+        expect(kubernetesConnectPlan(serviceAccount, "limited", " , \n ")).toBeNull();
+        expect(kubernetesConnectPlan(serviceAccount, "limited", "kube-system")).toBeNull();
+        expect(kubernetesConnectPlan(serviceAccount, "limited", "prod, Bad_Name")).toBeNull();
+
+        // The API refuses more than 20, after the command would have created them.
+        const many = Array.from({ length: 21 }, (_, index) => `app-${index}`);
+
+        expect(kubernetesConnectPlan(serviceAccount, "limited", many.join(" "))).toBeNull();
+        expect(
+            kubernetesConnectPlan(serviceAccount, "limited", many.slice(1).join(" "))?.namespaces,
+        ).toHaveLength(20);
+
+        const limited = kubernetesConnectPlan(serviceAccount, "limited", "prod, staging");
+
+        expect(limited).not.toBeNull();
+        expect(limited!.namespaces).toEqual(["prod", "staging"]);
+        expect(limited!.yaml).not.toContain("kind: ClusterRoleBinding");
+        expect(limited!.command).toContain("kubectl create namespace prod");
+        expect(limited!.command).toContain("kubectl create namespace staging");
+        expect(limited!.command).not.toContain("kind: ClusterRoleBinding");
+
+        // Opting into every namespace returns the cluster-wide role even if namespaces were typed earlier.
+        const all = kubernetesConnectPlan(serviceAccount, "all", "prod, staging");
+
+        expect(all).not.toBeNull();
+        expect(all!.namespaces).toBeUndefined();
+        expect(all!.yaml).toBe(serviceAccount);
+        expect(all!.command).toContain("kind: ClusterRoleBinding");
+        expect(all!.command).not.toContain("kubectl create namespace");
+        expect(all!.command).not.toContain("kubectl delete rolebinding");
+    });
+
+    it("creates missing namespaces without touching existing ones, and stops if creation fails", () => {
+        const bin = mkdtempSync(join(tmpdir(), "kubectl-ns-"));
+        const log = join(bin, "calls.log");
+
+        // `prod` already exists; `staging` does not.
+        writeFileSync(
+            join(bin, "kubectl"),
+            [
+                "#!/bin/sh",
+                `printf '%s\\n' "$*" >> "${log}"`,
+                'if [ "$1" = "get" ] && [ "$2" = "namespace" ]; then',
+                '    [ "$3" = "prod" ] && exit 0',
+                "    exit 1",
+                "fi",
+                'if [ "$1" = "apply" ]; then cat >/dev/null; exit 0; fi',
+                'if [ "$1" = "-n" ] && [ "$3" = "get" ] && [ "$4" = "secret" ]; then printf "dG9rZW4="; exit 0; fi',
+                "exit 0",
+            ].join("\n"),
+            { mode: 0o755 },
+        );
+
+        const command = connectCommand(limitServiceAccount(serviceAccount, ["prod", "staging"]), [
+            "prod",
+            "staging",
+        ]);
+
+        const ok = spawnSync("sh", ["-c", command], {
+            env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+            encoding: "utf8",
+            timeout: 5_000,
+        });
+
+        expect(ok.error).toBeUndefined();
+        expect(ok.status).toBe(0);
+
+        const calls = readFileSync(log, "utf8").trim().split("\n");
+
+        expect(calls).toContain("get namespace prod");
+        expect(calls).not.toContain("create namespace prod");
+        expect(calls).toContain("get namespace staging");
+        expect(calls).toContain("create namespace staging");
+        expect(calls.indexOf("create namespace staging")).toBeLessThan(calls.indexOf("apply -f -"));
+
+        // If creating the first namespace fails, neither later namespaces nor `kubectl apply` run.
+        const failBin = mkdtempSync(join(tmpdir(), "kubectl-ns-fail-"));
+        const failLog = join(failBin, "calls.log");
+
+        writeFileSync(
+            join(failBin, "kubectl"),
+            [
+                "#!/bin/sh",
+                `printf '%s\\n' "$*" >> "${failLog}"`,
+                'if [ "$1" = "apply" ]; then cat >/dev/null; fi',
+                "exit 1",
+            ].join("\n"),
+            { mode: 0o755 },
+        );
+
+        const failed = spawnSync("sh", ["-c", command], {
+            env: { ...process.env, PATH: `${failBin}:${process.env.PATH}` },
+            encoding: "utf8",
+            timeout: 5_000,
+        });
+
+        expect(failed.error).toBeUndefined();
+        expect(failed.status).not.toBe(0);
+        expect(readFileSync(failLog, "utf8").trim().split("\n")).toEqual([
+            "get namespace prod",
+            "create namespace prod",
+        ]);
     });
 });

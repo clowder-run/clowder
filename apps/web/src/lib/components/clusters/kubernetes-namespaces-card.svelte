@@ -23,6 +23,7 @@
     import { Skeleton } from "$lib/components/ui/skeleton";
     import {
         bindNamespacesCommand,
+        MAX_NAMESPACES,
         parseNamespaces,
         unbindNamespacesCommand,
     } from "$lib/kubernetes-connect";
@@ -85,6 +86,7 @@
 
     const canSubmit = $derived(
         next.names.length > 0 &&
+            next.names.length <= MAX_NAMESPACES &&
             next.invalid.length === 0 &&
             !stillUsed &&
             added.length + removed.length > 0 &&
@@ -188,7 +190,6 @@
                 {:else}
                     <NamespacesInput
                         bind:value={text}
-                        required
                         disabled={update.isPending ||
                             query.data === undefined}
                         hint="Existing ones, separated by commas."
@@ -200,7 +201,7 @@
                                 so it can't be removed.
                             </AlertDescription>
                         </Alert>
-                    {:else if added.length > 0 && next.invalid.length === 0}
+                    {:else if added.length > 0 && next.names.length <= MAX_NAMESPACES && next.invalid.length === 0}
                         <ConnectionField
                             label="Run this before saving, to let Clowder in"
                             value={bindNamespacesCommand(added)}
