@@ -41,7 +41,7 @@ The install script sets up Uncloud and Clowder on a server; see the [Quickstart]
 
 ## Running on a private network (LAN)
 
-Clowder can run on a LAN without public ports `80` and `443` using a domain that resolves privately (for example via local DNS or `/etc/hosts`). `scripts/install.sh` downloads the default `compose.yml`, where Caddy requests a public certificate, so install manually (or edit `compose.yml` after running the script and redeploy with `uc deploy`):
+Clowder can run on a LAN without public ports `80` and `443` using a domain that resolves privately (for example via local DNS or `/etc/hosts`). The install script sets Clowder up for a public domain, so install it by hand instead:
 
 1. Create the Uncloud cluster without reserving a public Uncloud DNS domain:
 
