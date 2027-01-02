@@ -57,15 +57,11 @@
     import RestoreDialog from "./restore-dialog.svelte";
 
     let {
-        projectId,
-        resourceId,
-        volume: volumeName,
+        target,
         name,
     }: {
-        projectId: string;
-        resourceId: string;
-        /** Left out, it's the volume a database keeps its data in. */
-        volume?: string;
+        /** Without a volume, it's the one a database keeps its data in. */
+        target: Parameters<typeof orpc.backups.get.call>[0];
         name: string;
     } = $props();
 
@@ -102,7 +98,7 @@
 
     const query = createQuery(() => ({
         ...orpc.backups.get.queryOptions({
-            input: { projectId, resourceId, volume: volumeName },
+            input: target,
         }),
         // Follows a backup or restore until it settles. The agents work on their own otherwise.
         refetchInterval: ({ state: { data } }) => {
@@ -292,7 +288,9 @@
 {:else if !volume || volume.unsupported}
     <p class="py-12 text-center text-sm text-muted-foreground">
         {volume?.unsupported ??
-            "Deploy this first, then set up its backups."}
+            ("clusterId" in target
+                ? "This volume isn't on the cluster."
+                : "Deploy this first, then set up its backups.")}
     </p>
 {:else}
     <div class="space-y-10">
@@ -470,12 +468,12 @@
                                 <Badge variant="success">
                                     Restored
                                 </Badge>
-                                {#if restore.resourceId}
+                                {#if restore.resourceId && "projectId" in target}
                                     <Button
                                         size="sm"
                                         variant="outline"
                                         href={resourceHref(
-                                            projectId,
+                                            target.projectId,
                                             restore.resourceId,
                                             current?.environmentId ??
                                                 undefined,
@@ -635,7 +633,7 @@
         <BackupDialog
             {name}
             clusterId={query.data.clusterId}
-            target={{ projectId, resourceId, volume: volume.name }}
+            target={{ ...target, volume: volume.name }}
             postgres={volume.kind === "postgres"}
             buckets={query.data.buckets}
             saved={current && !current.expiresAt ? current : null}

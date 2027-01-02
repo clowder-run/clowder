@@ -1,7 +1,6 @@
 <!-- A cluster's volumes and databases on a clock of their backups, problems first. -->
 <script lang="ts">
     import { resourceHref } from "$lib/api/hrefs";
-    import { volumeNodeId } from "$lib/components/canvas/graph";
     import HardDrive from "$lib/lunicons/HardDriveIcon.svelte";
     import { Badge } from "$lib/components/ui/badge";
     import { Button } from "$lib/components/ui/button";
@@ -37,6 +36,9 @@
         clockTicks,
         groupAbove,
         upcoming,
+        volumeKey,
+        volumePlace,
+        volumeTitle,
     } from "./backup-clock";
     import BackupLane from "./backup-lane.svelte";
     import { scheduleLabel } from "./backup-settings";
@@ -46,6 +48,7 @@
         now,
         onsetup,
         onrestore,
+        onopen,
         children,
     }: {
         volumes: ClusterVolume[];
@@ -55,6 +58,8 @@
             volume: ClusterVolume,
             run: ClusterVolume["runs"][number],
         ) => void;
+        /** Opens a volume no resource has, or the log of one of its backups. */
+        onopen: (volume: string, runId?: string) => void;
         /** More rows, under the volumes. */
         children?: Snippet;
     } = $props();
@@ -85,10 +90,8 @@
 
                 return {
                     ...volume,
-                    key: volumeNodeId(
-                        volume.resourceId,
-                        volume.volume,
-                    ),
+                    key: volumeKey(volume),
+                    title: volumeTitle(volume),
                     rank: rank(volume),
                     upcoming: times,
                     blocks: clockBlocks(
@@ -106,14 +109,17 @@
 
     // In the order their most pressing volume comes.
     const projects = $derived(
-        [...Map.groupBy(rows, ({ projectId }) => projectId)].map(
-            ([id, items]) => ({
-                id,
-                name: items[0]!.project,
-                items,
-                blocks: clockBlocks(items, now),
-            }),
-        ),
+        [
+            ...Map.groupBy(
+                rows,
+                ({ projectId }) => projectId ?? "external",
+            ),
+        ].map(([id, items]) => ({
+            id,
+            name: volumePlace(items[0]!),
+            items,
+            blocks: clockBlocks(items, now),
+        })),
     );
 
     const load = $derived(grouped ? clockBlocks(rows, now) : []);
@@ -150,12 +156,15 @@
         });
 
     // A database has its backups in its own panel, other volumes in theirs.
-    const node = (row: Row) =>
+    const node = (row: Row & { resourceId: string }) =>
         row.type === "database" && row.kind !== "volume"
             ? row.resourceId
             : encodeURIComponent(row.key);
 
-    const logHref = (row: Row, runId: string) =>
+    const logHref = (
+        row: Row & { resourceId: string },
+        runId: string,
+    ) =>
         `${resourceHref(row.projectId, node(row), row.environmentId)}&tab=backups&backup=${runId}`;
 
     const latestFirst = (runs: Row["runs"]) =>
@@ -245,7 +254,12 @@
                 <Button
                     size="xs"
                     variant="outline"
-                    href={logHref(row, run.id)}
+                    {...row.resourceId
+                        ? { href: logHref(row, run.id) }
+                        : {
+                              onclick: () =>
+                                  onopen(row.volume, run.id),
+                          }}
                 >
                     Logs
                 </Button>
@@ -268,7 +282,7 @@
         ({ key }) => view.slot.current === `${row.key}/${key}`,
     )}
     {@const facts = [
-        nested ? null : row.project,
+        nested ? null : volumePlace(row),
         row.backup && scheduleLabel(row.backup),
         row.backup?.bucket,
     ]
@@ -290,17 +304,28 @@
                     />
                 {/if}
                 <span class="w-36 min-w-0 sm:w-52">
-                    <a
-                        class="block truncate leading-5 font-medium hover:underline"
-                        href={resourceHref(
-                            row.projectId,
-                            row.resourceId,
-                            row.environmentId,
-                        )}
-                        title="{row.resource} / {row.volume}"
-                    >
-                        {row.resource} / {row.volume}
-                    </a>
+                    {#if row.resourceId}
+                        <a
+                            class="block truncate leading-5 font-medium hover:underline"
+                            href={resourceHref(
+                                row.projectId,
+                                row.resourceId,
+                                row.environmentId,
+                            )}
+                            title={row.title}
+                        >
+                            {row.title}
+                        </a>
+                    {:else}
+                        <button
+                            type="button"
+                            class="block max-w-full truncate rounded-sm leading-5 font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                            title={row.title}
+                            onclick={() => onopen(row.volume)}
+                        >
+                            {row.title}
+                        </button>
+                    {/if}
                     {#if facts}
                         <span
                             class="block truncate text-xs leading-4 text-muted-foreground"
@@ -314,7 +339,7 @@
         </TableCell>
         <TableCell class={lane}>
             <BackupLane
-                name="{row.resource} / {row.volume}"
+                name={row.title}
                 blocks={row.blocks}
                 {now}
                 log={row.backup?.pitr &&
@@ -333,7 +358,7 @@
                     size="xs"
                     variant="outline"
                     class="relative ms-2 bg-card dark:bg-card"
-                    aria-label="Set up backups of {row.resource} / {row.volume}"
+                    aria-label="Set up backups of {row.title}"
                     onclick={() => onsetup(row.key)}
                 >
                     Set up

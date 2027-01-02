@@ -46,6 +46,7 @@
         backup: {
             id: string;
             kind: BackupKind;
+            external: boolean;
             pitrFrom: Date | null;
             pitrTo: Date | null;
         };
@@ -55,6 +56,11 @@
         runId: string | null;
         onclose: () => void;
     } = $props();
+
+    // One no resource has comes back without a service to run on it.
+    const asVolume = $derived(
+        backup.external || backup.kind === "volume",
+    );
 
     // Fixed while the dialog is open: the end moves every minute.
     // A backup made since the log was last sent isn't covered by it yet.
@@ -130,7 +136,7 @@
         <DialogHeader>
             <DialogTitle class="truncate">Restore {name}</DialogTitle>
             <DialogDescription>
-                Restores into a new {backup.kind === "volume"
+                Restores into a new {asVolume
                     ? "volume"
                     : "database"}. The current one isn't changed.
             </DialogDescription>
@@ -253,7 +259,7 @@
                 {/if}
                 <Field>
                     <Label for="restore-name" required>
-                        {backup.kind === "volume"
+                        {asVolume
                             ? "New volume name"
                             : "New database name"}
                     </Label>

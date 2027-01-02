@@ -1,4 +1,5 @@
 import type { orpc } from "$lib/api/orpc";
+import { volumeNodeId } from "$lib/components/canvas/graph";
 import { cronTimes } from "@clowder/config/cron";
 
 const hour = 3_600_000;
@@ -10,6 +11,18 @@ export const reach = 24 * hour;
 export const groupAbove = 12;
 
 export type ClusterVolume = Awaited<ReturnType<typeof orpc.backups.list.call>>["volumes"][number];
+
+/** Tells a cluster's volumes apart; one no resource has goes by its name alone. */
+export const volumeKey = ({ resourceId, volume }: Pick<ClusterVolume, "resourceId" | "volume">) =>
+    volumeNodeId(resourceId ?? "external", volume);
+
+/** `api / uploads`, or only the volume when nothing mounts it. */
+export const volumeTitle = ({ resource, volume }: Pick<ClusterVolume, "resource" | "volume">) =>
+    resource ? `${resource} / ${volume}` : volume;
+
+/** Where a volume is, as people read it. */
+export const volumePlace = ({ project }: Pick<ClusterVolume, "project">) =>
+    project ?? "Outside Clowder";
 
 export type ClockRun = Pick<
     ClusterVolume["runs"][number],

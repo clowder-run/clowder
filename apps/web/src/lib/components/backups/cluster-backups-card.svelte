@@ -47,13 +47,13 @@
     import { parseAsString, useQueryStates } from "nuqs-svelte";
     import Ellipsis from "$lib/lunicons/MoreHorizontalIcon.svelte";
     import Plus from "$lib/lunicons/PlusIcon.svelte";
-    import { volumeNodeId } from "$lib/components/canvas/graph";
     import AddBucketDialog from "./add-bucket-dialog.svelte";
-    import type { ClusterVolume } from "./backup-clock";
+    import { type ClusterVolume, volumeKey } from "./backup-clock";
     import BackupDialog from "./backup-dialog.svelte";
     import BackupManyDialog from "./backup-many-dialog.svelte";
     import { idleInterval } from "./backup-settings";
     import ClusterBackupsTable from "./cluster-backups-table.svelte";
+    import ExternalVolumeSheet from "./external-volume-sheet.svelte";
     import RecoveryKeyDialog from "./recovery-key-dialog.svelte";
     import RestoreDialog from "./restore-dialog.svelte";
 
@@ -66,6 +66,9 @@
         {
             dialog: parseAsString,
             bucket: parseAsString,
+            // The volume outside Clowder whose backups are open, and the one whose log is.
+            volume: parseAsString,
+            backup: parseAsString,
         },
         { shallow: true, scroll: false },
     );
@@ -139,10 +142,9 @@
 
     const setup = $derived(
         volumes.find(
-            ({ resourceId, volume, unsupported }) =>
-                !unsupported &&
-                view.dialog.current ===
-                    `backup-${volumeNodeId(resourceId, volume)}`,
+            (volume) =>
+                !volume.unsupported &&
+                view.dialog.current === `backup-${volumeKey(volume)}`,
         ),
     );
 
@@ -206,15 +208,30 @@
                 restore = { volume, run };
                 void view.set({ dialog: "restore" });
             }}
+            onopen={(volume, backup) =>
+                void view.set({ volume, backup: backup ?? null })}
         >
             {#each former as item (item.id)}
                 <TableRow>
                     <TableCell>
-                        <span
-                            class="block max-w-59 truncate leading-5 font-medium"
-                        >
-                            {item.volume}
-                        </span>
+                        {#if item.external}
+                            <button
+                                type="button"
+                                class="block max-w-59 truncate rounded-sm leading-5 font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                                onclick={() =>
+                                    void view.set({
+                                        volume: item.volume,
+                                    })}
+                            >
+                                {item.volume}
+                            </button>
+                        {:else}
+                            <span
+                                class="block max-w-59 truncate leading-5 font-medium"
+                            >
+                                {item.volume}
+                            </span>
+                        {/if}
                         <span
                             class="block max-w-59 truncate text-xs leading-4 text-muted-foreground"
                         >
@@ -251,7 +268,9 @@
                     </TableCell>
                     <TableCell>
                         <Badge variant="secondary">
-                            Resource deleted
+                            {item.external
+                                ? "Turned off"
+                                : "Resource deleted"}
                         </Badge>
                         {#if item.lastBackupAt}
                             <span
@@ -482,17 +501,22 @@
     {/if}
 </Frame>
 
-{#if canManage && view.dialog.current === "add-backup-bucket"}
+<!-- Its own dialogs go by the same names as the ones below. -->
+{#if view.volume.current}
+    <ExternalVolumeSheet {clusterId} volume={view.volume.current} />
+{:else if canManage && view.dialog.current === "add-backup-bucket"}
     <AddBucketDialog {clusterId} onclose={close} />
 {:else if setup}
     <BackupDialog
         name={nameOf(setup)}
         {clusterId}
-        target={{
-            projectId: setup.projectId,
-            resourceId: setup.resourceId,
-            volume: setup.volume,
-        }}
+        target={setup.resourceId
+            ? {
+                  projectId: setup.projectId,
+                  resourceId: setup.resourceId,
+                  volume: setup.volume,
+              }
+            : { clusterId, volume: setup.volume }}
         postgres={setup.kind === "postgres"}
         {buckets}
         saved={setup.backup ?? setup.previous}

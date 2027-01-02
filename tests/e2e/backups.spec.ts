@@ -31,6 +31,7 @@ const backups = (volume: string, kind: "volume" | "postgres") => ({
             environmentId: ids.shop,
             bucketId: ids.api,
             bucket: "backups",
+            external: false,
             kind,
             volume,
             enabled: true,
@@ -64,7 +65,7 @@ const backups = (volume: string, kind: "volume" | "postgres") => ({
 });
 
 /** What the server would send, dates included. */
-function answer(value: ReturnType<typeof backups> | ReturnType<typeof clusterBackups>): Json {
+function answer<T extends { volumes: object[] } | ReturnType<typeof backups>>(value: T): Json {
     return JSON.parse(JSON.stringify(new RPCJsonSerializer().serializeJson(value)));
 }
 
@@ -227,4 +228,52 @@ test("a cluster's backups open from its clock, by project once there are many", 
     await expect(page.getByRole("link", { name: "api / volume-2", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Shop 10 volumes" }).click();
     await expect(page.getByRole("link", { name: "api / volume-2", exact: true })).toBeVisible();
+});
+
+test("a volume outside Clowder has its backups on the cluster page", async ({ page }) => {
+    await routeRpc(page, ["backups/list", "backups/get", "backups/logs"], (route, path) => {
+        const { volumes, ...rest } = clusterBackups(1, 0);
+
+        const outside = {
+            ...volumes[0]!,
+            projectId: null,
+            environmentId: null,
+            resourceId: null,
+            resource: "wiki",
+            type: null,
+            project: null,
+            environment: null,
+            volume: "wiki-uploads",
+        };
+
+        route.fulfill(
+            200,
+            path === "backups/list"
+                ? answer({ ...rest, volumes: [...volumes, outside] })
+                : path === "backups/get"
+                  ? answer(backups("wiki-uploads", "volume"))
+                  : { json: `${minutesAgo(1).toISOString()} Backing up wiki-uploads\n` },
+        );
+    });
+
+    await page.goto(`/clusters/${ids.mainCluster}?tab=backups`);
+    await expect(page.getByText(/^Outside Clowder · /u)).toBeVisible();
+    await page.getByRole("button", { name: "wiki / wiki-uploads", exact: true }).click();
+
+    const sheet = page.getByRole("dialog", { name: "wiki-uploads" });
+
+    await expect(sheet.getByRole("button", { name: "Back up now" })).toBeVisible();
+
+    await sheet.getByRole("button", { name: "Edit" }).click();
+    await expect(page.getByText("Back up wiki-uploads", { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await sheet.getByRole("button", { name: "Logs" }).last().click();
+    await expect(page.getByText("Backing up wiki-uploads")).toBeVisible();
+
+    // Back to the backups, then out.
+    await page.keyboard.press("Escape");
+    await expect(sheet.getByRole("button", { name: "Back up now" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
 });

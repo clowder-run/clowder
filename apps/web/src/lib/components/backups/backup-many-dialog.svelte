@@ -16,29 +16,22 @@
         DialogPanel,
         DialogTitle,
     } from "$lib/components/ui/dialog";
-    import type { BackupKind } from "@clowder/db/schema/index";
     import { createMutation } from "@tanstack/svelte-query";
     import Database from "$lib/lunicons/DatabaseIcon.svelte";
     import { untrack } from "svelte";
     import { SvelteSet } from "svelte/reactivity";
     import BackupFields from "./backup-fields.svelte";
     import {
+        type ClusterVolume,
+        volumeKey as keyOf,
+        volumePlace,
+        volumeTitle,
+    } from "./backup-clock";
+    import {
         type BackupBucket,
-        type BackupSettings,
         initialSettings,
         scheduleLabel,
     } from "./backup-settings";
-
-    type Volume = {
-        projectId: string;
-        resourceId: string;
-        resource: string;
-        project: string;
-        volume: string;
-        kind: BackupKind;
-        unsupported: string | null;
-        backup: BackupSettings | null;
-    };
 
     let {
         clusterId,
@@ -47,13 +40,10 @@
         onclose,
     }: {
         clusterId: string;
-        volumes: Volume[];
+        volumes: ClusterVolume[];
         buckets: BackupBucket[];
         onclose: () => void;
     } = $props();
-
-    const keyOf = ({ resourceId, volume }: Volume) =>
-        `${resourceId}/${volume}`;
 
     const supported = $derived(
         volumes.filter((volume) => !volume.unsupported),
@@ -89,7 +79,7 @@
         supported.length > 0 && chosen.length === supported.length,
     );
 
-    function toggle(volume: Volume, checked: boolean) {
+    function toggle(volume: ClusterVolume, checked: boolean) {
         if (checked) picked.add(keyOf(volume));
         else picked.delete(keyOf(volume));
     }
@@ -102,12 +92,14 @@
         saveState.mutate({
             clusterId,
             ...settings,
-            volumes: chosen.map(
-                ({ projectId, resourceId, volume }) => ({
-                    projectId,
-                    resourceId,
-                    volume,
-                }),
+            volumes: chosen.flatMap(
+                ({ projectId, resourceId, volume }) =>
+                    resourceId
+                        ? [{ projectId, resourceId, volume }]
+                        : [],
+            ),
+            external: chosen.flatMap(({ resourceId, volume }) =>
+                resourceId ? [] : [volume],
             ),
         });
     }
@@ -198,12 +190,12 @@
                                     <span
                                         class="block truncate leading-5 font-medium"
                                     >
-                                        {volume.resource} / {volume.volume}
+                                        {volumeTitle(volume)}
                                     </span>
                                     <span
                                         class="block truncate text-xs text-muted-foreground"
                                     >
-                                        {volume.project}
+                                        {volumePlace(volume)}
                                     </span>
                                 </span>
                                 <span

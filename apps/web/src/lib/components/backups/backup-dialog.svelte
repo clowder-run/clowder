@@ -20,6 +20,7 @@
     import {
         type BackupBucket,
         type BackupSettings,
+        type BackupTarget,
         initialSettings,
     } from "./backup-settings";
 
@@ -35,11 +36,7 @@
     }: {
         name: string;
         clusterId: string;
-        target: {
-            projectId: string;
-            resourceId: string;
-            volume: string;
-        };
+        target: BackupTarget;
         postgres: boolean;
         buckets: BackupBucket[];
         /** What it starts from: how it's backed up, or was before it was turned off. */

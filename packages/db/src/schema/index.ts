@@ -937,13 +937,16 @@ export const backups = t.pgTable(
             .uuid("bucket_id")
             .notNull()
             .references(() => backupBuckets.resourceId),
-        // Null once the resource is deleted; its backups are kept until `expires_at`.
+        // Null once the resource is deleted; its backups are kept until `expires_at`. Always null
+        // when `external`.
         resourceId: t.uuid("resource_id").references(() => resources.id, { onDelete: "set null" }),
         // Where it was last, which decides who may see it and where a restore goes.
         projectId: t.uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
         environmentId: t
             .uuid("environment_id")
             .references(() => environments.id, { onDelete: "set null" }),
+        // Of a volume no resource has, such as one of a service deployed with `uc`.
+        external: t.boolean("external").notNull().default(false),
         kind: t.text("kind").$type<BackupKind>().notNull(),
         // The volume in the resource's Compose file, and its Docker name on the machine.
         volume: t.text("volume").notNull(),
@@ -992,6 +995,10 @@ export const backups = t.pgTable(
             .uniqueIndex("backups_enabled_volume_uidx")
             .on(table.resourceId, table.volume)
             .where(sql`${table.enabled}`),
+        t
+            .uniqueIndex("backups_enabled_external_uidx")
+            .on(table.clusterId, table.dockerVolume)
+            .where(sql`${table.enabled} and ${table.external}`),
         t.check("backups_kind_check", sql`${table.kind} in ('volume', 'postgres', 'mysql')`),
     ],
 );
@@ -1051,13 +1058,10 @@ export const backupRestores = t.pgTable(
         slug: t.text("slug").notNull(),
         dockerVolume: t.text("docker_volume").notNull(),
         machine: t.text("machine").notNull(),
-        projectId: t
-            .uuid("project_id")
-            .notNull()
-            .references(() => projects.id, { onDelete: "cascade" }),
+        // Null for an external backup, which is restored to a volume without a card.
+        projectId: t.uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
         environmentId: t
             .uuid("environment_id")
-            .notNull()
             .references(() => environments.id, { onDelete: "cascade" }),
         // What it was restored to; null until it's done.
         resourceId: t.uuid("resource_id").references(() => resources.id, { onDelete: "set null" }),

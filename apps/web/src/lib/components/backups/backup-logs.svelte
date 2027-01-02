@@ -23,18 +23,13 @@
     import X from "$lib/lunicons/XIcon.svelte";
 
     let {
-        projectId,
-        resourceId,
-        volume,
+        target,
         runId,
         name,
         icon = null,
         onclose,
     }: {
-        projectId: string;
-        resourceId: string;
-        /** Left out, it's the volume a database keeps its data in. */
-        volume?: string;
+        target: Parameters<typeof orpc.backups.get.call>[0];
         runId: string;
         name: string;
         icon?: string | null;
@@ -43,7 +38,7 @@
 
     const backupsQuery = createQuery(() => ({
         ...orpc.backups.get.queryOptions({
-            input: { projectId, resourceId, volume },
+            input: target,
         }),
         refetchInterval: ({ state: { data } }) =>
             data?.runs.some(
