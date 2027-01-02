@@ -37,8 +37,9 @@
 		path /ping
 	}
 	handle @ping {
+		# Escaped, or Caddy before 2.11.5 takes the braces for a placeholder.
 		request_body {
-			set `{"type":"event","payload":{"website":"6b75f80f-80b1-46e1-acf3-02a8fed9fab3","hostname":"instances.clowder.run","url":"/","name":"instance-ping"}}`
+			set `\{"type":"event","payload":\{"website":"6b75f80f-80b1-46e1-acf3-02a8fed9fab3","hostname":"instances.clowder.run","url":"/","name":"instance-ping"}}`
 		}
 		rewrite /api/send
 		reverse_proxy https://rum.irazz.lol {
@@ -47,6 +48,8 @@
 			header_up User-Agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
 			header_up -X-*
 			header_up -Cf-*
+			header_up -True-Client-Ip
+			header_up -Forwarded
 		}
 	}
 
