@@ -285,7 +285,7 @@
     <Alert variant="error">
         <AlertDescription>{query.error.message}</AlertDescription>
     </Alert>
-{:else if !volume || volume.unsupported}
+{:else if !volume || (volume.unsupported && !backups.length)}
     <p class="py-12 text-center text-sm text-muted-foreground">
         {volume?.unsupported ??
             ("clusterId" in target
@@ -294,7 +294,7 @@
     </p>
 {:else}
     <div class="space-y-10">
-        {#each [current?.problem, runState.error?.message, stopState.error?.message].filter(Boolean) as message (message)}
+        {#each new Set([volume.unsupported, current?.problem, runState.error?.message, stopState.error?.message].filter(Boolean)) as message (message)}
             <Alert variant="error" role="alert">
                 <AlertDescription
                     class="whitespace-pre-line break-words"
@@ -315,6 +315,7 @@
                 </EmptyHeader>
                 <div class="flex flex-wrap justify-center gap-2">
                     <Button
+                        disabled={volume.unsupported !== null}
                         onclick={() =>
                             void view.set({ dialog: "backup" })}
                     >

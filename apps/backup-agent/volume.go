@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -24,10 +25,36 @@ func (a *agent) restic(ctx context.Context, id string, storage Storage, volumes 
 	}, storage.resticArgs(args...)...)
 }
 
+// databaseServer matches the images whose files can't be copied while they run.
+var databaseServer = regexp.MustCompile(`postgres|postgis|timescale|pgvector|paradedb|mysql|mariadb|percona|mongo|redis|valkey|dragonfly|clickhouse|elasticsearch|opensearch|influxdb|cassandra|cockroach|etcd`)
+
+// refuseOutsideDatabase fails when a database Uncloud doesn't run uses the volume. Clowder only
+// sees Uncloud's services, and checks those itself.
+func (a *agent) refuseOutsideDatabase(ctx context.Context, volume string) error {
+	output, err := a.docker.run(ctx, nil, "container", "ls", "--quiet", "--no-trunc", "--filter", "volume="+volume)
+	if err != nil {
+		return err
+	}
+	for _, id := range strings.Fields(output) {
+		info, err := a.docker.inspect(ctx, id)
+		if err != nil {
+			// It stopped meanwhile.
+			continue
+		}
+		if _, ours := info.Config.Labels[labelUncloudService]; !ours && databaseServer.MatchString(info.Config.Image) {
+			return fmt.Errorf("a database outside Uncloud (%s) uses this volume, and copying its files while it runs isn't a backup. Deploy it with Uncloud, or stop it first", info.Config.Image)
+		}
+	}
+	return nil
+}
+
 func (a *agent) backupVolume(ctx context.Context, backup Backup, run *Run) error {
 	// Docker would create a missing volume, and back up nothing.
 	if _, err := a.docker.run(ctx, nil, "volume", "inspect", backup.Volume); err != nil {
 		return fmt.Errorf("the volume %s isn't on this machine", backup.Volume)
+	}
+	if err := a.refuseOutsideDatabase(ctx, backup.Volume); err != nil {
+		return err
 	}
 
 	if err := a.openRepository(ctx, backup); err != nil {

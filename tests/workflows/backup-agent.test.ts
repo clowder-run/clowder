@@ -17,6 +17,7 @@ const names = {
     s3: `backup-test-${id}-s3`,
     agent: `backup-test-${id}-agent`,
     database: `backup-test-${id}-db`,
+    outside: `backup-test-${id}-outside`,
     restored: `backup-test-${id}-restored`,
     mariadb: `backup-test-${id}-mariadb`,
     mysql: `backup-test-${id}-mysql`,
@@ -355,6 +356,7 @@ describe("the backup agent", () => {
             names.s3,
             names.database,
             names.restored,
+            names.outside,
             names.mariadb,
             names.mysql,
             ...helpers.join("\n").split("\n").filter(Boolean),
@@ -794,6 +796,33 @@ describe("the backup agent", () => {
             true,
         );
     }, 120_000);
+
+    it("refuses to copy the files of a database Uncloud doesn't run", async () => {
+        const shared = { ...files, id: randomUUID(), storage: storage("shared") };
+
+        ids.push(shared.id);
+        await docker(
+            "run",
+            "-d",
+            "--name",
+            names.outside,
+            "-v",
+            `${volumes.files}:/data`,
+            "postgres:18-alpine",
+            "sleep",
+            "600",
+        );
+        await apply({ backups: [shared], restores: [] });
+        expect(await finishedRun(shared.id, 1)).toMatchObject({
+            status: "failed",
+            error: expect.stringContaining("outside Uncloud"),
+        });
+
+        await docker("rm", "-fv", names.outside);
+        await apply({ backups: [{ ...shared, request: "again" }], restores: [] });
+        expect(await finishedRun(shared.id, 2)).toMatchObject({ status: "completed" });
+        await apply({ backups: [], restores: [] });
+    }, 90_000);
 
     it("never writes a new database's log over the old one's", async () => {
         const first = { ...database, id: randomUUID(), storage: storage("first") };

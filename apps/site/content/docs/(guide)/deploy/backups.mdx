@@ -24,9 +24,9 @@ The tab shows what ran in the last 24 hours and what comes up in the next 24, by
 
 ### Volumes outside Clowder
 
-The cluster's **Backups** tab also lists volumes that no resource in Clowder has, such as those of services you deployed with `uc`, under **Outside Clowder**. They're backed up the same way, databases through their server. Click one's name to run, change, restore or turn off its backups.
+The cluster's **Backups** tab also lists volumes that no resource in Clowder has, such as those of services you deployed with `uc`, under **Outside Clowder**. They're backed up the same way, databases through their server. A database that runs outside Uncloud, such as one you started with `docker run`, is refused. Click one's name to run, change, restore or turn off its backups.
 
-API keys limited to some projects can't see them. Once a resource uses such a volume, set up its backups from there: that replaces the ones it had. What they saved is kept for as long as your longest rule.
+API keys limited to some projects can't see them. Once a resource uses such a volume, set up its backups from there: that turns off the ones it had. What they saved stays until you delete it: click the volume's name, then **Delete backups**.
 
 ### Schedule
 

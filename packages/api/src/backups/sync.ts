@@ -37,6 +37,7 @@ import {
     asc,
     desc,
     eq,
+    exists,
     gt,
     inArray,
     isNotNull,
@@ -48,6 +49,7 @@ import {
     type SQL,
     sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import * as v from "valibot";
 
 import { type Backup, backupResource, finishRestore } from "./restore";
@@ -245,6 +247,7 @@ async function syncOnce(
 
     await retireBackups(db, clusterId);
     const changed = await refreshResources(db, clusterId);
+    await handOver(db, clusterId);
 
     const enabled = await db
         .select({ backup: backups, bucket: s3Buckets, connection: s3Connections })
@@ -877,6 +880,38 @@ async function retireBackups(db: Database, clusterId: string) {
 }
 
 /**
+ * Stops external backups of volumes a resource backs up now: two would archive one database. What
+ * they have stays until someone deletes it, since whoever set the resource up may not reach them.
+ */
+async function handOver(db: Database, clusterId: string) {
+    const other = alias(backups, "other");
+
+    await db
+        .update(backups)
+        .set({ enabled: false, problem: null })
+        .where(
+            and(
+                eq(backups.clusterId, clusterId),
+                eq(backups.enabled, true),
+                eq(backups.external, true),
+                exists(
+                    db
+                        .select({ id: other.id })
+                        .from(other)
+                        .where(
+                            and(
+                                eq(other.clusterId, clusterId),
+                                eq(other.enabled, true),
+                                eq(other.external, false),
+                                eq(other.dockerVolume, backups.dockerVolume),
+                            ),
+                        ),
+                ),
+            ),
+        );
+}
+
+/**
  * Follows the services of volumes no resource has, as `refreshResources` does for the others.
  * Returns why some can't go on as they were set up.
  */
@@ -890,7 +925,21 @@ async function refreshExternal(
 
     if (!external.length) return problems;
 
-    const live = await clusterVolumes(uc, bounded(signal, 30_000));
+    const live = await clusterVolumes(uc, bounded(signal, 30_000)).catch((error: Error) => {
+        // Everything else on the cluster goes on.
+        signal.throwIfAborted();
+        console.error("Looking up the services of external volumes failed:", error);
+
+        return null;
+    });
+
+    if (!live) {
+        // They go on as they were, so one that stopped doesn't start copying a database's files.
+        for (const { id, kind, problem } of external)
+            if (kind === "volume" && problem) problems.set(id, problem);
+
+        return problems;
+    }
 
     for (const backup of external) {
         const found = live.get(backup.dockerVolume);

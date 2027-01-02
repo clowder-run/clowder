@@ -49,11 +49,14 @@
         volumes.filter((volume) => !volume.unsupported),
     );
 
-    // Starts with what isn't backed up. Ticking another replaces its settings.
+    // Starts with what isn't backed up, unless nothing says what's in it or whether it's still
+    // needed. Ticking another replaces its settings.
     const picked = new SvelteSet(
         untrack(() =>
             supported.flatMap((volume) =>
-                volume.backup ? [] : [keyOf(volume)],
+                volume.backup || !volume.resource
+                    ? []
+                    : [keyOf(volume)],
             ),
         ),
     );

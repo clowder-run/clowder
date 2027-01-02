@@ -40,6 +40,7 @@ import { audit } from "../audit";
 import { organizationProcedure, readyCluster, uncloudClient } from "..";
 import { backupPrefix, keptUntil, latestRuns, packResource } from "../backups/sync";
 import {
+    asBackedUp,
     type BackupVolume,
     backupVolumes,
     clusterVolumes,
@@ -296,11 +297,19 @@ async function findExternal(
         throw new ORPCError("BAD_GATEWAY", { message: error.message, cause: error });
     });
 
+    const composed = await composeResources(db, clusterId);
+
     const found = await externalVolumes(
         db,
         clusterId,
         live,
-        await volumesByResource(db, await composeResources(db, clusterId)),
+        composed,
+        await volumesByResource(db, composed),
+    );
+
+    const saved = await savedBackups(
+        db,
+        and(eq(backups.clusterId, clusterId), eq(backups.external, true)),
     );
 
     return [...new Set(names)].map((name) => {
@@ -313,7 +322,10 @@ async function findExternal(
                     : `There is no volume "${name}" on the cluster.`,
             });
 
-        return volume;
+        return asBackedUp(
+            volume,
+            saved.find((backup) => backup.volume === name),
+        );
     });
 }
 
@@ -389,13 +401,6 @@ async function storeBackup(
                 expiresAt: keptUntil,
             })
             .where(eq(backups.id, current.id));
-
-    // A resource took the volume over, and two would archive the same database.
-    if (!owner.external)
-        await tx
-            .update(backups)
-            .set({ enabled: false, problem: null, expiresAt: keptUntil })
-            .where(and(isExternal(clusterId, volume.dockerVolume), eq(backups.enabled, true)));
 
     const backupId = same?.id ?? randomUUID();
 
@@ -638,8 +643,10 @@ export const backupsRouter = {
 
                 const [latest] = rows;
 
+                const found = live?.get(input.volume);
+
                 const volume: BackupVolume | null =
-                    live?.get(input.volume) ??
+                    (found && asBackedUp(found, latest)) ??
                     (latest
                         ? {
                               name: latest.volume,
@@ -1171,7 +1178,8 @@ export const backupsRouter = {
                     : [],
             );
 
-            const free = live && (await externalVolumes(db, input.clusterId, live, owned));
+            const free =
+                live && (await externalVolumes(db, input.clusterId, live, composed, owned));
 
             // One that's backed up is always listed, or nobody would see it fail.
             const outside = new Set([
@@ -1186,7 +1194,8 @@ export const backupsRouter = {
                               (item) => item.external && item.volume === volume,
                           );
 
-                          const seen = live?.get(volume);
+                          const found = live?.get(volume);
+                          const seen = found && asBackedUp(found, latest);
 
                           return {
                               projectId: null,

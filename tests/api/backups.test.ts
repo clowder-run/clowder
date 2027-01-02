@@ -2270,6 +2270,11 @@ volumes: { data: }
             cluster.volumes.set("wiki-db", "m1");
             cluster.volumes.set("wiki-uploads", "m2");
             cluster.volumes.set("a".repeat(64), "m1");
+            cluster.volumes.set("clowder-backup-cache", "m1");
+            cluster.volumes.set("clowder-monitoring-greptime", "m1");
+            cluster.volumes.set("clowder-monitoring-alloy", "m1");
+            // A resource's first deploy, which hasn't succeeded.
+            cluster.volumes.set("files-abc123-new", "m2");
             cluster.services = [wiki("postgres:17")];
         });
 
@@ -2393,6 +2398,53 @@ volumes: { data: }
             expect(plan("m1").backups).toEqual([]);
         });
 
+        it("doesn't hold up a resource's backups when the services can't be listed", async () => {
+            const { id } = await external({ volume: "wiki-uploads" });
+            const answer = client.GET;
+
+            cluster.services = [{ ...wiki("mongo:8"), volume: "wiki-uploads", machineId: "m2" }];
+            await syncBackups(db, signal);
+            expect(plan("m2").backups).toEqual([]);
+
+            const other = await save(files, "uploads");
+
+            const get = vi
+                .spyOn(client, "GET")
+                .mockImplementation((path) =>
+                    path === "/api/v1/services"
+                        ? Promise.reject(new Error("timed out"))
+                        : answer(path),
+                );
+
+            try {
+                await syncBackups(db, signal);
+            } finally {
+                get.mockRestore();
+            }
+
+            // And doesn't start copying the files of the database it stopped for.
+            expect(plan("m2").backups.map((backup) => backup.id)).toEqual([other.id]);
+            expect((await stored(id)).problem).toContain("support this database");
+        });
+
+        it("stays a database's while its service is being replaced", async () => {
+            const { id } = await external();
+
+            cluster.services = [];
+
+            expect(await external({ keepDays: 7 })).toEqual({ id });
+            expect(await stored(id)).toMatchObject({
+                enabled: true,
+                kind: "postgres",
+                service: "wiki-postgres",
+                keepDays: 7,
+            });
+            expect(await listed()).toMatchObject([
+                { volume: "wiki-db", kind: "postgres" },
+                { volume: "wiki-uploads" },
+            ]);
+        });
+
         it("hands over to a resource that takes the volume", async () => {
             const { id } = await external();
             const adopted = randomUUID();
@@ -2412,10 +2464,10 @@ volumes:
 
             try {
                 await save(adopted, "db");
-                expect(await stored(id)).toMatchObject({
-                    enabled: false,
-                    expiresAt: expect.any(Date),
-                });
+                await syncBackups(db, signal);
+                expect(plan("m1").backups).toHaveLength(1);
+                // Its backups stay, for someone who reaches them to delete.
+                expect(await stored(id)).toMatchObject({ enabled: false, expiresAt: null });
                 await expect(external()).rejects.toMatchObject({ code: "BAD_REQUEST" });
             } finally {
                 await db.delete(resources).where(eq(resources.id, adopted));

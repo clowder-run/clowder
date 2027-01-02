@@ -5,6 +5,7 @@ import {
     type BackupKind,
     backupRestores,
     backups,
+    clusters,
     deployments,
     environments,
     projects,
@@ -21,6 +22,7 @@ import {
 } from "@clowder/uncloud/compose";
 import { volumeMounts } from "@clowder/uncloud/compose-volumes";
 import { parseDatabaseEngine } from "@clowder/uncloud/database-engines";
+import { DEFAULT_ALLOY_VOLUME, DEFAULT_GREPTIME_VOLUME } from "@clowder/uncloud/monitoring-compose";
 import { previewCompose } from "@clowder/uncloud/preview";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
@@ -355,6 +357,9 @@ const mountingContainer = v.object({
 // Docker's name for a volume nobody named, which a new container doesn't get back.
 const ANONYMOUS = /^[0-9a-f]{64}$/u;
 
+// Restic's, as `apps/backup-agent/docker.go` names it.
+const AGENT_CACHE = "clowder-backup-cache";
+
 export type ClusterVolume = BackupVolume & {
     /** An Uncloud service that mounts it. */
     usedBy: string | null;
@@ -390,7 +395,7 @@ export async function clusterVolumes(uc: UcClient, signal: AbortSignal) {
 
     return new Map(
         [...names].flatMap((name): [string, ClusterVolume][] => {
-            if (ANONYMOUS.test(name)) return [];
+            if (ANONYMOUS.test(name) || name === AGENT_CACHE) return [];
 
             const users = mounts.get(name) ?? [];
 
@@ -407,6 +412,19 @@ export async function clusterVolumes(uc: UcClient, signal: AbortSignal) {
             ];
         }),
     );
+}
+
+/**
+ * A volume as `latest` backs it up while nothing mounts it: a database whose service is being
+ * replaced would pass for plain files.
+ */
+export function asBackedUp<T extends ClusterVolume>(
+    volume: T,
+    latest: Pick<typeof backups.$inferSelect, "kind" | "service" | "expiresAt"> | undefined,
+): T {
+    if (volume.usedBy || !latest || latest.expiresAt) return volume;
+
+    return { ...volume, kind: latest.kind, service: latest.service };
 }
 
 /** A cluster's resources with a Compose file, its internal project's included. */
@@ -450,9 +468,10 @@ export async function externalVolumes(
     db: Pick<Database, "select">,
     clusterId: string,
     live: Map<string, ClusterVolume>,
+    composed: Awaited<ReturnType<typeof composeResources>>,
     owned: Map<string, BackupVolume[]>,
 ) {
-    const [tracked, backedUp, restoring] = await Promise.all([
+    const [tracked, backedUp, restoring, [cluster]] = await Promise.all([
         // Sandboxes' disks and volume cards.
         db
             .select({ name: trackedVolumes.name })
@@ -475,12 +494,30 @@ export async function externalVolumes(
             .from(backupRestores)
             .innerJoin(backups, eq(backups.id, backupRestores.backupId))
             .where(and(eq(backups.clusterId, clusterId), eq(backupRestores.status, "running"))),
+        // Monitoring's are only named in its settings, not in its Compose file.
+        db
+            .select({ monitoring: clusters.initializationConfiguration })
+            .from(clusters)
+            .where(eq(clusters.id, clusterId)),
     ]);
 
     const taken = new Set([
         ...[...owned.values()].flat().map((volume) => volume.dockerVolume),
         ...[...tracked, ...backedUp, ...restoring].map(({ name }) => name),
+        cluster?.monitoring?.greptimeStorage?.source ?? DEFAULT_GREPTIME_VOLUME,
+        cluster?.monitoring?.alloyStorage?.source ?? DEFAULT_ALLOY_VOLUME,
     ]);
 
-    return new Map([...live].filter(([name]) => !taken.has(name)));
+    // Of a deploy that hasn't succeeded yet, which leaves no Compose file to read them from.
+    const prefixes = composed.flatMap(({ resource }) => {
+        const prefix = resourceComposePrefix(resource);
+
+        return prefix ? [`${prefix}-`] : [];
+    });
+
+    return new Map(
+        [...live].filter(
+            ([name]) => !taken.has(name) && !prefixes.some((prefix) => name.startsWith(prefix)),
+        ),
+    );
 }
