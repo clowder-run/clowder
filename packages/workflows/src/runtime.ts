@@ -523,6 +523,7 @@ function workerLive(db: Database) {
             monitoring: { concurrency: 1 },
             health: { concurrency: 1 },
             "cluster-health": { concurrency: 1 },
+            "instance-ping": { concurrency: 1 },
             git: { concurrency: 2 },
             provision: { concurrency: 2 },
             machines: { concurrency: 2 },

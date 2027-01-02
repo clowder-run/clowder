@@ -31,6 +31,7 @@ import {
     deployResource,
     RESOURCE_FAILURE_MESSAGE,
 } from "../../packages/workflows/src/deploy-resource";
+import { PingInstance } from "../../packages/workflows/src/jobs";
 import {
     cancelDeploymentJob,
     DeployResource,
@@ -315,6 +316,21 @@ describe("resource deployment worker", () => {
 
         return { status: events.at(-1)?.deployment.status, error: saved?.error, logs };
     }
+
+    it("runs the instance ping in a real worker", async () => {
+        vi.stubEnv("INSTANCE_PING", "false");
+        await Effect.runPromise(PingInstance.enqueue({}).pipe(Effect.provide(JobStoreLive)));
+
+        await expect
+            .poll(async () => {
+                const jobs = await db.$client.query<{ state: string }>(
+                    "SELECT state FROM effect_mq_jobs WHERE name = 'PingInstance'",
+                );
+
+                return jobs.rows[0]?.state;
+            })
+            .toBe("completed");
+    });
 
     it("removes services the new Compose no longer has before deploying it, keeping the rest", async () => {
         const first = await snapshot();
