@@ -168,6 +168,8 @@ export function mountCodeEditor(
                 "&.cm-focused": { outline: "none" },
                 ".cm-scroller": {
                     fontFamily: "var(--font-mono)",
+                    // No ligatures: Chromium keeps their blank glyphs while typing, so `////` reads as `  //`.
+                    fontFeatureSettings: 'var(--font-mono--font-feature-settings), "calt" 0',
                     fontSize: "13px",
                     lineHeight: "24px",
                     minHeight: fill ? "0" : "22rem",
