@@ -3,7 +3,7 @@
   <img alt="clowder logo" src="https://raw.githubusercontent.com/clowder-run/Clowder/refs/heads/master/apps/web/static/clowder-wordmark.svg" />
 
   <p align="center">
-    <strong>A self-hosted PaaS (Platform as a Service) built on top of <a href="https://uncloud.run/">Uncloud</a>.</strong>
+    <strong>A self-hosted PaaS (Platform as a Service) for <a href="https://uncloud.run/">Uncloud</a> and <a href="https://kubernetes.io/">Kubernetes</a>.</strong>
   </p>
 
   <p align="center">
@@ -18,41 +18,66 @@
 
 ## Features
 
-Clowder allows you to manage multiple [Uncloud](https://uncloud.run) clusters from a single dashboard.
+Clowder lets you manage multiple [Uncloud](https://uncloud.run) and [Kubernetes](https://kubernetes.io) clusters from a single dashboard. Clowder itself is installed on an Uncloud cluster.
 
-- **Clusters** - Connect Uncloud clusters, or create one on a fresh server over SSH, and manage every machine from one place.
-- **Projects & Resources** - Group your services into projects and deploy them from Compose files.
-- **Templates** - One-click deploys for common apps and databases.
-- **Git** - Connect Forgejo, GitHub (incl. Enterprise) or any Git server via token, SSH or OAuth, then deploy and push Compose files straight from your repos.
-- **Image builds** - Build images from your repo's Dockerfiles with BuildKit on your own cluster, no registry needed.
-- **Variables** - Per-resource environment variables.
+- **Clusters** - Connect existing Uncloud or Kubernetes clusters, or create an Uncloud cluster on a fresh server over SSH.
+- **Projects & Resources** - Group workloads into projects and environments, and deploy Docker Compose on Uncloud or Kubernetes manifests on Kubernetes.
+- **Templates** - One-click deploys for common apps and databases (ClickHouse, Dragonfly and PostgreSQL on Kubernetes; full catalog on Uncloud).
+- **Git** - Connect Forgejo, GitHub (incl. Enterprise) or any Git server via token, SSH or OAuth, then deploy Compose files or Kubernetes manifests straight from your repos.
+- **Image builds** - Build images from your repo's Dockerfiles with BuildKit on Uncloud clusters, no registry needed.
+- **Backups** - Scheduled volume, PostgreSQL and MySQL/MariaDB backups to S3 on Uncloud clusters.
+- **Variables** - Per-resource environment variables and cross-resource references.
 - **Deployments** - Deployment history with live build/deploy logs.
-- **Logs** - Live log tailing and historical search per resource.
-- **Observability** - Cluster metrics and logs, powered by a monitoring stack (GreptimeDB + Alloy) Clowder deploys for you.
-- **S3 Buckets** - Rustfs and Cloudflare R2 integration to create buckets and isolated access keys.
-- **Sandboxes** - Containers you SSH into, for experiments, dev environments or AI agents.
-- **Multi Cluster** - You can use multiple uncloud clusters, each project gets its own clusters. (Multiple projects can still use the same cluster)
-- **Organizations** - Multi-tenant.
+- **Logs & Terminal** - Live log tailing, historical log search, container/pod terminals and PostgreSQL table/SQL queries.
+- **Observability** - Cluster metrics and stored logs powered by GreptimeDB and Alloy.
+- **S3 Buckets** - RustFS, Cloudflare R2, Hippius and Generic S3 connections to manage buckets and scoped access keys.
+- **Sandboxes** - Containers you SSH into on Uncloud clusters, for experiments, dev environments or AI agents.
+- **Multi-Cluster** - Mix Uncloud and Kubernetes clusters; each project targets one cluster (multiple projects can share a cluster).
+- **Organizations** - Multi-tenant, with per-member permissions, API keys and audit logs.
 - **Self-Hostable** - Your servers, your data.
+
+### Uncloud vs Kubernetes
+
+| Feature                   | Uncloud                                                                     | Kubernetes                                                                                      |
+| ------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Cluster setup             | Provision over SSH, add/remove machines, or connect an existing sidecar     | Connect an existing cluster with a ServiceAccount token (no agent installed)                    |
+| Workloads                 | Docker Compose and Docker images                                            | Kubernetes manifests and Docker images                                                          |
+| Git deploys               | Compose files, config files and app repositories                            | Manifest files or directories (`.yaml`/`.yml`)                                                  |
+| Image builds              | BuildKit on cluster machines, pushed to Uncloud's registry                  | No                                                                                              |
+| Templates                 | Full app and database catalog                                               | ClickHouse, Dragonfly and PostgreSQL                                                            |
+| Domains & HTTPS           | Managed Caddy, custom domains and free `uncld.dev` domain                   | Gateway API (`HTTPRoute`) or `Ingress` via the cluster's controller                             |
+| Volumes                   | Docker volumes                                                              | PersistentVolumeClaims (needs a default StorageClass)                                           |
+| Backups                   | Scheduled volume, PostgreSQL and MySQL/MariaDB backups to S3                | No                                                                                              |
+| Environments              | Multiple environments, forks and pull request previews                      | Multiple environments and forks (one namespace each); no PR previews                            |
+| Logs, terminal & DB query | Live logs, terminal, Postgres SQL/tables, roles and pooler                  | Live logs, terminal (`pods/exec`) and Postgres SQL/tables                                       |
+| Monitoring                | GreptimeDB + Alloy deployed by Clowder (metrics, stored logs, HTTP traffic) | GreptimeDB + Alloy + kube-state-metrics via `clowder-components.yaml` (metrics and stored logs) |
+| S3 buckets                | RustFS, Cloudflare R2, Hippius and Generic S3                               | RustFS, Cloudflare R2, Hippius and Generic S3                                                   |
+| Sandboxes                 | SSH containers on cluster machines                                          | No                                                                                              |
+| Import existing workloads | No                                                                          | Read-only workload cards on the canvas                                                          |
 
 ## How it works
 
-Clowder does not keep SSH keys to your servers like similar apps. A small **sidecar** runs globally on every machine in your Uncloud cluster and exposes the Uncloud API over HTTP. The Clowder dashboard connects to that sidecar to deploy services, stream logs and run jobs such as resource deployments. Long-running work (creating and initializing clusters, deploying resources) runs in a background worker backed by Postgres.
+Clowder does not keep SSH keys to your servers. On **Uncloud**, a small **sidecar** runs globally on every machine in your cluster and exposes the Uncloud API over HTTP. The Clowder dashboard connects to that sidecar to deploy services, stream logs and run jobs such as resource deployments. Long-running work (creating and initializing clusters, deploying resources) runs in a background worker backed by Postgres.
 
-To create a cluster from the dashboard, Clowder generates a single-use SSH key for that server. Once you add its public key to the server, Clowder runs `uc machine init` over SSH, deploys the sidecar at `https://<server>:51443` with a self-signed certificate that Clowder generates and pins, and connects to it. No domain or certificate authority sits in between, so port 51443 only needs to be open to Clowder. The private key is deleted as soon as the cluster is ready. The server needs a root user or one with passwordless sudo.
+On **Kubernetes**, Clowder connects directly to your cluster's API server using a ServiceAccount token (either limited to specific namespaces or cluster-wide) without installing an agent or sidecar. Each project environment maps to one namespace, and monitoring is installed optionally via `clowder-components.yaml`.
 
-Adding a machine to a cluster works the same way: Clowder generates a single-use key for the new server and runs `uc machine add` over SSH, reaching the cluster through its sidecar rather than SSH on an existing machine. It then starts the sidecar, Caddy and monitoring on the new machine, points the cluster's `uncld.dev` domain at it when it's a public server, and deletes the key once it has joined. Machines talk to each other over WireGuard on UDP port 51820, so a host firewall such as firewalld must let in that port and traffic on Uncloud's `uncloud` interface. Removing a machine works like `uc machine rm`: its containers are removed and the server is reset so it can be added again. A machine that's down is only taken out of the cluster, so run `uncloud-uninstall` on it before adding it again. The machine Clowder connects through can't be removed.
+To create an Uncloud cluster from the dashboard, Clowder generates a single-use SSH key for that server. Once you add its public key to the server, Clowder runs `uc machine init` over SSH, deploys the sidecar at `https://<server>:51443` with a self-signed certificate that Clowder generates and pins, and connects to it. No domain or certificate authority sits in between, so port 51443 only needs to be open to Clowder. The private key is deleted as soon as the cluster is ready. The server needs a root user or one with passwordless sudo.
+
+Adding a machine to an Uncloud cluster works the same way: Clowder generates a single-use key for the new server and runs `uc machine add` over SSH, reaching the cluster through its sidecar rather than SSH on an existing machine. It then starts the sidecar, Caddy and monitoring on the new machine, points the cluster's `uncld.dev` domain at it when it's a public server, and deletes the key once it has joined. Machines talk to each other over WireGuard on UDP port 51820, so a host firewall such as firewalld must let in that port and traffic on Uncloud's `uncloud` interface. Removing a machine works like `uc machine rm`: its containers are removed and the server is reset so it can be added again. A machine that's down is only taken out of the cluster, so run `uncloud-uninstall` on it before adding it again. The machine Clowder connects through can't be removed.
 
 Public servers also get a free `uncld.dev` domain for your apps, which needs ports 80 and 443 open to the internet. Servers on a private network get no public domain. The sidecar URL uses the address you enter, so give cloud servers a static IP (an Elastic IP on EC2) or a hostname.
 
 ## Getting Started
 
+Clowder itself is installed on an [Uncloud](https://uncloud.run/) cluster. Once it is running, you can connect additional Uncloud or Kubernetes clusters from the dashboard.
+
 ### Prerequisites
 
 - You need SSH access to a Linux server as `root` or as a user with passwordless sudo.
-- The server must accept connections from the internet on ports `80` and `443`.
+- For automatic public HTTPS (the default installer or Uncloud's free `uncld.dev` domain), the server must accept connections from the internet on ports `80` and `443`.
+- For a private network (LAN) without public ports `80` and `443`, use a domain that resolves privately to the server's LAN IP and follow the [LAN installation steps](https://clowder.run/docs/self-hosting/install#running-on-a-private-network-lan).
 
-Use the free domain that Uncloud provides or point your own domain to the server. The installer requires a domain name. You cannot use a LAN IP address instead.
+Use the free domain that Uncloud provides or point your own domain to the server. A domain name is required; you cannot use a bare LAN IP address with the installer.
 
 ### Quick Install
 
