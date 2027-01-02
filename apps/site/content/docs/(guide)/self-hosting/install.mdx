@@ -14,7 +14,7 @@ The install script sets up Uncloud and Clowder on a server; see the [Quickstart]
 
 1. The [Uncloud CLI](https://uncloud.run/docs/getting-started/install-cli) on your computer.
 2. An [Uncloud cluster](https://uncloud.run/docs/getting-started/deploy-demo-app#set-up-your-server).
-3. A domain for Clowder, like `clowder.example.com`, with a DNS record pointing at the cluster's machines, and ports `80` and `443` open on them.
+3. A domain for Clowder, like `clowder.example.com`, with a DNS record pointing at the cluster's machines. Public ports `80` and `443` are required for automatic public HTTPS; for a LAN without public ports, see [Running on a private network (LAN)](#running-on-a-private-network-lan).
 
 ### Instructions
 
@@ -38,5 +38,58 @@ The install script sets up Uncloud and Clowder on a server; see the [Quickstart]
     ```
 
 4. Open `https://<APP_URL>` and follow the setup wizard. When it asks for the cluster, use the Sidecar URL `http://sidecar.internal` and the `SIDECAR_TOKEN` from `.env`.
+
+## Running on a private network (LAN)
+
+Clowder can run on a LAN without public ports `80` and `443` using a domain that resolves privately (for example via local DNS or `/etc/hosts`). The install script sets Clowder up for a public domain, so install it by hand instead:
+
+1. Create the Uncloud cluster without reserving a public Uncloud DNS domain:
+
+    ```bash
+    uc machine init user@<lan-ip> --no-dns
+    ```
+
+2. Point a domain (such as `clowder.home.arpa` or `clowder.lan.example`) at the server's LAN IP in your local DNS or `/etc/hosts`.
+3. Download `compose.yml` and `.env.example` as `.env`, set `APP_URL` in `.env` to that domain without `http://` or `https://`, and fill in the secrets as in [Manual installation](#manual-installation).
+4. Edit `compose.yml` so Caddy doesn't request a public certificate over the internet. Pick one:
+    - **HTTPS with Caddy's local CA** (keeps `APP_URL: https://${APP_URL:-clowder.example.com}`): add `tls internal` inside `x-caddy` on the `clowder` service:
+
+        ```yaml
+        x-caddy: |
+            ${APP_URL:-clowder.example.com} {
+                tls internal
+                encode zstd gzip
+                reverse_proxy {{upstreams 3001}} {
+                    fail_duration 0
+                    stream_close_delay 1h
+                }
+            }
+        ```
+
+        Open `https://<APP_URL>` and accept or trust Caddy's local CA certificate in your browser.
+
+    - **Plain HTTP**: change the site address in `x-caddy` and `environment.APP_URL` on `clowder` (and on `clowder-worker` if uncommented) to `http://${APP_URL:-clowder.example.com}`:
+
+        ```yaml
+        x-caddy: |
+            http://${APP_URL:-clowder.example.com} {
+                encode zstd gzip
+                reverse_proxy {{upstreams 3001}} {
+                    fail_duration 0
+                    stream_close_delay 1h
+                }
+            }
+        ```
+
+        ```yaml
+        environment:
+            APP_URL: http://${APP_URL:-clowder.example.com}
+        ```
+
+        Open `http://<APP_URL>`. Git OAuth requires `https://`, so connect Git repositories with a token or SSH key instead.
+
+5. Deploy with `uc deploy -f compose.yml` and complete the setup wizard with Sidecar URL `http://sidecar.internal` and `SIDECAR_TOKEN` from `.env`.
+
+Push webhooks from Git hosts outside your LAN can't reach Clowder. Resources with [Deploy on push](/docs/deploy/git#deploy-on-push) turned on still deploy: Clowder checks their branch every minute instead.
 
 All the variables are listed in [Configuration](/docs/self-hosting/configuration).
