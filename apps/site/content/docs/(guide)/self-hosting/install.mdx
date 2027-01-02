@@ -90,6 +90,6 @@ Clowder can run on a LAN without public ports `80` and `443` using a domain that
 
 5. Deploy with `uc deploy -f compose.yml` and complete the setup wizard with Sidecar URL `http://sidecar.internal` and `SIDECAR_TOKEN` from `.env`.
 
-Push webhooks from Git hosts outside your LAN cannot reach a private address; Clowder checks connected repositories every minute instead.
+Push webhooks from Git hosts outside your LAN can't reach Clowder. Resources with [Deploy on push](/docs/deploy/git#deploy-on-push) turned on still deploy: Clowder checks their branch every minute instead.
 
 All the variables are listed in [Configuration](/docs/self-hosting/configuration).
