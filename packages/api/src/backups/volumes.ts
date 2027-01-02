@@ -3,12 +3,17 @@ import { liveDeploymentFirst } from "@clowder/db/deployments";
 import { VARIABLE_REFERENCE } from "@clowder/config/variable-reference";
 import {
     type BackupKind,
+    backupRestores,
+    backups,
+    clusters,
     deployments,
     environments,
     projects,
     resourceDeploymentInputs,
     resources,
+    volumes as trackedVolumes,
 } from "@clowder/db/schema/index";
+import { unwrap, type UcClient } from "@clowder/uncloud";
 import {
     interpolateCompose,
     prefixName,
@@ -17,8 +22,9 @@ import {
 } from "@clowder/uncloud/compose";
 import { volumeMounts } from "@clowder/uncloud/compose-volumes";
 import { parseDatabaseEngine } from "@clowder/uncloud/database-engines";
+import { DEFAULT_ALLOY_VOLUME, DEFAULT_GREPTIME_VOLUME } from "@clowder/uncloud/monitoring-compose";
 import { previewCompose } from "@clowder/uncloud/preview";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import * as v from "valibot";
 import YAML from "yaml";
 
@@ -149,6 +155,45 @@ function holdsMySQL(target: string, command: string) {
     return `${data ?? "/var/lib/mysql"}/`.startsWith(`${target}/`);
 }
 
+type Mount = {
+    /** The Uncloud service, by the name it's deployed under. */
+    service: string;
+    target: string;
+    image: string;
+    environment: Environment;
+    command: string;
+    engine: string;
+};
+
+/** How to back a volume up, from everything that mounts it. */
+function backupMethod(mounts: Mount[]): Pick<BackupVolume, "kind" | "service" | "unsupported"> {
+    let kind: BackupKind = "volume";
+    let service: string | null = null;
+    let unsupported: string | null = null;
+
+    for (const mount of mounts) {
+        const { image, environment, command } = mount;
+        const target = mount.target.replace(/\/+$/u, "");
+        const engine = parseDatabaseEngine(mount.engine);
+
+        if (engine === "postgresql" || (!engine && POSTGRES.test(image))) {
+            if (!holdsPostgres(target, environment, command)) continue;
+
+            kind = "postgres";
+            service = mount.service;
+        } else if (
+            (engine === "mariadb" || engine === "mysql" || (!engine && MYSQL.test(image))) &&
+            holdsMySQL(target, command)
+        ) {
+            kind = "mysql";
+            service = mount.service;
+        } else if (engine || OTHER_SERVERS.test(image))
+            unsupported = "Backups don't support this database yet.";
+    }
+
+    return { kind, service, unsupported };
+}
+
 /**
  * The named volumes a resource's deployed Compose uses, and how each is backed up: a volume of
  * a database server through that server, any other by its files.
@@ -183,35 +228,21 @@ export function backupVolumes(
 
     return [...Map.groupBy(volumeMounts(compose), ({ volume }) => volume)].map(([name, mounts]) => {
         const declared = volumes?.[name];
-        let kind: BackupKind = "volume";
-        let service: string | null = null;
 
-        // Nothing resolves references here, and a name built from one is another resource's volume.
-        let unsupported =
-            declared?.name && declared.name.search(VARIABLE_REFERENCE) !== -1
-                ? "This volume belongs to another resource. Back it up from there."
-                : null;
+        const { kind, service, unsupported } = backupMethod(
+            mounts.map((mount) => {
+                const owner = services[mount.service];
 
-        for (const mount of mounts) {
-            const owner = services[mount.service];
-            const target = mount.target.replace(/\/+$/u, "");
-            const image = owner?.image ?? "";
-            const engine = parseDatabaseEngine(owner?.["x-clowder"]?.engine ?? "");
-
-            if (engine === "postgresql" || (!engine && POSTGRES.test(image))) {
-                if (!holdsPostgres(target, owner?.environment, owner?.command ?? "")) continue;
-
-                kind = "postgres";
-                service = prefixName(mount.service, prefix);
-            } else if (
-                (engine === "mariadb" || engine === "mysql" || (!engine && MYSQL.test(image))) &&
-                holdsMySQL(target, owner?.command ?? "")
-            ) {
-                kind = "mysql";
-                service = prefixName(mount.service, prefix);
-            } else if (engine || OTHER_SERVERS.test(image))
-                unsupported = "Backups don't support this database yet.";
-        }
+                return {
+                    service: prefixName(mount.service, prefix),
+                    target: mount.target,
+                    image: owner?.image ?? "",
+                    environment: owner?.environment,
+                    command: owner?.command ?? "",
+                    engine: owner?.["x-clowder"]?.engine ?? "",
+                };
+            }),
+        );
 
         return {
             name,
@@ -219,7 +250,12 @@ export function backupVolumes(
             dockerVolume: declared?.name ?? prefixName(name, prefix),
             kind,
             service,
-            unsupported,
+            // Nothing resolves references here, and a name built from one is another resource's volume.
+            unsupported:
+                unsupported ??
+                (declared?.name && declared.name.search(VARIABLE_REFERENCE) !== -1
+                    ? "This volume belongs to another resource. Back it up from there."
+                    : null),
         };
     });
 }
@@ -298,5 +334,190 @@ export async function refuseShared(
                     : volume,
             ),
         ]),
+    );
+}
+
+export const dockerVolume = v.object({ Name: v.string() });
+
+const mountingContainer = v.object({
+    Config: v.object({
+        Image: v.string(),
+        Env: v.nullish(v.array(v.string()), []),
+        Entrypoint: v.nullish(v.array(v.string()), []),
+        Cmd: v.nullish(v.array(v.string()), []),
+    }),
+    Mounts: v.nullish(
+        v.array(
+            v.object({ Name: v.optional(v.string()), Destination: v.optional(v.string(), "") }),
+        ),
+        [],
+    ),
+});
+
+// Docker's name for a volume nobody named, which a new container doesn't get back.
+const ANONYMOUS = /^[0-9a-f]{64}$/u;
+
+// Restic's, as `apps/backup-agent/docker.go` names it.
+const AGENT_CACHE = "clowder-backup-cache";
+
+export type ClusterVolume = BackupVolume & {
+    /** An Uncloud service that mounts it. */
+    usedBy: string | null;
+};
+
+/** Every named volume on a cluster's machines by its name, whoever it belongs to. */
+export async function clusterVolumes(uc: UcClient, signal: AbortSignal) {
+    const [{ items }, { items: services }] = await Promise.all([
+        unwrap(uc.GET("/api/v1/volumes", { signal })),
+        unwrap(uc.GET("/api/v1/services", { signal })),
+    ]);
+
+    const mounts = Map.groupBy(
+        services.flatMap(({ name, containers }) =>
+            containers.flatMap(({ container }) => {
+                const { Config, Mounts } = v.parse(mountingContainer, container);
+
+                return (Mounts ?? []).map(({ Name, Destination }) => ({
+                    volume: Name,
+                    service: name,
+                    target: Destination,
+                    image: Config.Image,
+                    environment: Config.Env ?? [],
+                    command: [...(Config.Entrypoint ?? []), ...(Config.Cmd ?? [])].join(" "),
+                    engine: "",
+                }));
+            }),
+        ),
+        ({ volume }) => volume,
+    );
+
+    const names = new Set(items.map(({ volume }) => v.parse(dockerVolume, volume).Name));
+
+    return new Map(
+        [...names].flatMap((name): [string, ClusterVolume][] => {
+            if (ANONYMOUS.test(name) || name === AGENT_CACHE) return [];
+
+            const users = mounts.get(name) ?? [];
+
+            return [
+                [
+                    name,
+                    {
+                        name,
+                        dockerVolume: name,
+                        ...backupMethod(users),
+                        usedBy: users[0]?.service ?? null,
+                    },
+                ],
+            ];
+        }),
+    );
+}
+
+/**
+ * A volume as `latest` backs it up while nothing mounts it: a database whose service is being
+ * replaced would pass for plain files.
+ */
+export function asBackedUp<T extends ClusterVolume>(
+    volume: T,
+    latest: Pick<typeof backups.$inferSelect, "kind" | "service" | "expiresAt"> | undefined,
+): T {
+    if (volume.usedBy || !latest || latest.expiresAt) return volume;
+
+    return { ...volume, kind: latest.kind, service: latest.service };
+}
+
+/** A cluster's resources with a Compose file, its internal project's included. */
+export const composeResources = (db: Pick<Database, "select">, clusterId: string) =>
+    db
+        .select({
+            resource: resources,
+            project: projects.name,
+            internal: sql<boolean>`${projects.isInternal} is true`,
+            environment: environments.name,
+            preview: sql<boolean>`${environments.pullRequest} is not null`,
+        })
+        .from(resources)
+        .innerJoin(projects, eq(projects.id, resources.projectId))
+        .innerJoin(environments, eq(environments.id, resources.environmentId))
+        .where(
+            and(eq(projects.clusterId, clusterId), inArray(resources.type, composeResourceTypes)),
+        )
+        .orderBy(asc(projects.name), asc(resources.name));
+
+/** The volumes of each resource, by its id. */
+export async function volumesByResource(
+    db: Pick<Database, "select">,
+    rows: Pick<Awaited<ReturnType<typeof composeResources>>[number], "resource" | "preview">[],
+) {
+    const deployed = await deployedInputs(
+        db,
+        rows.map(({ resource }) => resource.id),
+    );
+
+    return new Map(
+        rows.map(({ resource, preview }) => [
+            resource.id,
+            backupVolumes(resource, preview, deployed.get(resource.id)),
+        ]),
+    );
+}
+
+/** Leaves the volumes that don't belong to anything in Clowder, such as those of `uc deploy`. */
+export async function externalVolumes(
+    db: Pick<Database, "select">,
+    clusterId: string,
+    live: Map<string, ClusterVolume>,
+    composed: Awaited<ReturnType<typeof composeResources>>,
+    owned: Map<string, BackupVolume[]>,
+) {
+    const [tracked, backedUp, restoring, [cluster]] = await Promise.all([
+        // Sandboxes' disks and volume cards.
+        db
+            .select({ name: trackedVolumes.name })
+            .from(trackedVolumes)
+            .where(eq(trackedVolumes.clusterId, clusterId)),
+        // A resource may still back up one its Compose file has dropped.
+        db
+            .select({ name: backups.dockerVolume })
+            .from(backups)
+            .where(
+                and(
+                    eq(backups.clusterId, clusterId),
+                    eq(backups.enabled, true),
+                    eq(backups.external, false),
+                ),
+            ),
+        // Not anyone's until it's full.
+        db
+            .select({ name: backupRestores.dockerVolume })
+            .from(backupRestores)
+            .innerJoin(backups, eq(backups.id, backupRestores.backupId))
+            .where(and(eq(backups.clusterId, clusterId), eq(backupRestores.status, "running"))),
+        // Monitoring's are only named in its settings, not in its Compose file.
+        db
+            .select({ monitoring: clusters.initializationConfiguration })
+            .from(clusters)
+            .where(eq(clusters.id, clusterId)),
+    ]);
+
+    const taken = new Set([
+        ...[...owned.values()].flat().map((volume) => volume.dockerVolume),
+        ...[...tracked, ...backedUp, ...restoring].map(({ name }) => name),
+        cluster?.monitoring?.greptimeStorage?.source ?? DEFAULT_GREPTIME_VOLUME,
+        cluster?.monitoring?.alloyStorage?.source ?? DEFAULT_ALLOY_VOLUME,
+    ]);
+
+    // Of a deploy that hasn't succeeded yet, which leaves no Compose file to read them from.
+    const prefixes = composed.flatMap(({ resource }) => {
+        const prefix = resourceComposePrefix(resource);
+
+        return prefix ? [`${prefix}-`] : [];
+    });
+
+    return new Map(
+        [...live].filter(
+            ([name]) => !taken.has(name) && !prefixes.some((prefix) => name.startsWith(prefix)),
+        ),
     );
 }

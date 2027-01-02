@@ -10,6 +10,11 @@ export type BackupSettings = {
     pitr: boolean;
 };
 
+/** The volume a backup is of: a resource's, or one no resource has by its name on the cluster. */
+export type BackupTarget =
+    | { projectId: string; resourceId: string; volume: string }
+    | { clusterId: string; volume: string };
+
 export type BackupBucket = {
     id: string;
     name: string;

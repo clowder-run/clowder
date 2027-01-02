@@ -77,7 +77,14 @@ const cluster: {
     /** Old copies of volumes on other machines, by volume and machine. */
     copies: [string, string][];
     /** Services that mount a volume, and whether they run. */
-    services: { volume: string; machineId: string; running: boolean }[];
+    services: {
+        volume: string;
+        machineId: string;
+        running: boolean;
+        name?: string;
+        image?: string;
+        target?: string;
+    }[];
     deployed: number;
     plans: Map<string, string>;
     backups: AgentState;
@@ -136,13 +143,22 @@ const client = {
 
         if (path === "/api/v1/services")
             return ok({
-                items: cluster.services.map(({ volume, machineId, running }) => ({
+                items: cluster.services.map(({ volume, machineId, running, ...service }) => ({
+                    name: service.name ?? "app",
                     containers: [
                         {
                             machineId,
                             container: {
+                                Config: { Image: service.image ?? "nginx", Env: null, Cmd: null },
                                 State: { Running: running },
-                                Mounts: [{ Type: "volume", Name: volume }, { Type: "bind" }],
+                                Mounts: [
+                                    {
+                                        Type: "volume",
+                                        Name: volume,
+                                        Destination: service.target ?? "/data",
+                                    },
+                                    { Type: "bind" },
+                                ],
                             },
                         },
                     ],
@@ -2226,5 +2242,277 @@ volumes: { data: }
         const { former } = await call(backupsRouter.list, { clusterId }, { context });
 
         expect(former).toMatchObject([{ id, volume: "uploads" }]);
+    });
+
+    describe("of volumes no resource has", () => {
+        const external = (overrides = {}) =>
+            call(
+                backupsRouter.save,
+                { clusterId, volume: "wiki-db", bucketId, ...settings, ...overrides },
+                { context },
+            );
+
+        const listed = async () =>
+            (await call(backupsRouter.list, { clusterId }, { context })).volumes.filter(
+                ({ resourceId }) => !resourceId,
+            );
+
+        const wiki = (image: string) => ({
+            name: "wiki-postgres",
+            volume: "wiki-db",
+            machineId: "m1",
+            running: true,
+            image,
+            target: "/var/lib/postgresql/data",
+        });
+
+        beforeEach(() => {
+            cluster.volumes.set("wiki-db", "m1");
+            cluster.volumes.set("wiki-uploads", "m2");
+            cluster.volumes.set("a".repeat(64), "m1");
+            cluster.volumes.set("clowder-backup-cache", "m1");
+            cluster.volumes.set("clowder-monitoring-greptime", "m1");
+            cluster.volumes.set("clowder-monitoring-alloy", "m1");
+            // A resource's first deploy, which hasn't succeeded.
+            cluster.volumes.set("files-abc123-new", "m2");
+            cluster.services = [wiki("postgres:17")];
+        });
+
+        it("lists them apart from a resource's, and backs them up through their server", async () => {
+            await db.insert(volumes).values({ id: randomUUID(), clusterId, name: "card" });
+            cluster.volumes.set("card", "m1");
+
+            try {
+                expect(await listed()).toMatchObject([
+                    { volume: "wiki-db", resource: "wiki-postgres", kind: "postgres" },
+                    { volume: "wiki-uploads", resource: null, kind: "volume", backup: null },
+                ]);
+            } finally {
+                await db.delete(volumes).where(eq(volumes.name, "card"));
+            }
+
+            const many = await call(
+                backupsRouter.saveMany,
+                {
+                    clusterId,
+                    bucketId,
+                    ...settings,
+                    volumes: [{ projectId, resourceId: files, volume: "uploads" }],
+                    external: ["wiki-db", "wiki-uploads"],
+                },
+                { context },
+            );
+
+            expect(many).toEqual({ saved: 3 });
+
+            // A deleted resource's would be retired.
+            await syncBackups(db, signal);
+
+            expect(plan("m1").backups).toMatchObject([
+                { kind: "postgres", volume: "wiki-db", service: "wiki-postgres", pitr: true },
+            ]);
+            expect(
+                plan("m2")
+                    .backups.map(({ volume }) => volume)
+                    .toSorted(),
+            ).toEqual(["files-abc123-uploads", "wiki-uploads"]);
+
+            const seen = await call(
+                backupsRouter.get,
+                { clusterId, volume: "wiki-db" },
+                { context },
+            );
+
+            expect(seen).toMatchObject({
+                volume: { kind: "postgres" },
+                backups: [{ external: true, enabled: true }],
+            });
+        });
+
+        it("refuses a resource's volumes, missing ones and other databases", async () => {
+            cluster.services = [wiki("mongo:8")];
+
+            for (const volume of ["files-abc123-uploads", "nope", "wiki-db"])
+                await expect(external({ volume })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+            expect(await db.$count(backups)).toBe(0);
+        });
+
+        it("keeps to those who reach every project", async () => {
+            await expect(
+                call(backupsRouter.get, { clusterId, volume: "wiki-db" }, { context: stranger }),
+            ).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+            const limited: Context = {
+                db,
+                session: null,
+                apiKey: {
+                    id: randomUUID(),
+                    name: "Shop",
+                    organizationId: context.session!.session.activeOrganizationId!,
+                    permissions: { clusters: ["read"], volumes: ["read", "write"] },
+                    targets: { scope: "selected", projects: new Map([[projectId, null]]) },
+                },
+            };
+
+            const { volumes: visible } = await call(
+                backupsRouter.list,
+                { clusterId },
+                { context: limited },
+            );
+
+            expect(visible.length).toBeGreaterThan(0);
+            expect(visible.every(({ resourceId }) => resourceId)).toBe(true);
+            await expect(
+                call(
+                    backupsRouter.save,
+                    { clusterId, volume: "wiki-db", bucketId, ...settings },
+                    { context: limited },
+                ),
+            ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        });
+
+        it("still lists what is backed up while the cluster doesn't answer", async () => {
+            const { id } = await external();
+            const get = vi.spyOn(client, "GET").mockRejectedValue(new Error("down"));
+
+            try {
+                expect(await listed()).toMatchObject([
+                    { volume: "wiki-db", kind: "postgres", backup: { id } },
+                ]);
+            } finally {
+                get.mockRestore();
+            }
+        });
+
+        it("follows its service, and stops when the volume becomes something else", async () => {
+            const { id } = await external();
+
+            cluster.services = [{ ...wiki("postgres:17"), name: "wiki-db" }];
+            await syncBackups(db, signal);
+            expect(plan("m1").backups).toMatchObject([{ id, service: "wiki-db" }]);
+
+            cluster.services = [wiki("nginx")];
+            await syncBackups(db, signal);
+            expect((await stored(id)).problem).toContain("used for something else");
+            expect(plan("m1").backups).toEqual([]);
+        });
+
+        it("doesn't hold up a resource's backups when the services can't be listed", async () => {
+            const { id } = await external({ volume: "wiki-uploads" });
+            const answer = client.GET;
+
+            cluster.services = [{ ...wiki("mongo:8"), volume: "wiki-uploads", machineId: "m2" }];
+            await syncBackups(db, signal);
+            expect(plan("m2").backups).toEqual([]);
+
+            const other = await save(files, "uploads");
+
+            const get = vi
+                .spyOn(client, "GET")
+                .mockImplementation((path) =>
+                    path === "/api/v1/services"
+                        ? Promise.reject(new Error("timed out"))
+                        : answer(path),
+                );
+
+            try {
+                await syncBackups(db, signal);
+            } finally {
+                get.mockRestore();
+            }
+
+            // And doesn't start copying the files of the database it stopped for.
+            expect(plan("m2").backups.map((backup) => backup.id)).toEqual([other.id]);
+            expect((await stored(id)).problem).toContain("support this database");
+        });
+
+        it("stays a database's while its service is being replaced", async () => {
+            const { id } = await external();
+
+            cluster.services = [];
+
+            expect(await external({ keepDays: 7 })).toEqual({ id });
+            expect(await stored(id)).toMatchObject({
+                enabled: true,
+                kind: "postgres",
+                service: "wiki-postgres",
+                keepDays: 7,
+            });
+            expect(await listed()).toMatchObject([
+                { volume: "wiki-db", kind: "postgres" },
+                { volume: "wiki-uploads" },
+            ]);
+        });
+
+        it("hands over to a resource that takes the volume", async () => {
+            const { id } = await external();
+            const adopted = randomUUID();
+
+            await db.insert(resources).values({
+                id: adopted,
+                name: "wiki",
+                slug: "wiki-abc123",
+                spec: `services:
+    db: { image: "postgres:17", volumes: ["db:/var/lib/postgresql/data"] }
+volumes:
+    db: { external: true, name: wiki-db }
+`,
+                projectId,
+                environmentId: projectId,
+            });
+
+            try {
+                await save(adopted, "db");
+                await syncBackups(db, signal);
+                expect(plan("m1").backups).toHaveLength(1);
+                // Its backups stay, for someone who reaches them to delete.
+                expect(await stored(id)).toMatchObject({ enabled: false, expiresAt: null });
+                await expect(external()).rejects.toMatchObject({ code: "BAD_REQUEST" });
+            } finally {
+                await db.delete(resources).where(eq(resources.id, adopted));
+            }
+        });
+
+        it("restores into a volume of its own, without a card", async () => {
+            const { id } = await external();
+
+            await db.insert(backupRuns).values({
+                id: "wiki-run",
+                backupId: id,
+                trigger: "schedule",
+                kind: "full",
+                status: "completed",
+                startedAt: new Date(),
+                finishedAt: new Date(),
+                snapshot: "base_1",
+            });
+
+            const before = await db.$count(resources);
+
+            const restore = await call(
+                backupsRouter.restore,
+                { backupId: id, runId: "wiki-run", name: "wiki restored" },
+                { context },
+            );
+
+            await syncBackups(db, signal);
+
+            const [planned] = plan("m1").restores;
+
+            expect(planned).toMatchObject({ id: restore.id, kind: "postgres" });
+            expect(cluster.volumes.has(planned!.volume)).toBe(true);
+            // Not offered for a backup until it's full.
+            expect((await listed()).map(({ volume }) => volume)).not.toContain(planned!.volume);
+
+            cluster.restores = { [restore.id]: { status: "completed" } };
+            await syncBackups(db, signal);
+
+            expect(await db.select().from(backupRestores)).toMatchObject([
+                { status: "completed", error: null, name: planned!.volume, resourceId: null },
+            ]);
+            expect(await db.$count(resources)).toBe(before);
+            expect((await listed()).map(({ volume }) => volume)).toContain(planned!.volume);
+        });
     });
 });

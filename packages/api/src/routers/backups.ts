@@ -9,7 +9,6 @@ import {
     backupRuns,
     backups,
     clusters,
-    environments,
     projects,
     resources,
     s3Buckets,
@@ -21,14 +20,37 @@ import { unwrap } from "@clowder/uncloud";
 import { backupAgents, backupLog, stopBackup } from "@clowder/uncloud/backup-agent";
 import { prefixName } from "@clowder/uncloud/compose";
 import { queueBackupSync, queueBucketReconcile } from "@clowder/workflows/runtime";
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import {
+    and,
+    asc,
+    count,
+    desc,
+    eq,
+    gte,
+    inArray,
+    isNotNull,
+    ne,
+    or,
+    type SQL,
+    sql,
+} from "drizzle-orm";
 import * as v from "valibot";
 
 import { audit } from "../audit";
 import { organizationProcedure, readyCluster, uncloudClient } from "..";
-import { backupPrefix, dockerVolume, keptUntil, latestRuns, packResource } from "../backups/sync";
-import { backupVolumes, deployedInputs, refuseShared } from "../backups/volumes";
-import { composeResourceTypes } from "../databases";
+import { backupPrefix, keptUntil, latestRuns, packResource } from "../backups/sync";
+import {
+    asBackedUp,
+    type BackupVolume,
+    backupVolumes,
+    clusterVolumes,
+    composeResources,
+    deployedInputs,
+    dockerVolume,
+    externalVolumes,
+    refuseShared,
+    volumesByResource,
+} from "../backups/volumes";
 import { isPreview } from "../environment-kind";
 import {
     accessFor,
@@ -47,6 +69,9 @@ const volumeInput = {
     resourceId: id,
     volume: v.pipe(v.string(), v.minLength(1), v.maxLength(255)),
 };
+
+/** A volume no resource has, by its name on the machines. */
+const externalInput = { clusterId: id, volume: volumeInput.volume };
 
 const keepCount = v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1000)));
 
@@ -103,8 +128,10 @@ const backupColumns = {
     environmentId: backups.environmentId,
     bucketId: backups.bucketId,
     bucket: s3Buckets.name,
+    external: backups.external,
     kind: backups.kind,
     volume: backups.volume,
+    service: backups.service,
     enabled: backups.enabled,
     cron: backups.cron,
     timeZone: backups.timeZone,
@@ -170,7 +197,7 @@ async function saveBackup(
         resourceId,
         volume: name,
     }: { projectId: string; resourceId: string; volume: string },
-    { bucketId, ...settings }: Settings,
+    settings: Settings,
 ) {
     const { resource, clusterId, kind } = await volumeOwner(
         tx,
@@ -202,6 +229,130 @@ async function saveBackup(
             message: `"${resource.name}" has no deployed volume "${name}". Deploy it first.`,
         });
 
+    return storeBackup(
+        tx,
+        clusterId,
+        volume,
+        {
+            external: false,
+            resourceId,
+            projectId: resource.projectId,
+            environmentId: resource.environmentId,
+            resource: packResource(resource, deployed),
+        },
+        settings,
+    );
+}
+
+type Owner = Pick<
+    typeof backups.$inferSelect,
+    "external" | "resourceId" | "projectId" | "environmentId" | "resource"
+>;
+
+const externalOwner: Owner = {
+    external: true,
+    resourceId: null,
+    projectId: null,
+    environmentId: null,
+    resource: packResource({ icon: null, type: "compose", settings: null, spec: null }),
+};
+
+const isExternal = (clusterId: string, volume: string) =>
+    and(
+        eq(backups.clusterId, clusterId),
+        eq(backups.external, true),
+        eq(backups.dockerVolume, volume),
+    );
+
+/** No project decides who may see these, so only those who reach every one do. */
+async function externalCluster(
+    db: Database,
+    organizationId: string,
+    access: Access,
+    clusterId: string,
+) {
+    const uc = uncloudClient(await readyCluster(db, organizationId, clusterId));
+
+    if (access.targets.scope !== "all")
+        throw new ORPCError("FORBIDDEN", {
+            message: "Volumes outside of projects need access to every project.",
+        });
+
+    return uc;
+}
+
+/** Looks up external volumes to back up. Asks the cluster, so call it before a transaction. */
+async function findExternal(
+    db: Database,
+    organizationId: string,
+    access: Access,
+    clusterId: string,
+    names: string[],
+) {
+    if (!names.length) return [];
+
+    const uc = await externalCluster(db, organizationId, access, clusterId);
+
+    const live = await clusterVolumes(uc, AbortSignal.timeout(30_000)).catch((error: Error) => {
+        throw new ORPCError("BAD_GATEWAY", { message: error.message, cause: error });
+    });
+
+    const composed = await composeResources(db, clusterId);
+
+    const found = await externalVolumes(
+        db,
+        clusterId,
+        live,
+        composed,
+        await volumesByResource(db, composed),
+    );
+
+    const saved = await savedBackups(
+        db,
+        and(eq(backups.clusterId, clusterId), eq(backups.external, true)),
+    );
+
+    return [...new Set(names)].map((name) => {
+        const volume = found.get(name);
+
+        if (!volume)
+            throw new ORPCError("BAD_REQUEST", {
+                message: live.has(name)
+                    ? `"${name}" belongs to a resource. Back it up from there.`
+                    : `There is no volume "${name}" on the cluster.`,
+            });
+
+        return asBackedUp(
+            volume,
+            saved.find((backup) => backup.volume === name),
+        );
+    });
+}
+
+/** Sets up the backups of a volume no resource has, or changes them. */
+async function saveExternal(
+    tx: Transaction,
+    clusterId: string,
+    volume: BackupVolume,
+    settings: Settings,
+) {
+    // No resource to lock, and two at once would each start one.
+    await tx
+        .select({ id: clusters.id })
+        .from(clusters)
+        .where(eq(clusters.id, clusterId))
+        .for("no key update");
+
+    return storeBackup(tx, clusterId, volume, externalOwner, settings);
+}
+
+async function storeBackup(
+    tx: Transaction,
+    clusterId: string,
+    volume: BackupVolume,
+    owner: Owner,
+    { bucketId, ...settings }: Settings,
+) {
     if (volume.unsupported) throw new ORPCError("BAD_REQUEST", { message: volume.unsupported });
 
     const [bucket] = await tx
@@ -217,7 +368,11 @@ async function saveBackup(
     const earlier = await tx
         .select()
         .from(backups)
-        .where(and(eq(backups.resourceId, resourceId), eq(backups.volume, name)))
+        .where(
+            owner.resourceId
+                ? and(eq(backups.resourceId, owner.resourceId), eq(backups.volume, volume.name))
+                : isExternal(clusterId, volume.dockerVolume),
+        )
         .orderBy(...latestFirst);
 
     const current = earlier.find((backup) => backup.enabled);
@@ -228,9 +383,7 @@ async function saveBackup(
         keep: volume.kind === "postgres" ? {} : settings.keep,
         dockerVolume: volume.dockerVolume,
         service: volume.service,
-        projectId: resource.projectId,
-        environmentId: resource.environmentId,
-        resource: packResource(resource, deployed),
+        ...owner,
     };
 
     // What the volume already has there goes on, turned off or not.
@@ -267,9 +420,8 @@ async function saveBackup(
             id: backupId,
             clusterId,
             bucketId,
-            resourceId,
             kind: volume.kind,
-            volume: name,
+            volume: volume.name,
             key: randomBytes(32).toString("hex"),
         });
 
@@ -392,6 +544,75 @@ async function runAgent(
     return { backup, uc, agent: agent.id, signal: bounded };
 }
 
+/** Backups as the Backups tab shows them, the one that runs first. */
+const savedBackups = (db: Pick<Database, "select">, where: SQL | undefined) =>
+    db
+        .select(backupColumns)
+        .from(backups)
+        .innerJoin(s3Buckets, eq(s3Buckets.resourceId, backups.bucketId))
+        .where(where)
+        .orderBy(...latestFirst);
+
+/** What a volume's backups did, and what was restored from them. */
+async function backupHistory(
+    db: Pick<Database, "select">,
+    rows: Awaited<ReturnType<typeof savedBackups>>,
+) {
+    const ids = rows.map((backup) => backup.id);
+
+    const runs = (completed: boolean, limit: number) =>
+        db
+            .select({
+                id: backupRuns.id,
+                backupId: backupRuns.backupId,
+                trigger: backupRuns.trigger,
+                kind: backupRuns.kind,
+                status: backupRuns.status,
+                startedAt: backupRuns.startedAt,
+                finishedAt: backupRuns.finishedAt,
+                addedBytes: backupRuns.addedBytes,
+                error: backupRuns.error,
+            })
+            .from(backupRuns)
+            .where(
+                and(
+                    inArray(backupRuns.backupId, ids),
+                    eq(backupRuns.expired, false),
+                    (completed ? eq : ne)(backupRuns.status, "completed"),
+                ),
+            )
+            .orderBy(desc(backupRuns.startedAt))
+            .limit(limit);
+
+    // Apart, so failures never push out what can be restored.
+    // shortcut: 2,000 is 83 days of hourly backups; page through them if anyone keeps more.
+    const [made, others, restores] = await Promise.all([
+        runs(true, 2000),
+        runs(false, 50),
+        db
+            .select({
+                id: backupRestores.id,
+                name: backupRestores.name,
+                status: backupRestores.status,
+                error: backupRestores.error,
+                resourceId: backupRestores.resourceId,
+                createdAt: backupRestores.createdAt,
+            })
+            .from(backupRestores)
+            .where(inArray(backupRestores.backupId, ids))
+            .orderBy(desc(backupRestores.createdAt))
+            .limit(5),
+    ]);
+
+    return {
+        backups: rows,
+        runs: [...made, ...others].toSorted(
+            (a, b) => b.startedAt.getTime() - a.startedAt.getTime(),
+        ),
+        restores,
+    };
+}
+
 const runInput = v.object({ backupId: id, runId: v.pipe(v.string(), v.maxLength(64)) });
 
 const bucketInput = v.object({ clusterId: id, bucketId: id });
@@ -402,8 +623,43 @@ export const backupsRouter = {
     // What a volume's Backups tab shows. Without a volume, it's the one a database keeps its data in.
     get: organizationProcedure
         .meta(scope("volumes", "read"))
-        .input(v.object({ ...volumeInput, volume: v.optional(volumeInput.volume) }))
+        .input(
+            v.union([
+                v.object({ ...volumeInput, volume: v.optional(volumeInput.volume) }),
+                v.object(externalInput),
+            ]),
+        )
         .handler(async ({ context: { access, db, organizationId }, input }) => {
+            if ("clusterId" in input) {
+                const { clusterId } = input;
+                const uc = await externalCluster(db, organizationId, access, clusterId);
+
+                const [live, buckets, rows] = await Promise.all([
+                    // What it has in its bucket can be seen without the cluster.
+                    clusterVolumes(uc, AbortSignal.timeout(5_000)).catch(() => null),
+                    clusterBuckets(db, clusterId),
+                    savedBackups(db, isExternal(clusterId, input.volume)),
+                ]);
+
+                const [latest] = rows;
+
+                const found = live?.get(input.volume);
+
+                const volume: BackupVolume | null =
+                    (found && asBackedUp(found, latest)) ??
+                    (latest
+                        ? {
+                              name: latest.volume,
+                              dockerVolume: latest.volume,
+                              kind: latest.kind,
+                              service: null,
+                              unsupported: null,
+                          }
+                        : null);
+
+                return { clusterId, volume, buckets, ...(await backupHistory(db, rows)) };
+            }
+
             const { resource, clusterId } = await volumeOwner(db, organizationId, access, input);
 
             const found = backupVolumes(
@@ -421,71 +677,14 @@ export const backupsRouter = {
 
             const buckets = await clusterBuckets(db, clusterId);
 
-            if (!volume) return { clusterId, volume, buckets, backups: [], runs: [], restores: [] };
+            const rows = volume
+                ? await savedBackups(
+                      db,
+                      and(eq(backups.resourceId, resource.id), eq(backups.volume, volume.name)),
+                  )
+                : [];
 
-            const rows = await db
-                .select(backupColumns)
-                .from(backups)
-                .innerJoin(s3Buckets, eq(s3Buckets.resourceId, backups.bucketId))
-                .where(and(eq(backups.resourceId, resource.id), eq(backups.volume, volume.name)))
-                .orderBy(...latestFirst);
-
-            const ids = rows.map((backup) => backup.id);
-
-            const runs = (completed: boolean, limit: number) =>
-                db
-                    .select({
-                        id: backupRuns.id,
-                        backupId: backupRuns.backupId,
-                        trigger: backupRuns.trigger,
-                        kind: backupRuns.kind,
-                        status: backupRuns.status,
-                        startedAt: backupRuns.startedAt,
-                        finishedAt: backupRuns.finishedAt,
-                        addedBytes: backupRuns.addedBytes,
-                        error: backupRuns.error,
-                    })
-                    .from(backupRuns)
-                    .where(
-                        and(
-                            inArray(backupRuns.backupId, ids),
-                            eq(backupRuns.expired, false),
-                            (completed ? eq : ne)(backupRuns.status, "completed"),
-                        ),
-                    )
-                    .orderBy(desc(backupRuns.startedAt))
-                    .limit(limit);
-
-            // Apart, so failures never push out what can be restored.
-            // shortcut: 2,000 is 83 days of hourly backups; page through them if anyone keeps more.
-            const [made, others, restores] = await Promise.all([
-                runs(true, 2000),
-                runs(false, 50),
-                db
-                    .select({
-                        id: backupRestores.id,
-                        name: backupRestores.name,
-                        status: backupRestores.status,
-                        error: backupRestores.error,
-                        resourceId: backupRestores.resourceId,
-                        createdAt: backupRestores.createdAt,
-                    })
-                    .from(backupRestores)
-                    .where(inArray(backupRestores.backupId, ids))
-                    .orderBy(desc(backupRestores.createdAt))
-                    .limit(5),
-            ]);
-
-            return {
-                clusterId,
-                volume,
-                buckets,
-                backups: rows,
-                runs: [...made, ...others].toSorted(
-                    (a, b) => b.startedAt.getTime() - a.startedAt.getTime(),
-                ),
-                restores,
-            };
+            return { clusterId, volume, buckets, ...(await backupHistory(db, rows)) };
         }),
 
     // Which of an environment's volumes are being backed up or fail to, for the canvas.
@@ -518,8 +717,27 @@ export const backupsRouter = {
     save: organizationProcedure
         .meta(scope("volumes", "write"))
         .meta(audit("backup.save", "resource", ["volume", "cron", "keepDays", "pitr"]))
-        .input(v.object({ ...volumeInput, ...settingsInput }))
+        .input(
+            v.union([
+                v.object({ ...volumeInput, ...settingsInput }),
+                v.object({ ...externalInput, ...settingsInput }),
+            ]),
+        )
         .handler(async ({ context: { access, db, organizationId }, input }) => {
+            if ("clusterId" in input) {
+                const { clusterId, volume: name, ...settings } = input;
+
+                const [volume] = await findExternal(db, organizationId, access, clusterId, [name]);
+
+                const saved = await db.transaction((tx) =>
+                    saveExternal(tx, clusterId, volume!, settings),
+                );
+
+                await queueBackupSync(clusterId).catch(() => {});
+
+                return { id: saved.id };
+            }
+
             const { projectId, resourceId, volume, ...settings } = input;
 
             const saved = await db.transaction((tx) =>
@@ -538,16 +756,19 @@ export const backupsRouter = {
         .input(
             v.object({
                 clusterId: id,
-                volumes: v.pipe(
-                    v.array(v.object(volumeInput)),
-                    v.minLength(1, "Pick at least one volume."),
-                    v.maxLength(500),
-                ),
+                volumes: v.pipe(v.array(v.object(volumeInput)), v.maxLength(500)),
+                // Volumes no resource has, by their names on the machines.
+                external: v.optional(v.pipe(v.array(volumeInput.volume), v.maxLength(500)), []),
                 ...settingsInput,
             }),
         )
         .handler(async ({ context: { access, db, organizationId }, input }) => {
-            const { clusterId, volumes, ...settings } = input;
+            const { clusterId, volumes, external, ...settings } = input;
+
+            if (!volumes.length && !external.length)
+                throw new ORPCError("BAD_REQUEST", { message: "Pick at least one volume." });
+
+            const found = await findExternal(db, organizationId, access, clusterId, external);
 
             // In one order, so two of these never wait for each other.
             const ordered = volumes.toSorted((a, b) =>
@@ -563,11 +784,13 @@ export const backupsRouter = {
                             message: "Every volume has to be on this cluster.",
                         });
                 }
+
+                for (const volume of found) await saveExternal(tx, clusterId, volume, settings);
             });
 
             await queueBackupSync(clusterId).catch(() => {});
 
-            return { saved: ordered.length };
+            return { saved: ordered.length + found.length };
         }),
 
     run: organizationProcedure
@@ -683,21 +906,22 @@ export const backupsRouter = {
                     message: "This backup has expired and is being deleted.",
                 });
 
-            if (!projectId || !environmentId)
+            const place = projectId && environmentId ? { projectId, environmentId } : null;
+
+            if (!place && !backup.external)
                 throw new ORPCError("PRECONDITION_FAILED", {
                     message:
                         "The environment it was in is gone. Restore it by hand with its recovery key.",
                 });
 
-            const place = { projectId, environmentId };
-
-            if (!hasScopeIn(access, { domain: "resources", action: "write" }, place))
+            if (place && !hasScopeIn(access, { domain: "resources", action: "write" }, place))
                 throw new ORPCError("FORBIDDEN", {
                     message: "You can't create resources in this environment.",
                 });
 
             // A database starts right away.
             if (
+                place &&
                 backup.kind !== "volume" &&
                 !hasScopeIn(access, { domain: "resources", action: "deploy" }, place)
             )
@@ -758,7 +982,11 @@ export const backupsRouter = {
                 });
 
             const slug = resourceSlug(input.name);
-            const name = backup.kind === "volume" ? slug : prefixName(backup.volume, slug);
+
+            const name =
+                backup.external || backup.kind === "volume"
+                    ? slug
+                    : prefixName(backup.volume, slug);
 
             await unwrap(uc.POST("/api/v1/volumes", { body: { machine, name }, signal })).catch(
                 (error: Error) => {
@@ -776,12 +1004,12 @@ export const backupsRouter = {
                 backupId: backup.id,
                 runId: input.target ? null : input.runId,
                 target: input.target,
-                name: input.name,
+                // Nothing else shows what the volume is called.
+                name: backup.external ? name : input.name,
                 slug,
                 dockerVolume: name,
                 machine,
-                projectId,
-                environmentId,
+                ...place,
             });
             await queueBackupSync(backup.clusterId).catch(() => {});
 
@@ -823,33 +1051,25 @@ export const backupsRouter = {
         .meta(scope("clusters", "read"))
         .input(v.object({ clusterId: id }))
         .handler(async ({ context: { access, db, organizationId }, input }) => {
-            await readyCluster(db, organizationId, input.clusterId);
+            const cluster = await readyCluster(db, organizationId, input.clusterId);
+            const volumeAccess = accessFor(access.grants, { domain: "volumes", action: "read" });
+
+            // Everything else here comes from the database, so it shows while the cluster is away.
+            const asking =
+                cluster.kind === "uncloud" && volumeAccess.targets.scope === "all"
+                    ? clusterVolumes(uncloudClient(cluster), AbortSignal.timeout(5_000)).catch(
+                          () => null,
+                      )
+                    : null;
 
             const readable = (place: { projectId: string; environmentId: string }) =>
                 hasScopeIn(access, { domain: "volumes", action: "read" }, place);
 
             const hour = sql`date_trunc('hour', ${backupRuns.startedAt})`;
 
-            const [buckets, owners, saved, lastRuns, recentRuns] = await Promise.all([
+            const [buckets, composed, saved, lastRuns, recentRuns, live] = await Promise.all([
                 clusterBuckets(db, input.clusterId),
-                db
-                    .select({
-                        resource: resources,
-                        project: projects.name,
-                        environment: environments.name,
-                        preview: sql<boolean>`${environments.pullRequest} is not null`,
-                    })
-                    .from(resources)
-                    .innerJoin(projects, eq(projects.id, resources.projectId))
-                    .innerJoin(environments, eq(environments.id, resources.environmentId))
-                    .where(
-                        and(
-                            eq(projects.clusterId, input.clusterId),
-                            sql`${projects.isInternal} is not true`,
-                            inArray(resources.type, composeResourceTypes),
-                        ),
-                    )
-                    .orderBy(asc(projects.name), asc(resources.name)),
+                composeResources(db, input.clusterId),
                 db
                     .select({ ...backupColumns, running: isRunning })
                     .from(backups)
@@ -906,61 +1126,93 @@ export const backupsRouter = {
                         backupRuns.status,
                         desc(backupRuns.startedAt),
                     ),
+                asking,
             ]);
 
-            const deployed = await deployedInputs(
-                db,
-                owners.map(({ resource }) => resource.id),
-            );
+            const owned = await volumesByResource(db, composed);
+            const owners = composed.filter(({ internal }) => !internal);
 
             const lastBackup = new Map(lastRuns.map((run) => [run.backupId, run]));
 
             const found = await refuseShared(
                 db,
                 input.clusterId,
-                new Map(
-                    owners.map(({ resource, preview }) => [
-                        resource.id,
-                        backupVolumes(resource, preview, deployed.get(resource.id)),
-                    ]),
-                ),
+                new Map(owners.map(({ resource }) => [resource.id, owned.get(resource.id) ?? []])),
             );
+
+            // `latest` is the backup that runs, or the last one that did.
+            const state = (latest: (typeof saved)[number] | undefined) => {
+                const backup = latest?.enabled ? latest : null;
+
+                return {
+                    backup,
+                    // How it was backed up before it was turned off.
+                    previous: latest && !backup && !latest.expiresAt ? latest : null,
+                    running: backup?.running ?? false,
+                    lastBackupAt: backup && (lastBackup.get(backup.id)?.startedAt ?? null),
+                    runs: backup ? recentRuns.filter((run) => run.backupId === backup.id) : [],
+                };
+            };
 
             const volumes = owners.flatMap(({ resource, project, environment }) =>
                 readable(resource)
-                    ? (found.get(resource.id) ?? []).map((volume) => {
-                          // The one that runs, or the last one that did.
-                          const latest = saved.find(
-                              (item) =>
-                                  item.resourceId === resource.id && item.volume === volume.name,
-                          );
-
-                          const backup = latest?.enabled ? latest : null;
-
-                          return {
-                              projectId: resource.projectId,
-                              environmentId: resource.environmentId,
-                              resourceId: resource.id,
-                              resource: resource.name,
-                              type: resource.type,
-                              project,
-                              environment,
-                              volume: volume.name,
-                              kind: volume.kind,
-                              unsupported: volume.unsupported,
-                              backup,
-                              // How it was backed up before it was turned off.
-                              previous: latest && !backup && !latest.expiresAt ? latest : null,
-                              running: backup?.running ?? false,
-                              lastBackupAt:
-                                  backup && (lastBackup.get(backup.id)?.startedAt ?? null),
-                              runs: backup
-                                  ? recentRuns.filter((run) => run.backupId === backup.id)
-                                  : [],
-                          };
-                      })
+                    ? (found.get(resource.id) ?? []).map((volume) => ({
+                          projectId: resource.projectId,
+                          environmentId: resource.environmentId,
+                          resourceId: resource.id,
+                          resource: resource.name,
+                          type: resource.type,
+                          project,
+                          environment,
+                          volume: volume.name,
+                          kind: volume.kind,
+                          unsupported: volume.unsupported,
+                          ...state(
+                              saved.find(
+                                  (item) =>
+                                      item.resourceId === resource.id &&
+                                      item.volume === volume.name,
+                              ),
+                          ),
+                      }))
                     : [],
             );
+
+            const free =
+                live && (await externalVolumes(db, input.clusterId, live, composed, owned));
+
+            // One that's backed up is always listed, or nobody would see it fail.
+            const outside = new Set([
+                ...(free?.keys() ?? []),
+                ...saved.flatMap((item) => (item.external && item.enabled ? [item.volume] : [])),
+            ]);
+
+            const external =
+                volumeAccess.targets.scope === "all"
+                    ? [...outside].toSorted().map((volume) => {
+                          const latest = saved.find(
+                              (item) => item.external && item.volume === volume,
+                          );
+
+                          const found = live?.get(volume);
+                          const seen = found && asBackedUp(found, latest);
+
+                          return {
+                              projectId: null,
+                              environmentId: null,
+                              resourceId: null,
+                              // The service that mounts it, if any does.
+                              resource: seen?.usedBy ?? latest?.service ?? null,
+                              type: null,
+                              project: null,
+                              environment: null,
+                              volume,
+                              kind: seen?.kind ?? latest?.kind ?? ("volume" as const),
+                              unsupported: seen?.unsupported ?? null,
+                              ...state(latest),
+                          };
+                      })
+                    : [];
 
             return {
                 buckets: buckets.map((bucket) => {
@@ -973,11 +1225,14 @@ export const backupsRouter = {
                         storedBytes: own.reduce((total, item) => total + item.storedBytes, 0),
                     };
                 }),
-                volumes,
-                // Backups of deleted resources, restorable until they expire.
+                // Then those no resource has, such as of services deployed with `uc`.
+                volumes: [...volumes, ...external],
+                // Backups of deleted resources, restorable until they expire, and turned-off ones
+                // of external volumes that are gone.
                 former: saved.flatMap((item) =>
                     !item.resourceId &&
-                    canReach(accessFor(access.grants, { domain: "volumes", action: "read" }), item)
+                    !(item.external && outside.has(item.volume)) &&
+                    canReach(volumeAccess, item)
                         ? [
                               {
                                   ...item,

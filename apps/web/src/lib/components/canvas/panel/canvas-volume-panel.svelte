@@ -308,9 +308,11 @@
             />
         {:else if active === "backups"}
             <BackupsTab
-                projectId={resource.projectId}
-                resourceId={resource.id}
-                volume={volume.name}
+                target={{
+                    projectId: resource.projectId,
+                    resourceId: resource.id,
+                    volume: volume.name,
+                }}
                 name={volume.name}
             />
         {:else}
@@ -426,9 +428,11 @@
 {#if backup.current}
     <CanvasStackedPanel label="Backup logs" {width} {inset} {full}>
         <BackupLogs
-            projectId={resource.projectId}
-            resourceId={resource.id}
-            volume={volume.name}
+            target={{
+                projectId: resource.projectId,
+                resourceId: resource.id,
+                volume: volume.name,
+            }}
             runId={backup.current}
             name={volume.name}
             onclose={() => void backup.set(null)}

@@ -22,6 +22,12 @@ To set up many at once, click **Set up backups** in the cluster's **Backups** ta
 
 The tab shows what ran in the last 24 hours and what comes up in the next 24, by project when there are many volumes. Click a backup to restore it or open its logs.
 
+### Volumes outside Clowder
+
+The cluster's **Backups** tab also lists volumes that no resource in Clowder has, such as those of services you deployed with `uc`, under **Outside Clowder**. They're backed up the same way, databases through their server. A database that runs outside Uncloud, such as one you started with `docker run`, is refused. Click one's name to run, change, restore or turn off its backups.
+
+API keys limited to some projects can't see them. Once a resource uses such a volume, set up its backups from there: that turns off the ones it had. What they saved stays until you delete it: click the volume's name, then **Delete backups**.
+
 ### Schedule
 
 Backups run every day or week at the time you pick, or on any cron schedule with **Custom**, such as `0 */6 * * *` for every six hours. Times are in the time zone you set it up from.
@@ -45,6 +51,8 @@ Click **Restore** on a backup. It always goes into a new volume or database next
             external: true
             name: uploads-restored-k3f9x2
     ```
+
+- **A volume outside Clowder**, with a database in it or not, comes back as a new volume on the same machine. Its full name is in the list of restores. For Postgres, mount it where the original was, in the same image.
 
 ### Point-in-time recovery
 

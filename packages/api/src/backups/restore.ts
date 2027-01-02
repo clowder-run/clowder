@@ -172,6 +172,17 @@ export async function finishRestore(
     }
 
     const { projectId, environmentId } = restore;
+
+    // An external one has no place on a canvas: its volume is all there is to restore.
+    if (!projectId || !environmentId) {
+        await db
+            .update(backupRestores)
+            .set({ status: "completed", finishedAt })
+            .where(eq(backupRestores.id, restore.id));
+
+        return;
+    }
+
     let original: RestoredDatabase | null = null;
     let problem: string | null = null;
 

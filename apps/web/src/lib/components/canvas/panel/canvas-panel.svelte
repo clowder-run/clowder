@@ -695,8 +695,10 @@
             {:else if active === "backups"}
                 {#if backupsTab.current}
                     <backupsTab.current
-                        projectId={resource.projectId}
-                        resourceId={resource.id}
+                        target={{
+                            projectId: resource.projectId,
+                            resourceId: resource.id,
+                        }}
                         name={resource.name}
                     />
                 {/if}
@@ -770,8 +772,10 @@
             />
         {:else if backupLogs.current}
             <backupLogs.current
-                projectId={resource.projectId}
-                resourceId={resource.id}
+                target={{
+                    projectId: resource.projectId,
+                    resourceId: resource.id,
+                }}
                 runId={backup.current}
                 name={resource.name}
                 {icon}

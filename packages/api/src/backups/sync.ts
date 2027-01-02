@@ -37,6 +37,7 @@ import {
     asc,
     desc,
     eq,
+    exists,
     gt,
     inArray,
     isNotNull,
@@ -48,14 +49,17 @@ import {
     type SQL,
     sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import * as v from "valibot";
 
 import { type Backup, backupResource, finishRestore } from "./restore";
 import {
     type BackupVolume,
     backupVolumes,
+    clusterVolumes,
     type Deployed,
     deployedInputs,
+    dockerVolume,
     refuseShared,
 } from "./volumes";
 
@@ -87,8 +91,6 @@ const RESTORE_LIMIT_MS = 24 * 60 * 60_000;
 
 // How long after its time a backup counts as overdue: it may wait for others on its machine.
 const GRACE_MS = 2 * 60 * 60_000;
-
-export const dockerVolume = v.object({ Name: v.string() });
 
 const mountingContainer = v.object({
     State: v.object({ Running: v.optional(v.boolean(), false) }),
@@ -245,6 +247,7 @@ async function syncOnce(
 
     await retireBackups(db, clusterId);
     const changed = await refreshResources(db, clusterId);
+    await handOver(db, clusterId);
 
     const enabled = await db
         .select({ backup: backups, bucket: s3Buckets, connection: s3Connections })
@@ -301,6 +304,14 @@ async function syncOnce(
     );
 
     const { items } = await unwrap(uc.GET("/api/v1/volumes", { signal: bounded(signal, 30_000) }));
+
+    for (const [id, problem] of await refreshExternal(
+        db,
+        uc,
+        active.flatMap(({ backup }) => (backup.external ? [backup] : [])),
+        signal,
+    ))
+        changed.set(id, problem);
 
     const homes = Map.groupBy(items, ({ volume }) => v.parse(dockerVolume, volume).Name);
     const problems = new Map<string, string>(changed);
@@ -862,9 +873,97 @@ async function retireBackups(db: Database, clusterId: string) {
             and(
                 eq(backups.clusterId, clusterId),
                 eq(backups.enabled, true),
+                eq(backups.external, false),
                 isNull(backups.resourceId),
             ),
         );
+}
+
+/**
+ * Stops external backups of volumes a resource backs up now: two would archive one database. What
+ * they have stays until someone deletes it, since whoever set the resource up may not reach them.
+ */
+async function handOver(db: Database, clusterId: string) {
+    const other = alias(backups, "other");
+
+    await db
+        .update(backups)
+        .set({ enabled: false, problem: null })
+        .where(
+            and(
+                eq(backups.clusterId, clusterId),
+                eq(backups.enabled, true),
+                eq(backups.external, true),
+                exists(
+                    db
+                        .select({ id: other.id })
+                        .from(other)
+                        .where(
+                            and(
+                                eq(other.clusterId, clusterId),
+                                eq(other.enabled, true),
+                                eq(other.external, false),
+                                eq(other.dockerVolume, backups.dockerVolume),
+                            ),
+                        ),
+                ),
+            ),
+        );
+}
+
+/**
+ * Follows the services of volumes no resource has, as `refreshResources` does for the others.
+ * Returns why some can't go on as they were set up.
+ */
+async function refreshExternal(
+    db: Database,
+    uc: UcClient,
+    external: Backup[],
+    signal: AbortSignal,
+) {
+    const problems = new Map<string, string>();
+
+    if (!external.length) return problems;
+
+    const live = await clusterVolumes(uc, bounded(signal, 30_000)).catch((error: Error) => {
+        // Everything else on the cluster goes on.
+        signal.throwIfAborted();
+        console.error("Looking up the services of external volumes failed:", error);
+
+        return null;
+    });
+
+    if (!live) {
+        // They go on as they were, so one that stopped doesn't start copying a database's files.
+        for (const { id, kind, problem } of external)
+            if (kind === "volume" && problem) problems.set(id, problem);
+
+        return problems;
+    }
+
+    for (const backup of external) {
+        const found = live.get(backup.dockerVolume);
+
+        // Without a service, nothing says what's in it, so it stays what it was.
+        if (!found?.usedBy) continue;
+
+        if (found.unsupported) problems.set(backup.id, found.unsupported);
+        else if (found.kind !== backup.kind)
+            problems.set(
+                backup.id,
+                "The volume is used for something else now. Set up its backups again.",
+            );
+        else if (found.service !== backup.service) {
+            // The plan is made from this row.
+            backup.service = found.service;
+            await db
+                .update(backups)
+                .set({ service: found.service })
+                .where(eq(backups.id, backup.id));
+        }
+    }
+
+    return problems;
 }
 
 /**

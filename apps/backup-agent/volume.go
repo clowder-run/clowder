@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -24,10 +25,47 @@ func (a *agent) restic(ctx context.Context, id string, storage Storage, volumes 
 	}, storage.resticArgs(args...)...)
 }
 
+// databaseServer matches the processes whose files can't be copied while they run, in lines like
+// `123 /usr/lib/postgresql/18/bin/postgres -D /data`. Images don't tell: many are only tools.
+var databaseServer = regexp.MustCompile(`(?m)^\s*\d+\s+(?:\S*/)?(?:(postgres|mysqld|mariadbd|mongod|redis-server|valkey-server|dragonfly|clickhouse-server|clickhouse|influxd|influxdb3|cockroach|etcd):?(?:\s|$)|java\s.*(elasticsearch|opensearch|cassandra))`)
+
+// refuseOutsideDatabase fails when a database Uncloud doesn't run uses the volume. Clowder only
+// sees Uncloud's services, and checks those itself.
+func (a *agent) refuseOutsideDatabase(ctx context.Context, volume string) error {
+	output, err := a.docker.run(ctx, nil, "container", "ls", "--quiet", "--no-trunc", "--filter", "volume="+volume)
+	if err != nil {
+		return err
+	}
+	for _, id := range strings.Fields(output) {
+		info, err := a.docker.inspect(ctx, id)
+		if err != nil {
+			// It stopped meanwhile.
+			continue
+		}
+		if _, ours := info.Config.Labels[labelUncloudService]; ours {
+			continue
+		}
+		processes, err := a.docker.run(ctx, nil, "container", "top", id, "-eo", "pid,args")
+		if err != nil {
+			if info, gone := a.docker.inspect(ctx, id); gone != nil || !info.State.Running {
+				continue
+			}
+			return fmt.Errorf("couldn't tell whether %s, which uses this volume, runs a database: %w", info.Config.Image, err)
+		}
+		if databaseServer.MatchString(processes) {
+			return fmt.Errorf("a database outside Uncloud (%s) uses this volume, and copying its files while it runs isn't a backup. Deploy it with Uncloud, or stop it first", info.Config.Image)
+		}
+	}
+	return nil
+}
+
 func (a *agent) backupVolume(ctx context.Context, backup Backup, run *Run) error {
 	// Docker would create a missing volume, and back up nothing.
 	if _, err := a.docker.run(ctx, nil, "volume", "inspect", backup.Volume); err != nil {
 		return fmt.Errorf("the volume %s isn't on this machine", backup.Volume)
+	}
+	if err := a.refuseOutsideDatabase(ctx, backup.Volume); err != nil {
+		return err
 	}
 
 	if err := a.openRepository(ctx, backup); err != nil {
